@@ -42,8 +42,8 @@ On the Mac itself, a small dot with the agent's name shows where it last acted, 
 
 ## What agents cannot do
 
-- **Closed apps.** Terminals (Terminal, iTerm, Warp and the like), Piomio itself, password managers and Keychain
-  Access, and the system's own password and permission prompts. An agent cannot look into them or act in them.
+- **Closed apps.** Terminals (Terminal, iTerm, Warp and the like), other assistants' apps that run commands, Piomio
+  itself, password managers and Keychain Access, and the system's own password and permission prompts. An agent cannot look into them or act in them.
 - **Look only.** Your browsers (Safari, Chrome, Firefox, Edge, Arc and others), code editors (VS Code, Cursor, Zed,
   Xcode, JetBrains) and System Settings. An agent can read what such a window shows and nothing more. For websites
   agents have [a browser of their own](browser.md).
@@ -96,6 +96,10 @@ cursor and what it is doing now. **Computer** in the sidebar opens it at any tim
 ## Limits
 
 - Macs only, with the Piomio desktop app running and signed in to macOS.
-- Some apps do not let themselves be pressed in the background; the agent then asks for the whole screen.
+- In the background an agent reads everything, presses buttons, fills fields and chooses most commands. A click on
+  a spot with no control, a drag, and the commands an app switches off while it is behind others (save as, export,
+  print, close) need the whole screen: the agent asks for it.
+- Apps of other assistants that run commands (Claude, ChatGPT) are closed to agents, as terminals are.
+- macOS now and then asks again whether Piomio may record the screen: that is the system's own question, for you.
 - A minimized window gives no picture; the agent can still read and press its controls.
 - Games and apps drawn entirely as one picture give an agent little to read.

@@ -1,8 +1,8 @@
 // Computer use: what the desktop app on a Mac answers over its socket (packages/desktop/src-tauri/src/computer/), as
 // the hub, a node and the `computer` plugin see it. Spec: docs/superpowers/specs/2026-11-27-computer-use-design.md
 
-/** Why no agent works in an app: a terminal, Piomio itself, a place for secrets, the system's own prompts. */
-export type ClosedWhy = "terminal" | "self" | "secrets" | "system";
+/** Why no agent works in an app: a terminal, Piomio itself, a place for secrets, the system's own prompts, another assistant's app. */
+export type ClosedWhy = "terminal" | "self" | "secrets" | "system" | "agent";
 
 export interface ComputerWindow {
   id: number;

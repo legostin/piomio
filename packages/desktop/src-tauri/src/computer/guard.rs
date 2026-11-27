@@ -16,6 +16,8 @@ pub enum Closed {
   Secrets,
   /// The system's own permission and password prompts.
   System,
+  /// Another assistant's app, which runs commands for whoever types into it.
+  Agent,
 }
 
 impl Closed {
@@ -25,6 +27,7 @@ impl Closed {
       Closed::Own => "self",
       Closed::Secrets => "secrets",
       Closed::System => "system",
+      Closed::Agent => "agent",
     }
   }
 }
@@ -38,7 +41,17 @@ const TERMINALS: &[&str] = &[
   "com.mitchellh.ghostty",
   "co.zeit.hyper",
   "com.github.wez.wezterm",
+  "org.tabby",
+  "com.raphaelamorim.rio",
 ];
+
+/// Apps of other assistants that run commands on this computer: typing into one is typing into a shell.
+const AGENTS: &[&str] = &["com.anthropic.claudefordesktop", "com.openai.codex", "com.openai.chat", "com.anysphere.sand", "ai.perplexity.mac", "com.google.antigravity"];
+
+/// A terminal that is on no list, by its id: a part of it that starts or ends with "term" (cmuxterm, Terminal, termius).
+fn names_a_terminal(id: &str) -> bool {
+  id.to_ascii_lowercase().split(['.', '-', '_']).any(|part| part.starts_with("term") || part.ends_with("term") || part == "console" || part == "shell")
+}
 
 const SECRETS: &[&str] = &[
   "com.apple.keychainaccess",
@@ -98,8 +111,11 @@ pub fn closed(bundle_id: &str, own: &str) -> Option<Closed> {
   if bundle_id.eq_ignore_ascii_case(own) || listed(&["io.piomio."], bundle_id) || bundle_id.eq_ignore_ascii_case("io.piomio") {
     return Some(Closed::Own);
   }
-  if listed(TERMINALS, bundle_id) {
+  if listed(TERMINALS, bundle_id) || names_a_terminal(bundle_id) {
     return Some(Closed::Terminal);
+  }
+  if listed(AGENTS, bundle_id) {
+    return Some(Closed::Agent);
   }
   if listed(SECRETS, bundle_id) {
     return Some(Closed::Secrets);
@@ -135,6 +151,12 @@ mod tests {
   fn closes_terminals_itself_secrets_and_the_systems_prompts() {
     assert_eq!(closed("com.apple.Terminal", OWN), Some(Closed::Terminal));
     assert_eq!(closed("com.googlecode.iTerm2", OWN), Some(Closed::Terminal));
+    // A terminal on no list is known by its name.
+    assert_eq!(closed("com.cmuxterm.app", OWN), Some(Closed::Terminal));
+    assert_eq!(closed("com.termius-dmg.mac", OWN), Some(Closed::Terminal));
+    assert_eq!(closed("com.anthropic.claudefordesktop", OWN), Some(Closed::Agent));
+    assert_eq!(closed("com.openai.codex", OWN), Some(Closed::Agent));
+    assert_eq!(closed("com.example.intermission", OWN), None);
     assert_eq!(closed(OWN, OWN), Some(Closed::Own));
     assert_eq!(closed("io.piomio.desktop.test", OWN), Some(Closed::Own));
     assert_eq!(closed("com.1password.1password", OWN), Some(Closed::Secrets));

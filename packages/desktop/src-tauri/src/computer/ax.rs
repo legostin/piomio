@@ -42,7 +42,7 @@ extern "C" {
   fn AXUIElementGetPid(element: CFTypeRef, pid: *mut i32) -> i32;
   fn AXUIElementSetMessagingTimeout(element: CFTypeRef, seconds: f32) -> i32;
   fn AXValueGetValue(value: CFTypeRef, kind: u32, out: *mut c_void) -> u8;
-  fn AXValueGetTypeID() -> usize;
+  fn AXUIElementGetTypeID() -> usize;
   /// Not in the public headers, long relied on: an element's window as the window server numbers it.
   fn _AXUIElementGetWindow(element: CFTypeRef, window: *mut u32) -> i32;
 }
@@ -197,14 +197,8 @@ impl El {
   /// An attribute that is another element (the focused window, a default button, a parent).
   pub fn element(&self, name: &str) -> Option<El> {
     let v = self.raw(name)?;
-    // Not a string, an array or a value: an element. Keep it past `v`.
-    unsafe {
-      let id = CFGetTypeID(v.0);
-      if id == CFStringGetTypeID() || id == CFArrayGetTypeID() || id == AXValueGetTypeID() || id == CFNumberGetTypeID() || id == CFBooleanGetTypeID() {
-        return None;
-      }
-      Some(El(CFRetain(v.0)))
-    }
+    // Keep it past `v`.
+    unsafe { (CFGetTypeID(v.0) == AXUIElementGetTypeID()).then(|| El(CFRetain(v.0))) }
   }
 
   /// An attribute that is a list of elements (children, windows).
@@ -214,7 +208,7 @@ impl El {
       if CFGetTypeID(list.0) != CFArrayGetTypeID() {
         return vec![];
       }
-      (0..CFArrayGetCount(list.0)).map(|i| El(CFRetain(CFArrayGetValueAtIndex(list.0, i)))).collect()
+      (0..CFArrayGetCount(list.0)).map(|i| CFArrayGetValueAtIndex(list.0, i)).filter(|e| !e.is_null() && CFGetTypeID(*e) == AXUIElementGetTypeID()).map(|e| El(CFRetain(e))).collect()
     }
   }
 

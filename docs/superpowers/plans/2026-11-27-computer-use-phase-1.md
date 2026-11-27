@@ -468,4 +468,27 @@ and taking over; what a card cannot see; limits: Macs only, not a locked Mac); l
 
 ## Findings
 
-(Filled by Task A3's probe and Task E2: what each app accepts in the background, and what needed the whole screen.)
+From the probe on the Mac, 2026-11-27 (a Developer ID build run through LaunchServices against a throwaway data
+folder; its socket driven by hand). macOS 27.3.
+
+- **Permissions follow who started the process.** The app's binary run from a shell gets the shell's host's grants
+  (no Accessibility); opened with `open -n -a … --env …` it is its own and inherits the installed app's grants (same
+  bundle id, same Developer ID).
+- **Works behind another app** (Calculator, TextEdit): the tree (0.1–0.2 s), the window's text, the window's picture
+  (covered or not), `AXPress` on buttons, text inserted through `AXSelectedText` with its line breaks, plain keys
+  posted to the process, app-level menu items (File › New), the control under a point of the picture.
+- **Does not work behind another app:** a mouse click only posted to the process (Calculator ignored it: a point is
+  now pressed through the control there when it has one); two characters in one key event (one a event now); ⌘
+  shortcuts as posted keys, and menu items that act on the front window — an inactive app switches Save, Close,
+  Export, Print off, and pressing one does nothing while saying it did (now refused with the reason). Pressing a
+  menu bar item opens the menu on the person's screen (now refused).
+- **Keys and menus go to the app's main window**, which may be another document of the person's: `act` first makes
+  the session's window main (`AXMain`, `AXRaise`), and refuses when it cannot.
+- **macOS asks again about screen recording** ("bypass the system private window picker") after a capture by a new
+  build; only the person answers it.
+- **Closed apps were missing**: a terminal on no list (cmux) and other assistants' apps (Claude, ChatGPT). Terminals
+  are now also known by their id, and assistants' apps are a reason of their own.
+- **Pictures stayed with `screencapture -l`** (0.12–0.16 s a window): ScreenCaptureKit was not needed for 5 a second.
+- **Not checked here** (they need the person at the Mac or a brain's turn): the whole-screen confirmation and red
+  frame with an agent's name, the open/save panel answer, the agent's cursor overlay, a real brain driving the tools,
+  takeover from the phone, a paired Mac.

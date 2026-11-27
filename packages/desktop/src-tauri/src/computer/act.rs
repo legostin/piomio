@@ -159,8 +159,10 @@ pub fn key(pid: i32, combo: &Combo) -> bool {
 /// Return is a key press, and may send a message.
 pub fn text_events(pid: i32, text: &str) {
   let src = source();
-  let units: Vec<u16> = text.encode_utf16().collect();
-  for chunk in units.chunks(16) {
+  // One character an event: an app reads the first character of a key press and drops the rest.
+  let mut buf = [0u16; 2];
+  for ch in text.chars() {
+    let chunk: &[u16] = ch.encode_utf16(&mut buf);
     for down in [1u8, 0u8] {
       let e = Event(unsafe { CGEventCreateKeyboardEvent(src, 0, down) });
       if !e.0.is_null() {
@@ -283,8 +285,12 @@ pub fn menu(app: &El, path: &[String]) -> Result<How, String> {
     found = Some(next);
   }
   let item = found.ok_or("refused: an empty menu path")?;
+  // A menu itself is never pressed: that opens it on the person's screen, over what they are doing.
+  if path.len() < 2 || item.role() == "AXMenuBarItem" || !items(&item).is_empty() {
+    return Err(format!("refused: \"{}\" is a menu, not an item of one; name the item", path.join(" > ")));
+  }
   if item.flag("AXEnabled") == Some(false) {
-    return Err(format!("refused: \"{}\" is switched off now", path.join(" > ")));
+    return Err(off(&path.join(" > ")));
   }
   if item.perform("AXPress") {
     Ok(How::Ax)
@@ -293,7 +299,13 @@ pub fn menu(app: &El, path: &[String]) -> Result<How, String> {
   }
 }
 
-fn walk_menu(e: &El, path: &mut Vec<String>, out: &mut Vec<MenuKey>, depth: u8) {
+/// A menu item that is switched off. An app behind others switches off the commands that act on its front window
+/// (Save, Close, Export, Print): pressing one does nothing, and says nothing.
+fn off(item: &str) -> String {
+  format!("refused: \"{item}\" is switched off now. An app that is not in front switches off the commands that need its window in front (save, close, export, print): if this is one, it needs the whole screen")
+}
+
+fn walk_menu(e: &El, path: &mut Vec<String>, out: &mut Vec<(MenuKey, El)>, depth: u8) {
   if depth > 5 || out.len() > 2_000 {
     return;
   }
@@ -305,12 +317,13 @@ fn walk_menu(e: &El, path: &mut Vec<String>, out: &mut Vec<MenuKey>, depth: u8) 
     path.push(t);
     let kids = item.children();
     if kids.is_empty() {
-      out.push(MenuKey {
+      let key = MenuKey {
         path: path.clone(),
         ch: item.text("AXMenuItemCmdChar").filter(|c| !c.is_empty()),
         vk: item.number("AXMenuItemCmdVirtualKey").map(|n| n as u16).filter(|n| *n != 0),
         mods: item.number("AXMenuItemCmdModifiers").map(|n| n as u32).unwrap_or(0),
-      });
+      };
+      out.push((key, item));
     } else {
       walk_menu(&item, path, out, depth + 1);
     }
@@ -318,8 +331,8 @@ fn walk_menu(e: &El, path: &mut Vec<String>, out: &mut Vec<MenuKey>, depth: u8) 
   }
 }
 
-/// Every item of the app's menus with its shortcut (the Apple menu aside: it is the system's).
-pub fn menus(app: &El) -> Vec<MenuKey> {
+/// Every item of the app's menus with its shortcut (the Apple menu aside: it is the system's), and the item itself.
+pub fn menu_items(app: &El) -> Vec<(MenuKey, El)> {
   let Some(bar) = app.element("AXMenuBar") else { return vec![] };
   let mut out = vec![];
   for top in bar.children().into_iter().skip(1) {
@@ -331,6 +344,74 @@ pub fn menus(app: &El) -> Vec<MenuKey> {
     walk_menu(&top, &mut path, &mut out, 0);
   }
   out
+}
+
+pub fn menus(app: &El) -> Vec<MenuKey> {
+  menu_items(app).into_iter().map(|(k, _)| k).collect()
+}
+
+/// A shortcut done as what it stands for: an app behind others does not take ⌘ shortcuts from posted keys, but its
+/// menu item can be chosen. False when no item has this shortcut, or it did not take the choice; refused when the item
+/// is switched off.
+pub fn shortcut(app: &El, combo: &Combo) -> Result<bool, String> {
+  if !combo.mods.iter().any(|m| matches!(m, crate::pio::control::Mod::Cmd | crate::pio::control::Mod::Win | crate::pio::control::Mod::Ctrl)) {
+    return Ok(false);
+  }
+  let Some((key, item)) = menu_items(app).into_iter().find(|(k, _)| keys::stands_for(k, combo)) else { return Ok(false) };
+  if item.flag("AXEnabled") == Some(false) {
+    return Err(off(&key.path.join(" > ")));
+  }
+  Ok(item.perform("AXPress"))
+}
+
+/// The control at a screen point that can be pressed through the app: the element there, or one just above it.
+pub fn pressable_at(app: &El, at: (f64, f64)) -> Option<El> {
+  let mut cur = app.at(at.0, at.1);
+  for _ in 0..3 {
+    let e = cur?;
+    if e.actions().iter().any(|a| a == "AXPress") {
+      return Some(e);
+    }
+    cur = e.parent();
+  }
+  None
+}
+
+/// Is `id` the window an element (the focused window, a sheet on it, the focused control) belongs to? A sheet has a
+/// window number of its own: it counts through the window it hangs from.
+fn within(e: &El, id: u32) -> bool {
+  let mut cur = Some(e.clone());
+  for _ in 0..40 {
+    let Some(c) = cur else { return false };
+    if c.role() == "AXWindow" {
+      return c.window_id() == Some(id);
+    }
+    cur = c.parent();
+  }
+  false
+}
+
+/// Makes `window` the one the app's keys and menus act on, without bringing the app forward. Keys and menu items go
+/// to an app's main window: an agent's must not land in another document the person has open there.
+pub fn front(app: &El, window: &El, id: u32) -> Result<(), String> {
+  let has = |a: &El| ["AXFocusedWindow", "AXMainWindow"].iter().any(|attr| a.element(attr).is_some_and(|w| within(&w, id)));
+  if has(app) {
+    return Ok(());
+  }
+  window.set_flag("AXMain", true);
+  window.perform("AXRaise");
+  for _ in 0..10 {
+    std::thread::sleep(Duration::from_millis(40));
+    if has(app) {
+      return Ok(());
+    }
+  }
+  Err("refused: another window of the app has the keyboard, and this one did not take it in the background".into())
+}
+
+/// Does the app's keyboard focus sit in `window`?
+pub fn focus_in(app: &El, id: u32) -> bool {
+  app.element("AXFocusedUIElement").is_some_and(|f| within(&f, id))
 }
 
 /// Where the keyboard is: the focused control, and whether it sits in an open or save panel.

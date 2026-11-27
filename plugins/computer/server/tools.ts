@@ -156,6 +156,8 @@ export function registerTools(ctx: Pick<PluginContext, "tools" | "core">, engine
     "external",
     "Start working in an app on a Mac: the person allows each app on a card (once, or always for that app on that computer). The app opens behind what the person is doing, " +
       "and stays there: you work in its window in the background, they keep their mouse and keyboard. One app at a time per session (call it again to change apps), one agent at a time per app. " +
+      "In the background you can read everything, press buttons and links, fill fields, pick rows and choose commands that do not need the window in front. A click on a spot with no control, a drag, and " +
+      "commands the app switches off while it is behind others (save as, export, print, close) need the whole screen: ask with computer_screen. " +
       "Then: computer_snapshot (its controls), computer_text (its words), computer_look (a picture); computer_click, computer_type, computer_key, computer_menu to act. " +
       `What sends, deletes, pays or publishes runs only through computer_submit. ${UNTRUSTED}`,
     {
@@ -181,7 +183,7 @@ export function registerTools(ctx: Pick<PluginContext, "tools" | "core">, engine
           return part.length === 1 ? part[0] : undefined;
         })();
         if (!found) throw new ToolError(`No app "${want}" on ${c.name}. Running: ${apps.filter((a) => a.running).map((a) => a.name).join(", ") || "none"}. computer_apps {machine, installed: true} lists all.`);
-        if (found.closed) throw new ToolError(`${found.name} is closed to agents (${found.closed === "terminal" ? "a terminal" : found.closed === "self" ? "Piomio itself" : found.closed === "secrets" ? "it keeps passwords" : "the system's own"}). If the person needs something done there, they do it.`);
+        if (found.closed) throw new ToolError(`${found.name} is closed to agents (${found.closed === "terminal" ? "a terminal" : found.closed === "self" ? "Piomio itself" : found.closed === "secrets" ? "it keeps passwords" : found.closed === "agent" ? "another assistant's app, which runs commands" : "the system's own"}). If the person needs something done there, they do it.`);
         let app = found;
         if (!app.readOnly && (!app.running || !app.windows.length)) app = await engine.call<ComputerApp>(c.id, "apps.open", { app: found.id }, call.agentId, 20_000);
         if (app.readOnly && !app.running) throw new ToolError(`${app.name} is not running on ${c.name}, and agents only look at it: the person opens it. For websites use your own browser (browser_open).`);
@@ -333,8 +335,10 @@ export function registerTools(ctx: Pick<PluginContext, "tools" | "core">, engine
         const at = await under(s, call, x, y);
         if (at.element && !right && pressNeedsSubmit(at.element.role, at.element.name)) throw new ToolError(submitHint(`"x": ${x}, "y": ${y}`, at.element.name, at.app ?? s.appName));
         if (s.screen) await screenAct(s, call, { action: count >= 2 ? "double_click" : right ? "right_click" : "click", x, y });
-        else await act(s, call, { kind: "click", x, y, ...(count > 1 ? { count } : {}), ...(right ? { button: "right" } : {}) });
-        return `Clicked ${named(at.element)} at ${x}, ${y} in ${at.app ?? s.appName} on ${s.machineName}. Look again (computer_snapshot or computer_look) to see what changed.`;
+        const r = s.screen ? undefined : await act(s, call, { kind: "click", x, y, ...(count > 1 ? { count } : {}), ...(right ? { button: "right" } : {}) });
+        // A click that could only be posted to an app behind others is often not taken: say so, once, where it matters.
+        const posted = r?.how === "event" ? " The click was sent to the app as an event; if nothing changed, this spot takes clicks only from a real pointer (computer_screen)." : "";
+        return `Clicked ${named(at.element)} at ${x}, ${y} in ${at.app ?? s.appName} on ${s.machineName}.${posted} Look again (computer_snapshot or computer_look) to see what changed.`;
       });
     },
   );

@@ -280,6 +280,12 @@ impl Live {
     };
     let window = target.as_ref().map(|t| t.1).or_else(|| self.window_of_last_tree(&r.id)).or_else(|| apps::window(&el, None).map(|w| w.0.id));
     let point = self.point(&r.id, p, "x", "y")?;
+    // Keys, menus and typing with no field named go to the app's main window: it has to be this session's.
+    let to_front = || -> Result<(), String> {
+      let Some(id) = window else { return Ok(()) };
+      let (_, win) = apps::window(&el, Some(id)).ok_or_else(|| format!("no-window: that window of {} is gone", r.name))?;
+      act::front(&el, &win, id)
+    };
     let mut spot = target.as_ref().and_then(|t| t.0.frame()).map(|(x, y, w, h)| (x + w / 2.0, y + h / 2.0)).or(point);
     let how = match kind {
       "press" => act::press(r.pid, &target.as_ref().ok_or("refused: press takes a ref")?.0, window)?,
@@ -288,6 +294,7 @@ impl Live {
       "menu" => {
         let path: Vec<String> = p.get("path").and_then(Value::as_array).map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()).unwrap_or_default();
         spot = None;
+        to_front()?;
         act::menu(&el, &path)?
       }
       "click" => {
@@ -302,17 +309,35 @@ impl Live {
             How::Event
           }
           (None, Some(at)) => {
-            act::click_at(r.pid, at, right, count, window);
-            How::Event
+            // The control there is pressed through the app when it lets itself be: an app behind others often does
+            // not take a click that is only posted to it.
+            let pressed = !right && count <= 1 && act::pressable_at(&el, at).is_some_and(|e| e.perform("AXPress"));
+            if pressed {
+              How::Ax
+            } else {
+              act::click_at(r.pid, at, right, count, window);
+              How::Event
+            }
           }
           (None, None) => return Err("refused: click takes a ref or x and y".into()),
         }
       }
-      "type" => act::type_text(r.pid, &el, target.as_ref().map(|t| &t.0), window, p.get("text").and_then(Value::as_str).unwrap_or(""))?,
+      "type" => {
+        if target.is_none() {
+          to_front()?;
+          if window.is_some_and(|id| !act::focus_in(&el, id)) {
+            return Err("refused: no field of this window has the keyboard; name the field (ref)".into());
+          }
+        }
+        act::type_text(r.pid, &el, target.as_ref().map(|t| &t.0), window, p.get("text").and_then(Value::as_str).unwrap_or(""))?
+      }
       "key" => {
         let combo = control::parse_keys(str_of(p, "keys").ok_or("refused: key takes keys")?).map_err(|e| format!("refused: {e}"))?;
+        to_front()?;
         if let Some(c) = act::plain_char(&combo) {
           act::type_text(r.pid, &el, None, window, &c.to_string())?
+        } else if act::shortcut(&el, &combo)? {
+          How::Ax
         } else if act::key(r.pid, &combo) {
           How::Event
         } else {
@@ -564,6 +589,19 @@ pub fn control_ended(app: &AppHandle, why: &str) {
   }
 }
 
+/// Sockets of copies of this app that were killed before they could remove theirs.
+fn sweep(dir: &std::path::Path) {
+  let Ok(entries) = std::fs::read_dir(dir) else { return };
+  for e in entries.flatten() {
+    let name = e.file_name().to_string_lossy().to_string();
+    let Some(pid) = name.strip_prefix("piomio-computer-").and_then(|n| n.strip_suffix(".sock")).and_then(|n| n.parse::<i32>().ok()) else { continue };
+    // Signal 0 asks only whether the process is there.
+    if unsafe { libc::kill(pid, 0) } != 0 {
+      let _ = std::fs::remove_file(e.path());
+    }
+  }
+}
+
 /// Opens the socket and answers it; the path and the token for the supervised process.
 pub fn start(app: &AppHandle) -> Option<(String, String)> {
   let own = app.config().identifier.clone();
@@ -579,6 +617,7 @@ pub fn start(app: &AppHandle) -> Option<(String, String)> {
   });
   let path = std::env::temp_dir().join(format!("piomio-computer-{}.sock", std::process::id()));
   let _ = std::fs::remove_file(&path);
+  sweep(&std::env::temp_dir());
   let listener = match UnixListener::bind(&path) {
     Ok(l) => l,
     Err(e) => {
