@@ -324,6 +324,8 @@ pub struct Control {
   asking: AtomicBool,
   /// Push-to-talk is registered.
   talk: AtomicBool,
+  /// Who drives, when it is not Pio: an agent's name (computer use). The dialog and the frame say it.
+  who: Mutex<Option<String>>,
 }
 
 fn esc() -> Shortcut {
@@ -364,10 +366,11 @@ pub fn hotkey(app: &AppHandle, on: bool) -> Result<(), String> {
 }
 
 /// `pio_control_begin`: asks the person, and on a yes hands Pio the mouse and keyboard.
-pub async fn begin(app: AppHandle, reason: String) -> Result<bool, String> {
+pub async fn begin(app: AppHandle, reason: String, who: Option<String>) -> Result<bool, String> {
   let pio = app.state::<Pio>();
   if pio.control.machine.lock().unwrap().is_on(Instant::now()) {
-    return Ok(true);
+    // One driver at a time: control someone else holds is not this caller's.
+    return Ok(*pio.control.who.lock().unwrap() == who);
   }
   if !super::screen::permissions().accessibility {
     return Err("Accessibility permission is missing".into());
@@ -375,23 +378,33 @@ pub async fn begin(app: AppHandle, reason: String) -> Result<bool, String> {
   if pio.control.asking.swap(true, SeqCst) {
     return Ok(false);
   }
-  let yes = ask(&app, &reason).await;
+  let yes = ask(&app, &reason, who.as_deref()).await;
   pio.control.asking.store(false, SeqCst);
   if yes {
+    *pio.control.who.lock().unwrap() = who;
     start(&app);
   }
   Ok(yes)
 }
 
-async fn ask(app: &AppHandle, reason: &str) -> bool {
+/// Is control on now (whoever drives)?
+pub fn is_on(app: &AppHandle) -> bool {
+  app.try_state::<Pio>().is_some_and(|p| p.control.machine.lock().unwrap().is_on(Instant::now()))
+}
+
+async fn ask(app: &AppHandle, reason: &str, who: Option<&str>) -> bool {
   let t = texts();
   let reason = tidy(reason);
-  let body = t.t("pio.control.body");
-  let message = if reason.is_empty() { body } else { format!("{}\n\n{body}", t.f("pio.control.reason", &[("reason", &reason)])) };
+  let who = who.map(tidy).filter(|w| !w.is_empty());
+  let (title, body, wants) = match &who {
+    Some(w) => (t.f("computer.control.title", &[("who", w)]), t.f("computer.control.body", &[("who", w)]), t.f("computer.control.reason", &[("who", w), ("reason", &reason)])),
+    None => (t.t("pio.control.title"), t.t("pio.control.body"), t.f("pio.control.reason", &[("reason", &reason)])),
+  };
+  let message = if reason.is_empty() { body } else { format!("{wants}\n\n{body}") };
   let dialog = app
     .dialog()
     .message(message)
-    .title(t.t("pio.control.title"))
+    .title(title)
     .kind(MessageDialogKind::Warning)
     .buttons(MessageDialogButtons::OkCancelCustom(t.t("pio.control.allow"), t.t("pio.control.deny")));
   tauri::async_runtime::spawn_blocking(move || dialog.blocking_show()).await.unwrap_or(false)
@@ -440,6 +453,11 @@ pub fn end(app: &AppHandle, why: Why) {
   if let Some(w) = app.get_webview_window(FRAME) {
     let _ = w.destroy();
   }
+  // An agent drove (computer use): the hub hears it ended. Else Pio's page does.
+  if pio.control.who.lock().unwrap().take().is_some() {
+    crate::computer::control_ended(app, why.as_str());
+    return;
+  }
   super::send(app, json!({ "type": "pio-control-ended", "why": why.as_str() }));
 }
 
@@ -452,7 +470,12 @@ fn open_frame(app: &AppHandle) -> tauri::Result<()> {
   let Some(monitor) = here.or(app.primary_monitor()?) else { return Ok(()) };
   let area = super::work_area(&monitor);
   let t = texts();
-  let label = serde_json::to_string(&t.t("pio.frame.label")).unwrap_or_default();
+  let who = app.try_state::<Pio>().and_then(|p| p.control.who.lock().unwrap().clone());
+  let label = match &who {
+    Some(w) => t.f("computer.frame.label", &[("who", w)]),
+    None => t.t("pio.frame.label"),
+  };
+  let label = serde_json::to_string(&label).unwrap_or_default();
   let script = format!(
     "document.addEventListener('DOMContentLoaded', () => {{ document.documentElement.lang = {:?}; document.getElementById('label').textContent = {label}; }});",
     t.lang()

@@ -68,7 +68,7 @@ pub fn pio_open_settings(app: AppHandle, pane: String) -> Result<(), String> {
 /// Asks the person (natively) to hand Pio the mouse and keyboard; true when they did.
 #[tauri::command]
 pub async fn pio_control_begin(app: AppHandle, reason: Option<String>) -> Result<bool, String> {
-  control::begin(app, reason.unwrap_or_default()).await
+  control::begin(app, reason.unwrap_or_default(), None).await
 }
 
 #[tauri::command]

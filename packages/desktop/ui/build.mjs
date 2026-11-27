@@ -16,4 +16,4 @@ await build({
   legalComments: "none",
   logLevel: "warning",
 });
-for (const f of ["index.html", "style.css", "frame.html"]) copyFileSync(join(here, f), join(out, f));
+for (const f of ["index.html", "style.css", "frame.html", "cursor.html"]) copyFileSync(join(here, f), join(out, f));
