@@ -4,6 +4,7 @@
 import type { Locale } from "./i18n.ts";
 import type { ModelProfile, ModelSkill } from "./models.ts";
 import type { AgentAvatar } from "./avatar.ts";
+import type { ComputerUse } from "./computer.ts";
 
 export type ISODate = string;
 
@@ -1248,6 +1249,8 @@ export interface MachineInfo {
   secretEnv?: boolean;
   /** It runs inside the Piomio desktop app, which installs its update when the hub asks (node.appUpdate). */
   desktopApp?: boolean;
+  /** Its desktop app lets agents work in its apps (computer use; a Mac). */
+  computerUse?: ComputerUse;
 }
 
 export interface Machine {

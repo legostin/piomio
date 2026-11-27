@@ -208,6 +208,8 @@ export const CORE_METHODS = [
   "speech.install", // { voice?, stt? }: start downloading the local engine's runtime, a voice and/or speech-to-text; SpeechStatus
   "plugins.enabled", // { id } → { enabled }: is another plugin on (an ability whose card is a plugin of its own, e.g. browser-traffic)
   "quick.ask", // { prompt, system? } → { text }: one bare question to the hub's quick model (a signed-in brain's cheapest; no tools, no memory)
+  "computer.list", // the computers whose desktop app lets agents work in their apps: [{ id, name, online, computerUse }], the hub's own first
+  "computer.call", // { machine, method, params?, agentId?, timeoutMs? }: one of COMPUTER_METHODS on that computer's desktop app
 ] as const;
 export type CoreMethod = (typeof CORE_METHODS)[number];
 
