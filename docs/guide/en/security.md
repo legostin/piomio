@@ -136,6 +136,7 @@ Git worktrees also write the source repository's shared `.git` directory. A work
 - A computer joins with a one-time invite, valid for an hour. It makes an Ed25519 key; the hub keeps the public half and challenges the computer with it on every connect.
 - A command or a file write there is an external action, so your approvals and rules apply. So does that computer's own policy, `~/.piomio-node/policy.json`, which only its owner edits: which folders (by default `~/piomio-workspace`), whether commands may run at all (off by default) and which, and which brains. Both have to agree.
 - **Machines** → **Disconnect** revokes its key. See [Machines and other computers](machines.md).
+- Working in a Mac's apps goes through that Mac's Piomio desktop app: you allow each app on a card, terminals and password managers are closed to agents, and what sends or deletes asks first. See [Computer use](computer.md).
 
 ## Phones
 
