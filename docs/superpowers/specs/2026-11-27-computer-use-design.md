@@ -32,8 +32,8 @@ agents' browser (`plugins/browser`) for native apps, with the same live view, te
 
 ### Where it runs
 
-- **The desktop app is the executor.** A native module `src-tauri/src/computer/` (Pio's `ax.rs`, `screen.rs` and
-  `control.rs` move there and Pio calls them) serves a Unix socket; its path and a one-time token go to the process
+- **The desktop app is the executor.** A native module `src-tauri/src/computer/` (built on Pio's `ax.rs`,
+  `screen.rs` and `control.rs`, which stay where they are) serves a Unix socket; its path and a one-time token go to the process
   the app supervises (the hub or `piomio-node`) in its environment. Lines of JSON-RPC, `packages/shared/src/rpc.ts`
   on the Node side. The macOS grants (Screen Recording, Accessibility) belong to the app's bundle, which is why the
   app acts and not its child.
@@ -72,17 +72,18 @@ agents' browser (`plugins/browser`) for native apps, with the same live view, te
 panel with a path on that Mac) · `computer_screen` · `computer_setup` (open the permission panes on that Mac) ·
 `computer_teach` · `computer_journal`.
 
-Only `computer_apps` and `computer_app` name a computer (an id or a name, as triggers do); the rest work in the
-session's current app. Every tool is `source: true`: what a screen shows is outside content.
+Only `computer_apps` and `computer_app` name a computer (`machine`: an id or a name, as triggers do); the rest work
+in the session's current app. Every tool is `source: true`: what a screen shows is outside content.
 
 ### What needs the person's yes
 
-- **Each app, per computer**: `computer_app { app, computer, description }` is external, with the card "Mail on
+- **Each app, per computer**: `computer_app { app, machine, description }` is external, with the card "Mail on
   «Mac»: {description}"; "Always" makes a rule on the app and the computer. The other tools refuse an app the session
   did not open this way.
 - **Closed**: terminals and Piomio itself (an agent would step around its own limits), password managers and
   Keychain Access, the system's permission and password prompts. **The person's browsers are read-only** (text and
-  pictures): agents have a browser of their own, behind the hub's egress guard.
+  pictures): agents have a browser of their own, behind the hub's egress guard. So are code editors (they hold a
+  terminal) and System Settings. The lists live in the app, so no caller steps around them.
 - **Actions with consequences** go through `computer_submit { label, description, amount?, currency? }`, external,
   with a card, as `browser_submit`. `computer_click` and `computer_menu` refuse a control or item whose name is an
   action word (the browser's `ACTION_LABEL_RE`: send, delete, pay, publish…; the word lists move from
@@ -107,7 +108,7 @@ session's current app. Every tool is `source: true`: what a screen shows is outs
 
 ### Teaching
 
-- `computer_teach { app, goal, scope, computer }`, or Teach in the live view's menu. On the Mac a small bar above
+- `computer_teach { app, goal, scope, machine }`, or Teach in the live view's menu. On the Mac a small bar above
   every window (not in pictures): the goal, the step count, the microphone, Highlight, Done, Cancel.
 - Steps in words, with the names the snapshot shows: `app`, `window`, `click`, `menu` (the path), `type`, `key`,
   `scroll`, `drag`, `file`, `highlight`, `say`. Mouse presses are named by the control under the pointer; typing is
@@ -123,7 +124,7 @@ session's current app. Every tool is `source: true`: what a screen shows is outs
 
 - A taught skill's frontmatter gains `apps: [{ id, name, version }]`. Its computers are a replicated table
   `skill_machines(skill, machines)`, as `skill_agents` holds its agents; no row: not bound (every skill of today).
-  `hub_skill_save { apps, computer, allow: [{ app, label, maxAmount?, currency? }] }` binds a new skill to the Mac it
+  `hub_skill_save { apps, machine, allow: [{ app, label, maxAmount?, currency? }] }` binds a new skill to the Mac it
   was taught on.
 - An `allow` entry becomes a rule on `computer_submit` with the app, the label and the computer: "«Send» in Mail on
   «Mac»", one rule per computer, noted `skill:<name>`.
