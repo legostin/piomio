@@ -4,6 +4,8 @@
 import { ownsWorkspacePaths } from "@piomio/shared/agent-workspaces";
 import type { ChildProcess } from "node:child_process";
 import type { MachineUsage, NodeSetup, RpcPeer } from "@piomio/shared";
+import { isComputerMethod } from "@piomio/shared";
+import type { AppLink } from "./app-link.ts";
 import { pieceServer, type FileSync, type PieceRequest } from "@piomio/replica";
 import type { PolicyStore } from "./policy.ts";
 import type { BrainHost } from "./brains.ts";
@@ -76,7 +78,11 @@ export class NodeService {
     return this.setupFrom && !this.setupFrom.closed ? this.setupFrom : undefined;
   }
 
-  constructor(o: { policy: PolicyStore; brains: BrainHost; log: Logger; guard?: GuardOptions }) {
+  /** The desktop app that runs this daemon, when it lets agents work in this computer's apps (a Mac). */
+  readonly computer: AppLink | undefined;
+
+  constructor(o: { policy: PolicyStore; brains: BrainHost; log: Logger; guard?: GuardOptions; computer?: AppLink }) {
+    this.computer = o.computer;
     this.policy = o.policy;
     this.brains = o.brains;
     this.log = o.log;
@@ -147,6 +153,14 @@ export class NodeService {
         return { commands: this.policy.setCommands(p.commands).exec.enabled };
       }),
     );
+    // Computer use: the hub's call goes to the desktop app, which holds the system's permissions and its own guards.
+    peer.handle("computer.call", async (p: any) => {
+      if (!this.computer) throw new Error("This computer's Piomio app does not let agents work in its apps.");
+      if (!isComputerMethod(p?.method)) throw new Error(`computer.call has no method ${String(p?.method)}`);
+      const ms = typeof p.timeoutMs === "number" && p.timeoutMs > 0 ? Math.min(p.timeoutMs, 120_000) : 30_000;
+      if (p.method === "act" || p.method === "screen.act" || p.method === "panel.file" || p.method === "control.begin") this.log(`computer.${p.method} ${String(p.params?.app ?? "")} ${String(p.params?.kind ?? p.params?.action ?? "")}`.trimEnd());
+      return this.computer.call(p.method, p.params, ms);
+    });
     peer.handle("exec.run", this.wrap("exec.run", (p: any) => execRun(p ?? {}, policy(), this.guard, this.children)));
     peer.handle("workspace.owns", (p: { agentId: string; keys: string[]; paths: string[]; write: boolean; copies?: [string, string][] }) => {
       const pol = policy();
