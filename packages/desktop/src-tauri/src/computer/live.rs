@@ -46,7 +46,11 @@ impl Node for El {
   }
 }
 
-/// The controls of an app's last `tree`: refs `e<first>`… in order.
+/// How many looks at an app's windows keep their refs: a narrowed look (only the texts) must not make the refs of
+/// the whole one before it stale.
+const KEPT_TREES: usize = 8;
+
+/// The controls of one `tree` of an app: refs `e<first>`… in order.
 struct Generation {
   first: u64,
   nodes: Vec<El>,
@@ -64,7 +68,8 @@ pub struct Computer {
   /// This app's bundle id: closed to agents.
   own: String,
   next_ref: AtomicU64,
-  trees: Mutex<HashMap<String, Generation>>,
+  /// Each app's last few trees, oldest first.
+  trees: Mutex<HashMap<String, Vec<Generation>>>,
   /// Where each app's last picture is on the screen ("" is the screen's own).
   pictures: Mutex<HashMap<String, Geometry>>,
   frames: Frames,
@@ -168,7 +173,13 @@ impl Live {
       "menus": menus,
       "truncated": flat.truncated,
     });
-    st.trees.lock().unwrap().insert(key(&r.id), Generation { first, nodes: flat.nodes, window: w.id });
+    let mut trees = st.trees.lock().unwrap();
+    let kept = trees.entry(key(&r.id)).or_default();
+    kept.push(Generation { first, nodes: flat.nodes, window: w.id });
+    if kept.len() > KEPT_TREES {
+      kept.remove(0);
+    }
+    drop(trees);
     Ok(strip_nulls(out))
   }
 
@@ -177,10 +188,11 @@ impl Live {
     let n: u64 = r.strip_prefix('e').and_then(|n| n.parse().ok()).ok_or_else(|| format!("gone: no control {r}"))?;
     let st = self.state();
     let trees = st.trees.lock().unwrap();
-    let g = trees.get(&key(app)).ok_or("stale: take a tree of the window first")?;
-    if n < g.first {
+    let kept = trees.get(&key(app)).filter(|k| !k.is_empty()).ok_or("stale: take a tree of the window first")?;
+    if n < kept[0].first {
       return Err(format!("stale: {r} is from an older look at the window"));
     }
+    let g = kept.iter().rev().find(|g| n >= g.first).ok_or_else(|| format!("gone: no control {r}"))?;
     let el = g.nodes.get((n - g.first) as usize).ok_or_else(|| format!("gone: no control {r}"))?;
     // A control that left its window answers nothing.
     if el.role().is_empty() {
@@ -190,7 +202,7 @@ impl Live {
   }
 
   fn window_of_last_tree(&self, app: &str) -> Option<u32> {
-    self.state().trees.lock().unwrap().get(&key(app)).map(|g| g.window)
+    self.state().trees.lock().unwrap().get(&key(app)).and_then(|k| k.last()).map(|g| g.window)
   }
 
   /// A point of the app's last picture, on the screen.

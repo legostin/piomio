@@ -478,7 +478,7 @@ folder; its socket driven by hand). macOS 27.3.
   (covered or not), `AXPress` on buttons, text inserted through `AXSelectedText` with its line breaks, plain keys
   posted to the process, app-level menu items (File › New), the control under a point of the picture.
 - **Does not work behind another app:** a mouse click only posted to the process (Calculator ignored it: a point is
-  now pressed through the control there when it has one); two characters in one key event (one a event now); ⌘
+  now pressed through the control there when it has one); two characters in one key event (one an event now); ⌘
   shortcuts as posted keys, and menu items that act on the front window — an inactive app switches Save, Close,
   Export, Print off, and pressing one does nothing while saying it did (now refused with the reason). Pressing a
   menu bar item opens the menu on the person's screen (now refused).
