@@ -443,6 +443,25 @@ impl Live {
   }
 }
 
+impl Live {
+  /// What is at a point of the screen's last picture: the app there, and its control when one can be read (never in
+  /// a closed app).
+  fn screen_at(&self, p: &Value) -> Result<Value, String> {
+    let st = self.state();
+    let g = st.pictures.lock().unwrap().get("").copied().ok_or("refused: a point is a place in the screen's last picture; take one first")?;
+    let (Some(x), Some(y)) = (num(p, "x"), num(p, "y")) else { return Err("refused: screen.at takes x and y".into()) };
+    let at = g.to_screen(x, y);
+    need_ax()?;
+    let Some(sys) = El::system() else { return Ok(json!({})) };
+    let Some(pid) = sys.at(at.0, at.1).and_then(|e| e.pid()) else { return Ok(json!({})) };
+    let Some((id, name)) = apps::of_pid(pid) else { return Ok(json!({})) };
+    let closed = guard::closed(&id, &st.own);
+    let element = if closed.is_some() { None } else { control_at(&sys, at) };
+    let read_only = guard::read_only(&id).then_some(true);
+    Ok(strip_nulls(json!({ "app": { "id": id, "name": name, "closed": closed, "readOnly": read_only }, "element": element })))
+  }
+}
+
 /// The nearest control at a screen point: the element there, or the first thing above it that is one.
 fn control_at(app: &El, at: (f64, f64)) -> Option<tree::Element> {
   let mut cur = app.at(at.0, at.1);
@@ -528,6 +547,7 @@ impl Backend for Live {
         Ok(Value::Null)
       }
       "screen.act" => self.screen_act(&p),
+      "screen.at" => self.screen_at(&p),
       "activity" => {
         let since = num(&p, "since").map(|n| n as u64).unwrap_or(0);
         let (seq, events) = st.activity.after(since, Duration::from_secs(1));

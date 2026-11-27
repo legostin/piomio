@@ -73,10 +73,15 @@ export interface ComputerKeyInfo {
   focus: { role: string; search: boolean; panel: boolean; text: boolean };
 }
 
+/** What is at a point of the screen's last picture: the app there and, when one can be read, the control. */
+export interface ComputerScreenAt {
+  app?: { id: string; name: string; closed?: ClosedWhy; readOnly?: true };
+  element?: ComputerElement;
+}
+
 export type ComputerActivity =
   | { type: "person"; app: string; at: number }
-  | { type: "control-ended"; why: "esc" | "timeout" | "ended" }
-  | { type: "app-quit"; app: string };
+  | { type: "control-ended"; why: "esc" | "timeout" | "ended" };
 
 export interface ComputerStatus {
   version: number;
@@ -109,6 +114,7 @@ export const COMPUTER_METHODS = [
   "control.begin",
   "control.end",
   "screen.act",
+  "screen.at",
   "activity",
 ] as const;
 export type ComputerMethod = (typeof COMPUTER_METHODS)[number];

@@ -1,0 +1,10 @@
+{
+  "name": "@piomio/plugin-computer",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Builtin computer-use plugin: agents work in the apps of a Mac through its Piomio desktop app, with a live view and takeover",
+  "dependencies": {
+    "lucide-react": "^1.61.0"
+  }
+}

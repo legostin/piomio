@@ -19,7 +19,6 @@ const KEPT: usize = 200;
 pub enum Activity {
   Person { app: String, at: u64 },
   ControlEnded { why: String },
-  AppQuit { app: String },
 }
 
 /// Which apps agents work in, and when the person last used each.
@@ -224,7 +223,7 @@ mod tests {
     let q2 = q.clone();
     let t = std::thread::spawn(move || q2.after(0, Duration::from_secs(5)));
     std::thread::sleep(Duration::from_millis(50));
-    q.push(Activity::AppQuit { app: "x".into() });
+    q.push(Activity::ControlEnded { why: "ended".into() });
     let (seq, events) = t.join().unwrap();
     assert_eq!((seq, events.len()), (1, 1));
   }

@@ -6,7 +6,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { createServer, type Server, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ComputerActivity, ComputerApp, ComputerElement, ComputerKeyInfo, ComputerPicture, ComputerStatus, ComputerTree } from "@piomio/shared";
+import type { ComputerActivity, ComputerApp, ComputerElement, ComputerKeyInfo, ComputerPicture, ComputerScreenAt, ComputerStatus, ComputerTree } from "@piomio/shared";
 import { createRpcPeer, ndjsonTransport } from "@piomio/shared";
 
 export interface FakeApp {
@@ -28,6 +28,8 @@ export interface FakeComputer {
   status: ComputerStatus;
   /** What `key.info` answers for these keys (default: a text area, no menu item, no default button). */
   keys: Map<string, ComputerKeyInfo>;
+  /** What `screen.at` answers (default: nothing readable there). */
+  screenAt: ComputerScreenAt;
   /** The person's answer to the whole-screen confirmation. */
   allowControl: boolean;
   /** The person used this app just now: `act` there answers `person` for `ms` (default 3000) and an activity says so. */
@@ -88,6 +90,7 @@ export async function startFakeComputer(o: { dir?: string; apps?: FakeApp[]; fra
     calls: [],
     status: { version: 1, permissions: { screen: true, accessibility: true }, locked: false, control: false },
     keys: new Map(),
+    screenAt: {},
     allowControl: true,
     hellos: 0,
     personIn(app, ms = 3000) {
@@ -196,6 +199,8 @@ export async function startFakeComputer(o: { dir?: string; apps?: FakeApp[]; fra
         fake.acts.push({ method, ...p });
         frameSeq++;
         return null;
+      case "screen.at":
+        return fake.screenAt;
       case "activity": {
         const since = Number(p?.since ?? 0);
         if (!events.some((e) => e.seq > since)) await sleep(wait);
