@@ -140,6 +140,11 @@ export class View {
         this.pump();
         break;
       }
+      // A page that just loaded asks what is going on now.
+      case "activity":
+        this.lastActivity = "";
+        this.changed();
+        break;
       case "pause":
         if (session) this.engine.pause(session, true);
         break;
