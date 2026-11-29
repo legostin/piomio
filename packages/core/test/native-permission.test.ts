@@ -145,7 +145,9 @@ describe("the hub's data and the person's credentials behind symlinks", () => {
   it("still works in the agent's own folder, however its path is spelled", () => {
     expect(d("Write", { file_path: join(ws, "a.md") })).toBe("allow");
     expect(d("Write", { file_path: join(real, "workspaces", "a", "c1", "b.md") })).toBe("allow");
-    expect(d("Bash", { command: `ls '${join(real, "workspaces", "a", "c1")}'`, dangerouslyDisableSandbox: true })).toBe("allow");
+    // Not refused as the hub's data; outside the sandbox it still waits for a yes, inside it just runs.
+    expect(d("Bash", { command: `ls '${join(real, "workspaces", "a", "c1")}'`, dangerouslyDisableSandbox: true })).toBe("ask");
+    expect(decideNative(classifyClaudeTool("Bash", { command: `ls '${join(real, "workspaces", "a", "c1")}'` }, ws, true), scope).decision).toBe("allow");
   });
 
   it("never lets a folder the person opened open the hub's data or credentials inside it", () => {
@@ -196,9 +198,30 @@ describe("the agent's other folders, read-only commands and folders a yes opened
     expect(d("Read", { file_path: "/data/workspaces/b/t_x/report.md" })).toBe("deny");
   });
 
-  it("runs commands that only read outside the sandbox without asking, and refuses ones naming what it may not read", () => {
-    expect(bash("ls -R /data/workspaces/a | grep -i report")).toBe("allow");
-    expect(bash(`cd ${home}/p; git log --oneline origin/main | head; git show origin/main:LICENSE | head -3`)).toBe("allow");
+  it("asks about a command outside the sandbox even when it only reads: nobody can tell from its text what it reaches", () => {
+    // Where the shell stands, what a pattern expands to and what a repository's own settings run are not in the line.
+    expect(bash("ls -R /data/workspaces/a | grep -i report")).toBe("ask");
+    expect(bash(`cd ${home}/p; git log --oneline origin/main | head; git show origin/main:LICENSE | head -3`)).toBe("ask");
+    expect(bash("cat notes.md")).toBe("ask");
+    expect(bash(`cd ${home}/Library/LaunchAgents && printf '<plist/>' >&1a.plist`)).toBe("ask");
+    // How the computer is doing stays free: those commands take no path at all.
+    expect(bash("ps aux | head -5")).toBe("allow");
+  });
+
+  it("lets a command that only reads run when it stays inside the sandbox, which is what keeps it from the closed folders", () => {
+    const reviewed = (command: string) => decideNative(classifyClaudeTool("Bash", { command }, ws, true), scope).decision;
+    for (const command of ["ls -R /data/workspaces/a | grep -i report", `cd ${home}/p; git log --oneline origin/main | head`, "cat notes.md", "wc -l src/*.ts | sort -n"]) expect(reviewed(command), command).toBe("allow");
+    expect(decideNative(classifyClaudeTool("Bash", { command: "cat notes.md", dangerouslyDisableSandbox: true }, ws, true), scope).decision).toBe("ask");
+  });
+
+  it("refuses a command that reaches what it may not read: named outright, after a cd, or behind a pattern", () => {
+    expect(bash(`cd ${home} && cat .ssh/id_ed25519`)).toBe("deny");
+    expect(bash("cd ~; cd .ssh; cat id_ed25519")).toBe("deny");
+    expect(bash("cd /data && strings piomio.db")).toBe("deny");
+    expect(bash("cat ~/.ss?/id_*")).toBe("deny");
+    expect(bash(`cd ${home} && cat .ss?/id_*`)).toBe("deny");
+    // Its own folders stay open, also after a cd and behind a pattern.
+    expect(bash("cd /data/workspaces/a && ls t_old/*.md")).toBe("ask");
     expect(bash("cat ~/.ssh/id_rsa")).toBe("deny");
     expect(bash("sqlite3 /data/piomio.db .dump")).toBe("deny");
     expect(bash("ls /data/workspaces/b")).toBe("deny");

@@ -12,7 +12,7 @@ import { absolutePath } from "@piomio/shared/agent-workspaces";
 import { runShell } from "@piomio/node";
 import type { ToolRegistry } from "./registry.ts";
 import type { AgentRegistry } from "../agents.ts";
-import { foldersOn, localFolderPaths } from "../agent-folders.ts";
+import { foldersOn, localFolders } from "../agent-folders.ts";
 import { hubLocale, tFor } from "../i18n.ts";
 import { confinement, decideNative, expandHome, realOr, within } from "../native-permissions.ts";
 import { DEFAULT_BRAIN_EGRESS } from "../settings.ts";
@@ -192,7 +192,8 @@ export function registerVaultExec(d: VaultExecDeps): void {
         }
 
         // On the hub's own computer: in the session's folder or one of the agent's project folders.
-        const folders = localFolderPaths(foldersOn(d.agents.get(ctx.agentId)?.folders, "local", d.here()), { dataDir: d.dataDir });
+        // A command with a secret works where the agent works: its folders for reading only are not such a place.
+        const folders = localFolders(foldersOn(d.agents.get(ctx.agentId)?.folders, "local", d.here()), { dataDir: d.dataDir }).write;
         const cwd = realOr(typeof i.cwd === "string" && i.cwd.trim() ? absolutePath(expandHome(i.cwd.trim()), ctx.workspace) : ctx.workspace);
         if (![ctx.workspace, ...folders].some((dir) => within(cwd, realOr(dir)))) {
           return text(`cwd must be your session's folder (${ctx.workspace})${folders.length ? ` or one of your project folders (${folders.join(", ")})` : ""}. Nothing was run.`, true);

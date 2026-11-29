@@ -5,7 +5,7 @@ import { wireNetworkApprovals } from "./network-approvals.ts";
 import { NetworkDenied, networkPattern, privatePattern } from "./egress.ts";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { AgentDef, CatalogEntryState, Computer, ConnectionAccount, CoreMethod, DeviceNetwork, DevicePairing, GroupChat, Invite, MachineInfo, RuleCondition, SpendPeriod, SpendReport, TaskStatus, ThinkingView, WorkRuleView } from "@piomio/shared";
+import type { AgentDef, AgentFolder, CatalogEntryState, Computer, ConnectionAccount, CoreMethod, DeviceNetwork, DevicePairing, GroupChat, Invite, MachineInfo, RuleCondition, SpendPeriod, SpendReport, TaskStatus, ThinkingView, WorkRuleView } from "@piomio/shared";
 import { DEFAULT_LOCALE, catalogLookup, formatBrainRef, localizeValue, modelLabel, normalizeLocale, parseBrainRef, toolPrefixOf } from "@piomio/shared";
 import type { Config } from "./config.ts";
 import { hubDbFile, openDb, type Db } from "./db.ts";
@@ -75,6 +75,7 @@ import { CoreTriggers } from "./signals/core-host.ts";
 import { proxiedGet } from "./signals/net.ts";
 import { SignalSources } from "./signals/sources.ts";
 import { configureHubLocale, coreCatalog, hubLocale, localizePluginValue, LocalizedError, t } from "./i18n.ts";
+import { MAX_FOLDERS, sameFolder } from "./agent-folders.ts";
 import { registerHubTools, slug } from "./tools/hub-tools.ts";
 import { SecretIntake } from "./secrets.ts";
 import { AgentDrafts } from "./agent-drafts.ts";
@@ -1022,6 +1023,33 @@ export class Hub {
     this.audit.append(actor, "agent.save", saved.id);
     this.bus.emit("agents.updated", {});
     return saved;
+  }
+
+  /**
+   * Puts `folder` on an agent's lists (agent-folders.ts), in place of one with the same name or path: after the
+   * person's yes on the agent's card (`via`), or by the person in the agent's own lists.
+   */
+  addAgentFolder(agentId: string, folder: AgentFolder, actor: string, via: string): AgentDef {
+    const now = this.agents.get(agentId);
+    if (!now) throw new LocalizedError("agent.notFound", undefined, 404);
+    const kept = (now.folders ?? []).filter((f) => !sameFolder(f, folder));
+    if (kept.length >= MAX_FOLDERS) throw new LocalizedError("agents.folder.tooMany", { agent: now.name, max: String(MAX_FOLDERS) }, 400);
+    const saved = this.saveAgent({ ...now, folders: [...kept, folder] }, actor);
+    this.audit.append(actor, "agent.folder.add", agentId, { via, name: folder.name, path: folder.path, machine: folder.machine ?? "local", access: folder.access ?? "write" });
+    return saved;
+  }
+
+  /** Takes the folders with this name or path off an agent's lists; what was taken (none: nothing changed). */
+  removeAgentFolder(agentId: string, key: string, actor: string): AgentFolder[] {
+    const now = this.agents.get(agentId);
+    if (!now) throw new LocalizedError("agent.notFound", undefined, 404);
+    const k = key.trim().toLowerCase();
+    const gone = k ? (now.folders ?? []).filter((f) => f.name.toLowerCase() === k || f.path.toLowerCase() === k) : [];
+    if (!gone.length) return [];
+    const kept = (now.folders ?? []).filter((f) => !gone.includes(f));
+    this.saveAgent({ ...now, folders: kept.length ? kept : undefined }, actor);
+    this.audit.append(actor, "agent.folder.remove", agentId, { folders: gone.map((f) => f.path) });
+    return gone;
   }
 
   /**

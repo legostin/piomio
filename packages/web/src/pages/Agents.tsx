@@ -15,6 +15,7 @@ import { t, type MessageKey } from "../i18n";
 import { archiveAgent } from "../state/agentActions";
 import { useAgentMenu } from "./chat/AgentMenu";
 import { AgentAvatar } from "../components/AgentAvatar";
+import { AgentFolders } from "../components/AgentFolders";
 import { Badge, Button, cx, EmptyState, ErrorNote, Field, IconButton, Input, Loading, Modal, Page, Select, TagInput, Textarea } from "../components/ui";
 
 const INITIATIVE: Array<{ value: 0 | 1 | 2; title: MessageKey; text: MessageKey }> = [
@@ -522,6 +523,9 @@ export function AgentEditor({ agent, onClose }: { agent: AgentDef; onClose: () =
               setMachines(v.machines);
             }}
           />
+        </Field>
+        <Field group label={t("agentFolders.title")} hint={t("agentFolders.formHint")}>
+          <AgentFolders agentId={agent.id} />
         </Field>
         <div className="rounded-2xl border border-border">
           <button type="button" onClick={() => setMore((v) => !v)} aria-expanded={more} className="flex w-full items-center gap-2 px-3 py-2.5 text-left text-sm font-medium">

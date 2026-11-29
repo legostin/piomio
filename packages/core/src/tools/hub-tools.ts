@@ -20,7 +20,7 @@ import { siteDomain } from "../secrets.ts";
 import type { Hub } from "../app.ts";
 import { agentFromMarkdown, agentName, localizedAgent, patchAgent } from "../agents.ts";
 import { draftPatch } from "../agent-drafts.ts";
-import { checkLocalFolder, folderLine, MAX_FOLDERS, sameFolder } from "../agent-folders.ts";
+import { folderFor, folderLine, readOnly } from "../agent-folders.ts";
 import { hubLocale, t, tFor } from "../i18n.ts";
 import { listIntegrations } from "../integrations.ts";
 import type { InstallPreview } from "../plugins/host.ts";
@@ -499,26 +499,15 @@ export function registerHubTools(hub: Hub): void {
   };
   /** The folder as it is kept: on which computer, at which path (checked when it is the hub's own), or what is wrong. */
   const folderOf = (i: Record<string, unknown>): AgentFolder | string => {
-    const name = String(i.name ?? "").trim();
-    const raw = String(i.path ?? "").trim();
-    if (!name) return "Give the project's name (what the person calls it).";
-    if (!raw) return "Give the folder's full path.";
-    const machine = typeof i.machine === "string" && i.machine.trim() ? hub.resolveComputer(i.machine) : hub.here();
-    if (!machine) return `No computer "${i.machine}". Computers: ${hub.computers().map((c) => c.name).join(", ")}.`;
-    const note = typeof i.note === "string" && i.note.trim() ? i.note.trim().slice(0, 300) : undefined;
-    const own = machine === hub.here();
-    let path = raw;
-    if (own) {
-      const checked = checkLocalFolder(raw, { dataDir: hub.config.dataDir });
-      if ("error" in checked) return checked.error;
-      path = checked.path;
-    }
-    // The hub's own computer is the default: kept without a name, unless the hub is one replica of several.
-    return { name: name.slice(0, 80), path, ...(own && machine === "local" ? {} : { machine }), ...(note ? { note } : {}) };
+    const f = folderFor(i, { dataDir: hub.config.dataDir, here: () => hub.here(), resolveComputer: (c) => hub.resolveComputer(c), computers: () => hub.computers() });
+    return "error" in f ? f.error : f;
   };
-  /** The card: which project, which folder on which computer, and for whom when it is a teammate's (`teammate`). */
-  const folderCard = (teammate: AgentDef | undefined, f: { name?: unknown; path?: unknown; machine?: unknown }): string =>
-    tFor(hubLocale())(teammate ? "agents.folderApprovalFor" : "agents.folderApproval", {
+  /**
+   * The card: which project, which folder on which computer, whether the agent only reads it, and for whom when it is
+   * a teammate's (`teammate`).
+   */
+  const folderCard = (teammate: AgentDef | undefined, f: { name?: unknown; path?: unknown; machine?: unknown; access?: unknown }): string =>
+    tFor(hubLocale())(`agents.folder${f.access === "read" ? "Read" : ""}Approval${teammate ? "For" : ""}`, {
       agent: teammate ? agentName(teammate, hubLocale()) : "",
       name: String(f.name ?? ""),
       path: String(f.path ?? ""),
@@ -532,6 +521,7 @@ export function registerHubTools(hub: Hub): void {
       description:
         "Add a project folder you work in, when the person tells you where a project of theirs lives (\"the site is in ~/code/site\", \"my thesis is in Documents/Thesis on the PC\"). " +
         "The person says yes on a card; then your brains on that computer read and write the folder without asking, and your instructions list it by name. " +
+        "access \"read\" when they only want you to look there (\"read my notes in ~/Documents/Notes\", \"look at the old project, don't touch it\"): you read it without asking, and a change there still asks. " +
         "Your sessions still run in their own folders, so nothing of the hub's lands in the project. The same name again replaces that folder. " +
         "machine: the computer it is on (name or id, see task_agents); left out, this hub's. The default agent may pass agent to add one for a teammate.",
       inputSchema: obj(
@@ -540,6 +530,7 @@ export function registerHubTools(hub: Hub): void {
           path: { type: "string", description: "The folder's full path on that computer (~/… for the home)" },
           machine: { type: "string", description: "The computer it is on; omit for this hub's" },
           note: { type: "string", description: "One line on what is there or how to work with it, if the person said" },
+          access: { type: "string", enum: ["read", "write"], description: "read: you only read there. write (the default): you read and write" },
           agent: { type: "string", description: "Another agent's id (only the default agent); omit for yourself" },
         },
         ["name", "path"],
@@ -551,13 +542,15 @@ export function registerHubTools(hub: Hub): void {
       const folder = folderOf(i);
       if (typeof folder === "string") return text(folder, true);
       const save = (via: string): ToolResult => {
-        const now = hub.agents.get(agent.id) ?? agent;
-        const kept = (now.folders ?? []).filter((f) => !sameFolder(f, folder));
-        if (kept.length >= MAX_FOLDERS) return text(`${agentName(now, hubLocale())} already has ${MAX_FOLDERS} folders: remove one first (hub_agent_folder_remove).`, true);
-        hub.saveAgent({ ...now, folders: [...kept, folder] }, `agent:${ctx.agentId}`);
-        hub.audit.append(`agent:${ctx.agentId}`, "agent.folder.add", agent.id, { via, name: folder.name, path: folder.path, machine: folder.machine ?? "local" });
+        let now: AgentDef;
+        try {
+          now = hub.addAgentFolder(agent.id, folder, `agent:${ctx.agentId}`, via);
+        } catch (e: any) {
+          return text(`${e?.message ?? e} (hub_agent_folder_remove takes one off.)`, true);
+        }
         const where = hub.runner.computerName(folder.machine ?? "local");
-        return text(`Added ${folderLine(folder)} on ${where} for ${agentName(now, hubLocale())}: from the next task there, its brains read and write it without asking. Tell the person in a sentence.`);
+        const does = readOnly(folder) ? "read it without asking; a change there still asks" : "read and write it without asking";
+        return text(`Added ${folderLine(folder)} on ${where} for ${agentName(now, hubLocale())}: from the next task there, its brains ${does}. Tell the person in a sentence.`);
       };
       if (ctx.approved) return save("approved on its card");
       const approval = hub.approvals.create({
@@ -609,15 +602,11 @@ export function registerHubTools(hub: Hub): void {
     (i, ctx) => {
       const agent = folderAgent(i, ctx);
       if (typeof agent === "string") return text(agent, true);
-      const key = String(i.folder ?? "").trim().toLowerCase();
-      const gone = (agent.folders ?? []).filter((f) => f.name.toLowerCase() === key || f.path.toLowerCase() === key);
-      if (!key || !gone.length) {
+      const gone = hub.removeAgentFolder(agent.id, String(i.folder ?? ""), `agent:${ctx.agentId}`);
+      if (!gone.length) {
         const has = (agent.folders ?? []).map((f) => folderLine(f)).join("; ");
         return text(`No folder "${i.folder ?? ""}". ${has ? `The folders: ${has}.` : "There are no folders."}`, true);
       }
-      const kept = (agent.folders ?? []).filter((f) => !gone.includes(f));
-      hub.saveAgent({ ...agent, folders: kept.length ? kept : undefined }, `agent:${ctx.agentId}`);
-      hub.audit.append(`agent:${ctx.agentId}`, "agent.folder.remove", agent.id, { folders: gone.map((f) => f.path) });
       return text(`Closed ${gone.map((f) => f.name).join(", ")} for ${agentName(agent, hubLocale())}: from the next task its brains ask again before touching it.`);
     },
   );
