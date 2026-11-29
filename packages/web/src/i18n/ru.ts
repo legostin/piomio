@@ -72,6 +72,9 @@ export default {
   "mobile.noChatHint": "Откройте чат в приложении.",
   "mobile.computerOnly": "Эта страница есть только в веб-интерфейсе на компьютере.",
   "link.openFailed": "Не удалось открыть ссылку: {error}",
+  "link.preview.held": "Превью не загружено",
+  "link.preview.heldHint": "Не загружено само: этот адрес может унести данные из чата на {host}",
+  "link.preview.show": "Показать",
 
   // navigation and header
   "nav.chat": "Чат",

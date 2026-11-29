@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest";
 import { openDb } from "../src/db.ts";
 import { EgressGuard, type EgressGiven } from "../src/policy/egress.ts";
-import { markdownPictures, partPictures, Pictures, picturesIn } from "../src/policy/pictures.ts";
+import { markdownPictures, partPictures, Pictures, picturesIn, textLinks } from "../src/policy/pictures.ts";
 
 const nobody = (texts: string[] = [], known: string[] = []): (() => EgressGiven) => () => ({ texts, knownHost: (h) => known.includes(h) });
 const secret = Buffer.from("passport 4510 123456").toString("base64");
@@ -50,6 +50,14 @@ describe("the pictures a text shows", () => {
         { type: "notification", level: "silent", title: "R", body: "![b](https://img.example.com/b.png)" },
       ]),
     ).toEqual(["https://img.example.com/a.jpg", "https://cdn.example.com/n.jpg", "https://cdn.example.com/c.jpg", "https://img.example.com/t.png", "https://img.example.com/b.png"]);
+  });
+});
+
+describe("the links a text shows", () => {
+  it("bare and Markdown links, as the proxy compares them, once each and without what clings to them", () => {
+    expect(textLinks("See [a page](https://news.example.com/a), https://example.org/b. And https://news.example.com/a!")).toEqual(["https://news.example.com/a", "https://example.org/b"]);
+    expect(textLinks("Кот: https://ru.wikipedia.org/wiki/Кот")).toEqual(["https://ru.wikipedia.org/wiki/%D0%9A%D0%BE%D1%82"]);
+    expect(textLinks("no links, javascript:alert(1), ftp://x.example/y")).toEqual([]);
   });
 });
 

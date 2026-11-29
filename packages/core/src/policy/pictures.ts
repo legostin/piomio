@@ -3,11 +3,12 @@
 // shown: no tool call, no review. So the hub decides about a picture when the content holding it is stored, where the
 // session is known: shown when it carries nothing new by the tainted-egress rule (policy/egress.ts), held otherwise.
 // The verdict is kept per address; the proxy fetches only shown ones, and a held one waits for the person's tap.
+// Links are decided the same way: the card over a link (/api/link-preview) reads its page only when it is shown.
 
 import type { MessagePart } from "@piomio/shared";
 import { tx, type Db } from "../db.ts";
 import { parseImageUrl } from "../media.ts";
-import type { EgressGiven, EgressGuard } from "./egress.ts";
+import { linksIn, type EgressGiven, type EgressGuard } from "./egress.ts";
 
 export type PictureState = "shown" | "held";
 
@@ -68,6 +69,19 @@ export function markdownPictures(text: string): string[] {
     if (m) add(m[1] ?? m[2]);
   }
   if (text.includes("]:")) for (const m of text.matchAll(DEFINITION)) add(m[1]);
+  return [...out];
+}
+
+/**
+ * The web links a text shows (bare or in Markdown), as the proxy compares them. The card a chat shows over a link
+ * fetches its page with no click, so a link is decided like a picture: the same verdict says the hub may fetch it.
+ */
+export function textLinks(text: string): string[] {
+  const out = new Set<string>();
+  for (const v of linksIn(text)) {
+    const href = parseImageUrl(v)?.href;
+    if (href) out.add(href);
+  }
   return [...out];
 }
 
