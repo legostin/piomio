@@ -32,11 +32,11 @@ export interface Signal {
 
 /** What a trigger's script (or the triage step) decides. */
 export type Verdict = { drop: string } | { note: string } | { wake: string; context?: unknown } | { triage: unknown };
-export type Outcome = "drop" | "note" | "wake";
+export type Outcome = "drop" | "note" | "wake" | "ask";
 
 /** One step of a run through the pipeline, for the journal. */
 export interface StageRecord {
-  stage: "match" | "dedup" | "batch" | "script" | "triage" | "outcome";
+  stage: "match" | "dedup" | "batch" | "script" | "triage" | "thread" | "outcome";
   verdict?: string;
   why?: string;
   ms?: number;
@@ -187,6 +187,8 @@ export interface TriggerInput {
   /** Subscriptions; null clears them. Built-in sources (see BUILTIN_SOURCES) become the kind and its fields in normalizeOn. */
   on?: Subscription[] | null;
   batch?: { windowSec: number; max?: number } | null;
+  /** Ask the person instead of waking the agent: true takes the defaults (300 s, 6 an hour); null or false clears it. */
+  ask?: { graceSec?: number; perHour?: number } | boolean | null;
   script?: { code: string; hosts?: string[] } | null;
   triage?: { brief: string } | null;
   triagePerDay?: number | null;

@@ -612,6 +612,8 @@ export default {
   "triggers.sourceWarning.offline": "{type} comes from the plugin {source}, which isn't running now. The trigger listens once it runs again.",
   "triggers.sourceWarning.refused": "The plugin {source} declares {type}, but the hub doesn't accept it ({why}): nothing comes from it until the plugin is fixed.",
   "triggers.error.batchWindow": "batch.windowSec must be from {min} to {max} seconds",
+  "triggers.error.askGrace": "ask.graceSec must be an integer from 0 to {max} seconds",
+  "triggers.error.askPerHour": "ask.perHour must be an integer from 1 to {max}",
   "triggers.error.batchMax": "batch.max must be an integer from 1 to {max}",
   "triggers.error.scriptTooBig": "The script is too long (at most {max} KB)",
   "triggers.error.hostsTooMany": "The script can reach at most {max} hosts",

@@ -424,6 +424,97 @@ describe("the trigger pipeline", () => {
     e.stop();
   });
 
+  const asking = (over: Partial<Trigger> = {}) =>
+    base({ id: "t_tg", kind: "signal", name: "Telegram", on: [{ type: "demo.item" }], triage: { brief: "Personal requests" }, triagePerDay: 10, ask: { graceSec: 300, perHour: 6 }, ...over });
+  const thread = (f: ReturnType<typeof setup>, id: string) => f.store.stateGet("t_tg", `__thread:${id}`) as any;
+
+  it("normalizes ask: true to the defaults and bounds its numbers", async () => {
+    const f = setup();
+    const e = await f.start();
+    const on = [{ type: "demo.item" }];
+    expect((await e.create({ kind: "signal", name: "A", prompt: "p", on, triage: { brief: "b" }, ask: true }, { createdBy: "user" })).ask).toEqual({ graceSec: 300, perHour: 6 });
+    expect((await e.create({ kind: "signal", name: "B", prompt: "p", on, triage: { brief: "b" }, ask: { graceSec: 0, perHour: 2 } }, { createdBy: "user" })).ask).toEqual({ graceSec: 0, perHour: 2 });
+    await expect(e.create({ kind: "signal", name: "C", prompt: "p", on, ask: { graceSec: 7200 } }, { createdBy: "user" })).rejects.toThrow("graceSec");
+    await expect(e.create({ kind: "signal", name: "D", prompt: "p", on, ask: { perHour: 0 } }, { createdBy: "user" })).rejects.toThrow("perHour");
+    const t = await e.create({ kind: "signal", name: "E", prompt: "p", on, ask: true }, { createdBy: "user" });
+    expect((await e.update(t.id, { ask: null }))?.ask).toBeUndefined();
+    e.stop();
+  });
+
+  it("asks instead of waking: no task, one ask for the thread", async () => {
+    const f = setup({ triggers: [asking()], answer: { decision: "ask", why: "a request", summary: "Анна просит договор до пятницы" } });
+    const e = await f.start();
+    const run = await e.pipeline.deliver(e.get("t_tg")!, [sig(1, { thread: "501", subject: "Anna: the contract?", external: true })], "signal");
+    expect(f.created()).toEqual([]);
+    expect(run).toMatchObject({ outcome: "ask" });
+    expect(thread(f, "501").ask).toMatchObject({ status: "waiting", summary: "Анна просит договор до пятницы", title: "Anna", signals: [{ id: "sig_1", type: "demo.item" }] });
+    expect(thread(f, "501").history.map((h: any) => h.what)).toEqual(["asked"]);
+    expect(f.asked[0].prompt).toContain('"ask"');
+    e.stop();
+  });
+
+  it("sends new messages to the thread's running research, with no quick check", async () => {
+    const f = setup({ triggers: [asking()], answer: { decision: "ask", why: "w", summary: "s" } });
+    f.store.stateSet("t_tg", "__thread:501", { thread: "501", type: "demo.item", taskId: "task_running", history: [] });
+    const e = await f.start();
+    const list = f.calls;
+    // The research task still runs.
+    (e.ctx.core as any).call = async (method: string, params: any) => {
+      list.push({ method, params });
+      if (method === "tasks.list") return [{ id: "task_running" }];
+      return {};
+    };
+    const run = await e.pipeline.deliver(e.get("t_tg")!, [sig(1, { thread: "501", subject: "Anna: one more thing", external: true })], "signal");
+    expect(f.quick.ask).not.toHaveBeenCalled();
+    expect(list.find((c) => c.method === "conversations.tell")?.params).toMatchObject({ taskId: "task_running" });
+    expect(list.some((c) => c.method === "tasks.create")).toBe(false);
+    expect(run?.stages?.find((s) => s.stage === "thread")).toMatchObject({ verdict: "task" });
+    e.stop();
+  });
+
+  it("asks plainly when the quick model cannot be asked", async () => {
+    const f = setup({ triggers: [asking()], answer: new Error("no quick model is signed in") });
+    const e = await f.start();
+    await e.pipeline.deliver(e.get("t_tg")!, [sig(1, { thread: "501", subject: "Anna: are you there?", external: true })], "signal");
+    expect(f.created()).toEqual([]);
+    expect(thread(f, "501").ask).toMatchObject({ plain: true, summary: expect.stringContaining("Anna: are you there?") });
+    // A trigger that does not ask still wakes, as before.
+    const g = setup({ triggers: [base({ id: "t_sig", kind: "signal", on: [{ type: "demo.item" }], triage: { brief: "x" }, triagePerDay: 10 })], answer: new Error("no quick model") });
+    const e2 = await g.start();
+    await e2.pipeline.deliver(e2.get("t_sig")!, [sig(2)], "signal");
+    expect(g.created()).toHaveLength(1);
+    e.stop();
+    e2.stop();
+  });
+
+  it("says a test run of a trigger that asks would ask, and asks nothing", async () => {
+    const f = setup({ triggers: [asking()], answer: { decision: "ask", why: "w", summary: "Anna wants the contract" } });
+    const e = await f.start();
+    const d = await e.pipeline.dryRun(e.get("t_tg")!, [sig(1, { thread: "501", subject: "Anna: contract", external: true })]);
+    expect(d).toMatchObject({ outcome: "ask", summary: "Anna wants the contract" });
+    expect(f.asked[0].prompt).toContain('"ask"');
+    expect(thread(f, "501")).toBeUndefined();
+    e.stop();
+  });
+
+  it("records drops and notes in the thread's history", async () => {
+    let answer: { decision: string; why: string; summary: string } = { decision: "drop", why: "small talk", summary: "ok" };
+    const f = setup({ triggers: [asking()], answer: () => answer });
+    const e = await f.start();
+    await e.pipeline.deliver(e.get("t_tg")!, [sig(1, { thread: "501", subject: "Anna: ok", external: true })], "signal");
+    answer = { decision: "note", why: "worth knowing", summary: "Anna is away until Monday" };
+    await e.pipeline.deliver(e.get("t_tg")!, [sig(2, { thread: "501", subject: "Anna: away", external: true })], "signal");
+    expect(thread(f, "501").history.map((h: any) => [h.what, h.summary])).toEqual([
+      ["dropped", undefined],
+      ["noted", "Anna is away until Monday"],
+    ]);
+    // What was decided before reaches the next look.
+    answer = { decision: "drop", why: "w", summary: "s" };
+    await e.pipeline.deliver(e.get("t_tg")!, [sig(3, { thread: "501", subject: "Anna: bye", external: true })], "signal");
+    expect(f.asked[2].prompt).toContain("Anna is away until Monday");
+    e.stop();
+  });
+
   it("runs a batch once per thread", async () => {
     const f = setup({ triggers: [base({ id: "t_sig", kind: "signal", on: [{ type: "demo.item" }], batch: { windowSec: 60 }, triage: { brief: "x" }, triagePerDay: 10 })], answer: { decision: "note", why: "w", summary: "s" } });
     const e = await f.start();

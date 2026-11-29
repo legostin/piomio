@@ -611,6 +611,8 @@ export default {
   "triggers.sourceWarning.offline": "{type} приходит от плагина {source}, который сейчас не работает. Триггер начнёт слушать, когда он снова запустится.",
   "triggers.sourceWarning.refused": "Плагин {source} объявляет {type}, но хаб его не принимает ({why}): от него ничего не придёт, пока плагин не исправят.",
   "triggers.error.batchWindow": "batch.windowSec должно быть от {min} до {max} секунд",
+  "triggers.error.askGrace": "ask.graceSec должно быть целым числом от 0 до {max} секунд",
+  "triggers.error.askPerHour": "ask.perHour должно быть целым числом от 1 до {max}",
   "triggers.error.batchMax": "batch.max должно быть целым числом от 1 до {max}",
   "triggers.error.scriptTooBig": "Скрипт слишком длинный (не больше {max} КБ)",
   "triggers.error.hostsTooMany": "Скрипт может обращаться не больше чем к {max} хостам",

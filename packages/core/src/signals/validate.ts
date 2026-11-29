@@ -247,6 +247,16 @@ export function checkSources(check: ((type: string, config: Record<string, unkno
   return notes;
 }
 
+/** Asking instead of waking: true is the defaults; each number within its bounds. */
+function checkAsk(v: unknown): { graceSec: number; perHour: number } {
+  const a = isObject(v) ? v : {};
+  const grace = a.graceSec === undefined || a.graceSec === null ? ASK_GRACE_SEC : Number(a.graceSec);
+  if (!Number.isInteger(grace) || grace < 0 || grace > MAX_ASK_GRACE_SEC) fail("askGrace", `ask.graceSec must be an integer from 0 to ${MAX_ASK_GRACE_SEC} seconds`, { max: MAX_ASK_GRACE_SEC });
+  const perHour = a.perHour === undefined || a.perHour === null ? ASK_PER_HOUR : Number(a.perHour);
+  if (!Number.isInteger(perHour) || perHour < 1 || perHour > MAX_ASK_PER_HOUR) fail("askPerHour", `ask.perHour must be an integer from 1 to ${MAX_ASK_PER_HOUR}`, { max: MAX_ASK_PER_HOUR });
+  return { graceSec: grace, perHour };
+}
+
 function checkBatch(v: unknown): { windowSec: number; max?: number } {
   const b = isObject(v) ? v : {};
   const w = Number(b.windowSec);
@@ -326,6 +336,11 @@ function checkVerify(v: unknown): NonNullable<Trigger["verify"]> {
   return fail("verifyInvalid", 'verify is not valid: use { kind: "secret" } or { kind: "github" | "stripe" | "hmac-sha256", secretRef: "vault://<id>", header? }', {});
 }
 
+/** A question waits this long for the person to answer in the conversation themselves; at most this many messages an hour. */
+const ASK_GRACE_SEC = 300;
+const MAX_ASK_GRACE_SEC = 3600;
+const ASK_PER_HOUR = 6;
+const MAX_ASK_PER_HOUR = 60;
 const isUnset = (v: unknown) => v === null || v === undefined;
 
 /** scriptRun as given: true or {input}; undefined when it is cleared (null, false). */
@@ -429,6 +444,7 @@ export function buildTrigger(input: TriggerInput, o: BuildOptions): Trigger {
   }
   if (kind === "signal" && !t.on?.length) fail("signalNeedsOn", "A signal trigger needs at least one subscription (on) to a source other than time.cron, time.at, web.page or web.webhook");
   if (!isUnset(input.batch)) t.batch = checkBatch(input.batch);
+  if (!isUnset(input.ask) && input.ask !== false) t.ask = checkAsk(input.ask);
   if (!isUnset(input.script)) t.script = checkScript(input.script);
   if (!isUnset(input.triage)) t.triage = checkTriage(input.triage);
   if (!isUnset(input.triagePerDay)) t.triagePerDay = checkTriagePerDay(input.triagePerDay);
@@ -521,6 +537,10 @@ export function applyUpdate(t: Trigger, patch: TriggerInput, o: { now: Date; tz:
   if (patch.triage !== undefined) {
     if (isUnset(patch.triage)) delete next.triage;
     else next.triage = checkTriage(patch.triage);
+  }
+  if (patch.ask !== undefined) {
+    if (isUnset(patch.ask) || patch.ask === false) delete next.ask;
+    else next.ask = checkAsk(patch.ask);
   }
   if (patch.triagePerDay !== undefined) {
     if (isUnset(patch.triagePerDay)) delete next.triagePerDay;

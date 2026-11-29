@@ -54,6 +54,24 @@ describe("parseTriage", () => {
 });
 
 describe("triagePrompt", () => {
+  it("offers ask instead of wake to a trigger that asks, with the thread and the summary's language", () => {
+    const p = triagePrompt({
+      trigger: { name: "Telegram", brief: "Personal requests" },
+      signals: [signal()],
+      recentNotes: [],
+      ask: { language: "Russian" },
+      thread: ["- 10:00: the person was asked about it (Anna wants the contract)"],
+    });
+    expect(p).toContain('"ask"');
+    expect(p).not.toContain('"wake"');
+    expect(p).toContain("Anna wants the contract");
+    expect(p).toContain("Russian");
+    expect(parseTriage('{"decision":"wake","why":"w","summary":"s"}', ["drop", "note", "ask"])).toBeUndefined();
+    expect(parseTriage('{"decision":"ask","why":"w","summary":"s"}', ["drop", "note", "ask"])).toMatchObject({ decision: "ask" });
+    // A trigger that does not ask is offered no ask.
+    expect(parseTriage('{"decision":"ask","why":"w","summary":"s"}')).toBeUndefined();
+  });
+
   it("carries the brief, the subjects and the recent notes, and fences external data", () => {
     const p = triagePrompt({
       trigger: { name: "Lamp", brief: "Tell me when the lamp gets cheaper" },
