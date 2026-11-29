@@ -12,6 +12,8 @@ export interface Subscription {
   type: string;
   config?: Record<string, unknown>;
   where?: Match;
+  /** The entry counts only when the trigger's last run was at least this many minutes ago, or it never ran. */
+  idleMinutes?: number;
 }
 
 /** Something that happened, as the pipeline sees it. */

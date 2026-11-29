@@ -826,6 +826,11 @@ export class TriggerEngine {
     });
   }
 
+  /** A timer's run of the trigger (a slot, a page check) is being carried out now. */
+  running(id: string): boolean {
+    return this.inflight.has(id);
+  }
+
   /** Poll a watch right now (fires only on change). */
   async checkNow(id: string) {
     const t0 = this.require(id);

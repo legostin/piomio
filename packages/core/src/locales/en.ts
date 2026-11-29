@@ -621,6 +621,8 @@ export default {
   "triggers.error.machineOffline": "The computer \"{machine}\" is offline",
   "triggers.error.machineGone": "The computer \"{machine}\" is no longer connected to the hub",
   "triggers.error.checkWatchOnly": "Only a watch trigger can be checked now",
+  "triggers.error.idleMinutes": "idleMinutes of {type} must be a whole number of minutes from 1 to {max}",
+  "triggers.error.onIdleBuiltin": "idleMinutes does not apply to the built-in source {type}: it is for the trigger's other conditions",
   "triggers.error.onWhereBuiltin": "A filter (where) does not apply to the built-in source {type}: the trigger's script can drop what does not matter",
   "triggers.error.testWhat": "Say what to test: a trigger, a draft of one, or a change to one",
   "triggers.error.testRecentNeedsId": "Testing on recent signals needs a saved trigger: test a draft on sample signals or on signals you give",

@@ -874,6 +874,71 @@ describe("the trigger pipeline", () => {
     e.stop();
   });
 
+  it("lets a signal through an entry with idleMinutes only when the trigger has not run that long", async () => {
+    const on = [{ type: "demo.item", idleMinutes: 60 }];
+    const f = setup({ triggers: [base({ id: "t_idle", kind: "signal", on, script: script(`export default () => ({ note: "kept" })`) })] });
+    const e = await f.start();
+    const t = () => e.get("t_idle")!;
+    // Never ran: idle.
+    expect(await e.pipeline.deliver(t(), [sig(1)], "signal", { via: {} })).toMatchObject({ outcome: "note" });
+    expect(t().state.lastRunAt).toBe(new Date(START).toISOString());
+    // 59 minutes after its last run: left out, and counted with what the filters left out.
+    f.clock.now = START + 59 * 60_000;
+    expect(await e.pipeline.deliver(t(), [sig(2)], "signal", { via: {} })).toBeUndefined();
+    expect(f.store.stateGet("t_idle", "__filtered")).toBe(1);
+    expect(await e.runs("t_idle")).toHaveLength(1);
+    // A whole hour: it runs again.
+    f.clock.now = START + 60 * 60_000;
+    expect(await e.pipeline.deliver(t(), [sig(3)], "signal", { via: {} })).toMatchObject({ outcome: "note" });
+    e.stop();
+  });
+
+  it("does not count a trigger as idle while a run of it waits", async () => {
+    const f = setup({
+      triggers: [base({ id: "t_idle", kind: "signal", on: [{ type: "demo.item", idleMinutes: 60 }], script: script(`export default () => ({ note: "kept" })`) })],
+    });
+    const e = await f.start();
+    const t = () => e.get("t_idle")!;
+    // Two at once: the first is queued (its run has not written lastRunAt yet), so the second finds the trigger busy.
+    const first = e.pipeline.accept(t(), [sig(1)], "signal", { via: {} });
+    const second = e.pipeline.accept(t(), [sig(2)], "signal", { via: {} });
+    expect(second.held).toBe("filtered");
+    expect(await first.done).toMatchObject({ outcome: "note" });
+    expect(await e.runs("t_idle")).toHaveLength(1);
+    e.stop();
+  });
+
+  it("passes a signal by any entry of its type: one without idleMinutes is enough", async () => {
+    const f = setup({
+      triggers: [
+        base({
+          id: "t_idle",
+          kind: "signal",
+          on: [{ type: "demo.item", idleMinutes: 60 }, { type: "demo.item", where: { path: "data.n", gt: 5 } }],
+          script: script(`export default () => ({ note: "kept" })`),
+          state: { lastRunAt: new Date(START - 60_000).toISOString() },
+        }),
+      ],
+    });
+    const e = await f.start();
+    const t = () => e.get("t_idle")!;
+    expect(await e.pipeline.deliver(t(), [sig(1)], "signal", { via: {} })).toBeUndefined();
+    expect(await e.pipeline.deliver(t(), [sig(6)], "signal", { via: {} })).toMatchObject({ outcome: "note" });
+    e.stop();
+  });
+
+  it("says in a test run that the trigger ran too recently for the entry", async () => {
+    const f = setup({
+      triggers: [base({ id: "t_idle", kind: "signal", on: [{ type: "demo.item", idleMinutes: 60 }], state: { lastRunAt: new Date(START - 60_000).toISOString() } })],
+    });
+    const e = await f.start();
+    const r = await e.pipeline.dryRun(e.get("t_idle")!, [sig(1)]);
+    expect(r.outcome).toBe("drop");
+    expect(r.stages[0]).toMatchObject({ stage: "match", verdict: "drop" });
+    expect(r.stages[0].why).toContain("idleMinutes");
+    e.stop();
+  });
+
   it("matches a signal that came by a subscription only to the entries with its config", async () => {
     const f = setup({
       triggers: [

@@ -524,7 +524,9 @@ export class TriggerPipeline {
     const stages: StageRecord[] = [];
     const kept: Signal[] = [];
     for (const s of signals.map(trimmed)) {
-      if (!this.passes(t, s)) stages.push({ stage: "match", verdict: "drop", why: `${s.id}: the filter (where) leaves it out` });
+      const out = this.leftOut(t, s);
+      if (out === "idle") stages.push({ stage: "match", verdict: "drop", why: `${s.id}: the trigger ran too recently for its entry (idleMinutes), or a run of it waits` });
+      else if (out) stages.push({ stage: "match", verdict: "drop", why: `${s.id}: the filter (where) leaves it out` });
       else if (!o.replay && s.key !== undefined && this.seen(t.id, s.key, now, false)) stages.push({ stage: "dedup", verdict: "drop", why: `${s.id}: its key was seen in the last 24 h` });
       else kept.push(s);
     }
@@ -625,9 +627,29 @@ export class TriggerPipeline {
    * entries it came by (`via`: of its type, with that config when one is named) has a filter it meets.
    */
   private passes(t: Trigger, s: Signal, via?: DeliverOptions["via"]): boolean {
+    return this.leftOut(t, s, via) === undefined;
+  }
+
+  /**
+   * Why no entry lets the signal through: "where" (no entry of its type, or their filters leave it out) or "idle"
+   * (the entries whose filter it meets all ask for a trigger that has not run for a while); undefined when it passes.
+   */
+  private leftOut(t: Trigger, s: Signal, via?: DeliverOptions["via"]): "where" | "idle" | undefined {
     const subs = (t.on ?? []).filter((x) => x.type === s.type && (via?.config === undefined || canonicalJson(x.config ?? {}) === via.config));
-    if (!subs.length) return !via;
-    return subs.some((x) => matches(x.where, s));
+    if (!subs.length) return via ? "where" : undefined;
+    const met = subs.filter((x) => matches(x.where, s));
+    if (!met.length) return "where";
+    return met.some((x) => x.idleMinutes === undefined || this.idleFor(t, x.idleMinutes)) ? undefined : "idle";
+  }
+
+  /**
+   * Whether the trigger's last run is at least `minutes` ago (or it never ran). A run that waits, is gathered in a
+   * batch or is being carried out has not written its time yet: the trigger is not idle.
+   */
+  private idleFor(t: Trigger, minutes: number): boolean {
+    if (this.queue(t.id).length || this.open(t.id) || this.e.running(t.id)) return false;
+    const last = t.state.lastRunAt ? Date.parse(t.state.lastRunAt) : NaN;
+    return Number.isNaN(last) || this.e.now() - last >= minutes * 60_000;
   }
 
   private countFiltered(id: string): void {

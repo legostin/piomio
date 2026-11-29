@@ -20,6 +20,8 @@ export const DEFAULT_HEARTBEAT_TIMES = ["10:00", "18:00"];
 export const DEFAULT_WEEKDAYS = [1, 2, 3, 4, 5];
 
 export const MAX_ON = 20;
+/** A subscription's idleMinutes, at most: a year. */
+export const MAX_IDLE_MINUTES = 365 * 24 * 60;
 export const MAX_CONFIG_BYTES = 8 * 1024;
 export const MAX_SCRIPT_BYTES = 64 * 1024;
 export const MAX_HOSTS = 30;
@@ -154,6 +156,8 @@ export function normalizeOn(input: TriggerInput, o: { create?: boolean } = {}): 
   // A built-in source becomes the trigger's kind, which keeps no filter: one given here would be lost without a word.
   if (entry.where !== undefined && entry.where !== null)
     fail("onWhereBuiltin", `A filter (where) does not apply to the built-in source ${entry.type}: return { drop } from the trigger's script for what does not matter`, { type: entry.type });
+  if (entry.idleMinutes !== undefined && entry.idleMinutes !== null)
+    fail("onIdleBuiltin", `idleMinutes does not apply to the built-in source ${entry.type}: it is for the other subscriptions in on`, { type: entry.type });
   const config = isObject(entry.config) ? entry.config : {};
   if (entry.type === "time.cron") {
     const cron = config.cron !== undefined || input.cron !== undefined;
@@ -212,6 +216,12 @@ function checkOn(v: unknown, kind: TriggerKind): Subscription[] {
       const reason = matchError(sub.where);
       if (reason) fail("whereInvalid", `The filter (where) is not valid: ${reason}`, { reason });
       s.where = sub.where as Subscription["where"];
+    }
+    if (sub.idleMinutes !== undefined && sub.idleMinutes !== null) {
+      const n = sub.idleMinutes;
+      if (!Number.isInteger(n) || (n as number) < 1 || (n as number) > MAX_IDLE_MINUTES)
+        fail("idleMinutes", `idleMinutes of ${name} must be a whole number of minutes from 1 to ${MAX_IDLE_MINUTES} (a year)`, { type: name, max: MAX_IDLE_MINUTES });
+      s.idleMinutes = n as number;
     }
     out.push(s);
   }

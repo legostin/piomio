@@ -620,6 +620,8 @@ export default {
   "triggers.error.machineOffline": "Компьютер \"{machine}\" не в сети",
   "triggers.error.machineGone": "Компьютер \"{machine}\" больше не подключён к хабу",
   "triggers.error.checkWatchOnly": "Проверить сейчас можно только триггер слежения (watch)",
+  "triggers.error.idleMinutes": "idleMinutes у {type} — целое число минут от 1 до {max}",
+  "triggers.error.onIdleBuiltin": "idleMinutes не действует на встроенный источник {type}: оно для остальных условий триггера",
   "triggers.error.onWhereBuiltin": "Фильтр (where) не действует на встроенный источник {type}: лишнее может отбросить скрипт триггера",
   "triggers.error.testWhat": "Укажи, что проверить: триггер, его черновик или изменение в нём",
   "triggers.error.testRecentNeedsId": "Проверить на последних сигналах можно только сохранённый триггер: черновик проверяй на образцах или на своих сигналах",

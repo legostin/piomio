@@ -29,6 +29,8 @@ export interface Subscription {
   type: string;
   config?: Record<string, unknown>;
   where?: unknown;
+  /** The entry counts only when the trigger's last run was at least this many minutes ago (core signals/types.ts). */
+  idleMinutes?: number;
 }
 
 export type WebhookVerify = { kind: "secret" } | { kind: "github" | "stripe" | "hmac-sha256"; secretRef: string; header?: string };
