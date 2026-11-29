@@ -76,7 +76,7 @@ export function registerStreamTools(d: StreamToolDeps): void {
       inputSchema: { type: "object", properties: { query: { type: "string", description: "Only streams whose name or title has these words" } } },
     },
     (i) => {
-      const words = typeof i.query === "string" ? i.query.toLowerCase().split(/\s+/).filter(Boolean) : [];
+      const words: string[] = typeof i.query === "string" ? i.query.toLowerCase().split(/\s+/).filter(Boolean) : [];
       const all = d.streams.list();
       // An outside title is not matched either: what matches would say what it holds.
       const found = all.filter((s) => words.every((w) => `${s.name} ${s.external ? "" : s.title}`.toLowerCase().includes(w)));
