@@ -68,7 +68,7 @@ describe("the thread buffer", () => {
     expect(b.replyToMe("1", undefined)).toBe(false);
   });
 
-  it("survives a restart from its files", async () => {
+  it("keeps its messages over a restart, and fills again once, for what came while it was down", async () => {
     const d = dir();
     const b = watched(d, "1");
     b.add("1", msg(1));
@@ -76,7 +76,22 @@ describe("the thread buffer", () => {
     await b.flush();
     const again = watched(d, "1");
     expect(again.recent("1", 5).map((m) => m.id)).toEqual([3, 2, 1]);
-    expect(again.filled("1")).toBe(true);
+    // Messages may have come while it was down: a page is not answered from it until it is filled again.
+    expect(again.filled("1")).toBe(false);
+    expect(again.page("1", 3)).toBeUndefined();
+    let calls = 0;
+    const tg = { history: async () => (calls++, [msg(5), msg(4), msg(3)]) } as unknown as TgClient;
+    await ensureFilled(again, tg, "1");
+    expect(calls).toBe(1);
+    expect(again.recent("1", 5).map((m) => m.id)).toEqual([5, 4, 3, 2, 1]);
+  });
+
+  it("fills a chat once however many ask at the same time", async () => {
+    const b = watched(dir(), "1");
+    let calls = 0;
+    const tg = { history: async () => (calls++, await new Promise((r) => setTimeout(r, 20)), [msg(1)]) } as unknown as TgClient;
+    await Promise.all([ensureFilled(b, tg, "1"), ensureFilled(b, tg, "1"), ensureFilled(b, tg, "1")]);
+    expect(calls).toBe(1);
   });
 
   it("refuses a chat id that is not a number", () => {

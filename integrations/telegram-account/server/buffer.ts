@@ -175,7 +175,9 @@ export class ThreadBuffer {
   private load(chatId: string): Thread {
     try {
       const v = JSON.parse(readFileSync(this.file(chatId), "utf8"));
-      if (v && Array.isArray(v.messages)) return { messages: v.messages.slice(-this.keep), filled: v.filled === true, ...(v.whole === true ? { whole: true } : {}) };
+      // Not filled: what came while the plugin was down is not in it (the stream does not bring it back), so the
+      // first need fills it again, once, and the two are merged.
+      if (v && Array.isArray(v.messages)) return { messages: v.messages.slice(-this.keep), filled: false };
     } catch {
       // No file yet, or one that cannot be read: the chat starts empty and is filled again.
     }
@@ -213,8 +215,17 @@ export function asMessage(chatId: string, m: KeptMessage): TgMessage {
   };
 }
 
-/** A watched chat with nothing from before the stream: one history request, once. */
+/** Fills under way, by buffer and chat: who asks meanwhile waits for the same one. */
+const filling = new WeakMap<ThreadBuffer, Map<string, Promise<void>>>();
+
+/** A watched chat with nothing from before the stream: one history request, once, however many ask at a time. */
 export async function ensureFilled(buf: ThreadBuffer, tg: TgClient, chatId: string): Promise<void> {
   if (!buf.watching(chatId) || buf.filled(chatId)) return;
-  buf.fill(chatId, await tg.history(chatId, { limit: FILL }));
+  const going = filling.get(buf) ?? new Map<string, Promise<void>>();
+  filling.set(buf, going);
+  const already = going.get(chatId);
+  if (already) return already;
+  const work = (async () => buf.fill(chatId, await tg.history(chatId, { limit: FILL })))().finally(() => going.delete(chatId));
+  going.set(chatId, work);
+  return work;
 }

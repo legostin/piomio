@@ -602,6 +602,14 @@ describe("reacting to messages: rules, mentions and threads", () => {
     expect((await r.control("/state")).histories - asked).toBeLessThanOrEqual(1);
   });
 
+  it("asks Telegram nothing for a message that starts nothing", async () => {
+    const asked = (await r.control("/state")).histories;
+    // A group message for nobody, in a chat not filled yet.
+    await r.control("/incoming", { chatId: WORK.id, message: { text: "lunch?", sender: "Boss" } });
+    await new Promise((res) => setTimeout(res, 150));
+    expect((await r.control("/state")).histories).toBe(asked);
+  });
+
   it("emits a group message only when it mentions or replies to the person", async () => {
     await r.control("/incoming", { chatId: FAMILY.id, message: { text: "Anyone?", sender: "Mom" } });
     await r.control("/incoming", { chatId: FAMILY.id, message: { text: "@lena look", sender: "Mom", mentioned: true } });

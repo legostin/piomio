@@ -567,10 +567,12 @@ export function provideSignal(ctx: PluginContext, account: Account, feed: Thread
         void (async () => {
           // The list's entry knows what the stream's does not (muted); a lookup there asks Telegram nothing.
           const chat = { ...seen, ...((await tg.chat(seen.id).catch(() => undefined)) ?? {}) };
-          await ensureFilled(feed.buffer, tg, chat.id).catch((e: any) => ctx.log.warn(`telegram-account: chat ${chat.id} could not be filled: ${e?.message ?? e}`));
+          // Telegram's own mention flag counts replies to the person too; the buffer adds what it knows. Only a message
+          // that starts something costs a request (the chat's fill, once).
           const mentioned = m.mentioned === true;
           const replyToMe = feed.buffer.replyToMe(chat.id, m.replyTo);
           if (!passes(rules, chat, { mentioned, replyToMe }) || !canRead(account.access, chat)) return;
+          await ensureFilled(feed.buffer, tg, chat.id).catch((e: any) => ctx.log.warn(`telegram-account: chat ${chat.id} could not be filled: ${e?.message ?? e}`));
           const recent = feed.buffer.recent(chat.id, RECENT + 1).filter((k) => k.id < m.id).slice(0, RECENT).reverse();
           emit(signalData(chat, m, { mentioned, replyToMe, recent }), {
             key: `${chat.id}:${m.id}`,
