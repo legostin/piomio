@@ -618,6 +618,26 @@ export class Cluster {
     return typeof v === "string" && v.length === this.mark.length && timingSafeEqual(Buffer.from(v), Buffer.from(this.mark));
   }
 
+  /**
+   * Sends `body` to the replica that leads, at `path` (over its link when there is one). False when this one leads or
+   * is no replica, no leader is online, or it answers anything but 200: the caller may try again.
+   */
+  async tellLeader(path: string, body: unknown): Promise<boolean> {
+    if (!this.identity || this.leads()) return false;
+    const p = [...this.peers.values()].find((x) => x.online && x.hello?.role === "leader");
+    if (!p) return false;
+    try {
+      return (await this.call(p, "POST", path, body)).status === 200;
+    } catch {
+      return false;
+    }
+  }
+
+  /** A replica's launch or wake (arrival.ts), told to the one that leads: 503 while this one cannot take it. */
+  serveArrived(from: string, body: unknown): LinkAnswer {
+    return this.hub.arrived(from, body) ? { status: 200, body: { ok: true } } : { status: 503, body: { error: "not taken" } };
+  }
+
   /** The link to the leader, for forwarding the phones. */
   leaderLink(): RpcPeer | undefined {
     if (this.leads()) return undefined;
@@ -651,6 +671,8 @@ export class Cluster {
         return { status: 200, body: { ok: true } };
       case "/api/replica/update":
         return this.serveUpdate(from, b);
+      case "/api/replica/arrived":
+        return this.serveArrived(from, b);
       default:
         return { status: 404, body: { error: `no ${c.path}` } };
     }

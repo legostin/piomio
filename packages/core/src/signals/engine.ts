@@ -826,6 +826,11 @@ export class TriggerEngine {
     });
   }
 
+  /** Its boot ended (catch-ups ran, timers armed) and it was not stopped since. */
+  ready(): boolean {
+    return this.booted && !this.stopped;
+  }
+
   /** A timer's run of the trigger (a slot, a page check) is being carried out now. */
   running(id: string): boolean {
     return this.inflight.has(id);

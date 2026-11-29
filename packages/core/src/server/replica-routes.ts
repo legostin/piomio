@@ -78,6 +78,14 @@ export async function registerReplicaRoutes(app: FastifyInstance, hub: Hub): Pro
       return reply.code(a.status).send(a.body);
     });
 
+    // A standby tells the leader of its launch or wake, for the triggers on hub.started (app.ts arrived).
+    r.post("/api/replica/arrived", async (req, reply) => {
+      const s = signed(req, reply);
+      if (!s) return reply;
+      const a = hub.cluster.serveArrived(s.from, s.body);
+      return reply.code(a.status).send(a.body);
+    });
+
     r.post("/api/replica/join", async (req, reply) => {
       let body: any;
       try {
