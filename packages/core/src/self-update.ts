@@ -318,6 +318,11 @@ export interface HubUpdatesDeps {
   appUpdateNode?: (id: string) => Promise<void>;
   /** This hub's other replicas, as their hellos say (cluster.ts); none for a hub of one. */
   replicas?: () => ReplicaPeer[];
+  /**
+   * This replica's name while the hub has others. The offer to update names it, not "local": the person may answer
+   * while another replica leads, and "local" would then be that one.
+   */
+  selfName?: () => string | undefined;
   /** Asks a replica over its link to update itself to `version` (replica.update); resolves once it is under way. */
   askReplica?: (id: string, version: string) => Promise<{ version: string }>;
   fetch?: typeof fetch;
@@ -429,13 +434,16 @@ export class HubUpdates {
     if (offer && this.meta(OFFERED) !== offer.version && !(now - lastOffer < OFFER_EVERY_MS)) {
       this.setMeta(OFFERED, offer.version);
       this.setMeta(OFFERED_AT, new Date(now).toISOString());
+      const self = this.d.selfName?.();
+      const machine = self ? `"${self}"` : '"local"';
+      const where = self ? ` (the computer ${self})` : "";
       this.d.tell(
         kind === "server"
-          ? `[System] Piomio ${offer.version} is out; this server runs ${version}. Tell the person in one short message and offer to update now ` +
-              "with show_choices (update now / not now). On yes call hub_machine_update (machine \"local\"): the hub checks the new version, restarts and is " +
+          ? `[System] Piomio ${offer.version} is out; this server${where} runs ${version}. Tell the person in one short message and offer to update now ` +
+              `with show_choices (update now / not now). On yes call hub_machine_update (machine ${machine}): the hub checks the new version, restarts and is ` +
               "back in about a minute, and goes back to this version by itself if the new one does not start. The person can also update from the machines block in the sidebar."
-          : `[System] Piomio ${offer.version} is out; the Piomio app on this computer runs ${version}. Tell the person in one short message and offer to ` +
-              "update now with show_choices (update now / not now). On yes call hub_machine_update (machine \"local\"): the app downloads the update, " +
+          : `[System] Piomio ${offer.version} is out; the Piomio app on this computer${where} runs ${version}. Tell the person in one short message and offer to ` +
+              `update now with show_choices (update now / not now). On yes call hub_machine_update (machine ${machine}): the app downloads the update, ` +
               "restarts with it and is back in a minute or two. The person can also update from the machines block in the sidebar.",
       );
     }
@@ -663,9 +671,14 @@ export class HubUpdates {
       return { version: offer.version };
     }
     const replica = this.replicaPeer(id);
-    if (replica?.id === id) return this.updateReplica(replica);
+    if (replica?.id === id) {
+      this.leaderFirst(replica);
+      return this.updateReplica(replica);
+    }
     const m = this.d.machine(id);
     if (!m) throw new UpdateError("unknown");
+    const host = m.name ? (this.d.replicas?.() ?? []).find((r) => sameComputer(r.name, m.name!)) : undefined;
+    if (host) this.leaderFirst(host);
     const twin = m.online && m.name ? (this.d.replicas?.() ?? []).find((r) => sameComputer(r.name, m.name!) && this.replicaNeeds(r)) : undefined;
     if (!twin) return this.updateNode(id, m);
     // The node's part is best effort: the replica's answer is the one the button and the chat hear.
@@ -673,6 +686,15 @@ export class HubUpdates {
     const started = await this.updateReplica(twin);
     await node;
     return started;
+  }
+
+  /**
+   * A replica (or the computer it runs on) already on this hub's version while a newer release is out: what the
+   * person wants is that release, and a replica only follows the leader's version, so this hub updates first.
+   */
+  private leaderFirst(r: ReplicaPeer): void {
+    const newer = this.offer?.version;
+    if (newer && r.version && !this.replicaNeeds(r) && compareVersions(newer, r.version) > 0) throw new UpdateError("leaderFirst", newer);
   }
 
   /** A paired machine gets the hub's piomio-node bundle, or (inside the desktop app) installs the app's update. */
@@ -821,7 +843,7 @@ export class HubUpdates {
  * Why an Update can't be done. replicaOld: a hub replica from before replicas updated from the leader; noRelease: the
  * release of that version has nothing for that computer (yet).
  */
-export type UpdateRefusal = "notInstalled" | "upToDate" | "unknown" | "offline" | "notSelf" | "noBundle" | "replicaOld" | "noRelease";
+export type UpdateRefusal = "notInstalled" | "upToDate" | "unknown" | "offline" | "notSelf" | "noBundle" | "replicaOld" | "noRelease" | "leaderFirst";
 
 export class UpdateError extends Error {
   readonly reason: UpdateRefusal;

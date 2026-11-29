@@ -327,6 +327,7 @@ export class Hub {
       // Standby replicas behind this hub update themselves when asked over their link (cluster.ts).
       replicas: () => this.cluster.replicaPeers(),
       askReplica: (id, version) => this.cluster.askUpdate(id, version),
+      selfName: () => (this.cluster.identity && this.cluster.replicaPeers().length ? this.cluster.identity.name : undefined),
     });
     this.activity.updates = this.updates;
     this.bus.on("machine.updated", (m: { id?: string; info?: MachineInfo } | undefined) => m?.id && this.updates.machineChanged(m.id, m.info));
