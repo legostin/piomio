@@ -567,6 +567,7 @@ export class Hub {
       db: this.db,
       bus: this.bus,
       tools: this.tools,
+      streams: this.streams,
       // Part of the hub: it runs on the leader. A plugin list names plugins to start, which triggers no longer are; "none"
       // is the bare hub, without them too.
       wanted: () => this.leading && !this.stopping && config.plugins !== "none",

@@ -14,7 +14,8 @@
 import { randomBytes } from "node:crypto";
 import type { QuickModel } from "../bare-ask.ts";
 import type { TriggerEngine } from "./engine.ts";
-import type { FetchLike, PipelineServices } from "./host.ts";
+import type { StreamWrite } from "../streams/store.ts";
+import type { FetchLike, PipelineServices, PipelineStreams } from "./host.ts";
 import { matches } from "./match.ts";
 import { pioFor } from "./pio.ts";
 import { truncateBytes } from "./prompt.ts";
@@ -262,6 +263,43 @@ interface Pass {
   read?: boolean;
   /** The script's state writes in this pass, committed with its outcome (none for a test run). */
   state: StateOverlay;
+  /** The script's writes to data streams in this pass, carried out with its outcome (never for a test run). */
+  streams: StreamHold;
+}
+
+/** A run's writes to data streams (pio.streams.write), held until its outcome is written. */
+interface StreamHold {
+  /** Checks a write as the store would and holds it; throws what the store would say. */
+  write(name: string, w: StreamWrite): void;
+  /** Carries the held writes out as the trigger; `external`: the run read outside content, so the text it writes is marked. */
+  commit(external: boolean): void;
+}
+
+/**
+ * A run's stream writes stay in the run and reach the hub's streams with its outcome, as its state does: a run that
+ * fails or is cut short writes nothing, so a retry does not write twice. A test run's are checked and never written.
+ * A write the store refuses at that moment (a limit reached meanwhile) is logged, and the outcome stands.
+ */
+function streamHold(streams: PipelineStreams | undefined, triggerId: string, dry: boolean, warn: (m: string) => void): StreamHold {
+  const owner = `trigger:${triggerId}`;
+  const held: Array<{ name: string; w: StreamWrite }> = [];
+  return {
+    write(name, w) {
+      if (!streams) throw new Error("pio.streams is not available here");
+      streams.check(name, w, { owner, external: false });
+      held.push({ name, w });
+    },
+    commit(external) {
+      if (dry || !streams) return;
+      for (const h of held.splice(0)) {
+        try {
+          streams.write(h.name, h.w, { owner, external });
+        } catch (e) {
+          warn(`trigger ${triggerId}: a write to the stream "${h.name}" was not kept: ${message(e)}`);
+        }
+      }
+    },
+  };
 }
 
 /** What the stages decided, before the outcome is carried out; `why` goes on the outcome's journal line. */
@@ -530,7 +568,7 @@ export class TriggerPipeline {
     }
     if (!kept.length) return { stages, outcome: "drop", external: signals.some((s) => s.external), read: false };
     const asked = t.state.triageToday;
-    const pass: Pass = { dry: true, state: stateOverlay(this.store, true) };
+    const pass: Pass = { dry: true, state: stateOverlay(this.store, true), streams: streamHold(this.s.streams, t.id, true, () => {}) };
     const { why: _why, unavailable: _u, ...j } = await this.judge(t, kept, pass);
     // Its quick-model questions count against the day's, as a real run's do.
     if (t.state.triageToday !== asked) await this.e.save(t);
@@ -1011,7 +1049,7 @@ export class TriggerPipeline {
   private async run(t: Trigger, w: Work): Promise<TriggerRun> {
     const at = new Date(this.e.now()).toISOString();
     const signals = w.signals;
-    const pass: Pass = { dry: false, force: w.force, state: stateOverlay(this.store) };
+    const pass: Pass = { dry: false, force: w.force, state: stateOverlay(this.store), streams: streamHold(this.s.streams, t.id, false, (m) => this.e.ctx.log.warn(m)) };
     const j = await this.judge(t, signals, pass);
     // Stopped meanwhile: nothing is written, the run stays queued for the next start.
     if (this.stopped) throw new Error(STOPPED);
@@ -1038,7 +1076,7 @@ export class TriggerPipeline {
         t,
         w.reason,
         { pipeline, ...(missedAt ? { missedAt } : {}), ...(w.currentValue !== undefined ? { currentValue: w.currentValue } : {}) },
-        { runId: w.runId, force: w.force, skipIfBusy: w.skipIfBusy, tainted: j.external, journal: { ...journal, outcome }, signalData, commit: () => this.commitState(t, pass) },
+        { runId: w.runId, force: w.force, skipIfBusy: w.skipIfBusy, tainted: j.external, journal: { ...journal, outcome }, signalData, commit: () => this.commitState(t, pass, j.external) },
       );
       // The day's wakes are used up, or the last one still runs: what came in is kept as a note, not lost.
       if (run.status === "skipped" && run.code && SKIPPED_WAKES.has(run.code)) return this.wakeAsNote(t, run, j, signals, signalData);
@@ -1047,7 +1085,7 @@ export class TriggerPipeline {
     const run: TriggerRun = { id: w.runId, at, reason: w.reason, status: "started", ...journal, outcome };
     // The script's state, the note and its journal line together, before anything is awaited: a stop cannot leave one
     // without the others.
-    this.commitState(t, pass);
+    this.commitState(t, pass, j.external);
     if (outcome === "note") run.noteId = this.addNote(t, j.summary?.trim() || describe(signals, "Signals"), signals, j.external);
     this.journal(t.id, run, signalData);
     t.state.lastRunAt = at;
@@ -1060,13 +1098,14 @@ export class TriggerPipeline {
   }
 
   /** The run's script state into the store; one that does not fit any more (state kept before its cap) is logged, the outcome stands. */
-  private commitState(t: Trigger, pass: Pass): void {
+  private commitState(t: Trigger, pass: Pass, external: boolean): void {
     try {
       pass.state.commit();
     } catch (e) {
       if (!(e instanceof RangeError)) throw e;
       this.e.ctx.log.warn(`trigger ${t.id}: its script's state was not kept in full: ${e.message}`);
     }
+    pass.streams.commit(external);
   }
 
   private addNote(t: Trigger, text: string, signals: Signal[], external: boolean): string {
@@ -1256,6 +1295,8 @@ export class TriggerPipeline {
       triageBudget: () => this.takeTriage(t),
       // Its state writes stay in the pass until the run's outcome is written (stateOverlay); a test run's never leave it.
       store: p.state.store,
+      // Its writes to data streams are checked now and held in the pass, like its state.
+      ...(this.s.streams ? { streams: { read: (name, o) => this.s.streams!.read(name, o), write: (name, w) => p.streams.write(name, w) } } : {}),
     });
     let r: ScriptResult;
     try {
