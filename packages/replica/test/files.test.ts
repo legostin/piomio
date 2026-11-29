@@ -542,6 +542,42 @@ describe("file sync", () => {
     expect(counts).toEqual([1]);
   });
 
+  it("waits longer between scans of a tree that takes long to scan", async () => {
+    // 2026-11-29: a VPS replica walked 45 000 files every 4 s and spent half a core on it all day.
+    const base = mkdtempSync(join(tmpdir(), "owl-files-paced-"));
+    const dir = join(base, "workspaces");
+    mkdirSync(dir);
+    const s = new FileSync({ roots: [{ name: "workspaces", dir }], stateFile: join(base, "state.db"), self: "a" });
+    let scans = 0;
+    (s as any).scanNow = async () => {
+      scans++;
+      await new Promise((r) => setTimeout(r, 100));
+      return 0;
+    };
+    s.start(10);
+    await new Promise((r) => setTimeout(r, 1000));
+    await s.close();
+    // A 100 ms scan is followed by about a second of rest: the first scan and at most one more.
+    expect(scans).toBeGreaterThanOrEqual(1);
+    expect(scans).toBeLessThanOrEqual(2);
+  });
+
+  it("keeps the given interval for a tree that scans quickly", async () => {
+    const base = mkdtempSync(join(tmpdir(), "owl-files-quick-"));
+    const dir = join(base, "workspaces");
+    mkdirSync(dir);
+    const s = new FileSync({ roots: [{ name: "workspaces", dir }], stateFile: join(base, "state.db"), self: "a" });
+    let scans = 0;
+    (s as any).scanNow = async () => {
+      scans++;
+      return 0;
+    };
+    s.start(50);
+    await new Promise((r) => setTimeout(r, 600));
+    await s.close();
+    expect(scans).toBeGreaterThanOrEqual(5);
+  });
+
   it("skips files over the size limit and symbolic links", async () => {
     const a = side("a", { maxFileBytes: 1000 });
     const b = side("b");
