@@ -100,6 +100,10 @@ const SQLITE_EVERY_MS = 10_000;
 const STALE_TEMP_MS = 10 * 60_000;
 /** Not trackable here (too big, not a regular file): the change is left. */
 const SKIP = Symbol("skip");
+/** A full scan rests this many times as long as it took before the next: a big tree costs at most ~1/11 of the time. */
+const SCAN_PACE = 10;
+/** ...but never longer than this, so changes in a very big tree still go out. */
+const SCAN_MAX_REST_MS = 120_000;
 /** Unreadable right now (being written, a locked database): the change waits for the next round. */
 const LATER = Symbol("later");
 
@@ -116,9 +120,19 @@ export class FileSync {
   private journaled = 0;
   private closed = false;
   private timer?: NodeJS.Timeout;
+  /** When `timer` fires (ms since the epoch). */
+  private timerAt = 0;
   private hintTimer?: NodeJS.Timeout;
   private watchers: FSWatcher[] = [];
+  private started = false;
+  private intervalMs = 3000;
+  /** A background scan is queued or running. */
   private scanQueued = false;
+  private scanning = false;
+  /** A file event came while a scan was queued or running. */
+  private hinted = false;
+  /** The earliest time a file event may start the next scan. */
+  private hintAt = 0;
   private readonly noted = new Set<string>();
   private readonly sqliteCopiedAt = new Map<string, number>();
 
@@ -238,18 +252,21 @@ export class FileSync {
     });
   }
 
-  /** Scan every `intervalMs` (default 3 s), and soon after file events where the OS watches whole trees. */
+  /**
+   * Scan every `intervalMs` (default 3 s), and soon after file events where the OS watches whole trees. A tree that
+   * takes long to scan waits SCAN_PACE times its last scan between scans (at most SCAN_MAX_REST_MS), events included.
+   */
   start(intervalMs = 3000): void {
-    if (this.timer || this.closed) return;
-    this.timer = setInterval(() => this.kick(), intervalMs);
-    this.timer.unref();
+    if (this.started || this.closed) return;
+    this.started = true;
+    this.intervalMs = intervalMs;
     if (process.platform === "darwin" || process.platform === "win32") {
       for (const root of this.roots.values()) {
         try {
           const w = watch(root.dir, { recursive: true }, (_event, name) => {
             if (typeof name === "string" && quietEvent(name)) return;
             clearTimeout(this.hintTimer);
-            this.hintTimer = setTimeout(() => this.kick(), 300);
+            this.hintTimer = setTimeout(() => this.hint(), 300);
             this.hintTimer.unref();
           });
           w.on("error", () => w.close());
@@ -264,7 +281,8 @@ export class FileSync {
   }
 
   stop(): void {
-    clearInterval(this.timer);
+    this.started = false;
+    clearTimeout(this.timer);
     clearTimeout(this.hintTimer);
     this.timer = this.hintTimer = undefined;
     for (const w of this.watchers) w.close();
@@ -291,11 +309,49 @@ export class FileSync {
 
   private kick(): void {
     if (this.scanQueued || this.closed) return;
+    clearTimeout(this.timer);
+    this.timer = undefined;
     this.scanQueued = true;
-    this.exclusive(() => {
-      this.scanQueued = false;
-      return this.scanNow(true);
-    }).catch((e: unknown) => this.log(`files: scan failed: ${(e as Error).message}`));
+    let took = 0;
+    this.exclusive(async () => {
+      this.scanning = true;
+      const t0 = performance.now();
+      try {
+        return await this.scanNow(true);
+      } finally {
+        took = performance.now() - t0;
+        this.scanning = false;
+      }
+    })
+      .catch((e: unknown) => this.log(`files: scan failed: ${(e as Error).message}`))
+      .finally(() => {
+        this.scanQueued = false;
+        if (!this.started || this.closed) return;
+        const rest = Math.min(took * SCAN_PACE, SCAN_MAX_REST_MS);
+        const gap = Math.max(this.intervalMs, rest);
+        if (rest > this.intervalMs) this.note("slow scan", `files: a scan takes ${(took / 1000).toFixed(1)} s, so scans are ${Math.round(gap / 1000)} s apart`);
+        this.hintAt = Date.now() + rest;
+        this.plan(this.hinted ? rest : gap);
+        this.hinted = false;
+      });
+  }
+
+  /** A file event: scan as soon as the pace allows, unless a scan is already due sooner. */
+  private hint(): void {
+    if (!this.started || this.closed) return;
+    if (this.scanQueued || this.scanning) {
+      this.hinted = true;
+      return;
+    }
+    const wait = Math.max(0, this.hintAt - Date.now());
+    if (!this.timer || Date.now() + wait < this.timerAt) this.plan(wait);
+  }
+
+  private plan(ms: number): void {
+    clearTimeout(this.timer);
+    this.timerAt = Date.now() + ms;
+    this.timer = setTimeout(() => this.kick(), ms);
+    this.timer.unref();
   }
 
   /** `periodic`: a background scan, which copies a live database at most every SQLITE_EVERY_MS. */
