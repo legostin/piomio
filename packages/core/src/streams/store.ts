@@ -86,6 +86,13 @@ interface ChunkRow {
   data: string;
 }
 
+interface ItemRow {
+  key: string;
+  at: string;
+  external: number;
+  data: string;
+}
+
 /** A row held in memory: the open one, or one changed and not yet written. */
 interface MemRow {
   start: number;
@@ -99,8 +106,18 @@ interface Mem {
   current?: number;
 }
 
+/** An item ready to store: its time as ISO, its data as the JSON that is kept. */
+interface ItemPut {
+  key: string;
+  at: string;
+  data: string;
+}
+
 /** What a write comes to, once checked. */
-type Parsed = { kind: "series"; points: Pt[]; live: boolean };
+type Parsed = { kind: "series"; points: Pt[]; live: boolean } | { kind: "items"; put: ItemPut[]; remove: string[]; replace: boolean };
+
+const CONTROL = /[\u0000-\u001f\u007f]/;
+const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 
 const WRITE_KEYS = ["value", "points", "item", "items", "remove"] as const;
 const NUMERIC = /^-?\d+(?:\.\d+)?(?:e[+-]?\d+)?$/i;
@@ -189,6 +206,25 @@ export class Streams {
     return { kind: "buckets", stepMs, buckets: bucketizeRows(rows.map((r) => ({ ...r, start: Math.max(r.start, from) })), from, end, buckets) };
   }
 
+  /** A set's items, the newest first. */
+  items(idOrName: string, o: { limit?: number } = {}): StreamItem[] {
+    const st = this.need(idOrName);
+    if (st.kind !== "items") throw new StreamError("kind", `"${st.name}" is a series, not a set of items: read its points`);
+    const asked = Math.floor(Number(o.limit ?? LIMITS.items));
+    const limit = Math.max(1, Math.min(LIMITS.items, Number.isFinite(asked) ? asked : LIMITS.items));
+    const rows = this.d.db.prepare("select key, at, external, data from stream_items where stream_id = ? order by at desc, key desc limit ?").all(st.id, limit) as unknown as ItemRow[];
+    return rows.map((r) => {
+      let data: Record<string, unknown> = {};
+      try {
+        const v = JSON.parse(r.data);
+        if (isObject(v)) data = v;
+      } catch {
+        /* a row nobody can read shows as an empty record */
+      }
+      return { key: r.key, at: r.at, data, ...(r.external ? { external: true } : {}) };
+    });
+  }
+
   // ----- writing -----
 
   /** Throws StreamError for what `write` would refuse, except the rate limits; changes nothing. */
@@ -199,12 +235,42 @@ export class Streams {
   /** Writes to a stream, making it when the name is free: its kind follows from what was written, its owner is the writer. */
   write(name: string, w: StreamWrite, by: StreamWriter): Stream {
     const { parsed, row } = this.parse(name, w, by);
+    if (parsed.kind === "items") return this.writeItems(name, parsed, row, w, by);
     const rate = parsed.live ? { key: `v:${name}`, n: 1, max: LIMITS.valuesPerMinute as number, what: `"${name}" takes ${LIMITS.valuesPerMinute} values a minute` } : { key: `p:${by.owner}`, n: parsed.points.length, max: LIMITS.pointsPerMinute as number, what: `a writer sends ${LIMITS.pointsPerMinute} points a minute` };
     if (!this.take(rate.key, rate.n, rate.max, false)) throw new StreamError("rate", `Too fast: ${rate.what}. Write less often, or wait a minute.`);
     const st = row ?? this.create(name, parsed.kind, w, by);
     this.take(rate.key, rate.n, rate.max, true);
     this.append(st.id, parsed.points);
     return this.view(st);
+  }
+
+  /**
+   * A stream's title, unit and keeping. Whenever a title or a unit is given, the mark follows who gave it: set by a
+   * writer whose text is outside content, cleared by any other (the mark says where the text now there came from).
+   */
+  save(idOrName: string, meta: { title?: string; unit?: string; retentionDays?: number }, by: StreamWriter): Stream {
+    const st = this.need(idOrName);
+    const m = isObject(meta) ? (meta as { title?: unknown; unit?: unknown; retentionDays?: unknown }) : {};
+    const next = { ...st };
+    if (m.title !== undefined) {
+      if (typeof m.title !== "string" || !m.title.trim() || m.title.trim().length > LIMITS.titleMax) throw new StreamError("value", `The title of "${st.name}" must be 1 to ${LIMITS.titleMax} characters.`);
+      next.title = m.title.trim();
+    }
+    if (m.unit !== undefined) {
+      if (typeof m.unit !== "string" || m.unit.trim().length > LIMITS.unitMax) throw new StreamError("value", `The unit of "${st.name}" must be at most ${LIMITS.unitMax} characters.`);
+      next.unit = m.unit.trim() || null;
+    }
+    if (m.retentionDays !== undefined) {
+      if (typeof m.retentionDays !== "number" || !Number.isInteger(m.retentionDays) || m.retentionDays < 1 || m.retentionDays > LIMITS.retentionMax)
+        throw new StreamError("value", `"${st.name}" is kept a whole number of days, 1 to ${LIMITS.retentionMax}.`);
+      next.retention_days = m.retentionDays;
+    }
+    if (m.title !== undefined || m.unit !== undefined) next.external = by.external ? 1 : 0;
+    next.updated_at = new Date(this.now()).toISOString();
+    this.d.db.prepare("update streams set title = ?, unit = ?, retention_days = ?, external = ?, updated_at = ? where id = ?").run(next.title, next.unit, next.retention_days, next.external, next.updated_at, st.id);
+    const view = this.view(next);
+    this.d.bus.emit("stream.updated", view);
+    return view;
   }
 
   /** Deletes a stream with everything in it. */
@@ -317,7 +383,7 @@ export class Streams {
     if (s.kind === "series") {
       const last = this.last(r.id);
       if (last) s.last = { at: new Date(last[0]).toISOString(), value: last[1] };
-    }
+    } else s.count = (this.d.db.prepare("select count(*) as n from stream_items where stream_id = ?").get(r.id) as { n: number }).n;
     return s;
   }
 
@@ -348,7 +414,7 @@ export class Streams {
       const count = (this.d.db.prepare("select count(*) as n from streams").get() as { n: number }).n;
       if (count >= LIMITS.streams) throw new StreamError("limit", `The hub holds ${LIMITS.streams} streams already: delete one that is not needed before making "${name}".`);
     }
-    if (kind !== "series") throw new StreamError("value", `"${name}": items are not kept yet.`);
+    if (kind !== "series") return { parsed: this.parseItems(name, w, given[0], row), row };
     const keep = (row?.retention_days ?? LIMITS.retentionDefault) * DAY_MS;
     const now = this.now();
     const point = (p: { value?: unknown; at?: unknown }): Pt => {
@@ -368,6 +434,73 @@ export class Streams {
     if (!Array.isArray(list) || !list.length) throw new StreamError("value", `points written to "${name}" must be a list of { at, value } with at least one.`);
     if (list.length > LIMITS.pointsPerCall) throw new StreamError("limit", `One call writes at most ${LIMITS.pointsPerCall} points to "${name}": send ${list.length} in several calls.`);
     return { parsed: { kind, points: list.map((p) => point(p ?? {})).sort((a, b) => a[0] - b[0]), live: false }, row };
+  }
+
+  /** A write to a set, checked: each item's key, time and size, and the set's size once it is written. */
+  private parseItems(name: string, w: StreamWrite, given: "item" | "items" | "remove" | string, row: StreamRow | undefined): Parsed {
+    const now = new Date(this.now()).toISOString();
+    if (given === "remove") {
+      const keys = (w as { remove: unknown }).remove;
+      if (!Array.isArray(keys) || !keys.every((k) => typeof k === "string")) throw new StreamError("value", `remove on "${name}" must be a list of keys.`);
+      if (!row) throw new StreamError("notFound", `No stream "${name}" to remove items from. See stream_list.`);
+      return { kind: "items", put: [], remove: keys as string[], replace: false };
+    }
+    const replace = given === "items" && (w as { replace?: unknown }).replace === true;
+    const list = given === "item" ? [(w as { item: unknown }).item] : (w as { items: unknown }).items;
+    if (!Array.isArray(list) || (!list.length && !replace)) throw new StreamError("value", `items written to "${name}" must be a list of { key, data } with at least one.`);
+    const put = new Map<string, ItemPut>();
+    for (const it of list as unknown[]) {
+      if (!isObject(it) || typeof it.key !== "string" || !it.key || it.key.length > LIMITS.keyMax || CONTROL.test(it.key))
+        throw new StreamError("value", `An item written to "${name}" needs a key of 1 to ${LIMITS.keyMax} plain characters, not ${show(isObject(it) ? it.key : it)}.`);
+      if (!isObject(it.data)) throw new StreamError("value", `The data of item "${it.key}" written to "${name}" must be a JSON object like { "title": "…" }, not ${show(it.data)}.`);
+      let at = now;
+      if (it.at !== undefined) {
+        const ms = typeof it.at === "string" ? Date.parse(it.at) : NaN;
+        if (!Number.isFinite(ms)) throw new StreamError("time", `The time of item "${it.key}" written to "${name}" must be an ISO date and time like ${now}, not ${show(it.at)}.`);
+        at = new Date(ms).toISOString();
+      }
+      const data = JSON.stringify(it.data);
+      if (Buffer.byteLength(data) > LIMITS.itemBytes) throw new StreamError("limit", `Item "${it.key}" written to "${name}" is over ${LIMITS.itemBytes / 1024} KB: keep less in it.`);
+      put.set(it.key, { key: it.key, at, data });
+    }
+    // The set's size once written (before the oldest go past the count).
+    const sizes = new Map<string, number>();
+    if (row && !replace) for (const r of this.d.db.prepare("select key, length(cast(data as blob)) as b from stream_items where stream_id = ?").all(row.id) as unknown as Array<{ key: string; b: number }>) sizes.set(r.key, r.b);
+    for (const it of put.values()) sizes.set(it.key, Buffer.byteLength(it.data));
+    let bytes = 0;
+    for (const b of sizes.values()) bytes += b;
+    if (bytes > LIMITS.itemsBytes) throw new StreamError("limit", `"${name}" would hold over ${LIMITS.itemsBytes / (1024 * 1024)} MB of items: keep less in each, or fewer.`);
+    return { kind: "items", put: [...put.values()], remove: [], replace };
+  }
+
+  private writeItems(name: string, p: Extract<Parsed, { kind: "items" }>, row: StreamRow | undefined, w: StreamWrite, by: StreamWriter): Stream {
+    const have = new Map<string, ItemRow>();
+    if (row) for (const r of this.d.db.prepare("select key, at, external, data from stream_items where stream_id = ?").all(row.id) as unknown as ItemRow[]) have.set(r.key, r);
+    const mark = by.external ? 1 : 0;
+    // An item that is there just as it is written is not touched: a snapshot taken again rewrites only what moved.
+    const fresh = p.put.filter((it) => {
+      const e = have.get(it.key);
+      return !e || e.at !== it.at || e.data !== it.data || e.external !== mark;
+    });
+    const rate = `i:${by.owner}`;
+    if (!this.take(rate, fresh.length, LIMITS.itemsPerMinute, false)) throw new StreamError("rate", `Too fast: a writer writes ${LIMITS.itemsPerMinute} items a minute. Write fewer, or wait a minute.`);
+    const st = row ?? this.create(name, "items", w, by);
+    this.take(rate, fresh.length, LIMITS.itemsPerMinute, true);
+    const kept = new Set(p.put.map((it) => it.key));
+    const gone = [...(p.replace ? [...have.keys()].filter((k) => !kept.has(k)) : []), ...p.remove.filter((k) => have.has(k))];
+    if (!fresh.length && !gone.length) return this.view(st);
+    tx(this.d.db, () => {
+      const del = this.d.db.prepare("delete from stream_items where stream_id = ? and key = ?");
+      for (const k of gone) del.run(st.id, k);
+      const put = this.d.db.prepare(
+        "insert into stream_items(stream_id, key, at, external, data) values (?,?,?,?,?) on conflict(stream_id, key) do update set at = excluded.at, external = excluded.external, data = excluded.data",
+      );
+      for (const it of fresh) put.run(st.id, it.key, it.at, mark, it.data);
+      const over = (this.d.db.prepare("select count(*) as n from stream_items where stream_id = ?").get(st.id) as { n: number }).n - LIMITS.items;
+      if (over > 0) this.d.db.prepare("delete from stream_items where stream_id = ? and key in (select key from stream_items where stream_id = ? order by at, key limit ?)").run(st.id, st.id, over);
+    });
+    this.d.bus.emit("stream.items", { id: st.id });
+    return this.view(st);
   }
 
   private create(name: string, kind: StreamKind, w: StreamWrite, by: StreamWriter): StreamRow {
@@ -517,4 +650,3 @@ export class Streams {
   }
 }
 
-export type { StreamItem };

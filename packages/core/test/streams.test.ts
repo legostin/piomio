@@ -243,3 +243,125 @@ describe("a series", () => {
     }
   });
 });
+
+describe("a set of items", () => {
+  const out = { owner: "agent:scout", external: true };
+
+  it("is kept by key: writing again replaces, remove removes", () => {
+    const { s, tick } = make();
+    const st = s.write("cal/today", { item: { key: "e1", data: { title: "Standup" } } }, me);
+    expect(st).toMatchObject({ kind: "items", count: 1, owner: "agent:assistant" });
+    tick(1000);
+    s.write("cal/today", { item: { key: "e1", data: { title: "Standup, moved" } } }, me);
+    tick(1000);
+    s.write("cal/today", { item: { key: "e2", data: { title: "Lunch" } } }, me);
+    expect(s.get("cal/today")).toMatchObject({ kind: "items", count: 2 });
+    expect(s.get("cal/today")!.last).toBeUndefined();
+    expect(s.items("cal/today").map((i) => i.key)).toEqual(["e2", "e1"]);
+    s.write("cal/today", { remove: ["e2", "nope"] }, me);
+    expect(s.items("cal/today")).toEqual([{ key: "e1", at: iso(T0 + 1000), data: { title: "Standup, moved" } }]);
+    expect(s.items("cal/today", { limit: 0 })).toHaveLength(1);
+  });
+
+  it("replaces a snapshot, touching only what changed", () => {
+    const { s, db, bus } = make();
+    const at = "2026-11-29T09:00:00.000Z";
+    s.write("cal", { items: [{ key: "a", at, data: { title: "A" } }, { key: "b", at, data: { title: "B" } }], replace: true }, me);
+    const rowOfA = db.prepare("select rowid as r from stream_items where key = 'a'").get();
+    let told = 0;
+    bus.on("stream.items", () => told++);
+    s.write("cal", { items: [{ key: "a", at, data: { title: "A" } }, { key: "c", at, data: { title: "C" } }], replace: true }, me);
+    expect(s.items("cal").map((i) => i.key).sort()).toEqual(["a", "c"]);
+    expect(db.prepare("select rowid as r from stream_items where key = 'a'").get()).toEqual(rowOfA);
+    expect(told).toBe(1);
+    s.write("cal", { items: [{ key: "a", at, data: { title: "A" } }, { key: "c", at, data: { title: "C" } }], replace: true }, me);
+    expect(told).toBe(1);
+    s.write("cal", { items: [{ key: "d", at, data: { title: "D" } }] }, me);
+    expect(s.items("cal").map((i) => i.key).sort()).toEqual(["a", "c", "d"]);
+  });
+
+  it("refuses the other kind, and leaves the stream as it was", () => {
+    const { s } = make();
+    s.write("m", { value: 1 }, me);
+    expect(() => s.write("m", { item: { key: "k", data: {} } }, me)).toThrowError(expect.objectContaining({ code: "kind", message: expect.stringMatching(/series/) }));
+    expect(() => s.items("m")).toThrowError(code("kind"));
+    s.write("set", { item: { key: "k", data: {} } }, me);
+    expect(() => s.write("set", { value: 1 }, me)).toThrowError(expect.objectContaining({ code: "kind", message: expect.stringMatching(/items/) }));
+    expect(() => s.points("set")).toThrowError(code("kind"));
+    expect(s.get("set")!.count).toBe(1);
+    expect(s.get("m")!.last!.value).toBe(1);
+  });
+
+  it("refuses an item nobody could keep", () => {
+    const { s } = make();
+    for (const item of [{ key: "", data: {} }, { key: "x".repeat(129), data: {} }, { key: "a\nb", data: {} }, { key: 5, data: {} }, { key: "k", data: [1] }, { key: "k", data: "text" }, { key: "k" }, null])
+      expect(() => s.write("set", { item: item as any }, me), JSON.stringify(item)).toThrowError(code("value"));
+    expect(() => s.write("set", { item: { key: "k", at: "soon", data: {} } }, me)).toThrowError(code("time"));
+    expect(() => s.write("set", { items: [] }, me)).toThrowError(code("value"));
+    expect(() => s.write("set", { remove: ["k"] }, me)).toThrowError(code("notFound"));
+    expect(s.get("set")).toBeUndefined();
+  });
+
+  it("holds an item to 16 KB, a set to 1000 items and 1 MB", () => {
+    const { s, tick } = make();
+    expect(() => s.write("set", { item: { key: "big", data: { text: "x".repeat(16 * 1024) } } }, me)).toThrowError(code("limit"));
+    const item = (i: number) => ({ key: `k${i}`, at: iso(T0 - (2000 - i) * 1000), data: { title: `n${i}` } });
+    s.write("set", { items: Array.from({ length: 600 }, (_, i) => item(i)) }, me);
+    expect(() => s.write("set", { items: [item(600)] }, me)).toThrowError(code("rate"));
+    tick(60_000);
+    s.write("set", { items: Array.from({ length: 401 }, (_, i) => item(600 + i)) }, me);
+    expect(s.get("set")!.count).toBe(1000);
+    const keys = s.items("set").map((i) => i.key);
+    expect(keys).not.toContain("k0");
+    expect(keys[0]).toBe("k1000");
+    tick(60_000);
+    expect(() => s.write("fat", { items: Array.from({ length: 70 }, (_, i) => ({ key: `f${i}`, data: { text: "x".repeat(15 * 1024) } })) }, me)).toThrowError(code("limit"));
+    expect(s.get("fat")).toBeUndefined();
+  });
+
+  it("marks what an outside writer wrote, item by item", () => {
+    const { s } = make();
+    s.write("news", { item: { key: "n1", data: { title: "From the web" } } }, out);
+    s.write("news", { item: { key: "n2", data: { title: "Mine" } } }, me);
+    expect(s.items("news").map((i) => [i.key, !!i.external]).sort()).toEqual([["n1", true], ["n2", false]]);
+    s.write("news", { item: { key: "n1", data: { title: "Rewritten by me" } } }, me);
+    expect(s.items("news").some((i) => i.external)).toBe(false);
+  });
+});
+
+describe("a stream's title, unit and keeping", () => {
+  const out = { owner: "agent:scout", external: true };
+
+  it("marks a title from outside, and clears the mark with a clean one", () => {
+    const { s } = make();
+    expect(s.write("m", { value: 1, title: "Latency" }, out).external).toBe(true);
+    expect(s.write("m2", { value: 1 }, out).external).toBe(false);
+    expect(s.save("m", { title: " Response time " }, { owner: "user", external: false })).toMatchObject({ title: "Response time", external: false, owner: "agent:scout" });
+    expect(s.save("m", { unit: "ms" }, out)).toMatchObject({ unit: "ms", external: true });
+    expect(s.save("m", { retentionDays: 7 }, me)).toMatchObject({ external: true, retentionDays: 7 });
+    expect(s.save("m", { unit: "" }, me)).toMatchObject({ external: false });
+    expect(s.get("m")!.unit).toBeUndefined();
+  });
+
+  it("refuses a title, unit or keeping out of range", () => {
+    const { s } = make();
+    s.write("m", { value: 1 }, me);
+    for (const bad of [{ title: " " }, { title: "x".repeat(121) }, { title: 5 }, { unit: "x".repeat(17) }, { retentionDays: 0 }, { retentionDays: 366 }, { retentionDays: 1.5 }, { retentionDays: "7" }])
+      expect(() => s.save("m", bad as any, me), JSON.stringify(bad)).toThrowError(code("value"));
+    expect(() => s.save("nope", { title: "T" }, me)).toThrowError(code("notFound"));
+    expect(s.get("m")).toMatchObject({ title: "m", retentionDays: 30 });
+  });
+
+  it("tells the apps, and a shorter keeping prunes at the next pruning", () => {
+    const { s, bus, db, at } = make();
+    s.write("m", { points: [{ at: iso(at() - 10 * DAY), value: 1 }] }, me);
+    s.write("m", { value: 2 }, me);
+    s.flush();
+    const seen: string[] = [];
+    bus.on("stream.updated", (st) => seen.push(`${st.title}:${st.retentionDays}`));
+    s.save("m", { title: "M", retentionDays: 7 }, me);
+    expect(seen).toEqual(["M:7"]);
+    s.prune();
+    expect(db.prepare("select last from stream_chunks").all()).toEqual([{ last: 2 }]);
+  });
+});
