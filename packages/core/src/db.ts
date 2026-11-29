@@ -193,6 +193,9 @@ const MIGRATIONS: string[] = [
   `alter table tasks add column script text;`,
   // The computers a skill belongs to (skills.ts SkillMachines): JSON list of computer ids; no row = not bound.
   `create table skill_machines(skill text primary key, machines text not null);`,
+  // What an invite is for (invites.ts): a device (a computer or a phone) or a replica of the hub, which gets all the
+  // hub holds. Invites from before were all for devices.
+  `alter table invites add column kind text not null default 'device';`,
 ];
 
 /**
