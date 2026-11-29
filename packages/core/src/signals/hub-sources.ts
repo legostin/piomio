@@ -70,8 +70,8 @@ export const HUB_SOURCES: HubSource[] = [
     type: "hub.started",
     external: false,
     description:
-      "Piomio began working on a computer: its app or service was launched there (after an update or a restart too), reason launch; or the computer woke from a sleep of a minute or more, reason wake. On a Mac a wake counts once someone touches the keyboard or the pointer, so the short wakes a sleeping Mac makes by itself at night bring nothing; on other systems every such wake counts. " +
-      "Data: the computer's id and name (the subject), the reason, and awaySec when known: seconds asleep, or since Piomio last ran there. One computer taking over from another is not a start. " +
+      "Piomio began working on a computer the hub itself runs on (this one, or another copy of the hub in a cluster): its app or service was launched there (after an update or a restart too), reason launch; or the computer woke from a sleep of a minute or more, reason wake. A computer that is only paired as a machine brings hub.machine.online when it connects instead. On a Mac a wake counts once someone touches the keyboard or the pointer, so the short wakes a sleeping Mac makes by itself at night bring nothing; on other systems every such wake counts. " +
+      "Data: the computer's id (local, or its replica's id in a cluster; not an id of the machines list) and name (the subject), the reason, and awaySec when known: seconds asleep, or since Piomio last ran there. One computer taking over from another is not a start. " +
       "To run only after a long break, give the entry idleMinutes (the trigger has not run that long) or a where on data.reason or data.awaySec. A schedule's slot missed while the hub was off already runs once at the start by itself (reason catch-up), before this signal comes.",
     data: { type: "object", properties: { machineId: str, name: str, reason: { type: "string", enum: ["launch", "wake"] }, awaySec: { type: "number" } }, required: ["machineId", "name", "reason"] },
     sample: { machineId: "local", name: "Studio Mac", reason: "wake", awaySec: 32400 },

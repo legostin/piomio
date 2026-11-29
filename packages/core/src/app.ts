@@ -1165,11 +1165,12 @@ export class Hub {
   /**
    * A hub's launch or wake, for the triggers that listen to hub.started. `from`: the replica that noted it (a standby
    * tells the leader, cluster.ts), unset for this hub's own; the computer is named by that, never by the body. False
-   * when this hub does not lead, its trigger engine has not booted yet, or `a` is not an arrival: the caller keeps it
-   * and tries again.
+   * when this hub does not lead, its trigger engine has not booted yet, its lead may be stale after a sleep (another
+   * replica may have run the triggers meanwhile, and what it wrote is still on the way), or `a` is not an arrival:
+   * the caller keeps it and tries again.
    */
   arrived(from: string | undefined, a: unknown): boolean {
-    if (!this.leading || !this.triggers.booted()) return false;
+    if (!this.leading || !this.triggers.booted() || this.cluster.staleLead()) return false;
     const b = a && typeof a === "object" ? (a as Record<string, unknown>) : {};
     if (b.reason !== "launch" && b.reason !== "wake") return false;
     if (typeof b.at !== "string" || Number.isNaN(Date.parse(b.at))) return false;

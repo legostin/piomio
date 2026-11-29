@@ -699,6 +699,17 @@ export class Cluster {
     return Date.now() < this.staleUntil;
   }
 
+  /**
+   * This replica led into a sleep and has yet to hear whether another one led meanwhile: what it holds (a trigger's
+   * last run) may be behind what that one wrote. Looks for the sleep now, so a caller that woke first hears of it.
+   * A hub of one is never stale.
+   */
+  staleLead(): boolean {
+    if (!this.identity) return false;
+    this.noticeSleep();
+    return this.leadStale();
+  }
+
   private async decide(): Promise<void> {
     const me = this.self();
     if (!me) return;

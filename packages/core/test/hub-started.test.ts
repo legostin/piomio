@@ -121,6 +121,27 @@ describe("hub.started in a hub", () => {
     expect(seen).toHaveLength(1);
   });
 
+  it("keeps an arrival while its lead may be stale after a sleep: another replica may have run things meanwhile", async () => {
+    const { hub, seen } = await startHub([]);
+    await until(() => seen.length === 1, "its own launch");
+    let stale = true;
+    hub.cluster.staleLead = () => stale;
+    const wake = { reason: "wake", at: new Date().toISOString(), awaySec: 30_000 };
+    expect(hub.arrived(undefined, wake)).toBe(false);
+    expect(hub.arrived("r_vps", wake)).toBe(false);
+    expect(seen).toHaveLength(1);
+    // It heard nobody led meanwhile (or stood down, and then it does not lead): the next try is taken.
+    stale = false;
+    expect(hub.arrived(undefined, wake)).toBe(true);
+    expect(seen).toHaveLength(2);
+  });
+
+  it("a hub of one is never stale", async () => {
+    const { hub, seen } = await startHub([]);
+    await until(() => seen.length === 1, "its own launch");
+    expect(hub.cluster.staleLead()).toBe(false);
+  });
+
   it("takes no arrival while it does not lead", async () => {
     const { hub, seen } = await startHub([]);
     await until(() => seen.length === 1, "its own launch");

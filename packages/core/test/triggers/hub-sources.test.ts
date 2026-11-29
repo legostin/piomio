@@ -203,6 +203,13 @@ describe("the hub's own sources", () => {
     expect(f.deliveries).toEqual([]);
   });
 
+  it("hub.started says which computers bring it, and where the others are heard", () => {
+    const info = setup([]).s.list("en").find((x) => x.type === "hub.started")!;
+    // Only computers the hub itself runs on; one paired as a machine is heard as hub.machine.online.
+    expect(info.description).toContain("the hub itself runs on");
+    expect(info.description).toContain("hub.machine.online");
+  });
+
   it("hub.started has a title in Russian too", () => {
     expect(tFor("ru")("triggers.source.hub.started")).not.toBe(tFor("en")("triggers.source.hub.started"));
     expect(tFor("en")("triggers.source.hub.started")).not.toBe("triggers.source.hub.started");

@@ -163,7 +163,7 @@ A trigger can start when Piomio begins working on a computer: "when Piomio start
 - **A launch**: the app was opened or the server's service started, also after an update or a restart.
 - **A wake**: the computer woke from a sleep of a minute or more. On a Mac the wake counts when you first touch the keyboard or the trackpad, so the short wakes a sleeping Mac makes by itself at night start nothing. On Windows and Linux every such wake counts.
 
-With several computers (see [Machines and other computers](machines.md)), a start on any of them counts, and the trigger can be told which one: "when Piomio starts on the MacBook". One computer taking the work over from another is not a start.
+This is about the computers the hub itself runs on. If your hub runs on several (see [Machines and other computers](machines.md)), a start on any of them counts, and the trigger can be told which one: "when Piomio starts on the MacBook". One of them taking the work over from another is not a start. A computer that is only connected to the hub to do work for it is heard of differently: ask for "when the PC comes online".
 
 One trigger can have several conditions, and any of them starts it: "every day at 9, or when Piomio starts if it hasn't run for more than a day". A condition from the hub's events, a plugin or an app can ask that the trigger has not run for some time, by any of its conditions; that is how the example runs daily, and at a start only after a day without a run. A trigger has one built-in condition (one schedule, one page or one webhook): put several times into one schedule ("at 9 and at 18"), or make a second trigger. The **Triggers** page shows all of a trigger's conditions; extra ones are set in the chat, not in the form.
 
