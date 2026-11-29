@@ -13,6 +13,7 @@
     "./models": "./src/models.ts",
     "./replies": "./src/replies.ts",
     "./pages": "./src/pages.ts",
+    "./streams": "./src/streams.ts",
     "./user-path": "./src/user-path.ts",
     "./hardware": "./src/hardware.ts",
     "./host-identity": "./src/host-identity.ts",
