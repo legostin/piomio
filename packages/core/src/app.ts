@@ -1395,6 +1395,8 @@ export class Hub {
     if (!f) throw new LocalizedError("feed.notFound", undefined, 404);
     const unread = this.notifier.unreadCount();
     this.feeds.delete(id);
+    // Its runs' brain sessions close before their rows go (as tidyErrands does), or they would live on until the hub stops.
+    for (const conv of this.store.feedRunConversations(id)) this.runner.stopGroup(conv, { close: true });
     this.store.deleteFeedRuns(id);
     const root = join(this.config.dataDir, "workspaces");
     for (const agent of existsSync(root) ? readdirSync(root) : []) rmSync(join(root, agent, `feed-${id}`), { recursive: true, force: true });
@@ -1403,6 +1405,8 @@ export class Hub {
       if (!chat || this.store.getConversation(chat)?.kind !== "setup") return;
       this.runner.stopGroup(chat, { close: true });
       this.store.deleteGroupData(chat);
+      // Clients forget a chat that is gone with "group.deleted" (its conversation, its messages) and leave it if open.
+      this.bus.emit("group.deleted", { conversationId: chat });
     };
     if (chat && opts.fromChat) this.runner.afterTurns(chat, dropChat);
     else dropChat();

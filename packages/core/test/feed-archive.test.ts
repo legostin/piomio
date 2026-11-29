@@ -1,6 +1,6 @@
 // Archiving and deleting channels (feeds.ts, Hub.archiveFeed / deleteFeed): the channel's menu in the list (the API)
 // and the agents' feed tools in the chat, where a delete always waits for the person's yes on a card.
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { freePort } from "@piomio/testkit";
 import { tmpdir } from "node:os";
@@ -140,13 +140,23 @@ describe("archiving and deleting channels", () => {
     writeFileSync(join(folder, "notes.md"), "seen");
     hub.archiveFeed(f.id, true, "user");
     const deleted: string[] = [];
+    const chatsGone: string[] = [];
     const off = hub.bus.on("feed.deleted", (e) => deleted.push(e.id));
+    const offChat = hub.bus.on("group.deleted", (e) => chatsGone.push(e.conversationId));
+    const stop = vi.spyOn(hub.runner, "stopGroup");
+    let stopped: unknown[][] = [];
     try {
       expect(await web.req("DELETE", `/api/feeds/${f.id}`)).toEqual({ ok: true });
     } finally {
       off();
+      offChat();
+      stopped = [...stop.mock.calls];
+      stop.mockRestore();
     }
     expect(deleted).toEqual([f.id]);
+    // The run's brain sessions close before its rows go; clients forget the settings chat.
+    expect(stopped).toContainEqual([done.conversationId, { close: true }]);
+    expect(chatsGone).toEqual([chat.id]);
     expect(hub.feeds.get(f.id)).toBeUndefined();
     expect(hub.feeds.posts(f.id)).toHaveLength(0);
     expect(hub.store.getTask(done.id)).toBeUndefined();
