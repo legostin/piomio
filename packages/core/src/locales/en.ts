@@ -537,6 +537,7 @@ export default {
   "triggers.source.hub.task.failed": "When a task fails",
   "triggers.source.hub.machine.online": "When a computer comes online",
   "triggers.source.hub.machine.offline": "When a computer goes offline",
+  "triggers.source.hub.started": "When Piomio starts or the computer wakes",
   "triggers.source.hub.feed.post": "When a channel gets a post",
   "triggers.source.hub.approval.waiting": "When an approval is waiting",
   "triggers.error.required": "Field {field} is required",

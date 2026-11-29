@@ -536,6 +536,7 @@ export default {
   "triggers.source.hub.task.failed": "Когда задача не удалась",
   "triggers.source.hub.machine.online": "Когда компьютер выходит на связь",
   "triggers.source.hub.machine.offline": "Когда компьютер пропадает со связи",
+  "triggers.source.hub.started": "Когда Piomio запускается или компьютер просыпается",
   "triggers.source.hub.feed.post": "Когда в канале новая запись",
   "triggers.source.hub.approval.waiting": "Когда действие ждёт одобрения",
   "triggers.error.required": "Поле {field} обязательно",
