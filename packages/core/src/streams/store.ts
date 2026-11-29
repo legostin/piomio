@@ -11,6 +11,19 @@ import { bucketize, bucketizeRows, CHUNK_POINTS, CHUNK_SPAN_MS, insert, pack, su
 
 /** How often the open rows are written out. A hub that dies loses at most this much of each series. */
 export const FLUSH_MS = 30_000;
+/**
+ * A hub that ran nothing for AWAY_MS (it slept, its process was stopped) may have lost the lead meanwhile: another
+ * replica takes it after cluster.ts GONE_MS. Until the cluster has had time to say so (it makes a stale leader drop
+ * its tail), nothing is written out for HOLD_MS: rows written now would beat the new leader's by newest-write-wins.
+ */
+const BEAT_MS = 2000;
+const AWAY_MS = 6000;
+const HOLD_MS = 2 * FLUSH_MS;
+/** A row that late points made longer than this is split in two. */
+const ROW_MAX = 2 * CHUNK_POINTS;
+/** A stream's `external` column, by what came from outside content: its title, its unit. */
+const OUTSIDE_TITLE = 1;
+const OUTSIDE_UNIT = 2;
 /** New points reach the apps gathered, at most once in this long per stream. */
 const POINTS_EVENT_MS = 1000;
 const DAY_MS = 86_400_000;
@@ -151,7 +164,10 @@ export class Streams {
   /** Writes this minute, by key (a stream's values, a writer's points). */
   private rates = new Map<string, { minute: number; n: number }>();
   private timer?: NodeJS.Timeout;
-  private lastTick = 0;
+  private beat?: NodeJS.Timeout;
+  /** When this process last ran, and until when its write-outs wait after it did not (see AWAY_MS). */
+  private lastBeat = 0;
+  private holdUntil = 0;
   private lastPrune = 0;
 
   constructor(d: StreamsDeps) {
@@ -245,8 +261,9 @@ export class Streams {
   }
 
   /**
-   * A stream's title, unit and keeping. Whenever a title or a unit is given, the mark follows who gave it: set by a
+   * A stream's title, unit and keeping. A title or a unit that is given takes its mark from who gave it: set by a
    * writer whose text is outside content, cleared by any other (the mark says where the text now there came from).
+   * The stream is external while either still has it.
    */
   save(idOrName: string, meta: { title?: string; unit?: string; retentionDays?: number }, by: StreamWriter): Stream {
     const st = this.need(idOrName);
@@ -265,7 +282,9 @@ export class Streams {
         throw new StreamError("value", `"${st.name}" is kept a whole number of days, 1 to ${LIMITS.retentionMax}.`);
       next.retention_days = m.retentionDays;
     }
-    if (m.title !== undefined || m.unit !== undefined) next.external = by.external ? 1 : 0;
+    // Each text has its own mark: a clean unit does not make an outside title clean. No unit is no text.
+    if (m.title !== undefined) next.external = by.external ? next.external | OUTSIDE_TITLE : next.external & ~OUTSIDE_TITLE;
+    if (m.unit !== undefined) next.external = by.external && next.unit ? next.external | OUTSIDE_UNIT : next.external & ~OUTSIDE_UNIT;
     next.updated_at = new Date(this.now()).toISOString();
     this.d.db.prepare("update streams set title = ?, unit = ?, retention_days = ?, external = ?, updated_at = ? where id = ?").run(next.title, next.unit, next.retention_days, next.external, next.updated_at, st.id);
     const view = this.view(next);
@@ -295,17 +314,24 @@ export class Streams {
   /** The write-out timer and the daily pruning: for the hub that leads. */
   start(): void {
     if (this.timer) return;
-    this.lastTick = this.now();
+    // Rows another leader wrote while this hub stood by are read afresh: nothing from an earlier lead is trusted.
+    this.open.clear();
+    this.pending.clear();
+    this.lastBeat = this.now();
+    this.holdUntil = 0;
     this.prune();
     this.timer = setInterval(() => this.tick(), FLUSH_MS);
     this.timer.unref?.();
+    this.beat = setInterval(() => this.alive(), BEAT_MS);
+    this.beat.unref?.();
   }
 
-  /** Writes the tail out and stops the timers. */
+  /** Writes the tail out, stops the timers and lets the rows in memory go: from here the database is what is read. */
   stop(): void {
     this.flush();
     this.halt();
     for (const id of [...this.pending.keys()]) this.tell(id);
+    this.open.clear();
   }
 
   /** Forgets the unwritten tail: this hub lost the lead while it slept, and its rows would beat the new leader's. */
@@ -331,12 +357,18 @@ export class Streams {
     for (const s of streams) del.run(s.id, this.lastPrune - s.retention_days * DAY_MS);
   }
 
-  private tick(): void {
+  /** Notes that the process runs; a gap since the last note means it did not, and holds the write-outs (AWAY_MS). */
+  private alive(): number {
     const now = this.now();
-    const gap = now - this.lastTick;
-    this.lastTick = now;
-    // The hub slept: the cluster first decides who leads (a stale leader drops its tail). The next tick writes.
-    if (gap > 2 * FLUSH_MS) return;
+    if (now - this.lastBeat > AWAY_MS) this.holdUntil = now + HOLD_MS;
+    this.lastBeat = now;
+    return now;
+  }
+
+  private tick(): void {
+    const now = this.alive();
+    // The hub slept: the cluster first decides who leads (a stale leader drops its tail). A later tick writes.
+    if (now < this.holdUntil) return;
     try {
       this.flush();
       if (now - this.lastPrune >= DAY_MS) this.prune();
@@ -350,6 +382,8 @@ export class Streams {
   private halt(): void {
     clearInterval(this.timer);
     this.timer = undefined;
+    clearInterval(this.beat);
+    this.beat = undefined;
     for (const t of this.telling.values()) clearTimeout(t);
     this.telling.clear();
   }
@@ -405,7 +439,8 @@ export class Streams {
     if ((this.d.pluginIds?.() ?? []).includes(prefix) && by.owner !== `plugin:${prefix}`) throw new StreamError("reserved", `"${name}" belongs to the ${prefix} plugin: only it writes to streams under "${prefix}/". Pick another name.`);
     const given = WRITE_KEYS.filter((k) => (w as Record<string, unknown>)[k] !== undefined);
     if (given.length !== 1) throw new StreamError("value", given.length ? `Give one of ${WRITE_KEYS.join(", ")} to "${name}", not ${given.join(" and ")} together.` : `Nothing to write to "${name}": give one of ${WRITE_KEYS.join(", ")}.`);
-    const row = this.row(name);
+    // By its name alone: a name that reads like another stream's id is not that stream.
+    const row = this.d.db.prepare("select * from streams where name = ?").get(name) as unknown as StreamRow | undefined;
     const kind: StreamKind = given[0] === "value" || given[0] === "points" ? "series" : "items";
     if (row && row.kind !== kind) throw new StreamError("kind", row.kind === "series" ? `"${name}" is a series (one number over time): it takes value or points, not items.` : `"${name}" is a set of items: it takes item, items or remove, not a value.`);
     if (!row) {
@@ -514,8 +549,8 @@ export class Streams {
       title: title || name,
       unit: unit || null,
       owner: by.owner,
-      // A name and numbers carry no text from outside: only a title or a unit can.
-      external: by.external && (title || unit) ? 1 : 0,
+      // A name and numbers carry no text from outside: only a title or a unit can, each with its own mark.
+      external: by.external ? (title ? OUTSIDE_TITLE : 0) | (unit ? OUTSIDE_UNIT : 0) : 0,
       retention_days: LIMITS.retentionDefault,
       created_at: at,
       updated_at: at,
@@ -574,6 +609,14 @@ export class Streams {
       if (row && (takes || !row.points.length)) {
         row.points = insert(row.points, p);
         row.dirty = true;
+        // Late points between a row's own can make it any length: past ROW_MAX its later half becomes a row of its
+        // own (from that half's first point on, so rows still do not cross), and each stays cheap to pack and send.
+        if (row.points.length > ROW_MAX) {
+          const tail = row.points.slice(row.points.length >> 1);
+          row.points = row.points.slice(0, row.points.length >> 1);
+          m.rows.set(tail[0][0], { start: tail[0][0], points: tail, dirty: true });
+          if (m.current === row.start) m.current = tail[0][0];
+        }
       } else {
         m.rows.set(p[0], { start: p[0], points: [p], dirty: true });
         if (m.current === undefined || p[0] > m.current) m.current = p[0];

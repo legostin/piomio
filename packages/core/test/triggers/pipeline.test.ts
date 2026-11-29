@@ -1029,6 +1029,16 @@ describe("a trigger script's data streams (pio.streams)", () => {
     e.stop();
   });
 
+  it("dates each write when the script makes it: two values to one stream in a run are two points", async () => {
+    const { streams, services } = streamsOf();
+    const f = setup({ streams: services, triggers: [hook({ script: script(`export default async (s, pio) => { await pio.streams.write("m", 1); await pio.streams.write("m", 2); await pio.streams.write("m", { value: 3 }); return { drop: "x" } }`) })] });
+    const e = await f.start();
+    await send(e, {});
+    const r = streams.points("m", { last: 10 });
+    expect(r.kind === "points" && r.points.map((p) => p[1])).toEqual([1, 2, 3]);
+    e.stop();
+  });
+
   it("a failed run writes nothing, and neither does a test run", async () => {
     const { streams, services } = streamsOf();
     const f = setup({ streams: services, triggers: [hook({ script: script(`export default async (s, pio) => { await pio.streams.write("a", 1); if (s.data.payload?.fail) throw new Error("boom"); return { drop: "x" } }`) })] });

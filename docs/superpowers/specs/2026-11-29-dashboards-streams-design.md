@@ -139,10 +139,13 @@ interface Stream {
 - Writes happen on the leading hub only (tools, plugins and the trigger engine already run there). The open row's
   new points wait in memory and are written every 30 s and when the hub stops. A read on the leader merges the tail
   in; a standby reads what was written. A hub that finds it is no longer the leader (it slept, another took over)
-  drops its tail unwritten, and the timer writes nothing after such a gap: its rows would beat the new leader's by
+  drops its tail unwritten, and after a process ran nothing for 6 s (the cluster's own measure of "away") its
+  write-outs wait a minute for the cluster to say who leads: its rows would beat the new leader's by
   newest-write-wins, the hazard `app.ts` already avoids for tasks. That costs up to 30 s of points from before the
-  sleep.
-- A late point is merged into the row its time falls in. Rows past the stream's keeping are deleted once a day.
+  sleep. A hub that hands the lead over writes its tail and forgets what it held: when it leads again it reads the
+  rows afresh.
+- A late point is merged into the row its time falls in; a row that late points made twice as long as a row gets
+  is split in two. Rows past the stream's keeping are deleted once a day.
 - Reading a range: the points themselves when there are few, else buckets `[at, min, avg, max, n]`; the caller says how
   many buckets it can show.
 
@@ -165,7 +168,8 @@ families):
   `title`, `unit` when it creates. Nothing leaves the hub, so it asks only where every local write asks (the
   `strict` profile), like `page_create`.
 - `stream_save` (local-write, `askWhenTainted`): title, unit, keeping.
-- `stream_delete`: the person always confirms on a card, as for `group_delete`.
+- `stream_delete`: the person always confirms on a card, as for `group_delete` (auto mode never decides it; the card
+  of an external stream counts as outside content, since it shows the title).
 
 `stream_write` and `dashboard_save` join the tools a background run may always call (`policy/engine.ts`, beside
 `page_create` and `page_update`): a scheduled run that fills a board is the point of the feature, and they change
@@ -177,7 +181,7 @@ nothing outside the hub.
 **A trigger's script**: `pio.streams.write(name, value | { item } | { points })` and
 `pio.streams.read(name, { last?, sinceMin? })`. This is the one write a trigger's script gets, and it is not a tool
 call: the gateway still refuses every non-read tool for `trigger:<id>`. Its writes go with the run's outcome, as
-`pio.state` does (a failed run writes nothing). It counts against the run's 50 calls. A run that read outside content
+`pio.state` does (a failed run writes nothing), each dated when the script made it. It counts against the run's 50 calls. A run that read outside content
 marks what it writes.
 
 **Plugins**: `contributes.streams: true` in the manifest; in the SDK
@@ -213,9 +217,10 @@ external. It is to streams what `web.rss_item` is to sources.
   plugin, or one a built-in plugin flags, marks the stream `external` when it sets a title or unit, and marks each
   item it writes. A tainted `stream_save` the person approved on its card still marks: the yes lets the write happen,
   it does not make the text the person's.
-- The mark says where the text now there came from, as in `pio.state`: a title or unit set anew by the person (the
-  Streams list) or by a writer that read nothing from outside clears the stream's mark; an item's mark goes when the
-  item is written again that way.
+- The mark says where the text now there came from, as in `pio.state`, and a title and a unit each have their own: a
+  title set anew by the person (the Streams list) or by a writer that read nothing from outside clears the title's,
+  and the stream stays external while either is left (a clean unit does not make an outside title clean). An item's
+  mark goes when the item is written again that way. The Streams list sends only what the person changed.
 - Agents never get an external stream's title or unit (`stream_list`, `stream_read`, a condition's signal): they get
   its name and numbers, so reading an external series taints nobody. Reading a set that has external items taints the
   session, as reading a kanban card from outside does.

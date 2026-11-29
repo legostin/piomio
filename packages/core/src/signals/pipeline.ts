@@ -280,12 +280,34 @@ interface StreamHold {
  * fails or is cut short writes nothing, so a retry does not write twice. A test run's are checked and never written.
  * A write the store refuses at that moment (a limit reached meanwhile) is logged, and the outcome stands.
  */
-function streamHold(streams: PipelineStreams | undefined, triggerId: string, dry: boolean, warn: (m: string) => void): StreamHold {
+function streamHold(streams: PipelineStreams | undefined, triggerId: string, dry: boolean, warn: (m: string) => void, now: () => number): StreamHold {
   const owner = `trigger:${triggerId}`;
   const held: Array<{ name: string; w: StreamWrite }> = [];
+  /** The last time given to a write of each stream in this run: the next one is at least a millisecond later. */
+  const stamped = new Map<string, number>();
+  /**
+   * A write with no time of its own gets the moment the script made it, not the later moment of the run's outcome
+   * (after the quick model's seconds): two values written to one stream in a run are two points, in their order.
+   */
+  const dated = (name: string, w: StreamWrite): StreamWrite => {
+    if (!w || typeof w !== "object") return w;
+    const at = Math.max(now(), (stamped.get(name) ?? -Infinity) + 1);
+    const iso = new Date(at).toISOString();
+    const one = <T extends { at?: unknown }>(x: T): T => (x && typeof x === "object" && x.at === undefined ? { ...x, at: iso } : x);
+    const o = w as Record<string, unknown>;
+    let out: Record<string, unknown> | undefined;
+    if (o.value !== undefined && o.at === undefined) out = { ...o, at: iso };
+    else if (Array.isArray(o.points)) out = { ...o, points: o.points.map(one) };
+    else if (o.item !== undefined) out = { ...o, item: one(o.item as { at?: unknown }) };
+    else if (Array.isArray(o.items)) out = { ...o, items: o.items.map(one) };
+    if (!out) return w;
+    stamped.set(name, at);
+    return out as StreamWrite;
+  };
   return {
-    write(name, w) {
+    write(name, given) {
       if (!streams) throw new Error("pio.streams is not available here");
+      const w = dated(name, given);
       streams.check(name, w, { owner, external: false });
       held.push({ name, w });
     },
@@ -568,7 +590,7 @@ export class TriggerPipeline {
     }
     if (!kept.length) return { stages, outcome: "drop", external: signals.some((s) => s.external), read: false };
     const asked = t.state.triageToday;
-    const pass: Pass = { dry: true, state: stateOverlay(this.store, true), streams: streamHold(this.s.streams, t.id, true, () => {}) };
+    const pass: Pass = { dry: true, state: stateOverlay(this.store, true), streams: streamHold(this.s.streams, t.id, true, () => {}, () => this.e.now()) };
     const { why: _why, unavailable: _u, ...j } = await this.judge(t, kept, pass);
     // Its quick-model questions count against the day's, as a real run's do.
     if (t.state.triageToday !== asked) await this.e.save(t);
@@ -1049,7 +1071,7 @@ export class TriggerPipeline {
   private async run(t: Trigger, w: Work): Promise<TriggerRun> {
     const at = new Date(this.e.now()).toISOString();
     const signals = w.signals;
-    const pass: Pass = { dry: false, force: w.force, state: stateOverlay(this.store), streams: streamHold(this.s.streams, t.id, false, (m) => this.e.ctx.log.warn(m)) };
+    const pass: Pass = { dry: false, force: w.force, state: stateOverlay(this.store), streams: streamHold(this.s.streams, t.id, false, (m) => this.e.ctx.log.warn(m), () => this.e.now()) };
     const j = await this.judge(t, signals, pass);
     // Stopped meanwhile: nothing is written, the run stays queued for the next start.
     if (this.stopped) throw new Error(STOPPED);

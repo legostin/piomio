@@ -168,7 +168,9 @@ function Details({ stream: s }: { stream: Stream }) {
     setTitle(s.title);
     setUnit(s.unit ?? "");
   }, [s.title, s.unit]);
-  const changed = title.trim() !== s.title || unit.trim() !== (s.unit ?? "");
+  // Only what the person changed is sent as theirs: a title that came from outside and was left as it is stays marked.
+  const edited = { ...(title.trim() !== s.title ? { title: title.trim() } : {}), ...(s.kind === "series" && unit.trim() !== (s.unit ?? "") ? { unit: unit.trim() } : {}) };
+  const changed = Object.keys(edited).length > 0;
   const run = async (fn: () => Promise<unknown>) => {
     setBusy(true);
     try {
@@ -204,7 +206,7 @@ function Details({ stream: s }: { stream: Stream }) {
         )}
       </div>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <Button size="sm" variant="primary" disabled={!changed || !title.trim()} loading={busy && changed} onClick={() => void run(() => saveStream(s.id, { title: title.trim(), ...(s.kind === "series" ? { unit: unit.trim() } : {}) }))}>
+        <Button size="sm" variant="primary" disabled={!changed || !title.trim()} loading={busy && changed} onClick={() => void run(() => saveStream(s.id, edited))}>
           {t("streams.save")}
         </Button>
         <Button size="sm" variant={sure ? "danger" : "ghost"} icon={<Trash2 className="size-4" />} disabled={busy} onClick={() => (sure ? void run(() => deleteStream(s.id)) : setSure(true))}>

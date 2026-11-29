@@ -221,7 +221,8 @@ export function registerStreamTools(d: StreamToolDeps): void {
           input: i,
           summary: t("stream.deleteCard", { title: s.title, name: s.name }),
           effect: "external",
-          tainted: ctx.tainted,
+          // The card shows the stream's title: when that came from outside content, so did the card's text, whoever asked.
+          tainted: !!ctx.tainted || s.external,
         });
         const outcome = await d.approvals.wait(approval.id, d.approvalWaitMs());
         if (outcome === "timeout") {
