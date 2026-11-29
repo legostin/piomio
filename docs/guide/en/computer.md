@@ -93,6 +93,60 @@ cursor and what it is doing now. **Computer** in the sidebar opens it at any tim
   agent** gives it back.
 - With several agents at work, a list picks whose app to show.
 
+## Show a task once
+
+Some work is easier to show than to explain: how you file an invoice in Numbers, which export settings you use in
+Pixelmator. Show it once in the app, and the agent turns it into a skill it follows from then on.
+
+### Show it
+
+Say "let me show you how I file an invoice in Numbers", or pick **Teach the agent** in the live view's menu while an
+agent works in the app. A small bar appears at the top of the Mac's screen: who asks, what you are going to show and
+in which app, with **Start** and **Cancel**. Nothing is recorded until you press **Start** on the Mac itself.
+
+- **Do it the way you always do**, in that app. Clicks, menu commands, shortcuts, typing and drags are recorded in
+  words, by the names of the buttons and fields. Only that app: what you do in any other app is not recorded.
+- **Passwords never are.** What you type into a password field, or while macOS holds the keyboard for a password,
+  leaves only "a secret was typed".
+- **Talk.** With the microphone on the bar switched on, your words are written into the recording. That needs speech
+  to text set up (see [The chat](chat.md)); without it you show without voice, and the agent asks about the why
+  afterwards.
+- **Highlight** what matters: press it on the bar and draw a frame around the total, the right row, the status line.
+  The agent gets the words and the controls in the frame and a picture of it.
+- Press **Done**. The recording goes to the agent's chat. **Cancel** throws it away.
+
+The bar is never in the pictures an agent sees. A demonstration nobody finishes ends by itself: after 2 minutes
+without **Start**, or when the hub cannot be reached for 2 minutes.
+
+### From the recording to a skill
+
+The agent retells what it saw in a few lines and asks only what is unclear, with buttons for short answers: what
+changes each time and what stays. For each step with consequences it asks whether it may do it without asking next
+time: "Send the report without me?"
+
+Then it shows a card: **Save the skill «monthly-report»**, with where it works ("works in Mail on MacBook") and every
+action it may take without asking ("«Send» in Mail on MacBook"). Tap **Allow**: nothing is saved without your tap.
+
+A skill is instructions the agent follows with understanding, not a replay of your clicks: it finds buttons by their
+names, checks what you pointed at, and asks when something looks different.
+
+### A skill belongs to its Mac
+
+A skill shown in an app is tied to the Mac it was shown on: its apps, their versions, their language and your files
+are that Mac's.
+
+- An agent following the skill works only on that Mac. On another computer it stops and says where the skill works.
+- **On a schedule** ("do it every Friday at 10") the run happens on that Mac and waits while the Mac is off or
+  asleep. See [Tasks, schedules and the Inbox](tasks.md).
+- What you allowed without asking holds for that app on that Mac only. Anything else shows a card as usual.
+- "Forget the report skill" deletes it with everything it was allowed.
+
+### When you step in
+
+When you use the app an agent is working in, on the Mac or from the live view, the agent stands back. When it goes
+on, it is told in words what you did there (which buttons, what you typed, never a password), so it continues from
+where you left the app. This is not kept anywhere.
+
 ## Limits
 
 - Macs only, with the Piomio desktop app running and signed in to macOS.
