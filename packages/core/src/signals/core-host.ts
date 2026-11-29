@@ -285,6 +285,7 @@ export class CoreTriggers {
       stateGet: guard(inner.stateGet),
       stateSet: guard(inner.stateSet),
       stateDelete: guard(inner.stateDelete),
+      stateKeys: guard(inner.stateKeys),
       dropState: guard(inner.dropState),
       stateBytes: guard(inner.stateBytes),
     };

@@ -497,6 +497,14 @@ describe("the trigger pipeline", () => {
     e.stop();
   });
 
+  it("keeps nothing for a signal of no conversation that was dropped or noted", async () => {
+    const f = setup({ triggers: [asking()], answer: { decision: "drop", why: "w", summary: "s" } });
+    const e = await f.start();
+    await e.pipeline.deliver(e.get("t_tg")!, [sig(1, { subject: "no thread", external: true })], "signal");
+    expect(f.store.stateKeys("t_tg", "__thread:")).toEqual([]);
+    e.stop();
+  });
+
   it("records drops and notes in the thread's history", async () => {
     let answer: { decision: string; why: string; summary: string } = { decision: "drop", why: "small talk", summary: "ok" };
     const f = setup({ triggers: [asking()], answer: () => answer });

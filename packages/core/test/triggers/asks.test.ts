@@ -142,6 +142,24 @@ describe("questions about a thread", () => {
     e.stop();
   });
 
+  it("does not ask about what the person answered before the run looked at it", async () => {
+    const f = setup();
+    const e = await f.start();
+    // Anna wrote at 10 s, the person answered at 50 s (the thread is new: nothing was known of it), the run came at 60 s.
+    await e.asks.activity(TYPE, "A", new Date(START + 50_000).toISOString());
+    f.clock.now = START + 60_000;
+    await e.asks.ask(e.get("t_tg")!, "A", { type: TYPE, summary: "Anna", title: "Chat A", signals: [{ id: "sig_1", type: TYPE }], newestAt: new Date(START + 10_000).toISOString() });
+    await f.at(e, 600);
+    expect(f.posted).toEqual([]);
+    expect(f.thread("A")!.ask).toBeUndefined();
+    // Something she writes after that answer is asked about.
+    f.clock.now = START + 700_000;
+    await e.asks.ask(e.get("t_tg")!, "A", { type: TYPE, summary: "Anna again", title: "Chat A", signals: [{ id: "sig_2", type: TYPE }], newestAt: new Date(START + 690_000).toISOString() });
+    await f.at(e, 1100);
+    expect(f.posted).toHaveLength(1);
+    e.stop();
+  });
+
   it("marks a sent ask answered", async () => {
     const f = setup();
     const e = await f.start();
@@ -285,6 +303,21 @@ describe("questions about a thread", () => {
     await expect(e.asks.answer(id, "research", "forged")).rejects.toMatchObject({ key: "approval.badSignature" });
     await expect(e.asks.answer("q_nope", "research")).rejects.toMatchObject({ key: "asks.notFound", status: 404 });
     expect(f.created).toEqual([]);
+    e.stop();
+  });
+
+  it("forgets a thread once nothing about it is left to remember", async () => {
+    const f = setup();
+    const e = await f.start();
+    // The person wrote somewhere nothing was asked about; another thread's history is old.
+    await e.asks.activity(TYPE, "A", new Date(START).toISOString());
+    f.store.stateSet("t_tg", threadKey("B"), { thread: "B", type: TYPE, history: [{ at: new Date(START - 8 * 24 * 3600_000).toISOString(), what: "dropped" }] });
+    await ask(e, "C", "Carol");
+    expect(f.store.stateKeys("t_tg", "__thread:").sort()).toEqual([threadKey("A"), threadKey("B"), threadKey("C")]);
+    f.clock.now = START + 2 * 24 * 3600_000;
+    await e.asks.sweep();
+    // C still has its question; A's reply and B's history are past keeping.
+    expect(f.store.stateKeys("t_tg", "__thread:")).toEqual([threadKey("C")]);
     e.stop();
   });
 

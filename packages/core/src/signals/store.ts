@@ -50,6 +50,8 @@ export interface TriggerStore {
    */
   stateSet(triggerId: string, key: string, value: unknown): void;
   stateDelete(triggerId: string, key: string): void;
+  /** The trigger's state keys that start with `prefix`. */
+  stateKeys(triggerId: string, prefix: string): string[];
   dropState(triggerId: string): void;
   /** The bytes (key and value) the trigger's keys of one budget take (stateBudget), those in `except` left out. */
   stateBytes(triggerId: string, budget: StateBudget, except?: string[]): number;
@@ -201,6 +203,8 @@ export function sqlStore(db: Db, now: () => number = Date.now): TriggerStore {
       db.prepare("insert into trigger_state(trigger_id, key, value) values (?,?,?) on conflict(trigger_id, key) do update set value = excluded.value").run(triggerId, key, text);
     },
     stateDelete: (triggerId, key) => void db.prepare("delete from trigger_state where trigger_id = ? and key = ?").run(triggerId, key),
+    stateKeys: (triggerId, prefix) =>
+      (db.prepare("select key from trigger_state where trigger_id = ? and substr(key, 1, ?) = ?").all(triggerId, prefix.length, prefix) as Array<{ key: string }>).map((r) => r.key),
     dropState: (triggerId) => void db.prepare("delete from trigger_state where trigger_id = ?").run(triggerId),
     stateBytes,
   };
@@ -282,6 +286,7 @@ export function memoryStore(now: () => number = Date.now): TriggerStore {
       state.set(triggerId, m);
     },
     stateDelete: (triggerId, key) => void state.get(triggerId)?.delete(key),
+    stateKeys: (triggerId, prefix) => [...(state.get(triggerId)?.keys() ?? [])].filter((k) => k.startsWith(prefix)),
     dropState: (triggerId) => void state.delete(triggerId),
     stateBytes,
   };

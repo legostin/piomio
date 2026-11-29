@@ -13,10 +13,12 @@ import type { TriggerEngine } from "./engine.ts";
 import type { AskStatus } from "@piomio/shared";
 import type { AskDelivery, AskItem } from "./host.ts";
 import { LocalizedError } from "../i18n.ts";
-import { ASKS_DONE_KEY, ASKS_DONE_MAX, ASKS_KEY, ASKS_SENT_KEY, pruned, threadKey, type PendingAsk, type ThreadEntry, type ThreadState } from "./threads.ts";
+import { ASKS_DONE_KEY, ASKS_DONE_MAX, ASKS_KEY, ASKS_SENT_KEY, PERSON_MS, THREAD_PREFIX, pruned, threadKey, type PendingAsk, type ThreadEntry, type ThreadState } from "./threads.ts";
 import type { Trigger } from "./types.ts";
 
 const HOUR_MS = 3600_000;
+/** How often the threads past keeping are looked for. */
+const SWEEP_MS = 6 * HOUR_MS;
 /** Signals one question keeps (their ids), the newest. */
 const ASK_SIGNALS = 50;
 
@@ -26,6 +28,8 @@ export interface AskInput {
   title: string;
   plain?: boolean;
   signals: Array<{ id: string; type: string }>;
+  /** When the newest of them came in (ISO): the person writing in the thread after it has answered it already. */
+  newestAt?: string;
 }
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -34,6 +38,7 @@ export class ThreadAsks {
   private e: TriggerEngine;
   private timers = new Map<string, NodeJS.Timeout>();
   private stopped = false;
+  private sweeper?: NodeJS.Timeout;
 
   constructor(e: TriggerEngine) {
     this.e = e;
@@ -53,8 +58,27 @@ export class ThreadAsks {
     return s && typeof s === "object" && Array.isArray(s.history) ? s : undefined;
   }
 
+  /** The thread's state, or its key gone when nothing about it is left to remember (no question, no research, no recent history or reply). */
   saveThread(triggerId: string, s: ThreadState): void {
-    this.store.stateSet(triggerId, threadKey(s.thread), { ...s, history: pruned(s.history, this.e.now()) });
+    const now = this.e.now();
+    const kept = { ...s, history: pruned(s.history, now) };
+    if (!kept.ask && !kept.taskId && !kept.history.length && !(kept.personAt && now - Date.parse(kept.personAt) < PERSON_MS)) this.store.stateDelete(triggerId, threadKey(s.thread));
+    else this.store.stateSet(triggerId, threadKey(s.thread), kept);
+  }
+
+  /** Every trigger's threads looked over: what is past keeping goes (a start, and every few hours). */
+  async sweep(): Promise<void> {
+    for (const t of this.e.list()) {
+      const keys = this.store.stateKeys(t.id, THREAD_PREFIX);
+      if (!keys.length) continue;
+      await this.e.withLock(t.id, async () => {
+        for (const key of keys) {
+          const s = this.thread(t.id, key.slice(THREAD_PREFIX.length));
+          if (s) this.saveThread(t.id, s);
+          else this.store.stateDelete(t.id, key);
+        }
+      });
+    }
   }
 
   /** A line in the thread's history. */
@@ -91,6 +115,11 @@ export class ThreadAsks {
     const now = this.e.now();
     const s = this.thread(t.id, thread) ?? { thread, type: a.type, history: [] };
     s.title = a.title;
+    // The person wrote there after what this run looked at (during the batch window, or while it waited its turn).
+    if (!s.ask && a.newestAt && s.personAt && s.personAt >= a.newestAt) {
+      this.saveThread(t.id, s);
+      return;
+    }
     if (s.ask) {
       s.ask.summary = a.summary;
       s.ask.title = a.title;
@@ -121,8 +150,8 @@ export class ThreadAsks {
   async activity(type: string, thread: string, at?: string): Promise<void> {
     for (const t of this.listening(type)) {
       await this.e.withLock(t.id, async () => {
-        const s = this.thread(t.id, thread);
-        if (!s) return;
+        // Kept even for a thread nothing is known of yet: a run of what came just before may still be on its way.
+        const s = this.thread(t.id, thread) ?? { thread, type, history: [] };
         s.personAt = at ?? new Date(this.e.now()).toISOString();
         if (s.ask) {
           const ask = s.ask;
@@ -216,10 +245,16 @@ export class ThreadAsks {
   resume(): void {
     this.stopped = false;
     for (const t of this.e.list()) this.arm(t.id);
+    const sweep = () => void this.sweep().catch((err) => this.e.ctx.log.warn(`asks: the sweep failed: ${message(err)}`));
+    sweep();
+    clearInterval(this.sweeper);
+    this.sweeper = setInterval(sweep, SWEEP_MS);
+    this.sweeper.unref?.();
   }
 
   stop(): void {
     this.stopped = true;
+    clearInterval(this.sweeper);
     for (const timer of this.timers.values()) clearTimeout(timer);
     this.timers.clear();
   }

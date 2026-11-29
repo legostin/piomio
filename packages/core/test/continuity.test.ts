@@ -58,6 +58,13 @@ describe("the recap a fresh session starts from", () => {
     expect(partsText([{ type: "cards", items: [{ title: "Only one" }], pick: false }])).toBe("[showed cards: Only one]");
   });
 
+  it("names a question card's id and how it stands, so the agent can answer it for the person", () => {
+    const q = { type: "notification" as const, level: "ask" as const, kind: "question" as const, title: "Anna", body: "Wants the contract", ask: { id: "q_1", status: "pending" as const } };
+    expect(partsText([q])).toContain("trigger_ask_answer ask q_1, pending");
+    const m = { id: "m1", conversationId: "c", role: "assistant", parts: [q], status: "complete", createdAt: "2026-11-29T10:00:00Z" } as any;
+    expect(deliveredNote([{ message: m, part: q }], { at: () => "10:00", outside: () => true })!.text).toContain("trigger_ask_answer ask q_1, pending");
+  });
+
   it("repeats what a card said, cut short, or only names it when its text came from outside content", () => {
     const brief = card("report", "Morning brief", `10:00 Standup ${"x".repeat(2000)}`);
     const text = partsText([brief]);

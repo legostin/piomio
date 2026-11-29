@@ -5,6 +5,8 @@
 import { clockTime } from "../clock.ts";
 
 export const threadKey = (thread: string) => `__thread:${thread}`;
+/** A thread of no conversation: a signal on its own. */
+export const isLoneThread = (thread: string) => thread.startsWith("signal:");
 /** The trigger's questions not settled yet: ask id → thread. */
 export const ASKS_KEY = "__asks";
 /** Questions settled lately: ask id → how it went (a second tap answers with it), the newest 200. */
@@ -13,6 +15,9 @@ export const ASKS_DONE_MAX = 200;
 /** When the trigger's question messages went out, the last hour's (ISO). */
 export const ASKS_SENT_KEY = "__asks_sent";
 
+export const THREAD_PREFIX = "__thread:";
+/** How long the person's last reply in a thread is worth keeping when nothing else is. */
+export const PERSON_MS = 24 * 3600_000;
 export const HISTORY_MAX = 10;
 export const HISTORY_MS = 7 * 24 * 3600_000;
 

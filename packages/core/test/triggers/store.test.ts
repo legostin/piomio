@@ -78,6 +78,17 @@ describe.each([
     expect(s.notes({ triggerId: "t2" }).map((n) => n.text)).toEqual(["q"]);
   });
 
+  it("lists a trigger's state keys by prefix, its own only", () => {
+    const s = make(() => T0);
+    s.stateSet("t1", "__thread:501", { a: 1 });
+    s.stateSet("t1", "__thread:502", { a: 2 });
+    s.stateSet("t1", "__threadsX", 1);
+    s.stateSet("t1", "__asks", {});
+    s.stateSet("t2", "__thread:9", {});
+    expect(s.stateKeys("t1", "__thread:").sort()).toEqual(["__thread:501", "__thread:502"]);
+    expect(s.stateKeys("t3", "__thread:")).toEqual([]);
+  });
+
   it("counts the outside-content marks (__ext:) against the script's 1 MB, not the engine's 4 MB", () => {
     const s = make(() => T0);
     s.stateSet("t1", "k", "k".repeat(1_000_000));

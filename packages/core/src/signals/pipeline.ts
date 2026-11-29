@@ -21,7 +21,7 @@ import { truncateBytes } from "./prompt.ts";
 import { runScript, SCRIPT_LIMITS, type ScriptResult } from "./sandbox.ts";
 import { localDate } from "./schedule.ts";
 import { checkState, stateBudget, type NoteRow, type StateBudget, type TriggerStore } from "./store.ts";
-import { threadLines } from "./threads.ts";
+import { isLoneThread, threadLines } from "./threads.ts";
 import { triage } from "./triage.ts";
 import type { Outcome, RunReason, Signal, StageRecord, Trigger, TriggerRun } from "./types.ts";
 import { DEFAULT_TRIAGE_PER_DAY, MAX_BATCH_SIGNALS } from "./validate.ts";
@@ -1115,7 +1115,10 @@ export class TriggerPipeline {
       const type = signals[0]?.type ?? "";
       if (outcome === "ask") {
         const summary = j.summary?.trim() || describe(signals, "New messages");
-        await this.e.asks.ask(t, thread, { type, summary: clip(summary, NOTE_MAX), title: titleOf(signals, t.name), ...(j.plain ? { plain: true } : {}), signals: signals.map((s) => ({ id: s.id, type: s.type })) });
+        const newestAt = signals.reduce((m, s) => (s.at > m ? s.at : m), signals[0]?.at ?? "");
+        await this.e.asks.ask(t, thread, { type, summary: clip(summary, NOTE_MAX), title: titleOf(signals, t.name), ...(j.plain ? { plain: true } : {}), signals: signals.map((s) => ({ id: s.id, type: s.type })), ...(newestAt ? { newestAt } : {}) });
+      } else if (isLoneThread(thread)) {
+        // A signal of no conversation: nothing comes after it to remember it for.
       } else if (outcome === "note") this.e.asks.record(t.id, thread, type, { what: "noted", ...(j.summary?.trim() ? { summary: clip(j.summary.trim(), 300) } : {}) });
       else if (outcome === "drop") this.e.asks.record(t.id, thread, type, { what: "dropped" });
     }
