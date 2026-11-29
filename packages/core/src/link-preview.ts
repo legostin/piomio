@@ -25,12 +25,34 @@ const clean = (s: string | undefined, max: number): string | undefined => {
   return v ? (v.length > max ? `${v.slice(0, max - 1).trimEnd()}…` : v) : undefined;
 };
 
-/** The attributes of one tag (`<meta property="og:title" content="…">`), names lowercased. */
+/** A tag longer than this is not one a head needs (and is skipped). */
+const MAX_TAG = 16 * 1024;
+
+/**
+ * The `<name …>` tags of a page, in order, in linear time: the page is the site's, so nothing here may rescan what
+ * follows a tag (`<meta <meta <meta…` without a ">" would make a regex like /<meta[^>]*>/ quadratic).
+ */
+function tags(html: string, name: string): string[] {
+  const out: string[] = [];
+  const open = new RegExp(`<${name}(?![\\w-])`, "gi");
+  let gt = -1;
+  for (let m = open.exec(html); m; m = open.exec(html)) {
+    if (gt < m.index) gt = html.indexOf(">", m.index);
+    if (gt < 0) break;
+    if (gt - m.index <= MAX_TAG) out.push(html.slice(m.index, gt + 1));
+    open.lastIndex = gt + 1;
+  }
+  return out;
+}
+
+/** The attributes of one tag (`<meta property="og:title" content="…">`), names lowercased; the first one wins. */
 function attrs(tag: string): Record<string, string> {
   const out: Record<string, string> = {};
-  for (const m of tag.matchAll(/([a-zA-Z_:.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/g)) {
+  // Every name matches at its first character and the value is optional, so no part of the tag is read twice.
+  for (const m of tag.slice(1).matchAll(/([^\s"'<>\/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?/g)) {
+    const v = m[2] ?? m[3] ?? m[4];
     const k = m[1].toLowerCase();
-    if (!(k in out)) out[k] = m[2] ?? m[3] ?? m[4] ?? "";
+    if (v !== undefined && !(k in out)) out[k] = v;
   }
   return out;
 }
@@ -40,8 +62,11 @@ export function pageCharset(type: string, head: Buffer): string {
   const fromType = /charset\s*=\s*["']?([\w.:-]+)/i.exec(type)?.[1];
   if (fromType) return fromType.toLowerCase();
   const top = head.subarray(0, 4096).toString("latin1");
-  const meta = /<meta[^>]+charset\s*=\s*["']?([\w.:-]+)/i.exec(top)?.[1];
-  return (meta ?? "utf-8").toLowerCase();
+  for (const tag of tags(top, "meta")) {
+    const meta = /charset\s*=\s*["']?([\w.:-]+)/i.exec(tag)?.[1];
+    if (meta) return meta.toLowerCase();
+  }
+  return "utf-8";
 }
 
 /** The page as text, in its own charset (windows-1251 still lives on); utf-8 when the name is unknown. */
@@ -65,27 +90,39 @@ function absolute(raw: string | undefined, base: URL): string | undefined {
   }
 }
 
+/** The text of the first <title>: one search for its end, so many "<title>" without one cost no more. */
+function titleOf(head: string): string | undefined {
+  const open = /<title(?![\w-])/i.exec(head);
+  if (!open) return undefined;
+  const start = head.indexOf(">", open.index);
+  if (start < 0) return undefined;
+  const close = /<\/title\s*>/gi;
+  close.lastIndex = start + 1;
+  const end = close.exec(head);
+  return end ? head.slice(start + 1, end.index) : undefined;
+}
+
 /** The card of a page fetched from `url` (after redirects: `base`). */
 export function parseLinkPreview(html: string, url: URL, base: URL = url): LinkPreview {
   const end = html.search(/<\/head\s*>|<body[\s>]/i);
   const head = end > 0 ? html.slice(0, end) : html;
   const meta = new Map<string, string>();
-  for (const m of head.matchAll(/<meta\b[^>]*>/gi)) {
-    const a = attrs(m[0]);
+  for (const tag of tags(head, "meta")) {
+    const a = attrs(tag);
     const key = (a.property ?? a.name ?? a.itemprop ?? "").toLowerCase();
     if (key && a.content !== undefined && !meta.has(key)) meta.set(key, a.content);
   }
   let icon: string | undefined;
   let touch: string | undefined;
-  for (const m of head.matchAll(/<link\b[^>]*>/gi)) {
-    const a = attrs(m[0]);
+  for (const tag of tags(head, "link")) {
+    const a = attrs(tag);
     const rel = (a.rel ?? "").toLowerCase().split(/\s+/);
     if (rel.includes("mask-icon")) continue;
     if (rel.includes("icon") && !icon) icon = absolute(a.href, base);
     else if (rel.some((r) => r.startsWith("apple-touch-icon")) && !touch) touch = absolute(a.href, base);
   }
   const first = (...keys: string[]) => keys.map((k) => meta.get(k)).find((v) => v?.trim());
-  const title = clean(first("og:title", "twitter:title") ?? /<title[^>]*>([\s\S]*?)<\/title>/i.exec(head)?.[1], MAX_TITLE);
+  const title = clean(first("og:title", "twitter:title") ?? titleOf(head), MAX_TITLE);
   return {
     url: url.href,
     host: url.hostname.replace(/^www\./, ""),

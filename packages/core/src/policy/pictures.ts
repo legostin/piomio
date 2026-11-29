@@ -34,11 +34,15 @@ function entities(s: string): string {
   });
 }
 
-/** The addresses (as the proxy compares them) a destination may stand for: as written, unescaped, entities decoded. */
+/** What the chat's Markdown renderer (micromark's normalizeUri) does to a destination: percent-encodes the rest. */
+const uriNormal = (s: string) => s.replace(/%(?![0-9a-f]{2})|[^A-Za-z0-9!#$%&'()*+,\-./:;=?@_~]/giu, (c) => encodeURIComponent(c));
+
+/** The addresses (as the proxy compares them) a destination may stand for: as written, unescaped, entities decoded, as rendered. */
 function hrefs(raw: string): string[] {
   const unescaped = raw.replace(/\\([!-/:-@[-`{-~])/g, "$1");
+  const decoded = entities(unescaped);
   const out = new Set<string>();
-  for (const v of [raw, unescaped, entities(unescaped)]) {
+  for (const v of [raw, unescaped, decoded, uriNormal(decoded.trim())]) {
     const href = parseImageUrl(v.trim())?.href;
     if (href) out.add(href);
   }
@@ -73,15 +77,61 @@ export function markdownPictures(text: string): string[] {
 }
 
 /**
- * The web links a text shows (bare or in Markdown), as the proxy compares them. The card a chat shows over a link
- * fetches its page with no click, so a link is decided like a picture: the same verdict says the hub may fetch it.
+ * Bare links as GitHub-flavoured Markdown reads them: trailing punctuation and an entity are not part of one, a ")"
+ * is only while it closes a "(" inside, and `www.` means `http://www.`.
+ */
+function bareLinks(text: string): string[] {
+  const out: string[] = [];
+  for (const m of text.matchAll(/(?:https?:\/\/|www\.)[^\s<]+/gi)) {
+    const v = m[0];
+    let open = 0;
+    let close = 0;
+    for (const c of v) {
+      if (c === "(") open++;
+      else if (c === ")") close++;
+    }
+    let end = v.length;
+    while (end > 0) {
+      const c = v[end - 1];
+      if (`?!.,:*_~'"`.includes(c)) end--;
+      else if (c === ")" && close > open) {
+        close--;
+        end--;
+      } else if (c === ";") {
+        const entity = /&[a-z0-9]{1,32};$/i.exec(v.slice(Math.max(0, end - 34), end));
+        if (!entity) break;
+        end -= entity[0].length;
+      } else break;
+    }
+    const link = v.slice(0, end);
+    out.push(/^www\./i.test(link) ? `http://${link}` : link);
+  }
+  return out;
+}
+
+/**
+ * The web links a text shows, as the proxy compares them: bare ones, and the destinations of its Markdown links and
+ * images (`[x](url)`, `[x](<url>)`, `[r]: url`) read as the renderer reads them, so `…/Function_(mathematics)` and
+ * `?a=1&amp;b=2` are decided as shown. The card a chat shows over a link fetches its page with no click, so a link is
+ * decided like a picture: the same verdict says the hub may fetch it.
  */
 export function textLinks(text: string): string[] {
   const out = new Set<string>();
-  for (const v of linksIn(text)) {
-    const href = parseImageUrl(v)?.href;
-    if (href) out.add(href);
+  // Only what may read as a web address (an entity or escape may still spell one) reaches URL parsing, which throws on the rest.
+  const add = (raw: string | undefined) => {
+    if (raw && /^\s*(?:https?:|www\.)|[&\\]/i.test(raw)) for (const h of hrefs(/^www\./i.test(raw) ? `http://${raw}` : raw)) out.add(h);
+  };
+  for (const v of linksIn(text)) add(v);
+  for (const v of bareLinks(text)) add(v);
+  // Read in place (no copy per "]("): a destination ends at the next "(" outside one pair, so reads never overlap.
+  const dest = new RegExp(DEST.source.slice(1), "y");
+  for (let i = text.indexOf("]("); i >= 0; i = text.indexOf("](", i + 2)) {
+    dest.lastIndex = i + 2;
+    const m = dest.exec(text);
+    const raw = m?.[1] ?? m?.[2];
+    if (raw && raw.length <= MAX_DEST) add(raw);
   }
+  if (text.includes("]:")) for (const m of text.matchAll(DEFINITION)) add(m[1]);
   return [...out];
 }
 

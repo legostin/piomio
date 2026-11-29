@@ -210,6 +210,18 @@ describe("link cards", () => {
     expect(decodePage(Buffer.from("<meta charset=koi8-r>\xd0\xd2", "latin1"), "text/html")).toContain("пр");
   });
 
+  it("reads a hostile page in linear time", () => {
+    const url = new URL("https://www.example.com/a/b?x=1");
+    const start = performance.now();
+    const pages = ["<meta ".repeat(87_000), `${"<meta".repeat(100_000)}>`, `<meta ${"a".repeat(16_000)}>`.repeat(30), `<meta ${"a ".repeat(8000)}>`.repeat(30), `<meta a='${"b='".repeat(4000)}>`.repeat(30), "<title>".repeat(70_000), "<link ".repeat(80_000)];
+    for (const page of pages) {
+      parseLinkPreview(page, url);
+      decodePage(Buffer.from(page), "text/html");
+    }
+    expect(performance.now() - start).toBeLessThan(1000);
+    expect(parseLinkPreview(`<TITLE>Hi</title><META property="og:image" content="/i.png"><meta property=og:title content=Plain><link rel=icon href=/f.png>`, url)).toMatchObject({ title: "Plain", image: "https://www.example.com/i.png", icon: "https://www.example.com/f.png" });
+  });
+
   it("fetches the start of a page, follows checked redirects, caches the card and refuses what is no page", async () => {
     const dataDir = mkdtempSync(join(tmpdir(), "owl-links-"));
     const svc = new MediaService({ dataDir, version: "9.9.9", resolve });
