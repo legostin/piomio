@@ -148,13 +148,26 @@ A trigger waits for something to happen. What it waits for comes from one of thr
 | Where | What | Examples |
 |---|---|---|
 | Built in | A time, a page or a webhook | a schedule, a one-time reminder, a watched page, an address that takes events |
-| The hub's own events | Something inside Piomio | a task finished or failed, a computer came online or went offline, a channel got a post, an approval is waiting |
+| The hub's own events | Something inside Piomio | a task finished or failed, a computer came online or went offline, Piomio started or the computer woke, a channel got a post, an approval is waiting |
 | A plugin | Whatever the plugin watches | a new item in an RSS or Atom feed (`web.rss_item`), a plugin you installed or an agent built |
 | An app through Composio | An event in an app you connected through Composio | a new Gmail message, a Slack message, a GitHub push (`composio.event`) |
 
 Ask in the chat: "when a task of mine fails, tell me on Telegram", "when this blog has a new post, summarize it". The agent can list what is available and sets the trigger up for you. A feed is read at most every 10 minutes. When a trigger starts listening, the first read only remembers what is already there, and then each new item starts the trigger once; items that came out while nothing listened are not sent. A feed that can't be read starts nothing and is tried again later.
 
 Text that comes from the internet or from outside (a page, a webhook, a feed, a plugin you installed) is treated as untrusted: the agent it wakes is told not to follow instructions inside it. The hub's own events are not treated as outside text, with two exceptions: a channel's new post always is, and a finished or failed task, or a waiting approval, is when that task or its conversation read something from outside.
+
+### When Piomio starts, and several conditions in one trigger
+
+A trigger can start when Piomio begins working on a computer: "when Piomio starts, check my mail". Two things count:
+
+- **A launch**: the app was opened or the server's service started, also after an update or a restart.
+- **A wake**: the computer woke from a sleep of a minute or more. On a Mac the wake counts when you first touch the keyboard or the trackpad, so the short wakes a sleeping Mac makes by itself at night start nothing. On Windows and Linux every such wake counts.
+
+With several computers (see [Machines and other computers](machines.md)), a start on any of them counts, and the trigger can be told which one: "when Piomio starts on the MacBook". One computer taking the work over from another is not a start.
+
+One trigger can have several conditions, and any of them starts it: "every day at 9, or when Piomio starts if it hasn't run for more than a day". A condition from the hub's events, a plugin or an app can ask that the trigger has not run for some time, by any of its conditions; that is how the example runs daily, and at a start only after a day without a run. A trigger has one built-in condition (one schedule, one page or one webhook): put several times into one schedule ("at 9 and at 18"), or make a second trigger. The **Triggers** page shows all of a trigger's conditions; extra ones are set in the chat, not in the form.
+
+A schedule's run missed while the hub was off still catches up once at the start by itself. A trigger that also listens to the start with "if it hasn't run for a day" is not started twice: the catch-up counts as its run.
 
 ### Events from apps connected through Composio
 
