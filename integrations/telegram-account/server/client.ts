@@ -40,6 +40,8 @@ export interface TgMessage {
   sender?: string;
   text: string;
   replyTo?: number;
+  /** The message mentions the account (an @mention, or a reply to one of its messages, as Telegram counts it). */
+  mentioned?: boolean;
   forwardedFrom?: string;
   media?: TgMedia;
 }
@@ -102,6 +104,10 @@ export interface TgClient {
   sendFile(chatId: string, file: TgFile, o?: { caption?: string; replyTo?: number }): Promise<TgMessage>;
   /** New messages as they arrive, with their chat. Returns the unsubscribe. */
   onMessage(cb: (message: TgMessage, chat: TgChat) => void): () => void;
+  /** Messages edited, with their chat. Returns the unsubscribe. */
+  onEdit(cb: (message: TgMessage, chat: TgChat) => void): () => void;
+  /** Messages deleted: their chat when Telegram says (channels and supergroups), else undefined. Returns the unsubscribe. */
+  onDelete(cb: (chatId: string | undefined, ids: number[]) => void): () => void;
   /** Telegram ended the session (the person removed the device there). */
   onSignedOut(cb: () => void): () => void;
 }
