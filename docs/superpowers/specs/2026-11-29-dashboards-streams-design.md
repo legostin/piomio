@@ -130,10 +130,11 @@ interface Stream {
 **Storage** (`packages/core/src/streams/`, tables in `db.ts`, all three in `MAIN_TABLES`):
 
 - `streams`: one row per stream.
-- `stream_chunks(stream_id, start, n, min, max, sum, first_at, last_at, data)`, primary key `(stream_id, start)`:
-  a row is a run of the stream's points from `start` (aligned to the minute), closed by a count of points or by time,
-  whichever comes first, so a fast stream's rows are short in time and a slow one's long; `data` is the points,
-  packed. The summary columns let a long range be drawn without unpacking.
+- `stream_chunks(stream_id, start, n, min, max, sum, last_at, last, data)`, primary key `(stream_id, start)`:
+  a row is a run of the stream's points from `start` (its first point's time), closed by a count of points or by
+  time, whichever comes first, so a fast stream's rows are short in time and a slow one's long; `data` is the points,
+  packed. The summary columns let a long range be drawn without unpacking, and give the stream's last value without
+  a write to its own row for every point.
 - `stream_items(stream_id, key, at, external, data)`.
 - Writes happen on the leading hub only (tools, plugins and the trigger engine already run there). The open row's
   new points wait in memory and are written every 30 s and when the hub stops. A read on the leader merges the tail
@@ -369,6 +370,9 @@ type Period = "1h" | "6h" | "24h" | "7d" | "30d";
 
 ## Docs
 
-`docs/guide/{en,ru}/dashboards.md` (boards, streams, conditions; in the index), the triggers pages (the new source),
-`plugins.md` (streams for plugin authors) and `agents.md` (code mode: `tools.stream_write`); `uptime.md` for the
-integration.
+`docs/guide/{en,ru}/streams.md` (step 1: streams, who writes, `pio.streams`) and `dashboards.md` (step 2: boards;
+step 3 adds conditions), both in the index; the triggers pages (the new source), `plugins.md` (streams for plugin
+authors) and `agents.md` (code mode: `tools.stream_write`); `uptime.md` for the integration.
+
+Plans: `docs/superpowers/plans/2026-11-29-streams.md` is step 1; each later step gets its plan when the one before it
+is merged.
