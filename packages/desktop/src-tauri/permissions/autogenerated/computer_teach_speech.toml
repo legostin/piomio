@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-computer-teach-speech"
+description = "Enables the computer_teach_speech command without any pre-configured scope."
+commands.allow = ["computer_teach_speech"]
+
+[[permission]]
+identifier = "deny-computer-teach-speech"
+description = "Denies the computer_teach_speech command without any pre-configured scope."
+commands.deny = ["computer_teach_speech"]

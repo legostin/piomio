@@ -2,16 +2,17 @@
 // node, and what is refused. The apps are the testkit's stand-in.
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { AgentDef, ComputerApp } from "@piomio/shared";
+import type { AgentDef, ComputerApp, ToolResult } from "@piomio/shared";
 import { fakeApp, freePort, startFakeComputer, type FakeComputer } from "@piomio/testkit";
 import { AppLink, PolicyStore, createNodeDaemon, pair, type NodeDaemon } from "@piomio/node";
 import { Hub } from "../src/app.ts";
 import { loadConfig } from "../src/config.ts";
 import { createCoreCall } from "../src/core-call.ts";
-import { suggestRule } from "../src/policy/engine.ts";
+import { skillRunAllows, suggestRule } from "../src/policy/engine.ts";
+import { allowRule, appRule } from "../src/taught-skills.ts";
 
 const root = realpathSync.native(mkdtempSync(join(tmpdir(), "obc-")));
 let hub: Hub;
@@ -106,6 +107,69 @@ describe("computer use from the hub", () => {
     hub.saveAgent(agent("clerk", [studio]), "test");
     await expect(core("computer", "computer.call", { machine: "local", method: "status", agentId: "clerk" })).rejects.toThrow("clerk works only on studio.");
     expect(await core("computer", "computer.call", { machine: "studio", method: "status", agentId: "clerk" })).toMatchObject({ version: 1 });
+  });
+
+  describe("a skill that belongs to computers", () => {
+    let studio = "";
+    let chat = "";
+    /** A background task's session, as a trigger's run: following `skill` when it names one. */
+    const run = (skill?: string): string => {
+      const task = hub.store.createTask({ agentId: "runner", title: "Digest", goal: "Send the digest", background: true, createdBy: "trigger", status: "running", ...(skill ? { skill } : {}) });
+      return hub.store.createSession({ conversationId: task.conversationId, taskId: task.id, agentId: "runner", brainRef: "fake@local", background: true }).row.id;
+    };
+    const status = (machine: string, sessionId: string) => core("computer", "computer.call", { machine, method: "status", sessionId });
+
+    beforeAll(() => {
+      studio = hub.machines.find("studio")!.id;
+      hub.saveAgent(agent("runner"), "test");
+      chat = hub.store.createSession({ conversationId: hub.store.agentConversation("runner").id, agentId: "runner", brainRef: "fake@local", background: false }).row.id;
+      const dir = join(hub.config.dataDir, "skills", "notes-digest");
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, "SKILL.md"), "---\nname: notes-digest\ndescription: Sends the digest from Notes\ntaught: true\napps:\n  - id: com.apple.Notes\n    name: Notes\n---\nOpen Notes and send the digest.");
+      hub.reindex();
+      hub.skills.machines!.set("notes-digest", [studio]);
+    });
+
+    it("a task that follows it reaches only its computers", async () => {
+      const bound = run("notes-digest");
+      await expect(status("local", bound)).rejects.toThrow('The skill "notes-digest" works only on studio.');
+      await expect(status("server", bound)).rejects.toThrow('The skill "notes-digest" works only on studio.');
+      expect(await status("studio", bound)).toMatchObject({ version: expect.any(Number) });
+      // By the id of the machine too, as its rules name it.
+      expect(await status(studio, bound)).toMatchObject({ version: expect.any(Number) });
+    });
+
+    it("a chat, a task with no skill or with one that is not bound, and an unknown session go where they went", async () => {
+      for (const sessionId of [chat, run(), run("free-skill"), "s_nobody"]) expect(await status("local", sessionId)).toMatchObject({ version: expect.any(Number) });
+    });
+
+    it("skill_load says where it works, which of its computers is gone, and the exact calls its card covers", async () => {
+      const textOf = (r: ToolResult) => r.content.map((c) => (c.type === "text" ? c.text : "")).join("\n");
+      hub.skills.machines!.set("notes-digest", [studio, "mach_sold"]);
+      hub.rules.create(allowRule("notes-digest", { app: "com.apple.Notes", label: "Send" }, studio));
+      hub.rules.create(appRule("notes-digest", { id: "com.apple.Notes" }, studio));
+      // Another skill's rule is not this one's.
+      hub.rules.create(appRule("other", { id: "com.apple.mail" }, studio));
+      try {
+        const loaded = textOf(await hub.gateway.call(chat, "skill_load", { name: "notes-digest" }));
+        expect(loaded).toContain("Open Notes and send the digest.");
+        expect(loaded).toContain(`This skill works only on studio (machine "${studio}"), machine "mach_sold" (no longer paired with the hub).`);
+        expect(loaded).toContain("Pass app and machine exactly so, or the person is asked:");
+        expect(loaded).toContain(`- computer_app {app: "com.apple.Notes", machine: "${studio}"}\n- computer_submit {app: "com.apple.Notes", machine: "${studio}", label: "Send"}`);
+        expect(loaded).not.toContain("com.apple.mail");
+        // A skill that belongs to no computer says nothing of it.
+        hub.skills.machines!.set("notes-digest", []);
+        expect(textOf(await hub.gateway.call(chat, "skill_load", { name: "notes-digest" }))).not.toContain("works only on");
+      } finally {
+        hub.skills.machines!.set("notes-digest", [studio]);
+      }
+    });
+
+    it("its background run may work in the apps: the computer tools are a taught skill's own", () => {
+      expect(skillRunAllows([], "notes-digest", "computer_click", "runner")).toBe(true);
+      expect(skillRunAllows([], undefined, "computer_type", "runner")).toBe(true);
+      expect(skillRunAllows([], "notes-digest", "gmail_send_message", "runner")).toBe(false);
+    });
   });
 
   it("makes an always-allow rule for an app on a computer, not for the tool", () => {

@@ -108,8 +108,7 @@ pub fn of_pid(pid: i32) -> Option<(String, String)> {
 
 /// The process of the app that has the keyboard. Accessibility is asked first: it answers for this very moment,
 /// while NSWorkspace's word on who is in front reaches a background app like this one late, or not until this app
-/// itself is clicked. (Seen on macOS 27: the person's input in an agent's app went unseen, and keys typed into
-/// another app counted as the earlier app's.)
+/// itself is clicked. (Seen on macOS 27: keys typed into another app counted as the earlier app's.)
 fn front_pid() -> Option<i32> {
   if let Some(pid) = El::system().and_then(|s| s.element("AXFocusedApplication")).and_then(|a| a.pid()) {
     return Some(pid);
@@ -120,6 +119,12 @@ fn front_pid() -> Option<i32> {
 /// The app in front.
 pub fn frontmost() -> Option<(String, String)> {
   of_pid(front_pid()?)
+}
+
+/// The app in front: its process and its bundle id.
+pub fn frontmost_pid() -> Option<(i32, String)> {
+  let pid = front_pid()?;
+  Some((pid, of_pid(pid)?.0))
 }
 
 /// An app's windows, as Accessibility lists them (none without the permission).

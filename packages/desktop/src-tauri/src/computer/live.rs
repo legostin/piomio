@@ -15,12 +15,14 @@ use tauri::{AppHandle, Manager};
 use super::act::{self, How};
 use super::apps::{self, Running};
 use super::ax::{self, El};
-use super::person::{self, Activity, Queue, Tracker};
+use super::person::{Activity, Queue, Tracker};
 use super::picture::{self, Frames, Geometry};
 use super::rpc::{self, Backend};
+use super::teach::{self, Teaching};
 use super::tree::{self, Bounds, Node, Opts};
-use super::{cursor, guard, keys};
+use super::{cursor, guard, keys, watch};
 use crate::pio::control;
+use crate::pio::Rect;
 
 impl Node for El {
   fn role(&self) -> String {
@@ -66,7 +68,7 @@ struct Spot {
 /// This Mac's computer-use state.
 pub struct Computer {
   /// This app's bundle id: closed to agents.
-  own: String,
+  pub(super) own: String,
   next_ref: AtomicU64,
   /// Each app's last few trees, oldest first.
   trees: Mutex<HashMap<String, Vec<Generation>>>,
@@ -74,8 +76,12 @@ pub struct Computer {
   pictures: Mutex<HashMap<String, Geometry>>,
   frames: Frames,
   spots: Mutex<HashMap<String, Spot>>,
-  tracker: Mutex<Tracker>,
-  activity: Queue,
+  pub(super) tracker: Mutex<Tracker>,
+  pub(super) activity: Queue,
+  /// The demonstration the person gives, and what they do in the agents' apps.
+  pub(super) teach: Teaching,
+  /// Where the window to draw a frame in is, while it is up.
+  pub(super) overlay: Mutex<Option<Rect>>,
 }
 
 #[link(name = "CoreGraphics", kind = "framework")]
@@ -91,7 +97,7 @@ extern "C" {
 }
 
 /// Is the screen locked (or no one logged in at it)?
-fn locked() -> bool {
+pub(super) fn locked() -> bool {
   unsafe {
     let d = CGSessionCopyCurrentDictionary();
     if d.is_null() {
@@ -371,6 +377,7 @@ impl Live {
       other => return Err(format!("refused: no kind {other}")),
     };
     st.tracker.lock().unwrap().acted(&r.id, Instant::now());
+    watch::agent_acted();
     if let Some(at) = spot {
       st.spots.lock().unwrap().insert(key(&r.id), Spot { at, when: Instant::now() });
       // On the Mac's own screen only where the app's window is what shows there: not over what covers it.
@@ -417,6 +424,7 @@ impl Live {
     std::thread::sleep(Duration::from_millis(500));
     act::key(r.pid, &enter);
     st.tracker.lock().unwrap().acted(&r.id, Instant::now());
+    watch::agent_acted();
     Ok(Value::Null)
   }
 
@@ -524,21 +532,7 @@ fn strip_nulls(v: Value) -> Value {
 
 /// The tap that sees the person's input needs Accessibility: tried again until it is there.
 fn ensure_tap(app: &AppHandle) {
-  if !ax::trusted() {
-    return;
-  }
-  let app = app.clone();
-  person::start(Box::new(move || {
-    let Some(st) = app.try_state::<Computer>() else { return };
-    // While the person has handed the whole screen over, the input is the agent's own.
-    if control::is_on(&app) {
-      return;
-    }
-    let Some((id, _)) = apps::frontmost() else { return };
-    if st.tracker.lock().unwrap().input(&id, Instant::now()) {
-      st.activity.push(Activity::Person { app: id, at: person::unix_ms() });
-    }
-  }));
+  watch::start(app);
 }
 
 impl Backend for Live {
@@ -548,7 +542,7 @@ impl Backend for Live {
       "status" => {
         let perms = crate::pio::screen::permissions();
         ensure_tap(&self.app);
-        Ok(json!({ "version": 1, "permissions": { "screen": perms.screen, "accessibility": perms.accessibility }, "locked": locked(), "control": control::is_on(&self.app) }))
+        Ok(json!({ "version": super::VERSION, "permissions": { "screen": perms.screen, "accessibility": perms.accessibility }, "locked": locked(), "control": control::is_on(&self.app) }))
       }
       "settings.open" => {
         let pane = str_of(&p, "pane").ok_or("refused: settings.open takes a pane")?;
@@ -590,6 +584,12 @@ impl Backend for Live {
         let (seq, events) = st.activity.after(since, Duration::from_secs(1));
         Ok(json!({ "seq": seq, "events": events }))
       }
+      "teach.begin" => teach::begin(&self.app, &p),
+      "teach.poll" => teach::poll(&self.app, &p),
+      "teach.say" => teach::say(&self.app, &p),
+      "teach.end" => teach::end(&self.app, str_of(&p, "how").unwrap_or("")).map(|_| Value::Null),
+      "teach.take" => teach::take(&self.app),
+      "record.take" => teach::record_take(&self.app, &p),
       other => Err(format!("refused: no method {other}")),
     }
   }
@@ -626,6 +626,8 @@ pub fn start(app: &AppHandle) -> Option<(String, String)> {
     spots: Mutex::new(HashMap::new()),
     tracker: Mutex::new(Tracker::default()),
     activity: Queue::default(),
+    teach: Teaching::default(),
+    overlay: Mutex::new(None),
   });
   let path = std::env::temp_dir().join(format!("piomio-computer-{}.sock", std::process::id()));
   let _ = std::fs::remove_file(&path);

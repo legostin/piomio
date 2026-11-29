@@ -17,6 +17,8 @@ export interface ComputersDeps {
   callMachine<T>(machine: string, method: string, params: unknown, timeoutMs: number): Promise<T>;
   /** The computers an agent is bound to (AgentDef.machines), and its name for a refusal. */
   agent(agentId: string): { name: string; machines?: string[] } | undefined;
+  /** The skill a session's task follows, when that skill belongs to computers (skill_machines): its name and their ids. */
+  skillOf?(sessionId: string): { name: string; machines: string[] } | undefined;
 }
 
 export interface ComputerWithUse {
@@ -46,17 +48,19 @@ export class Computers {
     return out;
   }
 
-  async call<T>(o: { machine: string; method: string; params?: unknown; agentId?: string; timeoutMs?: number }): Promise<T> {
+  /** `sessionId`: the session the call is made for; a run of a skill that belongs to computers stays on them. */
+  async call<T>(o: { machine: string; method: string; params?: unknown; agentId?: string; sessionId?: string; timeoutMs?: number }): Promise<T> {
     if (!isComputerMethod(o.method)) throw new Error(`computer.call has no method ${String(o.method)}`);
     const all = this.d.computers();
     const id = this.d.resolve(String(o.machine ?? ""));
     const c = id ? all.find((x) => x.id === id) : undefined;
     if (!c) throw new Error(`No computer named "${o.machine}". Computers: ${all.map((x) => x.name).join(", ")}.`);
+    const named = (machines: string[]) => machines.map((m) => all.find((x) => x.id === this.d.canonical(m === "local" ? this.d.here() : m))?.name ?? m).join(", ");
     const agent = o.agentId ? this.d.agent(o.agentId) : undefined;
-    if (agent && !onMachine(c.id, agent.machines, this.d.here(), this.d.canonical)) {
-      const names = (agent.machines ?? []).map((m) => all.find((x) => x.id === this.d.canonical(m === "local" ? this.d.here() : m))?.name ?? m).join(", ");
-      throw new Error(`${agent.name} works only on ${names}.`);
-    }
+    if (agent && !onMachine(c.id, agent.machines, this.d.here(), this.d.canonical)) throw new Error(`${agent.name} works only on ${named(agent.machines ?? [])}.`);
+    // A skill taught in an app belongs to its Macs: what it was shown, and what its card allowed, is there.
+    const skill = o.sessionId ? this.d.skillOf?.(o.sessionId) : undefined;
+    if (skill && !onMachine(c.id, skill.machines, this.d.here(), this.d.canonical)) throw new Error(`The skill "${skill.name}" works only on ${named(skill.machines)}.`);
     const via = await this.via(c);
     if (!via) throw new Error(`${c.name} cannot do this: it needs the Piomio desktop app on a Mac.`);
     if (!via.online) throw new Error(`${c.name} is offline.`);

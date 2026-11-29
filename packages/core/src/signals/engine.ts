@@ -713,6 +713,24 @@ export class TriggerEngine {
     t.machineName = m.name;
   }
 
+  /**
+   * A skill that belongs to computers (one taught in an app on a Mac) runs on one of them: with no machine the trigger
+   * takes the skill's first (the first the hub still has), and another computer is refused. Its runs then wait while
+   * that computer is off, as any trigger's with a machine do. A skill that is not bound changes nothing.
+   */
+  private async setSkillMachine(t: Trigger): Promise<void> {
+    const own = t.skill ? (this.ctx.skillMachines?.(t.skill) ?? []) : [];
+    if (!own.length || (t.machine && own.includes(t.machine))) return;
+    const list = await this.computers();
+    if (t.machine) {
+      const machines = own.map((id) => list.find((x) => x.id === id)?.name ?? id).join(", ");
+      throw new ValidationError("skillMachine", `The skill "${t.skill}" works only on ${machines}: leave machine out, or set it to one of them`, { skill: t.skill!, machines });
+    }
+    const m = own.flatMap((id) => list.find((x) => x.id === id) ?? [])[0];
+    t.machine = m?.id ?? own[0];
+    t.machineName = m?.name ?? own[0];
+  }
+
   private async assertAgent(id: string): Promise<void> {
     const agents = await this.agents();
     if (agents.length && !agents.some((a) => a.id === id)) {
@@ -734,6 +752,7 @@ export class TriggerEngine {
     await this.assertAgent(t.agentId);
     this.assertScriptRun(t);
     await this.setMachine(t, input.machine);
+    await this.setSkillMachine(t);
     t.state.nextRunAt = computeNextRun(t, this.tz, now)?.toISOString();
     this.triggers.set(t.id, t);
     await this.save(t);
@@ -753,6 +772,8 @@ export class TriggerEngine {
       // Checked when it is turned on or pointed elsewhere: a skill that lost its script later is the run's to say.
       if (patch.scriptRun !== undefined || next.skill !== cur.skill || next.agentId !== cur.agentId) this.assertScriptRun(next);
       await this.setMachine(next, patch.machine);
+      // Checked when the skill or the computer changes: a skill bound to computers later is the run's to say.
+      if (patch.machine !== undefined || next.skill !== cur.skill) await this.setSkillMachine(next);
       next.state.nextRunAt = computeNextRun(next, this.tz, now)?.toISOString();
       this.triggers.set(id, next);
       await this.save(next);

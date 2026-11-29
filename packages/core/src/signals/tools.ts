@@ -57,11 +57,14 @@ const FIELDS: Record<string, JsonSchema> = {
   machine: {
     type: "string",
     description:
-      "Computer id or name every run happens on, when the work needs that computer's files, apps or hardware (default: wherever the agent's brain runs). See task_agents for the computers. An empty string clears it.",
+      "Computer id or name every run happens on, when the work needs that computer's files, apps or hardware (default: wherever the agent's brain runs). See task_agents for the computers. An empty string clears it. " +
+      "With a `skill` that belongs to computers (one taught in an app on a Mac), it is one of them: left out, the skill's first one.",
   },
   skill: {
     type: "string",
-    description: "A skill every run follows, e.g. one the person taught by showing (\"order water every Friday\"); its runs may click and type as the skill says. An empty string clears it.",
+    description:
+      "A skill every run follows, e.g. one the person taught by showing (\"order water every Friday\"); its runs may click and type as the skill says. " +
+      "A skill taught in an app on a Mac belongs to that Mac: the runs happen there (the trigger takes it as its `machine`) and wait while it is off. An empty string clears it.",
   },
   scriptRun: {
     type: "object",
@@ -363,6 +366,7 @@ export function registerTools(ctx: TriggerHost, e: TriggerEngine): void {
       "heartbeat (a proactive review at fixed local times on chosen weekdays), signal (only `on`, other sources). " +
       "When the runs need a particular computer (its files, apps, hardware), set `machine`: every run happens there. " +
       "When each run should do a skill the person taught (\"order water every Friday\"), set `skill` to its name; when that skill's script does the whole job, add `scriptRun` and the runs need no model. " +
+      "A skill taught in an app on a Mac runs on that Mac: leave `machine` out and the trigger takes it; another computer is refused. " +
       `${PIPELINE} Returns the trigger id.`,
     effect: "local-write",
     // A trigger outlives the session: after outside content (a page could ask for one) the person says yes on a card.

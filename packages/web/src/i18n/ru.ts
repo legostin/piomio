@@ -1477,6 +1477,7 @@ export default {
   "triggers.error.agentArchived": "Агент в архиве",
   "triggers.error.unknownAgent": "Неизвестный агент \"{id}\". Доступны: {available}",
   "triggers.error.unknownMachine": "Нет компьютера \"{machine}\". Компьютеры: {available}",
+  "triggers.error.skillMachine": "Скилл «{skill}» работает только на: {machines}",
   "triggers.error.machineOffline": "Компьютер \"{machine}\" не в сети",
   "triggers.error.machineGone": "Компьютер \"{machine}\" больше не подключён к хабу",
   "triggers.error.checkWatchOnly": "Проверить сейчас можно только триггер слежения (watch)",

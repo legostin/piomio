@@ -17,14 +17,20 @@ pub mod guard;
 pub mod keys;
 pub mod person;
 pub mod picture;
+pub mod record;
 #[cfg(unix)]
 pub mod rpc;
+pub mod teach;
 pub mod tree;
+pub mod watch;
 
 #[cfg(target_os = "macos")]
 mod live;
 
 use std::sync::OnceLock;
+
+/// What `hello` and `status` say this app can do: 2 adds recording what the person shows (`teach.*`, `record.take`).
+pub const VERSION: u32 = 2;
 
 /// The socket's path and token, once it listens.
 static LINK: OnceLock<(String, String)> = OnceLock::new();

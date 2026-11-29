@@ -492,3 +492,7 @@ folder; its socket driven by hand). macOS 27.3.
 - **Not checked here** (they need the person at the Mac or a brain's turn): the whole-screen confirmation and red
   frame with an agent's name, the open/save panel answer, the agent's cursor overlay, a real brain driving the tools,
   takeover from the phone, a paired Mac.
+- **2026-11-29, with the person at the Mac:** the person's input in an agent's app was not always seen, because
+  `NSWorkspace.frontmostApplication` reaches a background app late; the focused application is asked of
+  Accessibility now, and typing in TextEdit after an agent's act gives `person` activity. Stop and Pause were
+  stepped around by calling `computer_app` again: fixed.

@@ -75,6 +75,8 @@ export interface CoreTriggersDeps {
   sources?: Pick<SignalSources, "list" | "sync" | "start" | "stop"> & Partial<Pick<SignalSources, "check" | "refused">>;
   /** Why an agent cannot run a skill's script with no model (TriggerHost.skillScript); unset: not checked. */
   skillScript?: (name: string) => string | undefined;
+  /** The computers a skill belongs to, as triggers name computers (TriggerHost.skillMachines); unset: no skill is bound. */
+  skillMachines?: (name: string) => string[];
 }
 
 /** What one start registered: released together, so a stop during a start takes back exactly that start's. */
@@ -385,6 +387,7 @@ export class CoreTriggers {
       core: { call: (method, params) => open(() => d.coreCall(TRIGGERS_ID, method, params) as Promise<any>, true) },
       ...(fetch ? { fetch: (url, init) => open(() => fetch(url, init)) } : {}),
       ...(d.skillScript ? { skillScript: d.skillScript } : {}),
+      ...(d.skillMachines ? { skillMachines: d.skillMachines } : {}),
       pipeline,
       // Listed in the hub language (trigger_sources is for the model); a sync once the session closed does nothing.
       ...(d.sources

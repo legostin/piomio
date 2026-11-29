@@ -4,7 +4,7 @@
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createHmac } from "node:crypto";
-import { mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Approval, ToolCallContext } from "@piomio/shared";
@@ -207,6 +207,25 @@ describe("the hub's trigger engine", () => {
     const task = await until(() => hub.store.listTasks({ limit: 50 }).find((t) => t.triggerId === id), "the webhook's task");
     expect(task).toMatchObject({ agentId: "assistant", background: true, createdBy: "trigger" });
     expect(task.goal).toContain("42");
+  });
+
+  it("a trigger with a skill that belongs to a computer takes that computer, named as triggers name it", async () => {
+    const dir = join(hub.config.dataDir, "skills", "mail-report");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "SKILL.md"), "---\nname: mail-report\ndescription: Sends the report from Mail\ntaught: true\napps:\n  - id: com.apple.mail\n    name: Mail\n---\nSend it.");
+    hub.reindex();
+    // Bound to the hub's own computer, by the id the hub's computers have; a trigger calls it "local".
+    hub.skills.machines!.set("mail-report", [hub.here()]);
+    const made = textOf(await hub.tools.get("trigger_create")!.invoke({ kind: "schedule", name: "Report", prompt: "Send the report.", cron: "0 9 * * 5", skill: "mail-report" }, call));
+    expect(made).toContain(`runs on the computer ${hub.machines.localName()}; follows the skill mail-report`);
+    const id = /trigger (t_[0-9a-f]+)/.exec(made)![1];
+    expect(hub.triggers.engine!.get(id)).toMatchObject({ skill: "mail-report", machine: "local" });
+    // A computer the hub does not have is not one of the skill's.
+    hub.skills.machines!.set("mail-report", ["mach_elsewhere"]);
+    const refused = await hub.tools.get("trigger_update")!.invoke({ id, machine: "local" }, call);
+    expect(refused.isError).toBe(true);
+    expect(textOf(refused)).toContain('The skill "mail-report" works only on mach_elsewhere');
+    hub.skills.machines!.set("mail-report", []);
   });
 
   it("asks the person before an agent gives a script a host its trigger did not have", async () => {

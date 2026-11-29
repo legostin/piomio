@@ -1,7 +1,9 @@
 // Skills the person taught by showing a task in the agents' browser (docs/superpowers/specs/2026-10-31-teach-mode-design.md).
 // hub_skill_save writes one on the person's tap: <dataDir>/skills/<name>/SKILL.md (frontmatter `taught: true`, `sites`)
 // with the files the agent keeps from the recording, and one browser_submit rule per click the person pre-approved
-// (created via "skill", noted `skill:<name>`). Errors are English: they go back to the model.
+// (created via "skill", noted `skill:<name>`). A skill shown in an app on a Mac (computer_teach) names its `apps` and
+// belongs to that Mac: a computer_app rule per app and a computer_submit rule per pre-approved press, for each of its
+// computers. Errors are English: they go back to the model.
 
 import { cpSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, extname, join, resolve, sep } from "node:path";
@@ -9,11 +11,11 @@ import { stringify as toYaml } from "yaml";
 import type { Locale, Rule, RuleCondition } from "@piomio/shared";
 import { hostOf, parseFrontmatter } from "@piomio/shared";
 import { tFor } from "./i18n.ts";
-import { skillRuleNote } from "./policy/engine.ts";
+import { isSkillRule, skillRuleNote } from "./policy/engine.ts";
 import type { RuleStore } from "./policy/rules.ts";
 import { MAX_SCRIPT_BYTES } from "./signals/sandbox.ts";
 import { SKILL_SCRIPT_FILE, SKILL_SCRIPT_PREV } from "./skill-scripts.ts";
-import { USER_SKILLS, type Skill, type SkillIndex } from "./skills.ts";
+import { USER_SKILLS, type Skill, type SkillApp, type SkillIndex } from "./skills.ts";
 
 export const SKILL_NAME_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
 export const MAX_SKILL_DESCRIPTION = 300;
@@ -23,15 +25,22 @@ export const MAX_SKILL_FILE_BYTES = 5 * 1024 * 1024;
 const MAX_SITES = 20;
 const MAX_ALLOW = 10;
 const MAX_LABEL = 120;
+const MAX_APPS = 10;
+const MAX_APP_ID = 200;
+const MAX_APP_NAME = 100;
+const MAX_APP_VERSION = 40;
 
 /**
  * What the person agreed may run without a card: a click (browser_submit on `site`, on the control named `label`), a
- * request of the agent's own (browser_request_send of `request.method` to an address that starts as
- * `request.address` does), or a call of another tool (`tool`) whose input is as `where` says.
+ * press in an app on the skill's Mac (computer_submit in `app`, on the control named `label`), a request of the
+ * agent's own (browser_request_send of `request.method` to an address that starts as `request.address` does), or a
+ * call of another tool (`tool`) whose input is as `where` says.
  */
 export interface SkillAllow {
   /** The site of a click or a request; a tool's call names none. */
   site?: string;
+  /** Instead of a site: the app of a press, by its bundle id (one of the skill's `apps`). */
+  app?: string;
   label?: string;
   request?: { method: string; address: string };
   /** A tool other than the browser's two, with what its input must be: every condition holds, or the call asks. */
@@ -96,6 +105,10 @@ export interface SkillSave {
   files: string[];
   sites: string[];
   allow: SkillAllow[];
+  /** The apps it works in on a Mac; none for a skill of the browser or of tools alone. */
+  apps: SkillApp[];
+  /** With `apps`: the Mac it was taught on, as the agent named it (an id or a name; the hub resolves it). */
+  machine?: string;
   replaces?: string;
   /** The skill's script (skill-scripts.ts): JavaScript for the mechanical part of the task, run with skill_run. */
   script?: string;
@@ -123,9 +136,17 @@ export function labelCondition(label: string): RuleCondition {
   return /\d/.test(l) ? { field: "label", op: "glob", value: l.replace(DIGIT_RUN, "*") } : { field: "label", op: "eq", value: l };
 }
 
-/** The rule one pre-approval becomes. */
-export function allowRule(skill: string, a: SkillAllow): Omit<Rule, "id" | "createdAt"> {
+/** The rule one pre-approval becomes; a press in an app is for one computer of the skill (`machine`, its id). */
+export function allowRule(skill: string, a: SkillAllow, machine?: string): Omit<Rule, "id" | "createdAt"> {
   if (a.tool) return { tool: a.tool, conditions: a.where ?? [], decision: "allow", note: skillNote(skill), createdVia: "skill" };
+  if (a.app) {
+    if (!machine) fail("A press in an app is pre-approved on one computer: the rule needs its id.");
+    // A rule is matched against the call's input as written: the app's bundle id and the computer's id.
+    const conditions: RuleCondition[] = [{ field: "app", op: "eq", value: a.app }, labelCondition(a.label ?? ""), { field: "machine", op: "eq", value: machine as string }];
+    if (a.maxAmount !== undefined) conditions.push({ field: "amount", op: "max", value: a.maxAmount });
+    if (a.currency) conditions.push({ field: "currency", op: "eq", value: a.currency });
+    return { tool: "computer_submit", conditions, decision: "allow", note: skillNote(skill), createdVia: "skill" };
+  }
   const site = a.site ?? "";
   const conditions: RuleCondition[] = a.request
     ? // The address is matched from its first character (scheme and host as approved), so nothing before the path can vary.
@@ -134,6 +155,51 @@ export function allowRule(skill: string, a: SkillAllow): Omit<Rule, "id" | "crea
   if (a.maxAmount !== undefined) conditions.push({ field: "amount", op: "max", value: a.maxAmount });
   if (a.currency) conditions.push({ field: "currency", op: "eq", value: a.currency });
   return { tool: a.request ? "browser_request_send" : "browser_submit", conditions, decision: "allow", note: skillNote(skill), createdVia: "skill" };
+}
+
+/** The rule that lets a skill start working in one of its apps on one of its computers without the app's card. */
+export function appRule(skill: string, app: Pick<SkillApp, "id">, machine: string): Omit<Rule, "id" | "createdAt"> {
+  return { tool: "computer_app", conditions: [{ field: "app", op: "eq", value: app.id }, { field: "machine", op: "eq", value: machine }], decision: "allow", note: skillNote(skill), createdVia: "skill" };
+}
+
+/** A pre-approved call in an app as its rule covers it: the input to pass, and its limits in words. */
+function coveredCall(r: Rule): string {
+  const cond = (field: string) => r.conditions.find((c) => c.field === field);
+  const label = cond("label");
+  const input = ["app", "machine", "label"].flatMap((f) => (cond(f) ? [`${f}: ${JSON.stringify(cond(f)!.value)}`] : []));
+  const max = cond("amount");
+  const currency = cond("currency");
+  const limits = [
+    ...(label?.op === "glob" ? ["* is the number shown"] : []),
+    ...(max ? [`amount up to ${max.value}${currency ? ` ${currency.value}` : ""}`] : currency ? [`in ${currency.value}`] : []),
+  ];
+  return `${r.tool} {${input.join(", ")}}${limits.length ? ` (${limits.join("; ")})` : ""}`;
+}
+
+/**
+ * skill_load's last words for a skill that belongs to computers (`machines`: their ids as kept): where it works,
+ * which of them is off or gone, and the calls its card covers there, spelled as the rules hold them (a rule matches
+ * a call's input as written). "" for a skill that is not bound. English: for the model.
+ */
+export function boundSkillNote(name: string, machines: string[], computer: (id: string) => { name: string; online: boolean } | undefined, rules: Rule[]): string {
+  if (!machines.length) return "";
+  const places = machines.map((m) => {
+    const c = computer(m);
+    return c ? `${c.name} (machine "${m}"${c.online ? "" : ", offline now"})` : `machine "${m}" (no longer paired with the hub)`;
+  });
+  // By computer, the app before what is pressed in it.
+  const at = (r: Rule) => machines.indexOf(String(r.conditions.find((c) => c.field === "machine")?.value ?? ""));
+  const covered = rules
+    .filter((r) => isSkillRule(r, name) && (r.tool === "computer_app" || r.tool === "computer_submit") && at(r) >= 0)
+    .map((r) => ({ r, line: coveredCall(r) }))
+    .sort((a, b) => at(a.r) - at(b.r) || a.r.tool.localeCompare(b.r.tool) || a.line.localeCompare(b.line))
+    .map((x) => `- ${x.line}`);
+  return (
+    `\n\n---\nThis skill works only on ${places.join(", ")}. In a task that follows it, computer_app takes no other computer.\n` +
+    (covered.length
+      ? `These calls run there without a card. Pass app and machine exactly so, or the person is asked:\n${covered.join("\n")}`
+      : "None of its calls is pre-approved: computer_app and computer_submit ask the person on a card.")
+  );
 }
 
 const REQUEST_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
@@ -169,6 +235,20 @@ function list(v: unknown, field: string, max: number): unknown[] {
   return v;
 }
 
+/** `apps`: each one the app's bundle id and name (computer_app's result gives both), and the version it was shown in. */
+function skillApps(v: unknown): SkillApp[] {
+  const out = new Map<string, SkillApp>();
+  for (const raw of list(v, "apps", MAX_APPS) as any[]) {
+    const id = typeof raw?.id === "string" ? raw.id.trim() : "";
+    const name = typeof raw?.name === "string" ? raw.name.trim() : "";
+    if (!id || !name || /\s/.test(id) || id.length > MAX_APP_ID || name.length > MAX_APP_NAME) fail('apps: each one is {id, name}: the app\'s bundle id and its name, e.g. {"id": "com.apple.mail", "name": "Mail"}.');
+    const version = typeof raw.version === "string" ? raw.version.trim() : typeof raw.version === "number" ? String(raw.version) : "";
+    if (version.length > MAX_APP_VERSION) fail(`apps: the version of ${name} is too long (at most ${MAX_APP_VERSION} characters).`);
+    if (!out.has(id.toLowerCase())) out.set(id.toLowerCase(), { id, name, ...(version ? { version } : {}) });
+  }
+  return [...out.values()];
+}
+
 /** Check hub_skill_save's fields (not yet the files or the names of other skills: see `checkSkillSave`). */
 export function parseSkillSave(input: any): SkillSave {
   const i = input && typeof input === "object" ? input : {};
@@ -177,16 +257,27 @@ export function parseSkillSave(input: any): SkillSave {
   const description = str(i.description, "description", MAX_SKILL_DESCRIPTION);
   const instructions = str(i.instructions, "instructions", MAX_SKILL_INSTRUCTIONS);
   const files = list(i.files, "files", MAX_SKILL_FILES).map((f) => (typeof f === "string" && f.trim() ? f.trim() : fail("files: each one is a path in your workspace, e.g. downloads/teach-1.md.")));
+  const apps = skillApps(i.apps);
+  const machine = typeof i.machine === "string" ? i.machine.trim() : "";
+  if (apps.length && !machine) fail("machine is required with apps: the Mac the skill was taught on, by its id (computer_app's answer names it) or its name.");
+  if (machine && !apps.length) fail("machine goes with apps: it is the Mac the skill's apps are on. A skill with no apps names no computer.");
   const allow = list(i.allow, "allow", MAX_ALLOW).map((raw: any): SkillAllow => {
     let a: SkillAllow;
     if (raw?.tool !== undefined && raw?.tool !== null && raw?.tool !== "") {
-      if (raw?.label || raw?.request || raw?.site) fail("allow: one entry is a click (site and label), a request, or a tool with where, not several.");
+      if (raw?.label || raw?.request || raw?.site || raw?.app) fail("allow: one entry is a click (site and label), a press in an app (app and label), a request, or a tool with where, not several.");
       if (raw?.maxAmount !== undefined || raw?.currency !== undefined) fail('allow: a tool\'s amount limit goes in where, on the field that holds it, e.g. {"amount": {"max": 3000}}.');
       const tool = typeof raw.tool === "string" ? raw.tool.trim() : "";
       if (!/^[a-zA-Z0-9_-]{1,64}$/.test(tool)) fail(`allow.tool: ${JSON.stringify(raw.tool)} is not a tool's name.`);
       return { tool, where: whereConditions(raw.where) };
     }
-    if (raw?.request !== undefined && raw?.request !== null && raw?.request !== "") {
+    if (raw?.app !== undefined && raw?.app !== null && raw?.app !== "") {
+      if (raw?.site || raw?.request) fail("allow: one entry is a click (site and label), a press in an app (app and label), a request, or a tool with where, not several.");
+      // Named by its id or its name; kept as the id, which is what the rule holds.
+      const want = typeof raw.app === "string" ? raw.app.trim().toLowerCase() : "";
+      const app = apps.find((x) => x.id.toLowerCase() === want) ?? apps.find((x) => x.name.toLowerCase() === want);
+      if (!app) fail(`allow.app: ${JSON.stringify(raw.app)} is not one of apps: ${apps.map((x) => `${x.name} (${x.id})`).join(", ") || "none were given"}.`);
+      a = { app: app!.id, label: str(raw?.label, "allow.label", MAX_LABEL) };
+    } else if (raw?.request !== undefined && raw?.request !== null && raw?.request !== "") {
       if (raw?.label) fail("allow: one entry is a click (label) or a request, not both.");
       const { site, ...request } = allowRequest(raw.request);
       a = { site, request };
@@ -213,7 +304,7 @@ export function parseSkillSave(input: any): SkillSave {
       ...allow.flatMap((a) => (a.site ? [a.site] : [])),
     ]),
   ];
-  const out: SkillSave = { name, description, instructions, files, sites, allow };
+  const out: SkillSave = { name, description, instructions, files, sites, allow, apps, ...(machine ? { machine } : {}) };
   if (i.replaces !== undefined && i.replaces !== null && i.replaces !== "") out.replaces = str(i.replaces, "replaces", 40);
   if (i.script !== undefined && i.script !== null && i.script !== "") out.script = scriptText(i.script);
   return out;
@@ -284,9 +375,18 @@ export function formatAmount(n: number, currency: string | undefined, locale: Lo
   return currency ? `${num} ${currency}` : num;
 }
 
-/** The approval card's line: the skill, then each click it may do without asking (numbers in a label shown as "…"). */
-export function skillSaveSummary(s: Pick<SkillSave, "name" | "description" | "allow" | "replaces" | "script">, locale: Locale): string {
+/**
+ * The approval card's line: the skill, where it works when it has apps (`computers`: the names of its Macs; without
+ * them the machine as it was given), then each click it may do without asking (numbers in a label shown as "…").
+ */
+export function skillSaveSummary(
+  s: Pick<SkillSave, "name" | "description" | "allow" | "replaces" | "script"> & Partial<Pick<SkillSave, "apps" | "machine">>,
+  locale: Locale,
+  computers?: string[],
+): string {
   const t = tFor(locale);
+  const apps = s.apps ?? [];
+  const machine = (computers?.length ? computers : [s.machine ?? ""]).join(", ");
   const head = s.replaces
     ? t("skills.update", { name: s.replaces === s.name ? s.name : `${s.replaces} → ${s.name}`, description: s.description })
     : t("skills.save", { name: s.name, description: s.description });
@@ -296,9 +396,11 @@ export function skillSaveSummary(s: Pick<SkillSave, "name" | "description" | "al
     if (a.request) return t("skills.allowRequest", { method: a.request.method, address: a.request.address.replace(/^https:\/\//, ""), amount });
     const text = (a.label ?? "").trim();
     const label = labelCondition(text).op === "glob" ? text.replace(DIGIT_RUN, "…") : text;
+    if (a.app) return t("skills.allowApp", { label, app: apps.find((x) => x.id === a.app)?.name ?? a.app, machine, amount });
     return t("skills.allow", { label, site: a.site ?? "", amount });
   });
-  return [head, ...(s.script ? [t("skills.withScript")] : []), ...allows].join(" · ");
+  const where = apps.length ? [t("skills.worksIn", { apps: apps.map((x) => x.name).join(", "), machine })] : [];
+  return [head, ...(s.script ? [t("skills.withScript")] : []), ...where, ...allows].join(" · ");
 }
 
 /** "recording.md", "recording-2.md": a name not yet used in the folder (SKILL.md stays the skill's own). */
@@ -313,12 +415,13 @@ function freeName(name: string, used: Set<string>): string {
 
 /**
  * Write the skill (after the person's tap): a replaced skill's folder and pre-approvals go first; then the files,
- * SKILL.md, one rule per pre-approval, its sites as known targets, and the index reloads.
+ * SKILL.md, one rule per pre-approval, its sites as known targets, and the index reloads. `machines`: the computers a
+ * skill with apps belongs to (their ids): each gets a rule per app and per pre-approved press there.
  */
 export function saveTaughtSkill(
   s: SkillSave,
   checked: { files: string[]; replaced?: string },
-  d: { skills: SkillIndex; rules: RuleStore; skillsDir: string; agentId: string; now?: Date },
+  d: { skills: SkillIndex; rules: RuleStore; skillsDir: string; agentId: string; machines?: string[]; now?: Date },
 ): { dir: string; files: string[]; rules: Rule[] } {
   const now = (d.now ?? new Date()).toISOString();
   const old = checked.replaced ? d.skills.get(checked.replaced) : undefined;
@@ -344,14 +447,18 @@ export function saveTaughtSkill(
     cpSync(src, join(dir, name), { dereference: true });
     return name;
   });
-  const front = { name: s.name, description: s.description, taught: true, sites: s.sites, agent: d.agentId, created, updated: now };
+  const front = { name: s.name, description: s.description, taught: true, sites: s.sites, ...(s.apps.length ? { apps: s.apps } : {}), agent: d.agentId, created, updated: now };
   writeFileSync(join(dir, "SKILL.md"), `---\n${toYaml(front).trimEnd()}\n---\n\n${s.instructions.trim()}\n`);
   const script = s.script ?? kept.script;
   const prev = s.script !== undefined && kept.script !== undefined && kept.script !== s.script ? kept.script : kept.prev;
   if (script !== undefined) writeFileSync(join(dir, SKILL_SCRIPT_FILE), script);
   if (script !== undefined && prev !== undefined) writeFileSync(join(dir, SKILL_SCRIPT_PREV), prev);
 
-  const rules = s.allow.map((a) => d.rules.create(allowRule(s.name, a)));
+  const machines = s.apps.length ? [...new Set(d.machines ?? [])] : [];
+  const rules = [
+    ...s.apps.flatMap((app) => machines.map((m) => appRule(s.name, app, m))),
+    ...s.allow.flatMap((a) => (a.app ? machines.map((m) => allowRule(s.name, a, m)) : [allowRule(s.name, a)])),
+  ].map((r) => d.rules.create(r));
   d.rules.addKnownTargets(s.sites.flatMap((h) => [h, `www.${h}`]));
   // A recipient or a site the person approved by name is one they know: a pattern ("*@kolesa.kz") names nobody, so
   // after outside content a call to someone new there still asks (policy/engine.ts allowedByRule).

@@ -14,6 +14,7 @@ import { BrainRegistry } from "../src/brains.ts";
 import { MachineHub } from "../src/machines.ts";
 import { ToolRegistry } from "../src/tools/registry.ts";
 import { Hub, loadConfig } from "../src/index.ts";
+import { allowRule, appRule } from "../src/taught-skills.ts";
 
 const fixtures = join(import.meta.dirname, "fixtures");
 const machineKey = () => Buffer.alloc(32, 7).toString("base64url");
@@ -140,6 +141,23 @@ describe("a computer paired again (the hub)", () => {
     expect(hub.store.getTask(task)!.brainRef).toBe(`fake@${pc}`);
     expect(hub.store.getTask(placed.id)!.machineId).toBe(pc);
     expect(hub.store.getTask(placed.id)!.brainRef).toBeUndefined();
+  });
+
+  it("moves the skills that belong to it, with what their cards allowed there", () => {
+    row("mach_mac", "studio-mac");
+    hub.skills.machines!.set("mail-report", ["local", "mach_mac"]);
+    const press = hub.rules.create(allowRule("mail-report", { app: "com.apple.mail", label: "Send" }, "mach_mac"));
+    const app = hub.rules.create(appRule("mail-report", { id: "com.apple.mail" }, "mach_mac"));
+    const here = hub.rules.create(appRule("mail-report", { id: "com.apple.mail" }, "local"));
+    // The person's own "always" for that computer is theirs to give again.
+    const own = hub.rules.create({ tool: "computer_app", conditions: [{ field: "machine", op: "eq", value: "mach_mac" }], decision: "allow", createdVia: "approval" });
+    hub.machines.revoke("mach_mac");
+    const mac = pair("studio-mac");
+    expect(hub.skills.machines!.get("mail-report")).toEqual(["local", mac]);
+    expect(hub.rules.get(press.id)!.conditions).toEqual([{ field: "app", op: "eq", value: "com.apple.mail" }, { field: "label", op: "eq", value: "Send" }, { field: "machine", op: "eq", value: mac }]);
+    expect(hub.rules.get(app.id)!.conditions).toContainEqual({ field: "machine", op: "eq", value: mac });
+    expect(hub.rules.get(here.id)!.conditions).toContainEqual({ field: "machine", op: "eq", value: "local" });
+    expect(hub.rules.get(own.id)!.conditions).toEqual([{ field: "machine", op: "eq", value: "mach_mac" }]);
   });
 
   it("keeps a brain once when the agent already had it on the new record", () => {
