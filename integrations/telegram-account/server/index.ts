@@ -19,6 +19,8 @@ import { StillLoading, within } from "./chat-list.ts";
 import { RateLimited } from "./client.ts";
 import type { ChatKind, TgClientFactory } from "./client.ts";
 import { RequestError, Requests } from "./requests.ts";
+import { ThreadBuffer } from "./buffer.ts";
+import { ThreadFeed } from "./feed.ts";
 import { provideSignal, registerTools } from "./tools.ts";
 
 export type { AccountStatus, ChatRow } from "./account.ts";
@@ -51,8 +53,9 @@ const plugin: PluginModule = {
     const acc = new Account(ctx, keys, await clientFactory());
     account = acc;
     const requests = new Requests(ctx, acc);
-    const tools = registerTools(ctx, acc, requests);
-    provideSignal(ctx, acc);
+    const feed = new ThreadFeed(acc, new ThreadBuffer(ctx.dataDir), (msg) => ctx.log.warn(msg));
+    const tools = registerTools(ctx, acc, requests, feed);
+    provideSignal(ctx, acc, feed);
 
     const report = () => {
       const s = acc.status();

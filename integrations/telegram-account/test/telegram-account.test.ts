@@ -546,6 +546,25 @@ describe("what agents can do with a connected account", () => {
     await expect(r.h.subscribeSignal("message", { chat: "Family" })).rejects.toThrow();
     await r.h.stopSignal(only);
   });
+
+  it("reads a watched chat from the buffer without asking Telegram", async () => {
+    await r.post("/exception", { chatId: FAMILY.id, to: "default" });
+    const sub = await r.h.subscribeSignal("message", { chat: FAMILY.id });
+    const first = await r.h.invokeText("read", { chat: FAMILY.id, limit: 10 });
+    const asked = (await r.control("/state")).histories;
+    await r.control("/incoming", { chatId: FAMILY.id, message: { text: "Bread too", sender: "Mom" } });
+    await until(async () => (await r.h.invokeText("read", { chat: FAMILY.id, limit: 10 })).includes("Bread too"), "the new message in the buffer");
+    const again = await r.h.invokeText("read", { chat: FAMILY.id, limit: 10 });
+    expect(again.split("\n").slice(2)).toEqual(first.split("\n").slice(1));
+    expect((await r.control("/state")).histories).toBe(asked);
+    // The whole chat is kept, so nothing older exists: still no request.
+    expect(await r.h.invokeText("read", { chat: FAMILY.id, limit: 10, before: 10 })).toBe("Family: no messages before that one.");
+    // A message longer than the buffer keeps is read from Telegram, whole.
+    await r.control("/incoming", { chatId: FAMILY.id, message: { text: "long ".repeat(400), sender: "Mom" } });
+    await until(async () => (await r.control("/state")).histories === asked + 1 || (await r.h.invokeText("read", { chat: FAMILY.id, limit: 10 }), false), "a read from Telegram");
+    expect((await r.control("/state")).histories).toBe(asked + 1);
+    await r.h.stopSignal(sub);
+  });
 });
 
 describe("the session over time", () => {

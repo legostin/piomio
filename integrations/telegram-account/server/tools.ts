@@ -13,6 +13,8 @@ import { CHAT_KINDS } from "./access.ts";
 import { FileTooLarge, RateLimited } from "./client.ts";
 import type { ChatKind, TgChat, TgClient, TgMessage } from "./client.ts";
 import type { Requests } from "./requests.ts";
+import { asMessage, ensureFilled } from "./buffer.ts";
+import type { ThreadFeed } from "./feed.ts";
 
 const text = (t: string, isError = false): ToolResult => ({ content: [{ type: "text", text: t }], ...(isError ? { isError: true } : {}) });
 
@@ -94,7 +96,7 @@ const intIn = (v: unknown, def: number, min: number, max: number): number => {
   return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : def;
 };
 
-export function registerTools(ctx: PluginContext, account: Account, requests: Requests): { syncMode(): void } {
+export function registerTools(ctx: PluginContext, account: Account, requests: Requests, feed: ThreadFeed): { syncMode(): void } {
   /** The open chat an agent names: by id, @username, or its exact title among the open chats. */
   const openChat = async (tg: TgClient, ref: unknown): Promise<TgChat | undefined> => {
     const name = String(ref ?? "").trim();
@@ -331,7 +333,12 @@ export function registerTools(ctx: PluginContext, account: Account, requests: Re
         const chat = await openChat(tg, input.chat);
         if (!chat) return text(NOT_OPEN, true);
         const before = Number(input.before);
-        const list = await tg.history(chat.id, { limit: intIn(input.limit, 30, 1, 100), ...(Number.isInteger(before) && before > 0 ? { beforeId: before } : {}) });
+        const limit = intIn(input.limit, 30, 1, 100);
+        const beforeId = Number.isInteger(before) && before > 0 ? before : undefined;
+        // A chat a trigger watches is kept from the update stream: a page it holds whole needs no request.
+        await ensureFilled(feed.buffer, tg, chat.id);
+        const kept = feed.buffer.page(chat.id, limit, beforeId);
+        const list = kept ? kept.map((m) => asMessage(chat.id, m)) : await tg.history(chat.id, { limit, ...(beforeId ? { beforeId } : {}) });
         if (!list.length) return text(`${chat.title}: no messages${before > 0 ? " before that one" : ""}.`);
         // Long posts add up: the answer stops at a bound and says where the next page starts.
         const lines: string[] = [];
@@ -531,11 +538,12 @@ export function signalData(chat: TgChat, m: TgMessage) {
  * The "message" signal: a new incoming message in an open chat. It works only while a trigger listens; a closed chat
  * never sends one, and what the person closes later stops at once (the gate is asked for every message).
  */
-export function provideSignal(ctx: PluginContext, account: Account): void {
+export function provideSignal(ctx: PluginContext, account: Account, feed: ThreadFeed): void {
   ctx.signals.provide("message", {
     subscribe(sub, emit) {
       const only = String(sub.config.chat ?? "").trim();
       if (only && !/^-?\d+$/.test(only)) throw new Error("message: chat must be a chat's id from telegram_account_chats");
+      if (only) feed.want(sub.id, new Set([only]));
       let off: (() => void) | undefined;
       let attachedTo: TgClient | undefined;
       const attach = () => {
@@ -559,6 +567,7 @@ export function provideSignal(ctx: PluginContext, account: Account): void {
         stop() {
           unwatch();
           off?.();
+          feed.want(sub.id, undefined);
         },
       };
     },
