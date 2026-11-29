@@ -86,6 +86,8 @@ export function readOnlyRemoteCommand(command: string): boolean {
 }
 
 export const NODE_AUTH_PREFIX = "piomio-node-auth:";
+/** Close code when a node did not answer the challenge in time; the node tries again (4401 is final for it). */
+export const CLOSE_AUTH_TIMEOUT = 4408;
 
 const fromRow = (r: any, online: boolean): Machine => ({
   id: r.id,
@@ -294,7 +296,8 @@ export class MachineHub {
     const nonce = randomBytes(32).toString("base64url");
     let authed = false;
     const timer = setTimeout(() => {
-      if (!authed) ws.close(4401, "auth timeout");
+      // Not 4401: a node takes that as "revoked" and stops for good, and a slow hub or link is no reason to.
+      if (!authed) ws.close(CLOSE_AUTH_TIMEOUT, "auth timeout");
     }, 15_000);
     ws.send(JSON.stringify({ type: "challenge", nonce }));
     const onFirst = (data: unknown) => {
