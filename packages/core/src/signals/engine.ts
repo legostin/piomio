@@ -831,9 +831,16 @@ export class TriggerEngine {
     return this.booted && !this.stopped;
   }
 
-  /** A timer's run of the trigger (a slot, a page check) is being carried out now. */
+  /**
+   * A timer's run of the trigger is being carried out now (a slot, a page check), or a slot of it is due: it waits its
+   * turn, or for what another replica wrote after a sleep (`settle`). That slot is the trigger's next run.
+   */
   running(id: string): boolean {
-    return this.inflight.has(id);
+    if (this.inflight.has(id) || this.settling.get(id)?.timer) return true;
+    const t = this.triggers.get(id);
+    // A watch's due time is a page check, which runs nothing unless the page changed.
+    if (!t?.enabled || t.kind === "watch" || !t.state.nextRunAt) return false;
+    return Date.parse(t.state.nextRunAt) <= this.now();
   }
 
   /** Poll a watch right now (fires only on change). */

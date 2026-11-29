@@ -644,7 +644,8 @@ export class TriggerPipeline {
 
   /**
    * Whether the trigger's last run is at least `minutes` ago (or it never ran). A run that waits, is gathered in a
-   * batch or is being carried out has not written its time yet: the trigger is not idle.
+   * batch or is being carried out has not written its time yet, and neither has a slot that is due (it may wait 45 s
+   * after a wake for what another replica wrote): the trigger is not idle.
    */
   private idleFor(t: Trigger, minutes: number): boolean {
     if (this.queue(t.id).length || this.open(t.id) || this.e.running(t.id)) return false;
