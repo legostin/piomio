@@ -259,6 +259,15 @@ export function createCoreCall(hub: Hub) {
       case "machines.list":
         // The computers tasks run on: the hub's own first (id "local"), then the paired ones.
         return hub.runner.computers().map((c) => ({ id: c.id, name: c.name, status: c.online ? "online" : "offline" }));
+      // A tap on a question's button in a channel (the Telegram bot): signed, so only the hub's own buttons count.
+      case "asks.answer": {
+        const value = p.value;
+        if (value !== "research" && value !== "dismiss") throw new Error("value must be research or dismiss");
+        if (typeof p.token !== "string" || !p.token) throw new Error("token is required");
+        const asks = hub.triggers.engine?.asks;
+        if (!asks) throw new Error("triggers are not running");
+        return asks.answer(String(p.id ?? "").slice(0, 64), value, p.token);
+      }
       case "notifications.feedback": {
         const n = hub.notifier.feedback(String(p.id), p.value, String(p.token ?? ""));
         return { id: n.id, feedback: n.feedback };

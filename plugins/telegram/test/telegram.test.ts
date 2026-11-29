@@ -48,6 +48,8 @@ describe("telegram plugin", () => {
             if (p.token === "staleTokRu") throw new Error("Подтверждение уже обработано (denied)");
             if (p.token !== "goodApproveTok1" && p.token !== "goodDenyTok12345") throw new Error("Неверная подпись кнопки");
             return { id: p.id, status: p.decision === "approve" ? "approved" : "denied" };
+          case "asks.answer":
+            return { status: p.value === "research" ? "researching" : "dismissed", ...(p.value === "research" ? { taskId: "task_7" } : {}) };
           case "notifications.feedback":
             if (p.token !== "fbTokLess123") throw new Error("Неверная подпись кнопки");
             return { id: p.id, feedback: p.value };
@@ -383,6 +385,39 @@ describe("telegram plugin", () => {
     expect(edit.params.text).toContain("I'll write less often");
     expect(edit.params.reply_markup.inline_keyboard).toEqual([[{ text: "Open", url: "https://bot.example.com/tasks/t9" }]]);
     expect(h.coreCalls.find((c) => c.method === "notifications.feedback")!.params).toEqual({ id: "n_abc", value: "less", token: "fbTokLess123" });
+  });
+
+  it("shows Research and Not needed under an ask and answers a tap through the hub", async () => {
+    let from = tg.calls.length;
+    await h.channelSend("telegram", {
+      kind: "notification",
+      text: "2 questions from Telegram\n\nAnna: wants the contract\nBoris: asks about Friday",
+      notificationId: "n_q",
+      asks: [
+        { id: "q_aaaa", label: "Anna", tokens: { research: "tokResearch1", dismiss: "tokDismiss12" } },
+        { id: "q_bbbb", label: "Boris", tokens: { research: "tokResearch2", dismiss: "tokDismiss22" } },
+      ],
+    });
+    const msg = await tg.waitFor("sendMessage", (p) => !!p.reply_markup, { from });
+    const kb = msg.params.reply_markup.inline_keyboard;
+    expect(kb.map((row: any[]) => row.map((b) => b.callback_data))).toEqual([
+      ["q:q_aaaa:r:tokResearch1", "q:q_aaaa:d:tokDismiss12"],
+      ["q:q_bbbb:r:tokResearch2", "q:q_bbbb:d:tokDismiss22"],
+    ]);
+    expect(kb[0][0].text).toContain("Anna");
+    from = tg.calls.length;
+    tg.push({
+      callback_query: {
+        id: "cb9",
+        from: { id: OWNER },
+        data: "q:q_aaaa:r:tokResearch1",
+        message: { message_id: 91, chat: { id: OWNER, type: "private" }, text: "2 questions from Telegram", reply_markup: msg.params.reply_markup },
+      },
+    });
+    const edit = await tg.waitFor("editMessageText", (p) => p.message_id === 91, { from });
+    expect(edit.params.text).toContain("Anna");
+    expect(edit.params.reply_markup.inline_keyboard.map((row: any[]) => row.map((b) => b.callback_data))).toEqual([["q:q_bbbb:r:tokResearch2", "q:q_bbbb:d:tokDismiss22"]]);
+    expect(h.coreCalls.find((c) => c.method === "asks.answer")!.params).toEqual({ id: "q_aaaa", value: "research", token: "tokResearch1" });
   });
 
   it("falls back to plain text when Telegram rejects the HTML", async () => {

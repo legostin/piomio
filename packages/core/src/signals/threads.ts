@@ -7,6 +7,9 @@ import { clockTime } from "../clock.ts";
 export const threadKey = (thread: string) => `__thread:${thread}`;
 /** The trigger's questions not settled yet: ask id → thread. */
 export const ASKS_KEY = "__asks";
+/** Questions settled lately: ask id → how it went (a second tap answers with it), the newest 200. */
+export const ASKS_DONE_KEY = "__asks_done";
+export const ASKS_DONE_MAX = 200;
 /** When the trigger's question messages went out, the last hour's (ISO). */
 export const ASKS_SENT_KEY = "__asks_sent";
 

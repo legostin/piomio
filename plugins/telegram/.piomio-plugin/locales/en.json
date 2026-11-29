@@ -112,5 +112,13 @@
   "bot.secretStoredDeleteYourself": "🔒 Saved it to the vault. Telegram did not let me delete your message: please delete it yourself so the secret does not stay in this chat.",
   "ui.pair.oneTap": "Last step: open {bot} in Telegram and tap Start — the chat links itself.",
   "ui.pair.orSend": "Or send the bot this command:",
-  "integration.summary": "Chat with your agents from your phone: replies, notifications, approvals, photos and voice messages"
+  "integration.summary": "Chat with your agents from your phone: replies, notifications, approvals, photos and voice messages",
+  "button.research": "🔎 Research",
+  "button.researchOf": "🔎 Research: {name}",
+  "button.dismiss": "Not needed",
+  "ask.researching": "🔎 Researching",
+  "ask.dismissed": "Not needed",
+  "ask.answered": "You answered there",
+  "ask.closed": "The chat is closed to agents",
+  "ask.pending": "Waiting"
 }

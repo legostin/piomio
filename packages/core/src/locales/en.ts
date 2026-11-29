@@ -65,6 +65,8 @@ export default {
   "ask.answered": "You answered there",
   "ask.closed": "The chat is closed to agents",
   "ask.plain": "{subject}",
+  "asks.notFound": "This question is no longer there",
+  "asks.badValue": "The answer must be research or dismiss",
   "inbox.badIds": "Give the ids of the entries to mark read",
   "notification.notFound": "Notification not found",
 

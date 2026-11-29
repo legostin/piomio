@@ -86,6 +86,17 @@ function fakeHub(opts: { tasks?: Task[]; engine?: boolean; transcribe?: (file: s
 const task = (over: Partial<Task> = {}): Task => ({ id: "t_1", conversationId: "c_task", agentId: "coder", title: "Order", goal: "", status: "running", createdBy: "agent", background: false, createdAt: "", updatedAt: "", ...over }) as Task;
 
 describe("core methods for plugins", () => {
+  it("asks.answer applies a signed button press on a question, and needs the token", async () => {
+    const f = fakeHub();
+    const seen: unknown[] = [];
+    (f.hub as any).triggers = { engine: { asks: { answer: async (...a: unknown[]) => (seen.push(a), { status: "researching", taskId: "task_1" }) } } };
+    const call = createCoreCall(f.hub);
+    expect(await call("telegram", "asks.answer", { id: "q_1", value: "research", token: "tok" })).toEqual({ status: "researching", taskId: "task_1" });
+    expect(seen).toEqual([["q_1", "research", "tok"]]);
+    await expect(call("telegram", "asks.answer", { id: "q_1", value: "research" })).rejects.toThrow("token");
+    await expect(call("telegram", "asks.answer", { id: "q_1", value: "maybe", token: "tok" })).rejects.toThrow("value");
+  });
+
   it("signals.activity settles the triggers' questions about a thread: the person wrote there, or its chat closed", async () => {
     const f = fakeHub();
     const seen: unknown[] = [];

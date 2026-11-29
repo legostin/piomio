@@ -64,6 +64,8 @@ export default {
   "ask.answered": "Вы ответили там",
   "ask.closed": "Чат закрыт для агентов",
   "ask.plain": "{subject}",
+  "asks.notFound": "Этого вопроса больше нет",
+  "asks.badValue": "Ответ — research или dismiss",
   "inbox.badIds": "Укажите id записей, которые прочитаны",
   "notification.notFound": "Уведомление не найдено",
 

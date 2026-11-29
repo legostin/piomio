@@ -10,8 +10,10 @@
 
 import { randomBytes } from "node:crypto";
 import type { TriggerEngine } from "./engine.ts";
+import type { AskStatus } from "@piomio/shared";
 import type { AskDelivery, AskItem } from "./host.ts";
-import { ASKS_KEY, ASKS_SENT_KEY, pruned, threadKey, type PendingAsk, type ThreadEntry, type ThreadState } from "./threads.ts";
+import { LocalizedError } from "../i18n.ts";
+import { ASKS_DONE_KEY, ASKS_DONE_MAX, ASKS_KEY, ASKS_SENT_KEY, pruned, threadKey, type PendingAsk, type ThreadEntry, type ThreadState } from "./threads.ts";
 import type { Trigger } from "./types.ts";
 
 const HOUR_MS = 3600_000;
@@ -147,6 +149,57 @@ export class ThreadAsks {
         this.arm(t.id);
       });
     }
+  }
+
+  /**
+   * The person's answer to a question: Research starts the trigger agent's task on the conversation (tainted: it is
+   * outside content), Not needed closes it. `token`: a button's signature (a channel's tap); the person's own app
+   * passes none. An answer to a question already settled says how it went and does nothing.
+   */
+  async answer(askId: string, value: "research" | "dismiss", token?: string): Promise<{ status: AskStatus; taskId?: string }> {
+    if (token !== undefined && token !== this.token(askId, value)) throw new LocalizedError("approval.badSignature", undefined, 403);
+    const t = this.e.list().find((x) => this.index(x.id)[askId] !== undefined || this.done(x.id)[askId] !== undefined);
+    if (!t) throw new LocalizedError("asks.notFound", undefined, 404);
+    return this.e.withLock(t.id, async () => {
+      const was = this.done(t.id)[askId];
+      if (was) return { status: was.status, ...(was.taskId ? { taskId: was.taskId } : {}) };
+      const thread = this.index(t.id)[askId];
+      const s = thread !== undefined ? this.thread(t.id, thread) : undefined;
+      const ask = s?.ask;
+      if (!s || !ask || ask.id !== askId) throw new LocalizedError("asks.notFound", undefined, 404);
+      let out: { status: AskStatus; taskId?: string };
+      if (value === "research") {
+        const run = await this.e.fire(
+          t,
+          "manual",
+          { pipeline: { summary: ask.summary, context: { thread: s.thread, source: s.type, conversation: ask.title }, signals: ask.signals, external: true } },
+          { force: true, tainted: true },
+        );
+        if (!run.taskId) throw new Error(run.detail ?? "the research could not start");
+        out = { status: "researching", taskId: run.taskId };
+        s.taskId = run.taskId;
+        s.history.push({ at: new Date(this.e.now()).toISOString(), what: "researched" });
+      } else {
+        out = { status: "dismissed" };
+        s.history.push({ at: new Date(this.e.now()).toISOString(), what: "dismissed", summary: ask.summary.slice(0, 300) });
+      }
+      if (ask.messageId) this.deliver(() => this.delivery?.update(ask.messageId!, ask.id, { status: out.status, ...(out.taskId ? { taskId: out.taskId } : {}) }));
+      this.settle(t.id, s);
+      this.remember(t.id, askId, out);
+      this.saveThread(t.id, s);
+      this.arm(t.id);
+      return out;
+    });
+  }
+
+  private done(triggerId: string): Record<string, { status: AskStatus; taskId?: string }> {
+    const v = this.store.stateGet(triggerId, ASKS_DONE_KEY);
+    return v && typeof v === "object" ? (v as Record<string, { status: AskStatus; taskId?: string }>) : {};
+  }
+
+  private remember(triggerId: string, askId: string, out: { status: AskStatus; taskId?: string }): void {
+    const entries = Object.entries({ ...this.done(triggerId), [askId]: out }).slice(-ASKS_DONE_MAX);
+    this.store.stateSet(triggerId, ASKS_DONE_KEY, Object.fromEntries(entries));
   }
 
   /** The signature of a button for `askId`. */

@@ -595,6 +595,31 @@ export function registerTools(ctx: TriggerHost, e: TriggerEngine): void {
       }),
   });
 
+  // A question a trigger that asks put to the person (a card with Research / Not needed), answered in words instead.
+  ctx.tools.register({
+    name: "ask_answer",
+    fullName: "trigger_ask_answer",
+    description:
+      "Answer a question card about a conversation (Research / Not needed, from a trigger that asks) for the person, when they say so in words: " +
+      "research starts the trigger's agent on it, dismiss closes it. `ask` is the question's id (q_…) from the card. Only on the person's own say-so.",
+    effect: "local-write",
+    inputSchema: {
+      type: "object",
+      properties: {
+        ask: { type: "string", description: "The question's id (q_…)." },
+        value: { type: "string", enum: ["research", "dismiss"] },
+      },
+      required: ["ask", "value"],
+    },
+    handler: (input) =>
+      guarded(async () => {
+        const value = input?.value === "dismiss" ? "dismiss" : input?.value === "research" ? "research" : undefined;
+        if (!value) return { ...text("value must be research or dismiss"), isError: true };
+        const r = await e.asks.answer(String(input?.ask ?? "").slice(0, 64), value);
+        return text(r.taskId ? `The question is ${r.status}: research runs as task ${r.taskId}.` : `The question is ${r.status}.`);
+      }),
+  });
+
   // The notes the caller's own triggers kept (what `[Signals]` before a turn counts): in full, outside content marked.
   ctx.tools.register({
     name: "signals_recent",

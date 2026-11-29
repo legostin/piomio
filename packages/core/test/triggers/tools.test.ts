@@ -84,13 +84,25 @@ describe("the trigger tools in the chat", () => {
   });
 
   it("has the new tools, the ones that only look as reads", () => {
-    expect([...h.tools.keys()].sort()).toEqual(["create", "delete", "list", "run_now", "runs", "signals_recent", "sources", "test", "update"]);
+    expect([...h.tools.keys()].sort()).toEqual(["ask_answer", "create", "delete", "list", "run_now", "runs", "signals_recent", "sources", "test", "update"]);
     expect(h.tools.get("sources")!.effect).toBe("read");
     expect(h.tools.get("runs")!.effect).toBe("read");
     // A test runs code the agent may have just written: a change, asked about after outside content (effectOf lowers
     // a test of the trigger as it is to a read).
     expect(h.tools.get("test")).toMatchObject({ effect: "local-write", askWhenTainted: true });
     for (const name of ["create", "update"]) expect(h.tools.get(name)).toMatchObject({ effect: "local-write", askWhenTainted: true });
+  });
+
+  it("answers a question about a conversation for the person, when they say so in words", async () => {
+    const t = await h.engine.create({ kind: "signal", name: "Telegram asks", prompt: "Tell me what is wanted.", on: [{ type: "mail.message" }], triage: { brief: "b" }, ask: true }, { createdBy: "user" });
+    await h.engine.withLock(t.id, () => h.engine.asks.ask(h.engine.get(t.id)!, "501", { type: "mail.message", summary: "Anna wants the contract", title: "Anna", signals: [{ id: "sig_1", type: "mail.message" }] }));
+    const id = Object.keys(h.store.stateGet(t.id, "__asks") as Record<string, string>)[0];
+    const before = tasks.length;
+    expect(await h.invokeText("ask_answer", { ask: id, value: "research" })).toContain(`task_${before + 1}`);
+    expect(tasks).toHaveLength(before + 1);
+    expect(await h.invokeText("ask_answer", { ask: id, value: "dismiss" })).toContain("researching");
+    expect((await h.invoke("ask_answer", { ask: "q_nope", value: "research" })).isError).toBe(true);
+    await h.engine.remove(t.id);
   });
 
   it("makes a schedule from an `on` entry, with no kind given", async () => {

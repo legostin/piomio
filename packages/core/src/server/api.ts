@@ -843,6 +843,14 @@ export async function registerApi(api: FastifyInstance, hub: Hub, opts: ApiOptio
   api.get("/api/notifications", async (req) => hub.notifier.list(Math.min(Number((req.query as any).limit ?? 100), 500)));
   api.post("/api/notifications/:id/feedback", async (req) => hub.notifier.feedback((req.params as any).id, (req.body as any)?.value));
   api.post("/api/digest/flush", async () => ({ sent: await hub.notifier.flushDigest() }));
+  // A question about a conversation (a trigger that asks): Research or Not needed, from the person's own app.
+  api.post("/api/asks/:id", async (req) => {
+    const value = (req.body as { value?: unknown } | undefined)?.value;
+    if (value !== "research" && value !== "dismiss") throw new HttpError(400, "asks.badValue");
+    const asks = hub.triggers.engine?.asks;
+    if (!asks) throw new HttpError(404, "asks.notFound");
+    return asks.answer(String((req.params as { id: string }).id).slice(0, 64), value);
+  });
   /** `?before=` (an entry's createdAt) and `?limit=` of an Inbox page; what is not a single value counts as not given. */
   const inboxPage = (req: { query: unknown }) => {
     const q = req.query as { before?: unknown; limit?: unknown };

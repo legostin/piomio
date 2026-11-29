@@ -8,10 +8,11 @@ import { Clock, Ellipsis, Sparkles } from "lucide-react";
 import type { MessagePart, Notification, NotificationSource } from "@piomio/shared";
 import { api, errorText } from "../../lib/api";
 import { partKind, sourceLabel } from "../../lib/notifications";
+import { askView } from "../../lib/asks";
 import { toast } from "../../state/toast";
 import { t, type MessageKey } from "../../i18n";
 import { Markdown } from "../../components/markdown";
-import { cx } from "../../components/ui";
+import { Button, cx } from "../../components/ui";
 
 type Part = Extract<MessagePart, { type: "notification" }>;
 type Feedback = NonNullable<Notification["feedback"]>;
@@ -107,6 +108,51 @@ function FeedbackMenu({ id }: { id: string }) {
   );
 }
 
+/** Research / Not needed under a question about a conversation, then how it went. */
+function AskActions({ ask }: { ask: NonNullable<Part["ask"]> }) {
+  const [busy, setBusy] = useState<"research" | "dismiss" | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const view = askView(ask);
+  const answer = async (value: "research" | "dismiss") => {
+    setBusy(value);
+    setError(null);
+    try {
+      await api.post(`/api/asks/${encodeURIComponent(ask.id)}`, { value });
+    } catch (e) {
+      setError(t("asks.failed", { error: errorText(e) }));
+      setBusy(null);
+    }
+  };
+  if (!view.buttons)
+    return (
+      <div className="mt-2 flex items-center gap-3 text-xs text-muted">
+        <span className="flex-1">{view.label ? t(view.label) : null}</span>
+        {view.taskId && (
+          <Link href={`/tasks/${view.taskId}`} className="text-accent-text underline decoration-border underline-offset-2 hover:decoration-current">
+            {t("notifications.toTask")}
+          </Link>
+        )}
+      </div>
+    );
+  return (
+    <div className="mt-3 flex flex-col gap-1.5">
+      <div className="flex gap-2">
+        <Button variant="primary" className="flex-1" loading={busy === "research"} disabled={busy !== null} onClick={() => void answer("research")}>
+          {t("asks.research")}
+        </Button>
+        <Button variant="secondary" className="flex-1" loading={busy === "dismiss"} disabled={busy !== null} onClick={() => void answer("dismiss")}>
+          {t("asks.dismiss")}
+        </Button>
+      </div>
+      {error && (
+        <div className="text-xs break-words text-danger" role="alert">
+          {error}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function NotificationCard({ part, taskId }: { part: Part; taskId?: string }) {
   const kind = partKind(part);
   const [all, setAll] = useState(false);
@@ -139,6 +185,7 @@ export function NotificationCard({ part, taskId }: { part: Part; taskId?: string
           <Markdown text={part.body} className="text-sm" user />
         </div>
       )}
+      {part.ask && <AskActions ask={part.ask} />}
       {(long || taskId) && (
         <div className="mt-2 flex items-center gap-3 text-xs">
           {long && (

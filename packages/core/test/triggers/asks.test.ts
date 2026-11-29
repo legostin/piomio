@@ -37,6 +37,7 @@ function setup(o: { kv?: Map<string, unknown>; clock?: { now: number }; quietUnt
   const posted: Array<{ agentId: string; triggerId: string; items: Array<{ id: string; title: string; body: string }> }> = [];
   const updated: Array<{ messageId: string; askId: string; patch: Record<string, unknown> }> = [];
   let n = 0;
+  const created: any[] = [];
   const asks: AskDelivery = {
     post: (p) => (posted.push(p), { messageId: `m_${++n}`, notificationId: `n_${n}` }),
     update: (messageId, askId, patch) => void updated.push({ messageId, askId, patch }),
@@ -63,9 +64,10 @@ function setup(o: { kv?: Map<string, unknown>; clock?: { now: number }; quietUnt
     store,
     asks,
     core: {
-      call: async (method: string) => {
+      call: async (method: string, params?: any) => {
         if (method === "settings.get") return { timezone: "UTC", publicUrl: "https://bot.example.com", defaultAgent: "assistant" };
         if (method === "tasks.list") return [];
+        if (method === "tasks.create") return (created.push(params), { id: `task_${created.length}` });
         if (method === "agents.list") return [{ id: "assistant", name: "A" }];
         return {};
       },
@@ -82,7 +84,7 @@ function setup(o: { kv?: Map<string, unknown>; clock?: { now: number }; quietUnt
     clock.now = START + sec * 1000;
     await e.asks.flushDue();
   };
-  return { kv, clock, store, posted, updated, start, thread, at };
+  return { kv, clock, store, posted, updated, created, start, thread, at };
 }
 
 const ask = (e: TriggerEngine, thread: string, summary: string, sig = summary) => e.asks.ask(e.get("t_tg")!, thread, { type: TYPE, summary, title: `Chat ${thread}`, signals: [{ id: `sig_${sig}`, type: TYPE }] });
@@ -223,6 +225,66 @@ describe("questions about a thread", () => {
     await e.asks.closed(TYPE, "B");
     await f.at(e, 2000);
     expect(f.posted).toHaveLength(1);
+    e.stop();
+  });
+
+  it("starts the trigger agent's research on Research, tainted, with the thread", async () => {
+    const f = setup();
+    const e = await f.start();
+    await ask(e, "501", "Anna wants the contract by Friday");
+    await f.at(e, 300);
+    const id = f.posted[0].items[0].id;
+    expect(await e.asks.answer(id, "research", `sig(ask:${id}:research)`)).toEqual({ status: "researching", taskId: "task_1" });
+    expect(f.created).toHaveLength(1);
+    expect(f.created[0]).toMatchObject({ agentId: "assistant", tainted: true, triggerId: "t_tg" });
+    expect(f.created[0].goal).toContain("Anna wants the contract by Friday");
+    expect(f.created[0].goal).toContain("501");
+    expect(f.updated.at(-1)).toEqual({ messageId: "m_1", askId: id, patch: { status: "researching", taskId: "task_1" } });
+    expect(f.thread("501")).toMatchObject({ taskId: "task_1" });
+    expect(f.thread("501")!.ask).toBeUndefined();
+    expect(f.thread("501")!.history.map((h) => h.what)).toEqual(["asked", "researched"]);
+    e.stop();
+  });
+
+  it("starts one task for two taps", async () => {
+    const f = setup();
+    const e = await f.start();
+    await ask(e, "501", "Anna");
+    await f.at(e, 300);
+    const id = f.posted[0].items[0].id;
+    const both = await Promise.all([e.asks.answer(id, "research"), e.asks.answer(id, "research")]);
+    expect(both).toEqual([
+      { status: "researching", taskId: "task_1" },
+      { status: "researching", taskId: "task_1" },
+    ]);
+    expect(f.created).toHaveLength(1);
+    // A tap on Not needed after that changes nothing.
+    expect(await e.asks.answer(id, "dismiss")).toEqual({ status: "researching", taskId: "task_1" });
+    e.stop();
+  });
+
+  it("closes the ask on Not needed and remembers it for the thread", async () => {
+    const f = setup();
+    const e = await f.start();
+    await ask(e, "501", "Anna says thanks");
+    await f.at(e, 300);
+    const id = f.posted[0].items[0].id;
+    expect(await e.asks.answer(id, "dismiss")).toEqual({ status: "dismissed" });
+    expect(f.created).toEqual([]);
+    expect(f.updated.at(-1)).toEqual({ messageId: "m_1", askId: id, patch: { status: "dismissed" } });
+    expect(f.thread("501")!.history.map((h) => h.what)).toEqual(["asked", "dismissed"]);
+    e.stop();
+  });
+
+  it("refuses a wrong token, and an ask it does not know", async () => {
+    const f = setup();
+    const e = await f.start();
+    await ask(e, "501", "Anna");
+    await f.at(e, 300);
+    const id = f.posted[0].items[0].id;
+    await expect(e.asks.answer(id, "research", "forged")).rejects.toMatchObject({ key: "approval.badSignature" });
+    await expect(e.asks.answer("q_nope", "research")).rejects.toMatchObject({ key: "asks.notFound", status: 404 });
+    expect(f.created).toEqual([]);
     e.stop();
   });
 
