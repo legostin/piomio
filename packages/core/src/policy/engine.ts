@@ -64,7 +64,8 @@ export function skillRunAllows(rules: Rule[], skill: string | undefined, tool: s
 /** Tools background tasks may always use regardless of effect. */
 // memory_remember, memory_write: the nightly reflection is a background task; a remembered or updated fact is local,
 // shown and undoable.
-export const BACKGROUND_ALWAYS_ALLOWED = ["notify", "task_status", "task_tell", "skill_load", "vault_list", "memory_search", "memory_read", "memory_list", "memory_remember", "memory_write", "feed_post", "feed_sources", "feed_update", "page_create", "page_update"];
+// stream_write: a scheduled run that fills a data stream is what streams are for; it changes nothing outside the hub.
+export const BACKGROUND_ALWAYS_ALLOWED = ["notify", "task_status", "task_tell", "skill_load", "vault_list", "memory_search", "memory_read", "memory_list", "memory_remember", "memory_write", "feed_post", "feed_sources", "feed_update", "page_create", "page_update", "stream_write"];
 
 function getField(input: unknown, path: string): unknown {
   let v: any = input;

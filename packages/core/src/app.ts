@@ -54,6 +54,7 @@ import { Pictures } from "./policy/pictures.ts";
 import { brainReviewer } from "./policy/reviewer.ts";
 import { Pages } from "./pages.ts";
 import { Streams } from "./streams/store.ts";
+import { registerStreamTools } from "./streams/tools.ts";
 import { readLibrary, type LibraryQuery } from "./library.ts";
 import { registerCoreTools } from "./tools/core-tools.ts";
 import { McpEndpoint } from "./mcp/server.ts";
@@ -768,6 +769,12 @@ export class Hub {
       given: (s) => this.gateway.egressGiven(s),
       askPerson: (ctx, text, options, waitMs) => this.runner.askPerson(ctx.conversationId, ctx.sessionId, text, options, waitMs),
       callInput: (ctx, toolUseId) => this.runner.toolCallInput(ctx.conversationId, toolUseId),
+    });
+    registerStreamTools({
+      registry: this.tools,
+      streams: this.streams,
+      approvals: this.approvals,
+      approvalWaitMs: () => Math.max(120_000, this.settings.get().approvalInlineWaitSec * 1000),
     });
     registerPageTools({
       registry: this.tools,

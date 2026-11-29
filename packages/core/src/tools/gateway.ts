@@ -68,6 +68,9 @@ const ASKED_WINDOW_MS = 3 * 3600_000;
 /** Tools every agent has, whatever its tool list: what draws in the person's chat (buttons, maps, pictures, cards, pages) and the team's group chats. */
 const SHOW_TOOLS = ["show_choices", "show_map", "show_images", "send_files", "library_find", "library_open", "show_news", "show_cards", "feed_show", "page_create", "page_update", "page_read", "page_list", "page_show", "thinking_show", "profile_show", "group_create", "group_update", "group_archive", "group_delete"];
 
+/** Every agent's too, whatever its tool list: the hub's data streams (streams/tools.ts), which its dashboards and triggers follow. A trigger's script has its own way to them (pio.streams). */
+export const STREAM_TOOLS = ["stream_list", "stream_read", "stream_write", "stream_save", "stream_delete"];
+
 function textOf(r: ToolResult): string {
   return r.content.map((c) => (c.type === "text" ? c.text : `[${c.type}]`)).join("\n");
 }
@@ -208,7 +211,7 @@ export class ToolGateway {
     if (t.owner === "core" && CODE_TOOLS.includes(t.name)) return !trigger && codeModeOf(agent) !== "off";
     const onList = matchesAny(t.name, agent.tools.length ? agent.tools : ["*"]);
     if (trigger) return onList && !SHOW_TOOLS.includes(t.name);
-    return onList || SHOW_TOOLS.includes(t.name) || (this.d.jobTools?.(s) ?? []).includes(t.name) || forEveryAgent(t);
+    return onList || SHOW_TOOLS.includes(t.name) || (t.owner === "core" && STREAM_TOOLS.includes(t.name)) || (this.d.jobTools?.(s) ?? []).includes(t.name) || forEveryAgent(t);
   }
 
   contextFor(s: SessionRow, callId: string): ToolCallContext {
