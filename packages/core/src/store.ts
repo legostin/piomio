@@ -341,6 +341,13 @@ export class Store {
     }
   }
 
+  /** A deleted channel's runs go with their threads (deleteTaskData). Returns the conversations removed. */
+  deleteFeedRuns(feedId: string): string[] {
+    const runs = this.db.prepare("select id, conversation_id from tasks where feed_id = ?").all(feedId) as Array<{ id: string; conversation_id: string }>;
+    for (const r of runs) this.deleteTaskData(r.id);
+    return runs.map((r) => r.conversation_id);
+  }
+
   /** Finished messages from the agent or the system after the user's read marker. */
   unreadCount(id: string): number {
     const r = this.db

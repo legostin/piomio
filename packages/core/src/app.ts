@@ -3,9 +3,9 @@ import { VoiceProviders } from "./speech/providers.ts";
 
 import { wireNetworkApprovals } from "./network-approvals.ts";
 import { NetworkDenied, networkPattern, privatePattern } from "./egress.ts";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { AgentDef, CatalogEntryState, Computer, ConnectionAccount, CoreMethod, DeviceNetwork, DevicePairing, GroupChat, Invite, MachineInfo, RuleCondition, SpendPeriod, SpendReport, TaskStatus, ThinkingView, WorkRuleView } from "@piomio/shared";
+import type { AgentDef, CatalogEntryState, Computer, ConnectionAccount, CoreMethod, DeviceNetwork, DevicePairing, Feed, GroupChat, Invite, MachineInfo, RuleCondition, SpendPeriod, SpendReport, TaskStatus, ThinkingView, WorkRuleView } from "@piomio/shared";
 import { DEFAULT_LOCALE, catalogLookup, formatBrainRef, localizeValue, modelLabel, normalizeLocale, parseBrainRef, toolPrefixOf } from "@piomio/shared";
 import type { Config } from "./config.ts";
 import { hubDbFile, openDb, type Db } from "./db.ts";
@@ -511,6 +511,7 @@ export class Hub {
       agents: this.agents,
       createTask: (task) => this.runner.createTask(task),
       getTask: (id) => this.store.getTask(id),
+      cancelTask: (id) => void this.runner.cancelTask(id),
     });
     this.pages = new Pages({ db: this.db, bus: this.bus, dir: join(config.dataDir, "pages") });
     this.mcpClients = new McpClientManager({ config, registry: this.tools, vault: this.vault, audit: this.audit, egress: this.egress });
@@ -726,6 +727,10 @@ export class Hub {
       agents: this.agents,
       timezone: () => this.settings.get().timezone,
       attachPart: (conversationId, part) => this.runner.attachPart(conversationId, part),
+      archive: (id, archived) => this.archiveFeed(id, archived, "agent"),
+      remove: (id, opts) => this.deleteFeed(id, "agent", opts),
+      approvals: this.approvals,
+      approvalWaitMs: () => Math.max(120_000, this.settings.get().approvalInlineWaitSec * 1000),
     });
     registerThinkingTools({
       registry: this.tools,
@@ -1370,6 +1375,38 @@ export class Hub {
     this.groupsState.set(id, false);
     this.audit.append(actor, "group.delete", id, { title: conv.title });
     this.bus.emit("group.deleted", { conversationId: id });
+    this.notifier.inboxChanged(unread);
+  }
+
+  /** A channel into the archive (out of the list, never gathered, its run stops) or back as it was (feeds.ts). */
+  archiveFeed(id: string, archived: boolean, actor: string): Feed {
+    const f = this.feeds.archive(id, archived);
+    this.audit.append(actor, archived ? "feed.archive" : "feed.restore", id, { title: f.title });
+    return f;
+  }
+
+  /**
+   * The channel goes for good: its posts, its runs with their threads and notifications, its settings chat and the
+   * folder its runs worked in (under whichever agent edited it). Asked for in its settings chat (`fromChat`), that chat
+   * goes once the turn there has ended.
+   */
+  deleteFeed(id: string, actor: string, opts: { fromChat?: boolean } = {}): void {
+    const f = this.feeds.get(id);
+    if (!f) throw new LocalizedError("feed.notFound", undefined, 404);
+    const unread = this.notifier.unreadCount();
+    this.feeds.delete(id);
+    this.store.deleteFeedRuns(id);
+    const root = join(this.config.dataDir, "workspaces");
+    for (const agent of existsSync(root) ? readdirSync(root) : []) rmSync(join(root, agent, `feed-${id}`), { recursive: true, force: true });
+    const chat = f.chatId;
+    const dropChat = () => {
+      if (!chat || this.store.getConversation(chat)?.kind !== "setup") return;
+      this.runner.stopGroup(chat, { close: true });
+      this.store.deleteGroupData(chat);
+    };
+    if (chat && opts.fromChat) this.runner.afterTurns(chat, dropChat);
+    else dropChat();
+    this.audit.append(actor, "feed.delete", id, { title: f.title });
     this.notifier.inboxChanged(unread);
   }
 

@@ -288,7 +288,11 @@ export async function registerApi(api: FastifyInstance, hub: Hub, opts: ApiOptio
   });
 
   // ----- channels (feeds.ts): news an agent of the team gathers on a schedule -----
-  api.get("/api/feeds", async () => hub.feeds.list());
+  // The archived ones only with ?all=1 (clients from before the archive show every channel they get).
+  api.get("/api/feeds", async (req) => {
+    const all = hub.feeds.list();
+    return (req.query as { all?: string }).all === "1" ? all : all.filter((f) => !f.archived);
+  });
   api.post("/api/feeds", async (req) => {
     const b = (req.body ?? {}) as Record<string, unknown>;
     return hub.feeds.create({ title: b.title, brief: b.brief, agentId: b.agentId, times: b.times, weekdays: b.weekdays, enabled: b.enabled });
@@ -303,8 +307,13 @@ export async function registerApi(api: FastifyInstance, hub: Hub, opts: ApiOptio
     const b = (req.body ?? {}) as Record<string, unknown>;
     return hub.feeds.update(feed(req).id, { title: b.title, brief: b.brief, agentId: b.agentId, times: b.times, weekdays: b.weekdays, enabled: b.enabled });
   });
+  // The channel's menu in the list: into the archive and back, or gone for good with its posts, runs and settings chat.
+  api.post("/api/feeds/:id/archive", async (req) => {
+    const archived = (req.body as { archived?: unknown } | undefined)?.archived !== false;
+    return hub.archiveFeed(feed(req).id, archived, "user");
+  });
   api.delete("/api/feeds/:id", async (req) => {
-    hub.feeds.delete(feed(req).id);
+    hub.deleteFeed(feed(req).id, "user");
     return { ok: true };
   });
   api.get("/api/feeds/:id/posts", async (req) => {

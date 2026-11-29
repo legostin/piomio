@@ -1,4 +1,5 @@
-// The user's channels (/api/feeds) and their posts, kept current by "feed.updated", "feed.deleted" and "feed.post".
+// The user's channels (/api/feeds, the archived ones too) and their posts, kept current by "feed.updated", "feed.deleted"
+// and "feed.post".
 import type { Feed, FeedPost, UiEvent } from "@piomio/shared";
 import { api } from "../lib/api";
 import { createStore } from "../lib/store";
@@ -26,7 +27,7 @@ let loading: Promise<void> | undefined;
 export function refreshFeeds(): Promise<void> {
   loading ??= (async () => {
     try {
-      feeds.set(await api.get<Feed[]>("/api/feeds"));
+      feeds.set(await api.get<Feed[]>("/api/feeds?all=1"));
     } catch {
       /* a hub from before channels: the tab stays empty */
       if (!feeds.get()) feeds.set([]);
@@ -71,8 +72,17 @@ export async function updateFeed(id: string, patch: Partial<Pick<Feed, "title" |
   return f;
 }
 
-export async function deleteFeed(id: string): Promise<void> {
+/** Into the archive (out of the list, never gathered; its posts stay) or back as it was. */
+export async function archiveFeed(id: string, archived: boolean): Promise<Feed> {
+  const f = await api.post<Feed>(`/api/feeds/${encodeURIComponent(id)}/archive`, { archived });
+  feeds.set((list) => (list ? upsert(list, f) : list));
+  return f;
+}
+
+/** Gone for good with its posts, runs and settings chat. `gone` runs once the hub has deleted it, before the list forgets it (to leave its page first). */
+export async function deleteFeed(id: string, gone?: () => void): Promise<void> {
   await api.del(`/api/feeds/${encodeURIComponent(id)}`);
+  gone?.();
   feeds.set((list) => (list ? list.filter((f) => f.id !== id) : list));
 }
 
@@ -108,7 +118,7 @@ export function onFeedEvent(e: UiEvent): void {
   }
 }
 
-/** Unread posts in all channels: the Channels tab shows it. */
+/** Unread posts in the channels outside the archive: the Channels tab shows it. */
 export function unreadPosts(list: Feed[] | null): number {
-  return (list ?? []).reduce((n, f) => n + f.unread, 0);
+  return (list ?? []).reduce((n, f) => n + (f.archived ? 0 : f.unread), 0);
 }
