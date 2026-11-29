@@ -1,4 +1,5 @@
-# A tag is the release version. PRs and manual branch runs build a preview without creating tags or publishing.
+# A tag is the release version. PRs and manual branch runs build a preview without creating tags or publishing, and
+# without the keys that sign a release.
 name: tag release
 run-name: "${{ (github.event_name == 'pull_request' || inputs.dry_run) && 'Preview' || 'Publish' }} ${{ github.ref_name }}"
 
@@ -61,7 +62,17 @@ jobs:
     uses: ./.github/workflows/desktop.yml
     with:
       release_version: ${{ needs.version.outputs.version }}
-    secrets: inherit
+      sign: ${{ needs.version.outputs.publish == 'true' }}
+    # Only a build that is published gets the keys: a preview runs the branch's own code and builds unsigned.
+    secrets:
+      TAURI_SIGNING_PRIVATE_KEY: ${{ needs.version.outputs.publish == 'true' && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ needs.version.outputs.publish == 'true' && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
+      APPLE_CERTIFICATE: ${{ needs.version.outputs.publish == 'true' && secrets.APPLE_CERTIFICATE || '' }}
+      APPLE_CERTIFICATE_PASSWORD: ${{ needs.version.outputs.publish == 'true' && secrets.APPLE_CERTIFICATE_PASSWORD || '' }}
+      APPLE_ID: ${{ needs.version.outputs.publish == 'true' && secrets.APPLE_ID || '' }}
+      APPLE_PASSWORD: ${{ needs.version.outputs.publish == 'true' && secrets.APPLE_PASSWORD || '' }}
+      TELEGRAM_API_ID: ${{ needs.version.outputs.publish == 'true' && secrets.TELEGRAM_API_ID || '' }}
+      TELEGRAM_API_HASH: ${{ needs.version.outputs.publish == 'true' && secrets.TELEGRAM_API_HASH || '' }}
 
   publish:
     needs: [version, installers, checks]
