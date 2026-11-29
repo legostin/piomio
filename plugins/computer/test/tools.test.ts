@@ -374,8 +374,15 @@ describe("the live view's backend", () => {
     r.view.onMessage({ type: "stop", session: "s1" });
     expect(await r.tool("click", { ref: "e4" })).toBe("The person stopped your work in Mail. Do not retry: tell them what you were doing and wait for them.");
     expect(await r.tool("snapshot")).toContain("The person stopped your work in Mail");
+    // Opening the app again, or another one, is no way around Stop.
+    expect(await r.tool("app", { app: "Mail", machine: "local", description: "again" })).toContain("The person stopped your work in Mail");
+    expect(await r.tool("app", { app: "Notes", machine: "local", description: "another" })).toContain("The person stopped your work in Mail");
     r.view.onMessage({ type: "resume", session: "s1" });
     expect(await r.tool("click", { ref: "e4" })).toContain("Clicked");
+    // Nor around Pause, while it is the same app.
+    r.view.onMessage({ type: "pause", session: "s1" });
+    await r.tool("app", { app: "Mail", machine: "local", description: "again" });
+    expect(await r.tool("click", { ref: "e4" })).toContain("The person paused your work in Mail");
   });
 
   it("lets the person drive the app from the view, and holds the agent meanwhile", async () => {

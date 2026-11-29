@@ -186,6 +186,10 @@ export class Engine {
     const other = this.holder(o.machine.id, o.app, o.sessionId);
     if (other) throw new ToolError(`${other.agentName} is working in ${o.appName} on ${o.machine.name} now. One agent at a time works in an app: wait, or ask the person.`);
     const old = this.sessions.get(o.sessionId);
+    // Stop holds whatever app the agent names next: opening the app again (or another one) is no way around it.
+    if (old && this.now() < old.stoppedUntil) throw new ToolError(`The person stopped your work in ${old.appName}. Do not retry: tell them what you were doing and wait for them.`);
+    // So do Pause and the person's hand on the app, while it stays the same app.
+    const same = !!old && old.machine === o.machine.id && old.app.toLowerCase() === o.app.toLowerCase();
     if (old) this.release(old);
     const s: Session = {
       id: o.sessionId,
@@ -199,10 +203,10 @@ export class Engine {
       readOnly: o.readOnly,
       // Whole-screen control is the computer's, not the app's: it stays while the agent changes apps there.
       screen: !!old?.screen && old.machine === o.machine.id,
-      paused: false,
+      paused: same && old!.paused,
       stoppedUntil: 0,
-      control: false,
-      personAt: 0,
+      control: same && old!.control,
+      personAt: same ? old!.personAt : 0,
       lastUsed: this.now(),
       elements: new Map(),
     };
