@@ -523,8 +523,8 @@ describe("the trigger pipeline", () => {
     e.stop();
   });
 
-  it("runs a batch once per thread", async () => {
-    const f = setup({ triggers: [base({ id: "t_sig", kind: "signal", on: [{ type: "demo.item" }], batch: { windowSec: 60 }, triage: { brief: "x" }, triagePerDay: 10 })], answer: { decision: "note", why: "w", summary: "s" } });
+  it("runs a batch of a trigger that asks once per thread", async () => {
+    const f = setup({ triggers: [base({ id: "t_sig", kind: "signal", on: [{ type: "demo.item" }], batch: { windowSec: 60 }, triage: { brief: "x" }, triagePerDay: 10, ask: { graceSec: 300, perHour: 6 } })], answer: { decision: "note", why: "w", summary: "s" } });
     const e = await f.start();
     for (const [n, thread] of [[1, "A"], [2, "B"], [3, "A"]] as const) await e.pipeline.deliver(e.get("t_sig")!, [sig(n, { thread })], "signal");
     f.clock.now += 61_000;
@@ -533,6 +533,44 @@ describe("the trigger pipeline", () => {
     const runs = await e.runs("t_sig");
     expect(runs.map((r) => r.signals!.map((s) => s.id)).sort()).toEqual([["sig_1", "sig_3"], ["sig_2"]]);
     expect(f.quick.ask).toHaveBeenCalledTimes(2);
+    e.stop();
+  });
+
+  it("runs a batch of a trigger that does not ask once, whatever the threads", async () => {
+    const f = setup({ triggers: [base({ id: "t_sig", kind: "signal", on: [{ type: "demo.item" }], batch: { windowSec: 60 }, triage: { brief: "x" }, triagePerDay: 10 })], answer: { decision: "note", why: "w", summary: "s" } });
+    const e = await f.start();
+    for (const [n, thread] of [[1, "A"], [2, "B"]] as const) await e.pipeline.deliver(e.get("t_sig")!, [sig(n, { thread })], "signal");
+    f.clock.now += 61_000;
+    await e.pipeline.flushDue();
+    await e.pipeline.idle();
+    expect((await e.runs("t_sig")).map((r) => r.signals!.length)).toEqual([2]);
+    e.stop();
+  });
+
+  it("keeps a conversation's messages out of the stored batch, and still hands them to the run", async () => {
+    const f = setup({ triggers: [base({ id: "t_sig", kind: "signal", on: [{ type: "demo.item" }], batch: { windowSec: 60 }, triage: { brief: "x" }, triagePerDay: 10 })], answer: { decision: "note", why: "w", summary: "s" } });
+    const e = await f.start();
+    await e.pipeline.deliver(e.get("t_sig")!, [sig(1, { thread: "A", data: { n: 1, recent: ["secret words"] }, transient: ["recent"] })], "signal");
+    expect(JSON.stringify(f.store.stateGet("t_sig", "__batch"))).not.toContain("secret words");
+    f.clock.now += 61_000;
+    await e.pipeline.flushDue();
+    await e.pipeline.idle();
+    expect(f.asked[0].prompt).toContain("secret words");
+    e.stop();
+  });
+
+  it("drops what a chat closed to agents left waiting in the batch: nobody looks at it", async () => {
+    const f = setup({ triggers: [asking({ batch: { windowSec: 60 } })], answer: { decision: "ask", why: "w", summary: "s" } });
+    const e = await f.start();
+    await e.pipeline.deliver(e.get("t_tg")!, [sig(1, { thread: "501", subject: "Anna: secret", external: true })], "signal");
+    await e.pipeline.deliver(e.get("t_tg")!, [sig(2, { thread: "502", subject: "Boris: hi", external: true })], "signal");
+    await e.asks.closed("demo.item", "501");
+    f.clock.now += 61_000;
+    await e.pipeline.flushDue();
+    await e.pipeline.idle();
+    expect(f.asked.map((a) => a.prompt).join("\n")).not.toContain("secret");
+    expect(thread(f, "501")).toBeUndefined();
+    expect(thread(f, "502").ask).toBeTruthy();
     e.stop();
   });
 

@@ -53,6 +53,8 @@ export const SIGNAL_DATA_MAX = 256 * 1024;
 export const SIGNAL_DATA_DEPTH = 50;
 /** How much of a run's signals' data the journal keeps; past it, a signal is kept without its data. */
 const RUN_DATA_KEPT = 1024 * 1024;
+/** Signals whose transient fields are kept in memory while they wait. */
+const TRANSIENT_KEPT = 5000;
 const NOTE_MAX = 8 * 1024;
 const ERROR_MAX = 2000;
 /** A verdict's text and a quick check's why, as the journal keeps them. */
@@ -450,6 +452,12 @@ export class TriggerPipeline {
   /** Batches that came due while the hub slept or was down, waiting once for what another replica wrote: trigger → when the wait ends (ms). */
   private settling = new Map<string, { due: number; until: number }>();
   private stopped = false;
+  /**
+   * Signals' transient fields (a conversation's recent messages) while their run waits: the batch and the queue are
+   * stored in the trigger's state, which replicates, so these stay in this process's memory. A run after a restart
+   * goes without them.
+   */
+  private transientKept = new Map<string, Record<string, unknown>>();
 
   constructor(e: TriggerEngine, s: PipelineServices) {
     this.e = e;
@@ -530,17 +538,17 @@ export class TriggerPipeline {
         };
     if (b.signals.length >= b.max) {
       // Full: it goes on now, a run per thread.
-      const ws = this.worksOf(b);
+      const ws = this.worksOf(b, t.id);
       if (!this.enqueue(t.id, ws)) return refused("full");
       this.closeBatch(t.id);
       return { signals: passed, done: this.start(t.id, ws[0].runId, !!o.locked) };
     }
     try {
-      this.store.stateSet(t.id, BATCH_KEY, b);
+      this.store.stateSet(t.id, BATCH_KEY, { ...b, signals: this.withoutKept(b.signals) });
     } catch (e) {
       if (!(e instanceof RangeError)) throw e;
       // Too big to keep beside the trigger's state: what was gathered goes on now, and so do these.
-      const ws = [...(open ? this.worksOf(open) : []), work(passed, { window: cfg.windowSec })];
+      const ws = [...(open ? this.worksOf(open, t.id) : []), work(passed, { window: cfg.windowSec })];
       if (!this.enqueue(t.id, ws)) return refused("full");
       this.closeBatch(t.id);
       return { signals: passed, done: this.start(t.id, ws[ws.length - 1].runId, !!o.locked) };
@@ -764,6 +772,58 @@ export class TriggerPipeline {
 
   // ---------- the open batch ----------
 
+  /**
+   * Under the trigger's lock: a conversation's signals still waiting (in the open batch or the queue) are dropped, as
+   * if they never came: its chat was closed to agents, and nobody may look at what it said.
+   */
+  dropThread(id: string, thread: string): void {
+    const of = (s: Signal) => s.thread === thread;
+    const b = this.open(id);
+    if (b?.signals.some(of)) {
+      const left = b.signals.filter((s) => !of(s));
+      if (left.length) this.store.stateSet(id, BATCH_KEY, { ...b, signals: left });
+      else this.closeBatch(id);
+    }
+    const q = this.queue(id);
+    if (q.some((w) => w.signals.some(of))) {
+      const kept: Work[] = [];
+      for (const w of q) {
+        const signals = w.signals.filter((s) => !of(s));
+        if (signals.length) kept.push({ ...w, signals });
+        else this.settle(w.runId, undefined);
+      }
+      if (kept.length) this.store.stateSet(id, QUEUE_KEY, kept);
+      else this.store.stateDelete(id, QUEUE_KEY);
+    }
+    for (const sig of [...(b?.signals ?? []), ...q.flatMap((w) => w.signals)]) if (of(sig)) this.transientKept.delete(sig.id);
+  }
+
+  /** Signals as stored: their transient fields kept in memory instead (the newest 5000 signals' worth). */
+  private withoutKept(signals: Signal[]): Signal[] {
+    return signals.map((s) => {
+      if (!s.transient?.length || !s.data || typeof s.data !== "object" || Array.isArray(s.data)) return s;
+      const data = { ...(s.data as Record<string, unknown>) };
+      const kept: Record<string, unknown> = {};
+      for (const f of s.transient) {
+        if (f in data) kept[f] = data[f];
+        delete data[f];
+      }
+      if (Object.keys(kept).length) {
+        this.transientKept.set(s.id, kept);
+        if (this.transientKept.size > TRANSIENT_KEPT) this.transientKept.delete(this.transientKept.keys().next().value!);
+      }
+      return { ...s, data };
+    });
+  }
+
+  /** A signal with what was kept of it in memory, once (the run takes it). */
+  private withKept(s: Signal): Signal {
+    const kept = this.transientKept.get(s.id);
+    if (!kept || !s.data || typeof s.data !== "object" || Array.isArray(s.data)) return s;
+    this.transientKept.delete(s.id);
+    return { ...s, data: { ...(s.data as Record<string, unknown>), ...kept } };
+  }
+
   private open(id: string): OpenBatch | undefined {
     const b = this.store.stateGet(id, BATCH_KEY) as OpenBatch | undefined;
     if (!b || typeof b !== "object" || !Array.isArray(b.signals) || !Number.isFinite(b.openedAt) || !Number.isFinite(b.windowSec)) return undefined;
@@ -792,7 +852,9 @@ export class TriggerPipeline {
    * A batch as its runs: one per thread (signals of one conversation together; those with no thread together), in
    * the order each thread first came. The first keeps the batch's run id, so a flush done twice still replaces it.
    */
-  private worksOf(b: OpenBatch): Work[] {
+  private worksOf(b: OpenBatch, id: string): Work[] {
+    // Only a trigger that asks looks at conversations one by one; the others handle a batch as one, as before.
+    if (!this.e.get(id)?.ask) return [this.workOf(b)];
     const groups = new Map<string, Signal[]>();
     for (const s of b.signals) {
       const k = s.thread === undefined ? "" : `t:${s.thread}`;
@@ -853,7 +915,7 @@ export class TriggerPipeline {
       return undefined;
     }
     this.settling.delete(id);
-    const ws = this.worksOf(b);
+    const ws = this.worksOf(b, id);
     if (!this.enqueue(id, ws)) {
       // The queue is full: the batch waits for the next turn.
       this.arm(id, { ...b, openedAt: this.e.now() });
@@ -897,7 +959,7 @@ export class TriggerPipeline {
   /** Adds runs to the trigger's queue; false when they do not fit beside its state (then nothing was added). */
   private enqueue(id: string, ws: Work[]): boolean {
     try {
-      this.store.stateSet(id, QUEUE_KEY, [...this.queue(id), ...ws]);
+      this.store.stateSet(id, QUEUE_KEY, [...this.queue(id), ...ws.map((w) => ({ ...w, signals: this.withoutKept(w.signals) }))]);
       for (const w of ws) this.mine.add(w.runId);
       return true;
     } catch (e) {
@@ -1064,7 +1126,7 @@ export class TriggerPipeline {
    */
   private async run(t: Trigger, w: Work): Promise<TriggerRun> {
     const at = new Date(this.e.now()).toISOString();
-    const signals = w.signals;
+    const signals = w.signals.map((s) => this.withKept(s));
     const pass: Pass = { dry: false, force: w.force, state: stateOverlay(this.store) };
     // A trigger that asks looks at its signals as one conversation: what is known of it goes to the quick check, and
     // while research on it runs, what it brings goes to that research.

@@ -30,7 +30,7 @@ const trigger = (over: Partial<Trigger> = {}): Trigger => ({
   ...over,
 });
 
-function setup(o: { kv?: Map<string, unknown>; clock?: { now: number }; quietUntil?: number } = {}) {
+function setup(o: { kv?: Map<string, unknown>; clock?: { now: number }; quietUntil?: number; failPosts?: number } = {}) {
   const kv = o.kv ?? new Map<string, unknown>([["initialized", true], ["trigger:t_tg", trigger()]]);
   const clock = o.clock ?? { now: START };
   const store = (kv as any).__store ?? ((kv as any).__store = memoryStore(() => clock.now));
@@ -39,7 +39,11 @@ function setup(o: { kv?: Map<string, unknown>; clock?: { now: number }; quietUnt
   let n = 0;
   const created: any[] = [];
   const asks: AskDelivery = {
-    post: (p) => (posted.push(p), { messageId: `m_${++n}`, notificationId: `n_${n}` }),
+    post: (p) => {
+      if (o.failPosts && o.failPosts-- > 0) throw new Error("the hub's store is busy");
+      posted.push(p);
+      return { messageId: `m_${++n}`, notificationId: `n_${n}` };
+    },
     update: (messageId, askId, patch) => void updated.push({ messageId, askId, patch }),
     quietEndsAt: (now) => (o.quietUntil !== undefined && now.getTime() < o.quietUntil ? new Date(o.quietUntil) : undefined),
     sign: (payload) => `sig(${payload})`,
@@ -318,6 +322,18 @@ describe("questions about a thread", () => {
     await e.asks.sweep();
     // C still has its question; A's reply and B's history are past keeping.
     expect(f.store.stateKeys("t_tg", "__thread:")).toEqual([threadKey("C")]);
+    e.stop();
+  });
+
+  it("tries a question that failed to go out again a minute later, not at once", async () => {
+    const f = setup({ failPosts: 1 });
+    const e = await f.start();
+    await ask(e, "A", "Anna");
+    await f.at(e, 300);
+    expect(f.posted).toEqual([]);
+    expect(Date.parse(f.thread("A")!.ask!.sendAt)).toBe(START + 360_000);
+    await f.at(e, 360);
+    expect(f.posted).toHaveLength(1);
     e.stop();
   });
 

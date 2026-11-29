@@ -17,6 +17,8 @@ import { ASKS_DONE_KEY, ASKS_DONE_MAX, ASKS_KEY, ASKS_SENT_KEY, PERSON_MS, THREA
 import type { Trigger } from "./types.ts";
 
 const HOUR_MS = 3600_000;
+/** A question that could not go out is tried again this much later. */
+const RETRY_MS = 60_000;
 /** How often the threads past keeping are looked for. */
 const SWEEP_MS = 6 * HOUR_MS;
 /** Signals one question keeps (their ids), the newest. */
@@ -169,6 +171,8 @@ export class ThreadAsks {
   async closed(type: string, thread: string): Promise<void> {
     for (const t of this.listening(type)) {
       await this.e.withLock(t.id, async () => {
+        // What it said that still waits for a look goes first.
+        this.e.pipeline.dropThread(t.id, thread);
         const s = this.thread(t.id, thread);
         if (!s) return;
         const ask = s.ask;
@@ -304,7 +308,11 @@ export class ThreadAsks {
         try {
           sent = delivery.post({ agentId: t.agentId, triggerId, triggerName: t.name, items });
         } catch (e) {
-          this.e.ctx.log.warn(`asks: trigger ${triggerId}: its questions could not be sent: ${message(e)}`);
+          this.e.ctx.log.warn(`asks: trigger ${triggerId}: its questions could not be sent, tried again in a minute: ${message(e)}`);
+          for (const s of due) {
+            s.ask!.sendAt = new Date(now + RETRY_MS).toISOString();
+            this.saveThread(triggerId, s);
+          }
         }
         if (sent) {
           for (const s of due) {
