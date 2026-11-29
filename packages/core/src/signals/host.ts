@@ -2,7 +2,7 @@
 // plugin. Core gives it one (core-host.ts); tests give it a fake. Keeping that shape lets the engine and its tests move
 // unchanged (docs/superpowers/specs/2026-11-07-unified-triggers-design.md, phase 1).
 
-import type { CoreMethod, Locale, Params, ToolCallContext, ToolEffect, ToolResult, ToolSpec } from "@piomio/shared";
+import type { AskStatus, CoreMethod, Locale, Params, ToolCallContext, ToolEffect, ToolResult, ToolSpec } from "@piomio/shared";
 import type { QuickModel } from "../bare-ask.ts";
 import type { TriggerStore } from "./store.ts";
 
@@ -95,6 +95,25 @@ export interface PipelineServices {
   quick: QuickModel;
 }
 
+/** One question in an ask message: its id, the conversation's title, what is wanted. */
+export interface AskItem {
+  id: string;
+  title: string;
+  body: string;
+}
+
+/** How questions about threads reach the person (the hub's notifier, notifier.ts). */
+export interface AskDelivery {
+  /** One message in the trigger agent's dialog, a question card per item, and one push. */
+  post(o: { agentId: string; triggerId: string; triggerName: string; items: AskItem[] }): { messageId: string; notificationId: string };
+  /** One card of a sent message changed: never pushed again. */
+  update(messageId: string, askId: string, patch: { body?: string; status?: AskStatus; taskId?: string }): void;
+  /** When the person's quiet hours end, if `now` is in them. */
+  quietEndsAt(now: Date): Date | undefined;
+  /** The signature of a button's payload (the hub's key). */
+  sign(payload: string): string;
+}
+
 export interface TriggerHost {
   /** "triggers": the webhook addresses (/hooks/triggers/<id>) and the UI events carry it. */
   pluginId: string;
@@ -129,6 +148,8 @@ export interface TriggerHost {
    */
   vault?: { get(ref: string, actor: string, agentId?: string): Promise<Record<string, string>> };
   core: { call<T = any>(method: CoreMethod, params?: unknown): Promise<T> };
+  /** Where questions about threads go; unset: a trigger that asks keeps them as notes. */
+  asks?: AskDelivery;
   /**
    * Why the hub cannot run the script of the skill `name` with no model (no such skill, not taught, no script), in
    * English for the model; undefined when it can. Unset: nothing is checked here (tasks.create still refuses a skill

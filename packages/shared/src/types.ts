@@ -301,6 +301,8 @@ export type MessagePart =
       caption?: string;
       sources?: NotificationSource[];
       feedbackable?: boolean;
+      /** A question about a conversation (a trigger that asks): Research / Not needed while pending, then how it went. */
+      ask?: { id: string; status: AskStatus; taskId?: string };
     }
   | { type: "error"; message: string }
   /** A line from the hub itself, for the person (a command's answer or hint): quiet, not the agent speaking. */
@@ -1194,6 +1196,9 @@ export interface BehindEntry {
 
 // ---------- Channels ----------
 
+/** How a question about a conversation stands: waiting for a tap, researched, not needed, answered by the person there, or its chat closed. */
+export type AskStatus = "pending" | "researching" | "dismissed" | "answered" | "closed";
+
 export interface OutboundMessage {
   kind: "reply" | "notification" | "approval" | "digest";
   text: string;
@@ -1210,6 +1215,8 @@ export interface OutboundMessage {
     denyToken: string;
   };
   feedback?: { notificationId: string; tokens: { useful: string; less: string; off: string } };
+  /** Questions about conversations, each with its signed Research / Not needed buttons. */
+  asks?: Array<{ id: string; label: string; tokens: { research: string; dismiss: string } }>;
   /** Deliver without sound (quiet hours). */
   silent?: boolean;
   /** Images and maps of the reply, sent after its text. */

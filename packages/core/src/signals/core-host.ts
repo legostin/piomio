@@ -17,7 +17,7 @@ import { TRIGGERS_WATCH_TIMEOUT, type CoreSettings } from "../settings.ts";
 import type { ToolGateway } from "../tools/gateway.ts";
 import type { ToolRegistry } from "../tools/registry.ts";
 import { INITIAL_OFF, type TriggerEngine } from "./engine.ts";
-import type { FetchLike, PipelineServices, TriggerHost, TriggerHttpRequest, TriggerHttpResponse } from "./host.ts";
+import type { FetchLike, PipelineServices, TriggerHost, TriggerHttpRequest, TriggerHttpResponse, AskDelivery } from "./host.ts";
 import { startTriggers } from "./index.ts";
 import { proxiedGet } from "./net.ts";
 import type { DeliverOptions } from "./pipeline.ts";
@@ -51,6 +51,8 @@ export interface CoreTriggersDeps {
   };
   /** Core calls as a plugin makes them (core-call.ts), on behalf of "triggers". */
   coreCall: (pluginId: string, method: CoreMethod, params: unknown) => Promise<unknown>;
+  /** Where questions about threads go (the notifier); unset: triggers that ask keep notes instead. */
+  asks?: AskDelivery;
   hubUrl: string;
   /**
    * How the watch loads pages (net.ts proxiedGet); unset: the global fetch. Made afresh on every start; `release` is
@@ -385,6 +387,7 @@ export class CoreTriggers {
       store,
       ...(d.vault ? { vault: { get: (ref: string, actor: string, agentId?: string) => open(async () => d.vault!.access(ref, { actor, ...(agentId ? { agentId } : {}) })) } } : {}),
       core: { call: (method, params) => open(() => d.coreCall(TRIGGERS_ID, method, params) as Promise<any>, true) },
+      ...(d.asks ? { asks: d.asks } : {}),
       ...(fetch ? { fetch: (url, init) => open(() => fetch(url, init)) } : {}),
       ...(d.skillScript ? { skillScript: d.skillScript } : {}),
       ...(d.skillMachines ? { skillMachines: d.skillMachines } : {}),

@@ -27,7 +27,7 @@ import { PluginHost } from "./plugins/host.ts";
 import { EgressProxy } from "./egress.ts";
 import { BrainRegistry } from "./brains.ts";
 import { ChannelRegistry } from "./channels.ts";
-import { inQuietHours, localHHMM, Notifier } from "./notifier.ts";
+import { inQuietHours, localHHMM, Notifier, quietEndsAt } from "./notifier.ts";
 import { SessionRunner } from "./runner.ts";
 import { Team } from "./team.ts";
 import { roadRoute } from "./routing.ts";
@@ -574,6 +574,15 @@ export class Hub {
           }),
       },
       coreCall,
+      asks: {
+        post: (o) => this.notifier.postAsks(o),
+        update: (messageId, askId, patch) => this.notifier.updateAsk(messageId, askId, patch),
+        quietEndsAt: (now) => {
+          const s = this.settings.get();
+          return quietEndsAt(s.quietHours, s.timezone, now);
+        },
+        sign: (payload) => this.notifier.sign(payload),
+      },
       hubUrl: config.internalUrl,
       skillScript: (name) => noModelProblem(this.skills, name),
       skillMachines: (name) => this.skills.machines!.get(name).map((id) => this.taskMachine(id)),

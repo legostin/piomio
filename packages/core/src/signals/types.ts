@@ -122,6 +122,11 @@ export interface Trigger {
   weekdays?: number[];
   /** Subscriptions to non-built-in sources (kind "signal" needs at least one). */
   on?: Subscription[];
+  /**
+   * Asks the person instead of waking the agent (signals carrying a thread): a question with Research / Not needed,
+   * sent `graceSec` after it is decided, at most `perHour` question messages an hour (asks.ts).
+   */
+  ask?: { graceSec: number; perHour: number };
   /** Collect signals for windowSec seconds (at most max) and handle them as one run. */
   batch?: { windowSec: number; max?: number };
   /** Code that looks at signals and returns a Verdict; fetches only from `hosts`. */

@@ -1,6 +1,6 @@
 // "Is it worth interrupting you?" — levels, quiet hours, rate limits, dedup, digests, feedback.
 
-import type { BehindEntry, InboxEntry, InboxView, MessagePart, Notification, NotificationKind, NotificationSource, NotifyLevel, Task } from "@piomio/shared";
+import type { AskStatus, BehindEntry, InboxEntry, InboxView, MessagePart, Notification, NotificationKind, NotificationSource, NotifyLevel, Task } from "@piomio/shared";
 import { isPublicHttpUrl, newId, nowIso, truncate } from "@piomio/shared";
 import { json, tx, type Db } from "./db.ts";
 import type { EventBus } from "./bus.ts";
@@ -98,6 +98,22 @@ export function inQuietHours(q: { enabled: boolean; start: string; end: string }
   if (!q.enabled) return false;
   if (q.start === q.end) return false;
   return q.start < q.end ? hhmm >= q.start && hhmm < q.end : hhmm >= q.start || hhmm < q.end;
+}
+
+/**
+ * When the quiet hours `now` is in end (the first minute past them, local time in `timezone`); undefined outside them
+ * or when they are off.
+ */
+export function quietEndsAt(q: { enabled: boolean; start: string; end: string }, timezone: string, now: Date): Date | undefined {
+  if (!inQuietHours(q, localHHMM(timezone, now))) return undefined;
+  const fmt = new Intl.DateTimeFormat("en-GB", { timeZone: timezone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  const hhmm = (d: Date) => fmt.format(d);
+  const minute = new Date(Math.floor(now.getTime() / 60_000) * 60_000);
+  for (let i = 1; i <= 24 * 60; i++) {
+    const d = new Date(minute.getTime() + i * 60_000);
+    if (!inQuietHours(q, hhmm(d))) return d;
+  }
+  return undefined;
 }
 
 export interface NotifyInput {
@@ -302,6 +318,59 @@ export class Notifier {
     // An approval push is no Inbox row: the badges have nothing new.
     if (n.kind !== "approval") this.inboxChanged();
     this.onDelivered?.(n, { silent: quiet, recipient: agentId });
+  }
+
+  /**
+   * Questions about conversations (a trigger that asks, signals/asks.ts): one message in the agent's dialog with a
+   * question card per item, one notification (a question: past the rate limit and the duplicate check, like any), one
+   * push with each item's signed Research / Not needed. The caller decided the time (quiet hours, its own cap).
+   */
+  postAsks(o: { agentId: string; triggerId: string; triggerName: string; items: Array<{ id: string; title: string; body: string }> }): { messageId: string; notificationId: string } {
+    const s = this.settings.get();
+    const agentId = this.recipient(o.agentId);
+    const title = t("ask.title", { n: o.items.length, trigger: o.triggerName });
+    const body = o.items.map((i) => `${i.title}: ${i.body}`).join("\n");
+    const n: Notification = { id: newId("n_"), level: "ask", kind: "question", title, body, agentId: o.agentId, triggerId: o.triggerId, createdAt: nowIso() };
+    this.db
+      .prepare("insert into notifications(id, level, kind, title, body, agent_id, task_id, trigger_id, conversation_id, created_at, reason) values (?,?,?,?,?,?,?,?,?,?,?)")
+      .run(n.id, n.level, n.kind, n.title, n.body, n.agentId ?? null, null, n.triggerId ?? null, null, n.createdAt, null);
+    const dialog = this.store.agentConversation(agentId);
+    const m = this.store.addMessage({
+      conversationId: dialog.id,
+      role: "assistant",
+      parts: o.items.map((i) => ({ type: "notification" as const, level: "ask" as const, kind: "question" as const, title: i.title, body: i.body, notificationId: n.id, ask: { id: i.id, status: "pending" as const } })),
+      status: "complete",
+      agentId: o.agentId,
+    });
+    this.db.prepare("update notifications set delivered_at = ?, message_id = ? where id = ?").run(nowIso(), m.id, n.id);
+    this.bus.emit("notification.created", n);
+    const quiet = inQuietHours(s.quietHours, localHHMM(s.timezone));
+    void this.channels
+      .broadcast({
+        kind: "notification",
+        text: `${title}\n\n${truncate(body, 3500)}`,
+        link: `${this.publicUrl}/agent/${encodeURIComponent(agentId)}`,
+        notificationId: n.id,
+        silent: quiet,
+        asks: o.items.map((i) => ({ id: i.id, label: i.title, tokens: { research: this.sign(`ask:${i.id}:research`), dismiss: this.sign(`ask:${i.id}:dismiss`) } })),
+      })
+      .catch((e: any) => console.log(`[piomio] questions were not sent to the channels: ${e?.message ?? e}`));
+    this.inboxChanged();
+    this.onDelivered?.(n, { silent: quiet, recipient: agentId });
+    return { messageId: m.id, notificationId: n.id };
+  }
+
+  /** One question card of a sent message changed (its text, or how it stands): in place, never pushed again. */
+  updateAsk(messageId: string, askId: string, patch: { body?: string; status?: AskStatus; taskId?: string }): void {
+    const m = this.store.getMessage(messageId);
+    if (!m) return;
+    let changed = false;
+    const parts = m.parts.map((p) => {
+      if (p.type !== "notification" || p.ask?.id !== askId) return p;
+      changed = true;
+      return { ...p, ...(patch.body !== undefined ? { body: patch.body } : {}), ask: { ...p.ask, ...(patch.status ? { status: patch.status } : {}), ...(patch.taskId ? { taskId: patch.taskId } : {}) } };
+    });
+    if (changed) this.store.updateMessage(messageId, { parts });
   }
 
   /**
