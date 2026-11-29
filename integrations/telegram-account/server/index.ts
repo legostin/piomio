@@ -53,7 +53,10 @@ const plugin: PluginModule = {
     const acc = new Account(ctx, keys, await clientFactory());
     account = acc;
     const requests = new Requests(ctx, acc);
-    const feed = new ThreadFeed(acc, new ThreadBuffer(ctx.dataDir), (msg) => ctx.log.warn(msg));
+    // A watched chat closed to agents: its buffer is gone, and the hub settles what it asked the person about it.
+    const closed = (chatId: string) =>
+      void ctx.core.call("signals.activity", { type: "message", thread: chatId, closed: true }).catch((e: any) => ctx.log.warn(`telegram-account: signals.activity failed: ${e?.message ?? e}`));
+    const feed = new ThreadFeed(acc, new ThreadBuffer(ctx.dataDir), (msg) => ctx.log.warn(msg), closed);
     const tools = registerTools(ctx, acc, requests, feed);
     provideSignal(ctx, acc, feed);
 

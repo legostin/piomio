@@ -56,6 +56,16 @@ export class ThreadBuffer {
     for (const id of ids) if (!this.threads.has(id)) this.threads.set(id, this.load(id));
   }
 
+  /** Watch one more chat (a new chat whose first message just came). */
+  include(chatId: string): void {
+    if (CHAT_ID.test(chatId) && !this.threads.has(chatId)) this.threads.set(chatId, this.load(chatId));
+  }
+
+  /** The chats watched now. */
+  watched(): string[] {
+    return [...this.threads.keys()];
+  }
+
   watching(chatId: string): boolean {
     return this.threads.has(chatId);
   }

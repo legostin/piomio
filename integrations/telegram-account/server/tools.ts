@@ -14,6 +14,8 @@ import { FileTooLarge, RateLimited } from "./client.ts";
 import type { ChatKind, TgChat, TgClient, TgMessage } from "./client.ts";
 import type { Requests } from "./requests.ts";
 import { asMessage, ensureFilled } from "./buffer.ts";
+import type { KeptMessage } from "./buffer.ts";
+import { passes, ruleFor, rulesOf } from "./rules.ts";
 import type { ThreadFeed } from "./feed.ts";
 
 const text = (t: string, isError = false): ToolResult => ({ content: [{ type: "text", text: t }], ...(isError ? { isError: true } : {}) });
@@ -42,6 +44,10 @@ const PREVIEW_CHARS = 160;
 
 /** Said under an answer made from the part of the list of chats that has loaded so far. */
 const stillLoading = (known: number) => `\n\nThe list of chats is still loading: this is from the ${known} most recent chats. Older ones appear within a minute.`;
+
+/** How many of the chat's messages before a new one its signal brings, and how long each may be. */
+const RECENT = 10;
+const RECENT_TEXT = 300;
 
 const NOT_OPEN = "No such chat among the chats open to you. telegram_account_chats lists them; the person decides which chats agents may see (telegram_account_request_access asks them).";
 
@@ -520,8 +526,8 @@ export function registerTools(ctx: PluginContext, account: Account, requests: Re
   return { syncMode };
 }
 
-/** What a "new message" signal carries. */
-export function signalData(chat: TgChat, m: TgMessage) {
+/** What a "new message" signal carries: the chat, the message with whether it is for the person, the moments before it. */
+export function signalData(chat: TgChat, m: TgMessage, o: { mentioned: boolean; replyToMe: boolean; recent: KeptMessage[] } = { mentioned: false, replyToMe: false, recent: [] }) {
   return {
     chat: { id: chat.id, title: clip(chat.title, 200), kind: chat.kind },
     message: {
@@ -530,43 +536,52 @@ export function signalData(chat: TgChat, m: TgMessage) {
       ...(m.sender ? { sender: clip(m.sender, 200) } : {}),
       text: clip(m.text, 4000),
       ...(m.media ? { attachment: m.media.kind } : {}),
+      mentioned: o.mentioned,
+      replyToMe: o.replyToMe,
     },
+    recent: o.recent.map((k) => ({ id: k.id, date: k.date, from: k.out ? "me" : clip(k.sender ?? "?", 200), text: clip(`${k.attachment ? `[${k.attachment}] ` : ""}${k.text}`, RECENT_TEXT) })),
   };
 }
 
 /**
- * The "message" signal: a new incoming message in an open chat. It works only while a trigger listens; a closed chat
- * never sends one, and what the person closes later stops at once (the gate is asked for every message).
+ * The "message" signal: a new incoming message in an open chat its subscription's rules let through (rules.ts). It
+ * works only while a trigger listens; a closed chat never sends one, and what the person closes later stops at once
+ * (the gate is asked for every message). Each carries its thread (the chat) and the chat's last messages from the
+ * buffer; the person's own messages send none, but tell the hub they answered there (signals.activity).
  */
 export function provideSignal(ctx: PluginContext, account: Account, feed: ThreadFeed): void {
+  const activity = (params: Record<string, unknown>) =>
+    void ctx.core.call("signals.activity", params).catch((e: any) => ctx.log.warn(`telegram-account: signals.activity failed: ${e?.message ?? e}`));
   ctx.signals.provide("message", {
     subscribe(sub, emit) {
       const only = String(sub.config.chat ?? "").trim();
       if (only && !/^-?\d+$/.test(only)) throw new Error("message: chat must be a chat's id from telegram_account_chats");
-      if (only) feed.want(sub.id, new Set([only]));
-      let off: (() => void) | undefined;
-      let attachedTo: TgClient | undefined;
-      const attach = () => {
-        if (!account.connected) {
-          off?.();
-          off = attachedTo = undefined;
+      const rules = rulesOf(sub.config);
+      feed.want(sub.id, (c) => ruleFor(rules, c) !== "off");
+      const off = feed.onMessage((m, seen, tg) => {
+        if (!canRead(account.access, seen) || ruleFor(rules, seen) === "off") return;
+        if (m.out) {
+          if (feed.buffer.watching(seen.id)) activity({ type: "message", thread: seen.id, at: m.date });
           return;
         }
-        const tg = account.client();
-        if (tg === attachedTo) return;
-        off?.();
-        attachedTo = tg;
-        off = tg.onMessage((m, chat) => {
-          if (m.out || (only && chat.id !== only) || !canRead(account.access, chat)) return;
-          emit(signalData(chat, m), { key: `${chat.id}:${m.id}`, subject: clip(`${chat.title}: ${m.text || (m.media ? `[${m.media.kind}]` : "")}`, 120) });
-        });
-      };
-      attach();
-      const unwatch = account.onChange(attach);
+        void (async () => {
+          // The list's entry knows what the stream's does not (muted); a lookup there asks Telegram nothing.
+          const chat = { ...seen, ...((await tg.chat(seen.id).catch(() => undefined)) ?? {}) };
+          await ensureFilled(feed.buffer, tg, chat.id).catch((e: any) => ctx.log.warn(`telegram-account: chat ${chat.id} could not be filled: ${e?.message ?? e}`));
+          const mentioned = m.mentioned === true;
+          const replyToMe = feed.buffer.replyToMe(chat.id, m.replyTo);
+          if (!passes(rules, chat, { mentioned, replyToMe }) || !canRead(account.access, chat)) return;
+          const recent = feed.buffer.recent(chat.id, RECENT + 1).filter((k) => k.id < m.id).slice(0, RECENT).reverse();
+          emit(signalData(chat, m, { mentioned, replyToMe, recent }), {
+            key: `${chat.id}:${m.id}`,
+            subject: clip(`${chat.title}: ${m.text || (m.media ? `[${m.media.kind}]` : "")}`, 120),
+            thread: chat.id,
+          });
+        })().catch((e: any) => ctx.log.warn(`telegram-account: a message signal failed: ${e?.message ?? e}`));
+      });
       return {
         stop() {
-          unwatch();
-          off?.();
+          off();
           feed.want(sub.id, undefined);
         },
       };

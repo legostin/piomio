@@ -528,7 +528,8 @@ describe("what agents can do with a connected account", () => {
         subscription: sub,
         key: `${FAMILY.id}:${id}`,
         subject: "Family: Who is home?",
-        data: { chat: { id: FAMILY.id, title: "Family", kind: "group" }, message: { id, date: expect.any(String), sender: "Mom", text: "Who is home?" } },
+        thread: FAMILY.id,
+        data: { chat: { id: FAMILY.id, title: "Family", kind: "group" }, message: { id, date: expect.any(String), sender: "Mom", text: "Who is home?", mentioned: false, replyToMe: false }, recent: expect.any(Array) },
       },
     ]);
 
@@ -564,6 +565,75 @@ describe("what agents can do with a connected account", () => {
     await until(async () => (await r.control("/state")).histories === asked + 1 || (await r.h.invokeText("read", { chat: FAMILY.id, limit: 10 }), false), "a read from Telegram");
     expect((await r.control("/state")).histories).toBe(asked + 1);
     await r.h.stopSignal(sub);
+  });
+});
+
+describe("reacting to messages: rules, mentions and threads", () => {
+  let r: Run;
+  beforeAll(async () => {
+    r = await run();
+    await signIn(r);
+    await r.post("/kinds", { kind: "private", open: true });
+    await r.post("/kinds", { kind: "group", open: true });
+  });
+  afterAll(async () => {
+    await r?.h.stop();
+  });
+  const RULES = { kinds: { private: "all", group: "mentions", channel: "off", bot: "off" }, muted: "skip" };
+  const mine = () => r.h.signals.filter((s) => s.subscription === current);
+  let current = "";
+
+  it("emits a personal message with its thread and recent history, at no Telegram request once filled", async () => {
+    current = await r.h.subscribeSignal("message", RULES);
+    const asked = (await r.control("/state")).histories;
+    await r.control("/incoming", { chatId: ANNA.id, message: { text: "Are you there?", sender: "Anna Petrova" } });
+    await r.control("/incoming", { chatId: ANNA.id, message: { text: "yes", out: true } });
+    await r.control("/incoming", { chatId: ANNA.id, message: { text: "About the contract", sender: "Anna Petrova" } });
+    await until(() => mine().length === 2, "two signals");
+    const last = mine()[1];
+    expect(last.thread).toBe(ANNA.id);
+    expect(last.data).toMatchObject({ chat: { id: ANNA.id, kind: "private" }, message: { text: "About the contract", mentioned: false, replyToMe: false } });
+    expect((last.data as any).recent.map((m: any) => [m.from, m.text])).toEqual([
+      ["Anna Petrova", "See you at dinner"],
+      ["Anna Petrova", "Are you there?"],
+      ["me", "yes"],
+    ]);
+    // One fill of the chat at most, then the stream only.
+    expect((await r.control("/state")).histories - asked).toBeLessThanOrEqual(1);
+  });
+
+  it("emits a group message only when it mentions or replies to the person", async () => {
+    await r.control("/incoming", { chatId: FAMILY.id, message: { text: "Anyone?", sender: "Mom" } });
+    await r.control("/incoming", { chatId: FAMILY.id, message: { text: "@lena look", sender: "Mom", mentioned: true } });
+    await r.control("/incoming", { chatId: FAMILY.id, message: { text: "re: yes", sender: "Dad", replyTo: 11 } });
+    await until(() => mine().length === 4, "the group's two signals");
+    expect(mine().slice(2).map((s) => [(s.data as any).message.text, (s.data as any).message.mentioned, (s.data as any).message.replyToMe])).toEqual([
+      ["@lena look", true, false],
+      ["re: yes", false, true],
+    ]);
+    // A muted group is skipped unless the person is mentioned.
+    await r.control("/incoming", { chatId: NOISY.id, message: { text: "gm all" } });
+    await new Promise((res) => setTimeout(res, 100));
+    expect(mine()).toHaveLength(4);
+  });
+
+  it("tells the hub when the person writes in a watched chat", async () => {
+    const calls = () => r.h.coreCalls.filter((c) => c.method === "signals.activity" && !c.params.closed);
+    const before = calls().length;
+    await r.control("/incoming", { chatId: ANNA.id, message: { text: "I will look", out: true } });
+    await until(() => calls().length > before, "the activity call");
+    expect(calls().at(-1)!.params).toEqual({ type: "message", thread: ANNA.id, at: expect.any(String) });
+    await new Promise((res) => setTimeout(res, 50));
+    expect(mine()).toHaveLength(4);
+  });
+
+  it("drops the buffer of a chat closed to agents", async () => {
+    const file = join(r.h.dataDir, "threads", `${ANNA.id}.json`);
+    await until(() => existsSync(file), "Anna's buffer on disk");
+    await r.post("/exception", { chatId: ANNA.id, to: "closed" });
+    await until(() => !existsSync(file), "Anna's buffer gone");
+    await until(() => r.h.coreCalls.some((c) => c.method === "signals.activity" && c.params.closed === true && c.params.thread === ANNA.id), "the closed call");
+    await r.h.stopSignal(current);
   });
 });
 
