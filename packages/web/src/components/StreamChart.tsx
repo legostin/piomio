@@ -2,7 +2,7 @@
 // the call sites), so the chart library is not in the app's first bundle.
 import { useMemo } from "react";
 import { Area, Bar, CartesianGrid, ComposedChart, Line, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { formatStreamValue, type ChartRow } from "../lib/streams";
+import { formatStreamValue, timeTicks, type ChartRow } from "../lib/streams";
 
 export interface ChartSeries {
   id: string;
@@ -52,12 +52,13 @@ export default function StreamChart({
   const tick = useMemo(() => new Intl.DateTimeFormat(locale, long ? { day: "numeric", month: "short" } : { hour: "2-digit", minute: "2-digit" }), [locale, long]);
   const full = useMemo(() => new Intl.DateTimeFormat(locale, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", second: "2-digit" }), [locale]);
   const steps = series.some((s) => s.rows.some((r) => r.min !== undefined));
+  const ticks = useMemo(() => timeTicks(from, to), [from, to]);
   return (
     <div style={{ height }} className="w-full text-xs">
       <ResponsiveContainer width="100%" height="100%">
         <ComposedChart data={data} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
           <CartesianGrid stroke="var(--color-hairline)" vertical={false} />
-          <XAxis dataKey="at" type="number" scale="time" domain={[from, to]} allowDataOverflow tickCount={5} tickFormatter={(v: number) => tick.format(v)} stroke="var(--color-muted)" tickLine={false} axisLine={false} minTickGap={32} />
+          <XAxis dataKey="at" type="number" scale="time" domain={[from, to]} allowDataOverflow ticks={ticks} tickFormatter={(v: number) => tick.format(v)} stroke="var(--color-muted)" tickLine={false} axisLine={false} minTickGap={32} />
           <YAxis width={48} stroke="var(--color-muted)" tickLine={false} axisLine={false} tickFormatter={(v: number) => formatStreamValue(v, undefined, locale)} domain={["auto", "auto"]} />
           <Tooltip
             isAnimationActive={false}

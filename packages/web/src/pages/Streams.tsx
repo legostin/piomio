@@ -106,7 +106,7 @@ function Series({ stream: s }: { stream: Stream }) {
   const { rows, from, to, loading, error, reload } = useStreamRange(s.id, period);
   return (
     <div className="flex flex-col gap-3">
-      <Segmented compact value={period} onChange={setPeriod} options={STREAM_PERIODS.map((p) => ({ value: p, label: t(PERIOD_LABEL[p]) }))} className="self-start" />
+      <Segmented value={period} onChange={setPeriod} options={STREAM_PERIODS.map((p) => ({ value: p, label: t(PERIOD_LABEL[p]) }))} className="self-start" />
       {error && <ErrorNote onRetry={reload}>{error}</ErrorNote>}
       {!error && loading && !rows.length && <Loading />}
       {!error && !loading && !rows.length && <p className="py-6 text-center text-sm text-muted">{t("streams.noPointsIn")}</p>}

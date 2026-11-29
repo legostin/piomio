@@ -65,4 +65,4 @@ Numbers carry nothing. A title, a unit or a record's text can come from a web pa
 
 ## The Data streams section
 
-**Settings → Data streams** (in the **Assistant** group) lists every stream: its title and name, who made it, the last value and when, or how many items it holds. A stream opens to its chart, for **1 hour**, **6 hours**, **24 hours**, **7 days** or **30 days**, or to its items. There you can change its **Title** and **Unit**, how long it is **kept**, and **Delete** it.
+**Settings → Data streams** (in the **Assistant** group) lists every stream: its title and name, who made it, the last value and when, or how many items it holds. A stream opens to its chart, for the last hour (**1 h**), **6 h**, **24 h**, **7 d** or **30 d**, or to its items. There you can change its **Title** and **Unit**, how long it is **kept**, and **Delete** it.

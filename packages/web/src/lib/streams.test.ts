@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chartRows, formatStreamValue, ownerKind, PERIOD_MS, rangeOf, withLive } from "./streams";
+import { chartRows, formatStreamValue, ownerKind, PERIOD_MS, rangeOf, timeTicks, withLive } from "./streams";
 
 describe("data streams on the screen", () => {
   it("turns a range into chart rows", () => {
@@ -17,6 +17,22 @@ describe("data streams on the screen", () => {
     expect(rangeOf("24h", 86_400_000 * 2)).toEqual({ from: 86_400_000, to: 86_400_000 * 2 });
     expect(PERIOD_MS["1h"]).toBe(3_600_000);
     expect(PERIOD_MS["30d"]).toBe(30 * 86_400_000);
+  });
+
+  it("puts the time axis' marks on round times of the person's clock", () => {
+    const H = 3_600_000;
+    const from = Date.UTC(2026, 10, 29, 0, 19);
+    // A day: every four hours.
+    expect(timeTicks(from, from + 24 * H, 0)).toEqual([4, 8, 12, 16, 20, 24].map((h) => Date.UTC(2026, 10, 29, h)));
+    // An hour: every ten minutes.
+    expect(timeTicks(from, from + H, 0)).toEqual([20, 30, 40, 50, 60, 70].map((m) => Date.UTC(2026, 10, 29, 0, m)));
+    // Five hours east of UTC, midnight there is 19:00 UTC: the marks follow that clock.
+    expect(timeTicks(from, from + 24 * H, 300)).toEqual([3, 7, 11, 15, 19, 23].map((h) => Date.UTC(2026, 10, 29, h)));
+    // A month: weeks; never more than six marks, never none for a real range.
+    const month = timeTicks(from, from + 30 * 24 * H, 0);
+    expect(month.length).toBeGreaterThanOrEqual(3);
+    expect(month.length).toBeLessThanOrEqual(6);
+    expect(timeTicks(from, from, 0)).toEqual([]);
   });
 
   it("formats a value with its unit", () => {

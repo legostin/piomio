@@ -45,3 +45,21 @@ export function ownerKind(owner: string): { kind: "agent" | "trigger" | "plugin"
   if (kind === "agent" || kind === "trigger" || kind === "plugin") return { kind, id: owner.slice(i + 1) };
   return { kind: "other", id: owner };
 }
+
+const MINUTE = 60_000;
+/** Steps between a time axis' marks, shortest first. */
+const TICK_STEPS = [5 * MINUTE, 10 * MINUTE, 15 * MINUTE, 30 * MINUTE, HOUR, 2 * HOUR, 3 * HOUR, 4 * HOUR, 6 * HOUR, 12 * HOUR, 24 * HOUR, 48 * HOUR, 7 * 24 * HOUR];
+const MAX_TICKS = 6;
+
+/**
+ * Where a time axis over [from, to] gets its marks: at most six, on round times of the person's clock (every four
+ * hours of a day, every ten minutes of an hour). `offsetMin`: their clock's minutes east of UTC.
+ */
+export function timeTicks(from: number, to: number, offsetMin = -new Date(to).getTimezoneOffset()): number[] {
+  if (!(to > from)) return [];
+  const step = TICK_STEPS.find((s) => (to - from) / s <= MAX_TICKS) ?? TICK_STEPS[TICK_STEPS.length - 1];
+  const off = offsetMin * MINUTE;
+  const out: number[] = [];
+  for (let at = Math.ceil((from + off) / step) * step - off; at <= to && out.length < MAX_TICKS; at += step) out.push(at);
+  return out;
+}
