@@ -1490,7 +1490,7 @@ export default {
   "streams.empty": "No data streams yet",
   "streams.emptyHint": "Ask an agent to keep track of something: a server's response time, a price, today's events. The first write makes the stream.",
   "streams.by.agent": "made by {name}",
-  "streams.by.trigger": "made by a trigger",
+  "streams.by.trigger": "written by a trigger",
   "streams.by.plugin": "from the {name} plugin",
   "streams.by.user": "made by you",
   "streams.outside": "title from outside",
