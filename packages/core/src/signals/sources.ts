@@ -36,6 +36,8 @@ export const RETRY_MS = [30_000, 120_000, 600_000, 1_800_000];
 const RATE_MS = 60_000;
 const KEY_MAX = 200;
 const SUBJECT_MAX = 500;
+/** A thread is a chat's id or the like. */
+const THREAD_MAX = 64;
 /** Room kept past a key's or subject's bound before redacting: a known secret that starts within the bound stays whole. */
 const LINE_SPARE = 4096;
 const HUB = HUB_SOURCE;
@@ -367,6 +369,7 @@ export class SignalSources {
     if (problem) return refuse(problem);
     const key = this.line(m.key, KEY_MAX);
     const subject = this.line(m.subject, SUBJECT_MAX);
+    const thread = this.line(m.thread, THREAD_MAX);
     const signal: Signal = {
       id: newSignalId(),
       type: full,
@@ -375,6 +378,8 @@ export class SignalSources {
       data: this.redact(data),
       ...(key ? { key } : {}),
       ...(subject ? { subject } : {}),
+      ...(thread ? { thread } : {}),
+      ...(decl.transient?.length ? { transient: [...decl.transient] } : {}),
       external: decl.external || !plugin.builtin,
     };
     const via = live ? { config: (live as Live).canon } : {};

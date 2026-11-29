@@ -46,6 +46,7 @@ export interface PluginEmit {
   data: unknown;
   key?: string;
   subject?: string;
+  thread?: string;
   /** The subscription a provider's signal came by (signals.subscribe's id). */
   subscription?: string;
 }
@@ -92,6 +93,9 @@ function schemaRefusal(schema: unknown): string | undefined {
 function checkDecl(ajv: Ajv, pluginId: string, decl: SignalDecl): CheckedDecl {
   if (pluginId === HUB_SOURCE || RESERVED.has(`${pluginId}.${decl.type}`)) return { refused: "it takes the name of one of the hub's own sources" };
   const out: AcceptedDecl = {};
+  const props = (decl.data as { properties?: Record<string, unknown> } | undefined)?.properties ?? {};
+  const stray = (decl.transient ?? []).find((f) => !Object.hasOwn(props, f));
+  if (stray) return { refused: `its transient field "${stray}" is not a property of its data` };
   for (const what of ["data", "config"] as const) {
     const schema = decl[what];
     if (!schema) continue;
@@ -186,6 +190,7 @@ export function checkSignalEmit(
   }
   if (m.key !== undefined && typeof m.key !== "string") return { ok: false, error: `${full}: key must be a string` };
   if (m.subject !== undefined && typeof m.subject !== "string") return { ok: false, error: `${full}: subject must be a string` };
+  if (m.thread !== undefined && typeof m.thread !== "string") return { ok: false, error: `${full}: thread must be a string` };
   return { ok: true, decl, checked };
 }
 

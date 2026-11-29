@@ -424,6 +424,29 @@ describe("the trigger pipeline", () => {
     e.stop();
   });
 
+  it("runs a batch once per thread", async () => {
+    const f = setup({ triggers: [base({ id: "t_sig", kind: "signal", on: [{ type: "demo.item" }], batch: { windowSec: 60 }, triage: { brief: "x" }, triagePerDay: 10 })], answer: { decision: "note", why: "w", summary: "s" } });
+    const e = await f.start();
+    for (const [n, thread] of [[1, "A"], [2, "B"], [3, "A"]] as const) await e.pipeline.deliver(e.get("t_sig")!, [sig(n, { thread })], "signal");
+    f.clock.now += 61_000;
+    await e.pipeline.flushDue();
+    await e.pipeline.idle();
+    const runs = await e.runs("t_sig");
+    expect(runs.map((r) => r.signals!.map((s) => s.id)).sort()).toEqual([["sig_1", "sig_3"], ["sig_2"]]);
+    expect(f.quick.ask).toHaveBeenCalledTimes(2);
+    e.stop();
+  });
+
+  it("keeps no transient field in the journal", async () => {
+    const f = setup({ triggers: [base({ id: "t_sig", kind: "signal", on: [{ type: "demo.item" }], triage: { brief: "x" }, triagePerDay: 10 })], answer: { decision: "note", why: "w", summary: "s" } });
+    const e = await f.start();
+    await e.pipeline.deliver(e.get("t_sig")!, [sig(1, { data: { n: 1, recent: ["secret words"] }, transient: ["recent"] })], "signal");
+    expect(f.store.signal("sig_1")!.data).toEqual({ n: 1 });
+    // The quick model saw it all the same.
+    expect(f.asked[0].prompt).toContain("secret words");
+    e.stop();
+  });
+
   it("hands a batch's signals to the script as a list, and goes on at once when the batch is full", async () => {
     const f = setup({ triggers: [hook({ batch: { windowSec: 5, max: 2 }, script: script(`export default (signals, pio, all) => ({ note: signals.map((s) => s.data.payload.n).join("+") + "/" + all.length })`) })] });
     const e = await f.start();

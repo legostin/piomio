@@ -294,9 +294,17 @@ const wellFormed = (w: unknown): w is Work =>
   w.signals.every((s) => isObject(s) && typeof s.id === "string" && typeof s.type === "string");
 
 /** The signals the journal keeps with a run: in full up to 1 MB of data, the rest without it. */
+/** A signal's data without the fields its source declared transient (they are for the run, not the journal). */
+function withoutTransient(s: Signal): Signal {
+  if (!s.transient?.length || !s.data || typeof s.data !== "object" || Array.isArray(s.data)) return s;
+  const data = { ...(s.data as Record<string, unknown>) };
+  for (const f of s.transient) delete data[f];
+  return { ...s, data };
+}
+
 function keptData(signals: Signal[]): Signal[] {
   let left = RUN_DATA_KEPT;
-  return signals.map((s) => {
+  return signals.map(withoutTransient).map((s) => {
     const size = sizeOf(s.data);
     if (size <= left) {
       left -= size;
@@ -495,18 +503,18 @@ export class TriggerPipeline {
           signals: passed,
         };
     if (b.signals.length >= b.max) {
-      // Full: it goes on now.
-      const w = this.workOf(b);
-      if (!this.enqueue(t.id, [w])) return refused("full");
+      // Full: it goes on now, a run per thread.
+      const ws = this.worksOf(b);
+      if (!this.enqueue(t.id, ws)) return refused("full");
       this.closeBatch(t.id);
-      return { signals: passed, done: this.start(t.id, w.runId, !!o.locked) };
+      return { signals: passed, done: this.start(t.id, ws[0].runId, !!o.locked) };
     }
     try {
       this.store.stateSet(t.id, BATCH_KEY, b);
     } catch (e) {
       if (!(e instanceof RangeError)) throw e;
       // Too big to keep beside the trigger's state: what was gathered goes on now, and so do these.
-      const ws = [...(open ? [this.workOf(open)] : []), work(passed, { window: cfg.windowSec })];
+      const ws = [...(open ? this.worksOf(open) : []), work(passed, { window: cfg.windowSec })];
       if (!this.enqueue(t.id, ws)) return refused("full");
       this.closeBatch(t.id);
       return { signals: passed, done: this.start(t.id, ws[ws.length - 1].runId, !!o.locked) };
@@ -750,6 +758,22 @@ export class TriggerPipeline {
     };
   }
 
+  /**
+   * A batch as its runs: one per thread (signals of one conversation together; those with no thread together), in
+   * the order each thread first came. The first keeps the batch's run id, so a flush done twice still replaces it.
+   */
+  private worksOf(b: OpenBatch): Work[] {
+    const groups = new Map<string, Signal[]>();
+    for (const s of b.signals) {
+      const k = s.thread === undefined ? "" : `t:${s.thread}`;
+      const g = groups.get(k);
+      if (g) g.push(s);
+      else groups.set(k, [s]);
+    }
+    if (groups.size <= 1) return [this.workOf(b)];
+    return [...groups.values()].map((signals, i) => ({ ...this.workOf(b), signals, ...(i ? { runId: newRunId() } : {}) }));
+  }
+
   private arm(id: string, b: OpenBatch): void {
     this.armAt(id, this.settling.get(id)?.until ?? b.openedAt + b.windowSec * 1000);
   }
@@ -799,14 +823,14 @@ export class TriggerPipeline {
       return undefined;
     }
     this.settling.delete(id);
-    const w = this.workOf(b);
-    if (!this.enqueue(id, [w])) {
+    const ws = this.worksOf(b);
+    if (!this.enqueue(id, ws)) {
       // The queue is full: the batch waits for the next turn.
       this.arm(id, { ...b, openedAt: this.e.now() });
       return undefined;
     }
     this.closeBatch(id);
-    return this.start(id, w.runId, true);
+    return this.start(id, ws[0].runId, true);
   }
 
   // ---------- the queue ----------

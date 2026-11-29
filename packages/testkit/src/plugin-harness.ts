@@ -103,6 +103,7 @@ export interface HarnessSignal {
   data: unknown;
   key?: string;
   subject?: string;
+  thread?: string;
   subscription?: string;
 }
 
@@ -194,6 +195,7 @@ export async function startPlugin(o: HarnessOptions): Promise<PluginHarness> {
       data: p.data,
       ...(p.key !== undefined ? { key: p.key } : {}),
       ...(p.subject !== undefined ? { subject: p.subject } : {}),
+      ...(p.thread !== undefined ? { thread: p.thread } : {}),
       ...(p.subscription !== undefined ? { subscription: p.subscription } : {}),
     });
     return {};

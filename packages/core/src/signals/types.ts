@@ -23,6 +23,10 @@ export interface Signal {
   data: unknown;
   key?: string;
   subject?: string;
+  /** The conversation it belongs to (a source's thread: a chat's id): handled with the thread's other signals. */
+  thread?: string;
+  /** Top-level data fields the journal does not keep (the source's declaration says which). */
+  transient?: string[];
   external: boolean;
 }
 
