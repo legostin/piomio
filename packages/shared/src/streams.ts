@@ -1,4 +1,8 @@
-// Data streams (core streams/): the limits and the name rule, shared by the hub and the apps.
+// Data streams (core streams/): the limits, the periods and the name rule, shared by the hub and the apps.
+import type { StreamPeriod } from "./types.ts";
+
+/** How far back a chart looks, shortest first. */
+export const STREAM_PERIODS: readonly StreamPeriod[] = ["1h", "6h", "24h", "7d", "30d"];
 
 export const STREAM_LIMITS = {
   /** Streams a hub holds. */

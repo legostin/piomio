@@ -1697,7 +1697,6 @@ export type StreamKind = "series" | "items";
 
 /** How far back a chart looks. */
 export type StreamPeriod = "1h" | "6h" | "24h" | "7d" | "30d";
-export const STREAM_PERIODS: readonly StreamPeriod[] = ["1h", "6h", "24h", "7d", "30d"];
 
 /**
  * A data stream: where agents, scripts, triggers and plugins put what changes over time, for dashboards and for

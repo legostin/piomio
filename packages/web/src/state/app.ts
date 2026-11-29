@@ -15,6 +15,7 @@ import { cacheDelete, cacheGet, cachePut, clearCache } from "../lib/cache";
 import { adoptHubLocale, t } from "../i18n";
 import { toast } from "./toast";
 import { clearFeeds, feeds, onFeedEvent, refreshFeeds } from "./feeds";
+import { clearStreams } from "./streams";
 import { clearPages, onPageEvent } from "./pages";
 import { touchLibrary } from "./library";
 
@@ -371,6 +372,7 @@ export async function logout(): Promise<void> {
   groups.set(null);
   clearFeeds();
   clearPages();
+  clearStreams();
   machineActivity.set(null);
   conversations.set([]);
   await showLogin();
