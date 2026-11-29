@@ -2,7 +2,7 @@
 
 import { readFileSync } from "node:fs";
 import { arch, hostname, release, version } from "node:os";
-import type { MachineInfo } from "@piomio/shared";
+import type { ComputerUse, MachineInfo } from "@piomio/shared";
 import type { Policy } from "./policy.ts";
 import { PIOMIO_VERSION, selfFile } from "./version.ts";
 
@@ -25,7 +25,7 @@ export function osName(): string {
   return `${process.platform} ${release()}`;
 }
 
-export function machineInfo(policy: Policy, clis: MachineInfo["clis"], gpus: string[] = []): MachineInfo {
+export function machineInfo(policy: Policy, clis: MachineInfo["clis"], gpus: string[] = [], computerUse?: ComputerUse): MachineInfo {
   return {
     os: osName(),
     hostname: hostname(),
@@ -40,6 +40,7 @@ export function machineInfo(policy: Policy, clis: MachineInfo["clis"], gpus: str
     commands: policy.exec.enabled,
     secretEnv: true,
     ...(gpus.length ? { gpus } : {}),
+    ...(computerUse ? { computerUse } : {}),
   };
 }
 

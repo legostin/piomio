@@ -63,6 +63,8 @@ import { MachineHub } from "./machines.ts";
 import { MachineSetups } from "./machine-setup.ts";
 import { Cluster } from "./cluster.ts";
 import { OwnNode } from "./own-node.ts";
+import { AppLink } from "@piomio/node";
+import { Computers } from "./computers.ts";
 import { MachineActivityFeed } from "./activity.ts";
 import { DeviceRegistry } from "./devices.ts";
 import { InviteRegistry } from "./invites.ts";
@@ -180,6 +182,9 @@ export class Hub {
   cluster: Cluster;
   /** This computer as a machine of the cluster while another replica leads (own-node.ts). */
   ownNode: OwnNode;
+  /** Computer use: this hub's own desktop app (a Mac), and the way to any computer's. */
+  appLink: AppLink | undefined;
+  computerUse: Computers;
   /** The realtime sockets this replica serves from its own bus: they follow the lead (server/realtime.ts). */
   readonly realtime = new RealtimeSockets();
   /** What every machine is doing now, for the machines block (activity.ts). */
@@ -310,6 +315,20 @@ export class Hub {
     this.machines.version = config.version;
     this.machines.here = () => ({ id: this.here(), name: this.machines.localName() });
     this.machines.boundTo = (id) => this.agents.get(id)?.machines;
+    this.appLink = config.computer ? new AppLink(config.computer.sock, config.computer.token) : undefined;
+    this.computerUse = new Computers({
+      link: this.appLink,
+      here: () => this.here(),
+      computers: () => this.computers(),
+      resolve: (name) => this.resolveComputer(name),
+      machine: (id) => this.machines.get(id),
+      canonical: (id) => this.machines.canonical(id),
+      callMachine: (machine, method, params, timeoutMs) => this.machines.call(machine, method, params, timeoutMs),
+      agent: (id) => {
+        const a = this.agents.get(id);
+        return a ? { name: agentName(a, "en"), machines: a.machines } : undefined;
+      },
+    });
     this.activity = new MachineActivityFeed(this.bus, this.machines);
     this.updates = new HubUpdates({
       config,
@@ -1587,6 +1606,7 @@ export class Hub {
     this.updates.stop();
     await this.cluster.stop();
     await this.ownNode.stop();
+    this.appLink?.close();
     this.notifier.stop();
     this.feeds.stop();
     this.triggers.stop();

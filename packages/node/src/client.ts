@@ -198,7 +198,7 @@ export class NodeClient {
     const clis = probed ?? (await this.o.service.brains.probeAll());
     this.announced = cliState(clis);
     this.signedIn = clis.some((c) => c.authenticated);
-    const info = machineInfo(this.o.service.policy.get(), clis, await graphicsCards());
+    const info = machineInfo(this.o.service.policy.get(), clis, await graphicsCards(), await this.o.service.computer?.ready());
     const brains = this.o.service.brains.available();
     const r = await peer.request<{ machineId: string; name: string; language?: string }>("node.hello", { info, brains }, { timeoutMs: 30_000 });
     setHubLocale(normalizeLocale(r?.language));

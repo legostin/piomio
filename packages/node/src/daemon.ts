@@ -10,6 +10,7 @@ import { NodeClient } from "./client.ts";
 import { HubLinks } from "./hub-links.ts";
 import type { Logger } from "./info.ts";
 import { ModelGateway } from "./gateway.ts";
+import { AppLink } from "./app-link.ts";
 import { t } from "./messages.ts";
 
 export interface NodeDaemonOptions {
@@ -33,6 +34,8 @@ export interface NodeDaemonOptions {
   files?: boolean;
   /** Each brain session's sandbox on this computer (BrainHostOptions.confine). */
   confine?: BrainHostOptions["confine"];
+  /** The desktop app's computer-use link (default: the one in this process's environment, if the app gave one). */
+  computer?: AppLink;
 }
 
 export interface NodeDaemon {
@@ -65,7 +68,7 @@ export function createNodeDaemon(o: NodeDaemonOptions): NodeDaemon {
     },
   });
   // The daemon's own home (key, policy) is never reachable through fs.*/exec, even if an allowed dir contains it.
-  service = new NodeService({ policy, brains, log: o.log, guard: { deny: [o.home] } });
+  service = new NodeService({ policy, brains, log: o.log, guard: { deny: [o.home] }, computer: o.computer ?? AppLink.fromEnv() });
   const clientFor = (hubUrl: string, secondary: boolean) =>
     new NodeClient({
       hubUrl,
@@ -140,6 +143,7 @@ export function createNodeDaemon(o: NodeDaemonOptions): NodeDaemon {
       files.stop();
       await Promise.all([client.stop(), others.stop()]);
       await gateway.stop();
+      service!.computer?.close();
     },
   };
 }

@@ -231,6 +231,10 @@ export function createCoreCall(hub: Hub) {
         const m = hub.vault.getMeta(id);
         return { exists: !!m, state: hub.vault.state(), type: m?.type, hints: m?.hints };
       }
+      case "computer.list":
+        return hub.computerUse.list();
+      case "computer.call":
+        return hub.computerUse.call({ machine: String(p.machine ?? ""), method: String(p.method ?? ""), params: p.params, agentId: typeof p.agentId === "string" ? p.agentId : undefined, timeoutMs: p.timeoutMs });
       case "machines.list":
         // The computers tasks run on: the hub's own first (id "local"), then the paired ones.
         return hub.runner.computers().map((c) => ({ id: c.id, name: c.name, status: c.online ? "online" : "offline" }));

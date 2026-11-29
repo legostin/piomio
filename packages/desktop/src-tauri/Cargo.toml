@@ -40,6 +40,8 @@ objc2-core-graphics = { version = "0.3", default-features = false, features = ["
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSError", "NSObject", "NSString"] }
 objc2-user-notifications = { version = "0.3", default-features = false, features = ["std", "block2", "bitflags", "UNNotification", "UNNotificationContent", "UNNotificationRequest", "UNNotificationResponse", "UNNotificationSound", "UNNotificationTrigger", "UNUserNotificationCenter"] }
 block2 = "0.6"
+# Computer use (computer/): the installed apps' Info.plist.
+plist = "1"
 
 # This computer's notifications (notify.rs) on Windows and Linux.
 [target.'cfg(not(target_os = "macos"))'.dependencies]

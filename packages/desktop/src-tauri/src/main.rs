@@ -6,6 +6,7 @@
 mod app;
 mod autostart;
 mod commands;
+mod computer;
 mod deeplink;
 mod flavor;
 mod gpucache;

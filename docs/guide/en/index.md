@@ -64,6 +64,7 @@ Already use Claude Code, Codex or Kimi Code? It can install Piomio for you: see 
 - [Channels](channels.md): news feeds that agents collect and edit for you.
 - [Pages](pages.md): interactive pages agents make instead of a wall of text.
 - [The browser and teach mode](browser.md): the agents' own browser, and showing them a chore once.
+- [Computer use](computer.md): agents working in the apps of your Mac, in the background.
 
 **Brains and computers**
 

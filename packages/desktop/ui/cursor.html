@@ -1,0 +1,23 @@
+<!doctype html>
+<!-- An agent's cursor beside the control it just used (src-tauri/src/computer/cursor.rs): a small click-through
+     window with the agent's name, gone after a few seconds. The app puts the name in. -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Piomio</title>
+    <style>
+      html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; }
+      #dot { position: fixed; left: 2px; top: 2px; width: 14px; height: 14px; border-radius: 50%; background: #f5a524; border: 2px solid #fff; box-shadow: 0 1px 6px rgba(0, 0, 0, 0.35); box-sizing: border-box; }
+      #name {
+        position: fixed; left: 20px; top: 8px; max-width: 150px; padding: 3px 9px; border-radius: 999px; background: #f5a524; color: #1c1300;
+        font: 600 12px/1.3 -apple-system, BlinkMacSystemFont, sans-serif; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+        box-shadow: 0 1px 6px rgba(0, 0, 0, 0.25);
+      }
+      #name:empty { display: none; }
+    </style>
+  </head>
+  <body>
+    <div id="dot"></div>
+    <div id="name"></div>
+  </body>
+</html>

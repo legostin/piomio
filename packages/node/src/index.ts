@@ -12,3 +12,4 @@ export { NodeClient, CLOSE_UNAUTHORIZED } from "./client.ts";
 export { pair, PairError } from "./pair.ts";
 export { createNodeDaemon, type NodeDaemon, type NodeDaemonOptions } from "./daemon.ts";
 export { machineInfo, osName, consoleLogger, silentLogger, type Logger } from "./info.ts";
+export { AppLink } from "./app-link.ts";
