@@ -10,7 +10,7 @@ import type { Rule, ToolResult } from "@piomio/shared";
 import { parseFrontmatter } from "@piomio/shared";
 import { Hub, loadConfig } from "../src/index.ts";
 import { agentFromMarkdown } from "../src/agents.ts";
-import { allowRule, labelCondition, parseSkillSave, skillSaveSummary } from "../src/taught-skills.ts";
+import { allowRule, appRule, boundSkillNote, labelCondition, parseSkillSave, skillSaveSummary } from "../src/taught-skills.ts";
 import { conditionMatches, decide } from "../src/policy/engine.ts";
 
 const fixtures = join(import.meta.dirname, "fixtures");
@@ -37,6 +37,16 @@ const WATER = {
     { site: "5vodi.kz", label: "Оформить заказ", maxAmount: 3000, currency: "kzt" },
     { site: "www.5vodi.kz", label: "Оплатить 2 400 ₸" },
   ],
+};
+
+/** A skill the person showed in Mail on their Mac (computer_teach). */
+const MAIL = {
+  name: "mail-report",
+  description: "Sends the weekly report from Mail",
+  instructions: "## Goal\nSend the weekly report.\n\n## Steps\n1. computer_app Mail.\n2. Press button «Send» (computer_submit).",
+  apps: [{ id: "com.apple.mail", name: "Mail", version: "16.0" }],
+  machine: "local",
+  allow: [{ app: "Mail", label: "Send" }],
 };
 
 describe("taught skills: what a pre-approval becomes", () => {
@@ -145,6 +155,114 @@ describe("taught skills: what a pre-approval becomes", () => {
     expect(plain(skillSaveSummary({ ...s, replaces: "order-water" }, "ru"))).toBe(
       "Обновить навык «order-water»: Orders drinking water on 5vodi.kz · Без вопросов: «Оформить заказ» на 5vodi.kz, до 3 000 ₸ · Без вопросов: «Оплатить … ₸» на 5vodi.kz",
     );
+  });
+
+  it("a skill taught in an app names its apps and its Mac; a pre-approved press there is a rule with the app's id and the computer's", () => {
+    const s = parseSkillSave({ ...MAIL, machine: " MacBook " });
+    expect(s.apps).toEqual([{ id: "com.apple.mail", name: "Mail", version: "16.0" }]);
+    expect(s.machine).toBe("MacBook");
+    // The app is named by its name or its id; the rule holds the id.
+    expect(s.allow).toEqual([{ app: "com.apple.mail", label: "Send" }]);
+    expect(parseSkillSave({ ...MAIL, allow: [{ app: "COM.APPLE.MAIL", label: "Pay 2 400 ₸", maxAmount: 3000, currency: "kzt" }] }).allow).toEqual([{ app: "com.apple.mail", label: "Pay 2 400 ₸", maxAmount: 3000, currency: "KZT" }]);
+    expect(s.sites).toEqual([]);
+    expect(parseSkillSave(WATER)).toMatchObject({ apps: [] });
+    expect(parseSkillSave(WATER).machine).toBeUndefined();
+
+    expect(() => parseSkillSave({ ...MAIL, allow: [{ app: "Notes", label: "Send" }] })).toThrow(/allow\.app: "Notes" is not one of apps: Mail \(com\.apple\.mail\)/);
+    expect(() => parseSkillSave({ ...MAIL, apps: undefined, machine: undefined })).toThrow(/allow\.app: "Mail" is not one of apps: none were given/);
+    expect(() => parseSkillSave({ ...MAIL, machine: undefined })).toThrow(/machine is required with apps/);
+    expect(() => parseSkillSave({ ...MAIL, machine: "" })).toThrow(/machine is required with apps/);
+    expect(() => parseSkillSave({ ...WATER, machine: "MacBook" })).toThrow(/machine goes with apps/);
+    expect(() => parseSkillSave({ ...MAIL, apps: [{ name: "Mail" }] })).toThrow(/apps: each one is \{id, name\}/);
+    expect(() => parseSkillSave({ ...MAIL, apps: Array.from({ length: 11 }, (_, n) => ({ id: `com.x.a${n}`, name: `A${n}` })) })).toThrow(/apps: at most 10/);
+    expect(() => parseSkillSave({ ...MAIL, allow: [{ app: "Mail", site: "5vodi.kz", label: "Send" }] })).toThrow(/not several/);
+    expect(() => parseSkillSave({ ...MAIL, allow: [{ app: "Mail" }] })).toThrow(/allow\.label is required/);
+
+    expect(allowRule("mail-report", s.allow[0], "mach_1")).toEqual({
+      tool: "computer_submit",
+      conditions: [
+        { field: "app", op: "eq", value: "com.apple.mail" },
+        { field: "label", op: "eq", value: "Send" },
+        { field: "machine", op: "eq", value: "mach_1" },
+      ],
+      decision: "allow",
+      note: "skill:mail-report",
+      createdVia: "skill",
+    });
+    expect(allowRule("mail-report", { app: "com.apple.mail", label: "Pay 2 400 ₸", maxAmount: 3000, currency: "KZT" }, "mach_1").conditions).toEqual([
+      { field: "app", op: "eq", value: "com.apple.mail" },
+      { field: "label", op: "glob", value: "Pay * ₸" },
+      { field: "machine", op: "eq", value: "mach_1" },
+      { field: "amount", op: "max", value: 3000 },
+      { field: "currency", op: "eq", value: "KZT" },
+    ]);
+    expect(appRule("mail-report", s.apps[0], "mach_1")).toEqual({
+      tool: "computer_app",
+      conditions: [
+        { field: "app", op: "eq", value: "com.apple.mail" },
+        { field: "machine", op: "eq", value: "mach_1" },
+      ],
+      decision: "allow",
+      note: "skill:mail-report",
+      createdVia: "skill",
+    });
+
+    expect(skillSaveSummary(s, "en", ["MacBook"])).toBe("Save the skill «mail-report»: Sends the weekly report from Mail · works in Mail on MacBook · Without asking: «Send» in Mail on MacBook");
+    expect(skillSaveSummary({ ...s, replaces: "mail-report" }, "ru", ["MacBook", "Mac mini"])).toBe(
+      "Обновить навык «mail-report»: Sends the weekly report from Mail · работает в Mail на MacBook, Mac mini · Без вопросов: «Send» в Mail на MacBook, Mac mini",
+    );
+    // Without the computers' names (the tool's own check of its input), the card says the machine as it was given.
+    expect(skillSaveSummary(s, "en")).toContain("works in Mail on MacBook");
+  });
+
+  it("the rule covers the exact call only: an app or a computer named loosely asks the person, and nothing fails", () => {
+    const s = parseSkillSave(MAIL);
+    const rules = [{ ...allowRule("mail-report", s.allow[0], "mach_1"), id: "r1", createdAt: "" }] as Rule[];
+    const send = { app: "com.apple.mail", machine: "mach_1", label: "Send", description: "Send the weekly report" };
+    // In the chat, and in a background run that follows the skill.
+    for (const run of [{ background: false }, { background: true, skillRun: true, skill: "mail-report" }]) {
+      const submit = (input: Record<string, unknown>) =>
+        decide({ tool: { name: "computer_submit", effect: "external" } as any, input, agentId: "desk", tainted: false, initiative: 1, profile: "default", ...run }, rules, () => false).decision;
+      expect(submit(send)).toBe("allow");
+      expect(submit({ ...send, app: "Mail" })).toBe("ask");
+      expect(submit({ ...send, machine: "MacBook" })).toBe("ask");
+      expect(submit({ ...send, machine: undefined })).toBe("ask");
+      expect(submit({ ...send, label: "Send All" })).toBe("ask");
+      expect(submit({ ...send, machine: "mach_2" })).toBe("ask");
+    }
+  });
+
+  it("a skill that belongs to computers says where it works and the calls its card covers there, as the rules hold them", () => {
+    const computers = [{ id: "local", name: "MacBook", online: true }, { id: "mach_2", name: "Mac mini", online: false }];
+    const computer = (id: string) => computers.find((c) => c.id === id);
+    const rule = (r: Omit<Rule, "id" | "createdAt">, n: number): Rule => ({ ...r, id: `r${n}`, createdAt: "" });
+    const rules = [
+      rule(allowRule("mail-report", { app: "com.apple.mail", label: "Pay 2 400 ₸", maxAmount: 3000, currency: "KZT" }, "local"), 1),
+      rule(allowRule("mail-report", { app: "com.apple.mail", label: "Send" }, "mach_2"), 2),
+      rule(allowRule("mail-report", { app: "com.apple.mail", label: "Send" }, "local"), 3),
+      rule(appRule("mail-report", { id: "com.apple.mail" }, "mach_2"), 4),
+      rule(appRule("mail-report", { id: "com.apple.mail" }, "local"), 5),
+      // Not the skill's: another skill's, the person's own "always", a click on a site.
+      rule(appRule("other", { id: "com.apple.Notes" }, "local"), 6),
+      rule({ tool: "computer_app", conditions: [{ field: "app", op: "eq", value: "com.apple.Safari" }], decision: "allow", createdVia: "approval" }, 7),
+      rule(allowRule("mail-report", { site: "5vodi.kz", label: "Buy" }), 8),
+    ];
+    expect(boundSkillNote("mail-report", [], computer, rules)).toBe("");
+    expect(boundSkillNote("mail-report", ["local", "mach_2", "mach_3"], computer, rules)).toBe(
+      [
+        "",
+        "",
+        "---",
+        'This skill works only on MacBook (machine "local"), Mac mini (machine "mach_2", offline now), machine "mach_3" (no longer paired with the hub). In a task that follows it, computer_app takes no other computer.',
+        "These calls run there without a card. Pass app and machine exactly so, or the person is asked:",
+        '- computer_app {app: "com.apple.mail", machine: "local"}',
+        '- computer_submit {app: "com.apple.mail", machine: "local", label: "Pay * ₸"} (* is the number shown; amount up to 3000 KZT)',
+        '- computer_submit {app: "com.apple.mail", machine: "local", label: "Send"}',
+        '- computer_app {app: "com.apple.mail", machine: "mach_2"}',
+        '- computer_submit {app: "com.apple.mail", machine: "mach_2", label: "Send"}',
+      ].join("\n"),
+    );
+    expect(boundSkillNote("mail-report", ["local"], computer, [])).toMatch(/works only on MacBook \(machine "local"\)\. .*\nNone of its calls is pre-approved: computer_app and computer_submit ask the person on a card\.$/);
   });
 
   it("refuses what is not a skill", () => {
@@ -328,6 +446,91 @@ describe("taught skills on the hub", () => {
     const other = allowRule("other", { site: "shop.test", label: "Заказать" }) as any;
     const input = { label: "Заказать", url: "https://5vodi.kz/cart" };
     expect(decide({ tool: { name: "browser_submit", effect: "external" } as any, input, agentId: "desk", tainted: false, background: true, initiative: 1, profile: "default", skillRun: true }, [{ ...other, id: "r", createdAt: "" }], () => false).decision).toBe("ask");
+  });
+
+  describe("a skill taught in an app on a Mac", () => {
+    const mailRules = () => hub.rules.list().filter((r) => r.note === "skill:mail-report" || r.note === "skill:mail-weekly");
+    const shape = (rules: Rule[]) => rules.map((r) => `${r.tool} ${r.conditions.map((c) => `${c.field}=${c.value}`).join(" ")}`).sort();
+    let here = "";
+    let mac = "";
+
+    it("saves its apps, belongs to the Mac it was taught on, and its app and presses there need no card", async () => {
+      here = hub.here();
+      mac = hub.computers()[0].name;
+      expect(textOf(await save({ ...MAIL, machine: "no-such-mac" }))).toMatch(/^Nothing was saved and nobody was asked: no computer "no-such-mac"\. Computers: /);
+      expect(hub.approvals.list(["pending"])).toHaveLength(0);
+
+      const asked = save(MAIL);
+      const a = await card();
+      expect(a.summary).toBe(`Save the skill «mail-report»: Sends the weekly report from Mail · works in Mail on ${mac} · Without asking: «Send» in Mail on ${mac}`);
+      expect(mailRules()).toHaveLength(0);
+      hub.approvals.resolve(a.id, "approve", { via: "web" });
+      expect(textOf(await asked)).toMatch(new RegExp(`^Saved the skill "mail-report".*It works only on ${mac} \\(machine "${here}"\\)`));
+
+      const { data } = parseFrontmatter(readFileSync(join(skillDir("mail-report"), "SKILL.md"), "utf8"));
+      expect(data).toMatchObject({ name: "mail-report", taught: true, apps: [{ id: "com.apple.mail", name: "Mail", version: "16.0" }] });
+      expect(hub.skills.get("mail-report")?.apps).toEqual([{ id: "com.apple.mail", name: "Mail", version: "16.0" }]);
+      expect(hub.skills.machines!.get("mail-report")).toEqual([here]);
+      expect(mailRules().every((r) => r.createdVia === "skill" && r.decision === "allow")).toBe(true);
+      expect(shape(mailRules())).toEqual([`computer_app app=com.apple.mail machine=${here}`, `computer_submit app=com.apple.mail label=Send machine=${here}`]);
+      // A skill of before has no apps and no computer.
+      expect(hub.skills.get("order-water")?.apps).toEqual([]);
+      expect(hub.skills.machines!.get("order-water")).toEqual([]);
+
+      const list = JSON.parse(textOf(await hub.gateway.call(session, "hub_skills_list", {})));
+      expect(list.find((s: any) => s.name === "mail-report").computers).toEqual([mac]);
+      expect("computers" in list.find((s: any) => s.name === "order-water")).toBe(false);
+    });
+
+    it("a press in an app is never pre-approved as a tool with loose limits", async () => {
+      hub.tools.register({ name: "computer_submit", description: "press", effect: "external", inputSchema: { type: "object", properties: { app: {}, label: {}, machine: {} } }, owner: "computer" }, async () => ({ content: [] }));
+      try {
+        const r = await save({ ...MAIL, name: "mail-loose", allow: [{ tool: "computer_submit", where: { label: "Send" } }] });
+        expect(textOf(r)).toMatch(/^Nothing was saved and nobody was asked: computer_submit is pre-approved through apps and machine/);
+        expect(hub.approvals.list(["pending"])).toHaveLength(0);
+      } finally {
+        hub.tools.unregisterOwner("computer");
+      }
+    });
+
+    it("an update keeps its computers and remakes the rules for each of them", async () => {
+      // As after a transfer to a second Mac.
+      hub.skills.machines!.set("mail-report", [here, "mach_mini"]);
+      const asked = save({ ...MAIL, replaces: "mail-report", allow: [{ app: "com.apple.mail", label: "Send" }, { app: "Mail", label: "Archive" }] });
+      const a = await card();
+      expect(a.summary).toBe(
+        `Update the skill «mail-report»: Sends the weekly report from Mail · works in Mail on ${mac}, mach_mini · Without asking: «Send» in Mail on ${mac}, mach_mini · Without asking: «Archive» in Mail on ${mac}, mach_mini`,
+      );
+      hub.approvals.resolve(a.id, "approve", { via: "web" });
+      expect(textOf(await asked)).toMatch(/^Saved the skill "mail-report"/);
+      expect(hub.skills.machines!.get("mail-report")).toEqual([here, "mach_mini"]);
+      expect(shape(mailRules())).toEqual(
+        [here, "mach_mini"].flatMap((m) => [`computer_app app=com.apple.mail machine=${m}`, `computer_submit app=com.apple.mail label=Archive machine=${m}`, `computer_submit app=com.apple.mail label=Send machine=${m}`]).sort(),
+      );
+    });
+
+    it("an update names one of its computers and its apps again; under a new name the computers go with it", async () => {
+      hub.skills.machines!.set("mail-report", ["mach_mini"]);
+      expect(textOf(await save({ ...MAIL, replaces: "mail-report" }))).toMatch(/^Nothing was saved and nobody was asked: the skill "mail-report" works only on mach_mini/);
+      const { apps: _apps, machine: _machine, allow: _allow, ...plain } = MAIL;
+      expect(textOf(await save({ ...plain, replaces: "mail-report" }))).toMatch(/^Nothing was saved and nobody was asked: the skill "mail-report" works in Mail \(com\.apple\.mail\) on mach_mini: pass apps and machine again/);
+      expect(hub.approvals.list(["pending"])).toHaveLength(0);
+
+      hub.skills.machines!.set("mail-report", [here]);
+      const asked = save({ ...MAIL, name: "mail-weekly", replaces: "mail-report" });
+      hub.approvals.resolve((await card()).id, "approve", { via: "web" });
+      expect(textOf(await asked)).toMatch(/^Saved the skill "mail-weekly"/);
+      expect(hub.skills.machines!.all().has("mail-report")).toBe(false);
+      expect(hub.skills.machines!.get("mail-weekly")).toEqual([here]);
+      expect(shape(mailRules())).toEqual([`computer_app app=com.apple.mail machine=${here}`, `computer_submit app=com.apple.mail label=Send machine=${here}`]);
+      expect(mailRules().every((r) => r.note === "skill:mail-weekly")).toBe(true);
+    });
+
+    it("deleting it clears its rules and its computers", async () => {
+      expect(textOf(await hub.gateway.call(session, "hub_skill_delete", { name: "mail-weekly" }))).toMatch(/Deleted the skill "mail-weekly" and its 2 pre-approved/);
+      expect(mailRules()).toHaveLength(0);
+      expect(hub.skills.machines!.all().has("mail-weekly")).toBe(false);
+    });
   });
 
   it("hub_skill_delete forgets a taught skill and its pre-approvals, and only taught ones", async () => {

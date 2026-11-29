@@ -30,7 +30,7 @@ import { replicaVersionNote, UpdateError } from "../self-update.ts";
 import { isSetupStep, SETUP_STEPS } from "../setup.ts";
 import { sanitizeToolName } from "./registry.ts";
 import { checkSkillScript } from "../skill-scripts.ts";
-import { checkSkillSave, deleteTaughtSkill, parseSkillSave, readSkillScript, saveTaughtSkill, skillSaveSummary } from "../taught-skills.ts";
+import { checkSkillSave, deleteTaughtSkill, parseSkillSave, readSkillScript, saveTaughtSkill, skillSaveSummary, type SkillSave } from "../taught-skills.ts";
 import { hasSkill } from "../skills.ts";
 import { NATIVE_PERMISSION_TOOL } from "./native-permission.ts";
 import { accessView } from "../access/map.ts";
@@ -1549,28 +1549,55 @@ export function registerHubTools(hub: Hub): void {
     },
   );
 
-  // ---------- skills the person taught by showing (browser_teach) ----------
+  // ---------- skills the person taught by showing (browser_teach, computer_teach) ----------
 
   const skillsDir = join(hub.config.dataDir, "skills");
+  /** A skill's computers by name, for people; one that is no longer paired by its id. */
+  const computerNames = (ids: string[]): string[] => ids.map((id) => hub.computerOf(id)?.name ?? id);
+  /**
+   * The computers a skill being saved belongs to: none without apps; the Mac it names for a new one; the ones it has
+   * for an update, which names one of them. Or why it cannot be saved so (English, for the model).
+   */
+  const skillComputers = (skill: SkillSave): { ids: string[]; names: string[] } | { error: string } => {
+    const had = skill.replaces ? hub.skills.machines!.get(skill.replaces) : [];
+    if (!skill.apps.length) {
+      if (!had.length) return { ids: [], names: [] };
+      const apps = (hub.skills.get(skill.replaces!)?.apps ?? []).map((a) => `${a.name} (${a.id})`).join(", ");
+      return { error: `the skill "${skill.replaces}" works ${apps ? `in ${apps} ` : ""}on ${computerNames(had).join(", ")}: pass apps and machine again, as it has them (an update keeps its computers).` };
+    }
+    const id = hub.resolveComputer(skill.machine ?? "");
+    if (!id) return { error: `no computer "${skill.machine}". Computers: ${hub.computers().map((c) => `${c.name} (${c.id})`).join(", ")}.` };
+    if (had.length && !had.some((m) => (hub.computerOf(m)?.id ?? m) === id)) {
+      return { error: `the skill "${skill.replaces}" works only on ${computerNames(had).join(", ")}, and an update keeps its computers: pass one of them as machine, or save what was shown on ${computerNames([id])[0]} as a skill of its own.` };
+    }
+    const ids = had.length ? had : [id];
+    return { ids, names: computerNames(ids) };
+  };
   reg(
     {
       name: "skill_save",
       effect: "local-write",
       description:
-        "Save a skill the person taught you by showing it in the browser: after they showed a task with browser_teach and the recording arrived " +
+        "Save a skill the person taught you by showing it in the browser or in an app on a Mac: after they showed a task with browser_teach or computer_teach and the recording arrived " +
         "(a note, and files in your workspace), once you retold the steps in a few lines and asked what was unclear; or to update a taught skill " +
         "after the person corrected it or showed a step again (pass replaces with its name: the old version and its pre-approvals are replaced). " +
         "Also the way to keep a chain of tool calls the person wants again (a script you ran with code_execute that did the job): `script` is that " +
         "chain with `tools.*`, `instructions` say what it is for, what its input is and what to check, and `sites` may be left out. " +
         "The person sees an approval card with the skill and every pre-approval, and nothing is saved without their tap. " +
         "`instructions` (markdown) is what you or a teammate will follow later, so write it complete: the goal; the inputs that change each time " +
-        "(and where to get them or whom to ask); the steps, with the exact element names as browser_snapshot shows them; the checks (what to read " +
-        "and compare, from the person's highlights); the consequential steps (browser_submit) and when each may run. " +
+        "(and where to get them or whom to ask); the steps, with the exact element names as browser_snapshot (in an app: computer_snapshot) shows them; the checks (what to read " +
+        "and compare, from the person's highlights); the consequential steps (browser_submit, computer_submit) and when each may run. " +
         "`allow` lists only what the person agreed to in their own words in this chat (\"yes, order without asking up to 3000\"); never add one they " +
         "did not say: each is a browser_submit on that site, on the control named `label` exactly as the snapshot names it (numbers in it may change), " +
         "up to `maxAmount` in `currency` when money is involved; it then runs without a card. For another tool of yours that would ask (sending mail, " +
         "creating an issue), an entry is {tool, where}: `where` is what its input must be, as narrow as what the person said " +
         '({"to": "*@kolesa.kz"}, {"team": "ENG"}, {"amount": {"max": 3000}}, {"url": {"domain": "kolesa.kz"}}); the card shows it to them as written. ' +
+        "A skill the person showed in an app on a Mac (computer_teach) says where it works: `apps` are the apps it works in, each {id, name, version} as the recording and " +
+        "computer_app's answer give them, and `machine` is that Mac (its id or name). The skill then belongs to that Mac: its runs work there only, and starting to work in " +
+        "its apps there (computer_app) needs no card. For such a skill an `allow` entry is {app, label}: a computer_submit in that app (its id or name, one of `apps`) on the " +
+        "control named `label` exactly as computer_snapshot names it, up to `maxAmount` in `currency` when money is involved; again only what the person agreed to in their own words. " +
+        "The rules hold the app's id and the computer's id, so a run passes `app` and `machine` exactly as skill_load spells them, or the person is asked. " +
+        "An update of such a skill passes `apps` and `machine` again and keeps the computers the skill has. " +
         "`files` are paths in your workspace to keep with the skill, like downloads/teach-<id>.md. `sites`: the sites it works on. " +
         "`script` (optional): the skill's script, when its steps are the same every time (the teach-by-demo skill says how to write one); " +
         "an update without it keeps the script the skill has.",
@@ -1581,16 +1608,32 @@ export function registerHubTools(hub: Hub): void {
           instructions: { type: "string", description: "The skill's text (markdown, up to 20 000 characters)" },
           files: { type: "array", items: { type: "string" }, description: "Workspace paths of files to keep with the skill (up to 20, 5 MB each)" },
           sites: { type: "array", items: { type: "string" }, description: "Sites it works on, e.g. 5vodi.kz" },
+          apps: {
+            type: "array",
+            description: "For a skill shown in an app on a Mac: the apps it works in (up to 10). With it, `machine` is required",
+            items: {
+              type: "object",
+              properties: {
+                id: { type: "string", description: "The app's bundle id, e.g. com.apple.mail" },
+                name: { type: "string", description: "The app's name, e.g. Mail" },
+                version: { type: "string", description: "The app's version it was shown in, e.g. 16.0" },
+              },
+              required: ["id", "name"],
+            },
+          },
+          machine: { type: "string", description: "With apps: the Mac the skill was taught on, by its id or name (computer_app's answer names it)" },
           allow: {
             type: "array",
-            description: "What the person agreed may run without asking: clicks (browser_submit: site and label) and, with the browser traffic ability, requests of your own (browser_request_send: request)",
+            description:
+              "What the person agreed may run without asking: clicks (browser_submit: site and label), presses in an app on the skill's Mac (computer_submit: app and label) and, with the browser traffic ability, requests of your own (browser_request_send: request)",
             items: {
               type: "object",
               properties: {
                 site: { type: "string", description: "The site, e.g. 5vodi.kz" },
+                app: { type: "string", description: "Instead of site: the app of a press, by its id or name (one of `apps`), e.g. com.apple.mail" },
                 tool: { type: "string", description: "Instead of site and label: another tool of yours whose call may run without asking while its input is as `where` says" },
                 where: { type: "object", description: 'With tool: input field → what it must be: a value, a pattern with *, {"max": number} or {"domain": "site"}; a list in the input passes when every item does' },
-                label: { type: "string", description: "The control's name as browser_snapshot shows it, e.g. Оформить заказ" },
+                label: { type: "string", description: "The control's name as browser_snapshot (in an app: computer_snapshot) shows it, e.g. Оформить заказ" },
                 request: { type: "string", description: "Instead of site and label: the method and the address a request of yours may go to, * for what changes in the path, e.g. POST https://api.5vodi.kz/v1/orders*" },
                 maxAmount: { type: "number", description: "The largest amount it may cost, when money is involved" },
                 currency: { type: "string", description: "Currency code of maxAmount, e.g. KZT" },
@@ -1610,6 +1653,9 @@ export function registerHubTools(hub: Hub): void {
       const local = parseBrainRef(s.brainRef).machineId === "local";
       const check = () => checkSkillSave(skill, { skills: hub.skills, skillsDir, ...(local ? { workspace: hub.runner.workspacePath(s) } : {}) });
       check();
+      // A skill with apps belongs to a Mac: which one is settled before the person is asked.
+      const where = skillComputers(skill);
+      if ("error" in where) return text(`Nothing was saved and nobody was asked: ${where.error}`, true);
       // A tool's pre-approval is for a tool the agent has, that a script may call, and whose card is not always the
       // person's own; its limits are on fields the tool's input has.
       for (const a of skill.allow) {
@@ -1617,6 +1663,8 @@ export function registerHubTools(hub: Hub): void {
         const tool = hub.gateway.availableFor(s).find((t) => t.name === a.tool);
         if (!tool) return text(`Nothing was saved and nobody was asked: allow.tool ${a.tool} is not one of your tools (code_search finds them).`, true);
         if (/^browser_(?:submit|request_send|request_change)$/.test(a.tool)) return text(`Nothing was saved and nobody was asked: ${a.tool} is pre-approved as a click ({site, label}) or a request ({request}), not as a tool.`, true);
+        // The rules of an app hold its id and the computer's: made from {app, label} and `apps`, never from a loose `where`.
+        if (/^computer_(?:submit|app)$/.test(a.tool)) return text(`Nothing was saved and nobody was asked: ${a.tool} is pre-approved through apps and machine (working in the skill's apps) and a press there ({app, label}), not as a tool.`, true);
         if (CODE_CLOSED.test(a.tool) || OWN_CARD_TOOLS.has(a.tool)) return text(`Nothing was saved and nobody was asked: ${a.tool} is never pre-approved: it stays a step the person sees.`, true);
         const props = (tool.inputSchema as { properties?: Record<string, unknown> } | undefined)?.properties;
         const unknown = props && Object.keys(props).length ? (a.where ?? []).map((c) => c.field).filter((f) => !(f.split(".")[0] in props)) : [];
@@ -1629,19 +1677,26 @@ export function registerHubTools(hub: Hub): void {
       const save = (via: string): ToolResult => {
         const holders = hub.skills.holders!;
         const had = skill.replaces ? holders.get(skill.replaces) : [];
-        const saved = saveTaughtSkill(skill, check(), { skills: hub.skills, rules: hub.rules, skillsDir, agentId: ctx.agentId });
+        // Its computers as they are at the tap (the card may have waited): each gets the skill's rules.
+        const on = skillComputers(skill);
+        if ("error" in on) throw new Error(`Nothing was saved: ${on.error}`);
+        const saved = saveTaughtSkill(skill, check(), { skills: hub.skills, rules: hub.rules, skillsDir, agentId: ctx.agentId, machines: on.ids });
         // A new skill is the one who learned it; an update keeps whoever had it (under its new name, when renamed).
         if (!skill.replaces) holders.set(skill.name, [ctx.agentId]);
         else if (skill.replaces !== skill.name) {
           holders.set(skill.replaces, []);
           holders.set(skill.name, had);
         }
+        // A skill with apps belongs to the Mac it was taught on; an update keeps its computers (under its new name too).
+        if (skill.replaces && skill.replaces !== skill.name) hub.skills.machines!.set(skill.replaces, []);
+        hub.skills.machines!.set(skill.name, on.ids);
         hub.bus.emit("skills.updated", {});
         hub.audit.append(`agent:${ctx.agentId}`, skill.replaces ? "skill.update" : "skill.save", skill.name, {
           via,
           ...(skill.replaces ? { replaces: skill.replaces } : {}),
           files: saved.files,
           sites: skill.sites,
+          ...(on.ids.length ? { apps: skill.apps.map((a) => a.id), machines: on.ids } : {}),
           rules: saved.rules.map((r) => r.id),
         });
         const allowed =
@@ -1650,14 +1705,17 @@ export function registerHubTools(hub: Hub): void {
         const whose = skill.replaces
           ? "Who has it stays the same."
           : `It is yours: only you have it (skill_load ${skill.name}); hub_skill_assign gives it to teammates too when the person wants.`;
+        const bound = on.ids.length
+          ? ` It works only on ${on.ids.map((id, n) => `${on.names[n]} (machine "${id}")`).join(", ")}: skill_load ${skill.name} spells the calls that run there without a card.`
+          : "";
         return text(
-          `Saved the skill "${skill.name}" (${saved.dir}${saved.files.length ? `, with ${saved.files.join(", ")}` : ""}).${allowed} ` +
+          `Saved the skill "${skill.name}" (${saved.dir}${saved.files.length ? `, with ${saved.files.join(", ")}` : ""}).${allowed}${bound} ` +
             `${whose} A trigger can run it on a schedule (trigger_create with skill "${skill.name}"). ` +
             "Tell the person in a sentence.",
         );
       };
       if (ctx.approved) return save("approved on its card");
-      const summary = skillSaveSummary(skill, hubLocale());
+      const summary = skillSaveSummary(skill, hubLocale(), where.names);
       const approval = hub.approvals.create({
         sessionId: ctx.sessionId,
         conversationId: ctx.conversationId,
@@ -1689,7 +1747,11 @@ export function registerHubTools(hub: Hub): void {
       }
       return text("The person declined: nothing was saved. Ask what to change, if anything.", true);
     },
-    (i) => skillSaveSummary(parseSkillSave(i), hubLocale()),
+    (i) => {
+      const skill = parseSkillSave(i);
+      const where = skillComputers(skill);
+      return skillSaveSummary(skill, hubLocale(), "error" in where ? undefined : where.names);
+    },
   );
 
   reg(
@@ -1697,7 +1759,7 @@ export function registerHubTools(hub: Hub): void {
       name: "skill_delete",
       effect: "local-write",
       description:
-        "Delete a skill the person taught by showing (and the clicks it was allowed without asking) when they ask you to forget it. " +
+        "Delete a skill the person taught by showing (with the clicks it was allowed without asking, and the computers it belonged to) when they ask you to forget it. " +
         "Only taught skills (marked so in your skills list) can be deleted.",
       inputSchema: obj({ name: { type: "string", description: "The taught skill's name" } }, ["name"]),
     },
@@ -1705,6 +1767,7 @@ export function registerHubTools(hub: Hub): void {
       const name = String(i.name ?? "").trim();
       const r = deleteTaughtSkill(name, { skills: hub.skills, rules: hub.rules });
       hub.skills.holders!.set(name, []);
+      hub.skills.machines!.set(name, []);
       hub.bus.emit("skills.updated", {});
       hub.audit.append(`agent:${ctx.agentId}`, "skill.delete", name, { rules: r.rules });
       return text(`Deleted the skill "${name}"${r.rules ? ` and its ${r.rules} pre-approved click(s)` : ""}. Tell the person in a sentence.`);
@@ -1719,12 +1782,23 @@ export function registerHubTools(hub: Hub): void {
       name: "skills_list",
       effect: "read",
       description:
-        'List the team\'s skills: name, description, where it comes from, whether the person taught it, and who has it ("team" = every agent, or the ids of the agents it was given to).',
+        'List the team\'s skills: name, description, where it comes from, whether the person taught it, who has it ("team" = every agent, or the ids of the agents it was given to), ' +
+        "and for a skill that belongs to computers (one taught in an app on a Mac) their names in `computers`: it works there only.",
       inputSchema: obj({}),
     },
     () => {
       const held = hub.skills.holders!.all();
-      return json(hub.skills.list().map((s) => ({ name: s.name, description: s.description, source: s.source, taught: s.taught, has: held.get(s.name) ?? "team" })));
+      const bound = hub.skills.machines!.all();
+      return json(
+        hub.skills.list().map((s) => ({
+          name: s.name,
+          description: s.description,
+          source: s.source,
+          taught: s.taught,
+          has: held.get(s.name) ?? "team",
+          ...(bound.has(s.name) ? { computers: computerNames(bound.get(s.name)!) } : {}),
+        })),
+      );
     },
   );
 

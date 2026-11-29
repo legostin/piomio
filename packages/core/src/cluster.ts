@@ -68,6 +68,7 @@ export const MAIN_TABLES: ReplTable[] = [
   { name: "pages", pk: ["id"] },
   { name: "pictures", pk: ["url"] },
   { name: "skill_agents", pk: ["skill"] },
+  { name: "skill_machines", pk: ["skill"] },
   { name: "meta", pk: ["key"] },
 ];
 

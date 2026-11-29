@@ -38,9 +38,11 @@ export interface PolicyResult {
 
 /**
  * What a run of a taught skill may do by itself beyond reading: drive the browser the person showed it in, by hand or
- * with the skill's script (each of the script's steps is a browser tool call of its own), and fix that script.
+ * with the skill's script (each of the script's steps is a browser tool call of its own), work in the apps of a Mac
+ * the same way (the plugin `computer`: an app and a step with consequences still need a rule or a card), and fix that
+ * script.
  */
-export const SKILL_RUN_TOOLS = /^(?:browser_|skill_run$|skill_script_save$)/;
+export const SKILL_RUN_TOOLS = /^(?:browser_|computer_|skill_run$|skill_script_save$)/;
 
 /** The note of the rules a skill's card made (taught-skills.ts skillNote): they go with the skill. */
 export const skillRuleNote = (skill: string): string => `skill:${skill}`;
