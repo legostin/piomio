@@ -65,7 +65,7 @@ The person picked A, with the outcome "it asks whether to research".
   - `kinds`: per kind (`private`, `group`, `channel`, `bot`) one of `all`, `mentions`, `off`. Default: private `all`, group `mentions`, channel `off`, bot `off`.
   - `chats`: per chat id the same three, winning over its kind.
   - `muted`: `skip` (default) or `include`: chats the person muted in Telegram.
-  - `mentions` means `mentioned || replyToMe`.
+  - `mentions` means `mentioned || replyToMe`. A mention passes in a muted chat too (Telegram itself notifies those); `muted: skip` holds back only what would pass as `all`. *(Planning; my call.)*
   - A subscription without `kinds` keeps today's meaning (every message of every open chat), so existing triggers do not change. The defaults above are what the agent writes out explicitly when it sets up a new one. *(My call.)*
 - The filtering happens in the integration before `emit`: a message that does not pass costs no pipeline run. Access still wins: a chat closed to agents never emits, whatever the rules.
 - The trigger agent sets these up in the chat ("личка — всё, рабочие группы — только когда меня отмечают, «Семья» — никогда"), using the chat list it already has; the Triggers page shows them like other fields.
@@ -79,13 +79,13 @@ The person picked A, with the outcome "it asks whether to research".
 ### 4. The quick check and the new outcome `ask`
 
 - The triage prompt adds the thread: the `recent` messages from the signal data (fenced as outside content, within the existing budget) and the thread's state ("a question about X is waiting for the person", "research on Y ran 2 h ago", "the person already replied at 14:05").
-- Its answer gains `ask` next to `drop`, `note`, `wake`, plus `continues` (is this the same conversation as the pending question or the last research) and, for `ask`, a summary for the person in the hub's language: who, what they want, by when if said, in one or two sentences.
+- For a trigger that asks, its answer is `drop`, `note` or `ask` (no `wake`), and for `ask` a summary for the person in the hub's language: who, what they want, by when if said, in one or two sentences; when the thread's history shows it continues an earlier question or research, the summary says so. *(Planning: no separate `continues` field; nothing but the wording depended on it.)*
 - What each answer does:
   - `drop`: nothing (small talk, "ok", "thanks", a reply that needs nothing).
   - `note`: a note for the agent, as today.
   - `ask` with no pending question in the thread: a notification in the trigger agent's dialog (the notifier: quiet hours, phone push, Inbox, the Telegram bot) with the summary and two buttons, **Research** and **Not needed**. No agent runs.
   - `ask` while a question in the thread is pending (`continues` or not): that same notification is updated with the new summary, not a second one.
-  - any answer while the thread's research task runs and `continues`: the new messages go to that task (`conversations.tell` with the task id, tainted), no question.
+  - while the thread's research task runs, new messages of the thread go straight to that task (`conversations.tell` with the task id, tainted), with no quick check and no question: the agent working on the conversation is the best judge of it. *(Planning: simpler and cheaper than asking the quick model.)*
   - `wake`: kept for triggers that want it, but the Telegram trigger the agent sets up for this asks.
 - The person's own message in the thread (from 2) drops a question still in its grace period (4a) and marks a sent one "you answered in Telegram", taking its buttons away.
 - A trigger's `triagePerDay` and the day's limits work as today. For a trigger that asks, when the quick check cannot be made (out for the day, no signed-in brain, a timeout), the fallback is a plain `ask` with no model summary: who wrote, in which chat, and the beginning of the message. Triggers that do not ask keep today's fallback. *(Builder check; my call.)*
@@ -99,7 +99,7 @@ The person picked A, with the outcome "it asks whether to research".
 
 ### 5. The buttons
 
-- **Research**: the hub (not the agent's dialog turn) starts the trigger agent's task: the trigger's prompt, the summary, the thread's recent messages, tainted as outside content. The notification then shows "researching" with a link to the task. One tap, one task; a second tap does nothing.
+- **Research**: the hub (not the agent's dialog turn) starts the trigger agent's task: the trigger's prompt, the summary and the thread's id, tainted as outside content. The agent reads the conversation with `telegram_account_read`, answered from the local buffer at no cost, so no raw text is stored in replicated state for it. *(Planning.)* The notification then shows "researching" with a link to the task. One tap, one task; a second tap does nothing.
 - **Not needed**: the question closes; its thread remembers "not needed" for the quick check's next look, so the same conversation is not asked again unless something new is wanted.
 - The buttons are signed like the notification's feedback buttons today, and work in the web UI, the desktop app, the iOS app and the Telegram bot, as the interface law asks. The research result reaches the person as a trigger task's report does today.
 
