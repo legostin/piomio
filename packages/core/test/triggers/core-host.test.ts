@@ -98,6 +98,13 @@ const until = async (fn: () => unknown, what: string, timeoutMs = 5000) => {
 };
 
 describe("the trigger engine's host in core", () => {
+  it("words a plain question from the hub's own catalog, not as its key", async () => {
+    const s = setup();
+    await s.ct.start();
+    expect(s.ct.engine!.ctx.i18n.t("ask.plain", { subject: "Anna: are you there?" })).toBe("Anna: are you there?");
+    s.ct.stop();
+  });
+
   it("runs on the plugin's storage, with its tools named trigger_* and owned by \"triggers\" as the plugin's were", async () => {
     const s = setup();
     await s.ct.start();
