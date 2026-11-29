@@ -38,7 +38,7 @@ pub trait Backend: Send + Sync + 'static {
 
 /// What hello answers.
 pub fn hello() -> Value {
-  json!({ "version": 1, "platform": "darwin" })
+  json!({ "version": super::VERSION, "platform": "darwin" })
 }
 
 fn send(out: &Arc<Mutex<UnixStream>>, line: String) {
@@ -159,7 +159,7 @@ mod tests {
     let mut s = UnixStream::connect(&path).unwrap();
     let mut r = BufReader::new(s.try_clone().unwrap());
     let a = ask(&mut s, &mut r, r#"{"jsonrpc":"2.0","id":1,"method":"hello","params":{"token":"secret"}}"#).unwrap();
-    assert_eq!(a["result"], json!({ "version": 1, "platform": "darwin" }));
+    assert_eq!(a["result"], json!({ "version": 2, "platform": "darwin" }));
     let a = ask(&mut s, &mut r, r#"{"jsonrpc":"2.0","id":2,"method":"no"}"#).unwrap();
     assert_eq!(a["error"]["message"], "person: the person is using Mail");
     s.write_all(b"{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"slow\"}\n").unwrap();

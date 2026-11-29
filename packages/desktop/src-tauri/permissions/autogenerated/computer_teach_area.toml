@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-computer-teach-area"
+description = "Enables the computer_teach_area command without any pre-configured scope."
+commands.allow = ["computer_teach_area"]
+
+[[permission]]
+identifier = "deny-computer-teach-area"
+description = "Denies the computer_teach_area command without any pre-configured scope."
+commands.deny = ["computer_teach_area"]

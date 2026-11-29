@@ -1,0 +1,26 @@
+<!doctype html>
+<!-- Highlight in a demonstration (src-tauri/src/computer/teach.rs): a see-through window over the screen in which the
+     person drags a frame around a place of the app; Esc leaves. The frame goes to the app, which reads what the app's
+     window shows there. Never in a picture. -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Piomio</title>
+    <style>
+      html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; }
+      body { cursor: crosshair; user-select: none; -webkit-user-select: none; background: rgba(0, 0, 0, 0.12); }
+      #frame { position: fixed; display: none; box-sizing: border-box; border: 2px solid #f5a524; border-radius: 4px; background: rgba(245, 165, 36, 0.14); }
+      #hint {
+        position: fixed; top: 64px; left: 50%; transform: translateX(-50%); padding: 6px 14px; border-radius: 999px;
+        background: rgba(28, 25, 20, 0.94); color: #fff; font: 600 13px/1.3 -apple-system, BlinkMacSystemFont, sans-serif; white-space: nowrap;
+        pointer-events: none;
+      }
+      #hint:empty { display: none; }
+    </style>
+  </head>
+  <body>
+    <div id="frame"></div>
+    <div id="hint"></div>
+    <script type="module" src="teach.js"></script>
+  </body>
+</html>

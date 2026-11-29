@@ -67,5 +67,16 @@
   "computer.control.title": "Let {who} use the mouse and keyboard?",
   "computer.control.reason": "{who} wants to: {reason}",
   "computer.control.body": "{who} will move the mouse, click and type on this computer, in whatever is on the screen. To take control back, press Esc. It ends by itself after 10 minutes.",
-  "computer.frame.label": "{who} is driving — press Esc to take back"
+  "computer.frame.label": "{who} is driving — press Esc to take back",
+  "computer.teach.ask": "{who} asks you to show: {goal} — in {app}",
+  "computer.teach.show": "Show: {goal} — in {app}",
+  "computer.teach.askApp": "{who} asks you to show a task in {app}",
+  "computer.teach.showApp": "Show a task in {app}",
+  "computer.teach.start": "Start",
+  "computer.teach.steps": "Steps: {n}",
+  "computer.teach.highlight": "Highlight",
+  "computer.teach.done": "Done",
+  "computer.teach.cancel": "Cancel",
+  "computer.teach.mic": "Microphone",
+  "computer.teach.frame": "Drag a frame around the place — Esc to leave"
 }

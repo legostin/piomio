@@ -107,6 +107,63 @@ pub fn code(key: KeyName) -> Option<u16> {
   })
 }
 
+/// The US layout's characters by their key codes: what `code` reads backwards.
+const CHARS: &[(u16, char)] = &[
+  (0, 'a'), (1, 's'), (2, 'd'), (3, 'f'), (4, 'h'), (5, 'g'), (6, 'z'), (7, 'x'), (8, 'c'), (9, 'v'), (11, 'b'), (12, 'q'), (13, 'w'), (14, 'e'), (15, 'r'),
+  (16, 'y'), (17, 't'), (18, '1'), (19, '2'), (20, '3'), (21, '4'), (22, '6'), (23, '5'), (24, '='), (25, '9'), (26, '7'), (27, '-'), (28, '8'), (29, '0'),
+  (30, ']'), (31, 'o'), (32, 'u'), (33, '['), (34, 'i'), (35, 'p'), (37, 'l'), (38, 'j'), (39, '\''), (40, 'k'), (41, ';'), (42, '\\'), (43, ','), (44, '/'),
+  (45, 'n'), (46, 'm'), (47, '.'), (50, '`'),
+];
+
+/// What a key code is called, as `parse_keys` reads it ("enter", "f5", "t"): the person's key in the words an agent
+/// would press it with. None for a key this table has no name for.
+pub fn name(code: u16) -> Option<String> {
+  let named = match code {
+    36 | 76 => "enter",
+    53 => "esc",
+    48 => "tab",
+    49 => "space",
+    51 => "backspace",
+    117 => "delete",
+    126 => "up",
+    125 => "down",
+    123 => "left",
+    124 => "right",
+    115 => "home",
+    119 => "end",
+    116 => "pageup",
+    121 => "pagedown",
+    122 => "f1",
+    120 => "f2",
+    99 => "f3",
+    118 => "f4",
+    96 => "f5",
+    97 => "f6",
+    98 => "f7",
+    100 => "f8",
+    101 => "f9",
+    109 => "f10",
+    103 => "f11",
+    111 => "f12",
+    _ => return CHARS.iter().find(|(c, _)| *c == code).map(|(_, ch)| ch.to_string()),
+  };
+  Some(named.to_string())
+}
+
+/// A key that is never text: it moves, confirms, leaves or deletes.
+pub fn named(code: u16) -> bool {
+  code != 49 && !CHARS.iter().any(|(c, _)| *c == code) && name(code).is_some()
+}
+
+/// A key with the modifiers held, as `parse_keys` reads it: "cmd+shift+t".
+pub fn spell(code: u16, flags: u64) -> Option<String> {
+  let key = name(code)?;
+  let mods = [(COMMAND, "cmd"), (CONTROL, "ctrl"), (OPTION, "alt"), (SHIFT, "shift")];
+  let mut out: Vec<&str> = mods.iter().filter(|(f, _)| flags & f != 0).map(|(_, m)| *m).collect();
+  out.push(&key);
+  Some(out.join("+"))
+}
+
 /// Return or Enter, with or without modifiers: the key that says "do it".
 pub fn is_return(c: &Combo) -> bool {
   c.key == KeyName::Named(Named::Enter)
@@ -211,5 +268,19 @@ mod tests {
     assert_eq!(flags(&parse_keys("cmd+shift+t").unwrap().mods), COMMAND | SHIFT);
     assert!(is_return(&parse_keys("cmd+enter").unwrap()));
     assert!(!is_return(&parse_keys("tab").unwrap()));
+  }
+
+  #[test]
+  fn spells_a_pressed_key_as_it_would_be_asked_for() {
+    // What the person pressed reads back as the same key.
+    for keys in ["cmd+s", "cmd+shift+t", "enter", "esc", "tab", "f5", "cmd+alt+left", "ctrl+a", "cmd+ctrl+s", "alt+shift+backspace", "cmd+,", "cmd+="] {
+      let c = parse_keys(keys).unwrap();
+      assert_eq!(spell(code(c.key).unwrap(), flags(&c.mods)).as_deref(), Some(keys));
+    }
+    // The keypad's Enter is Enter; other flags (caps lock, the keypad's) do not count.
+    assert_eq!(spell(76, 0x0001_0000 | 0x0020_0000).as_deref(), Some("enter"));
+    assert_eq!(spell(200, COMMAND), None);
+    assert!(named(36) && named(51) && named(123) && named(96));
+    assert!(!named(0) && !named(49) && !named(200));
   }
 }

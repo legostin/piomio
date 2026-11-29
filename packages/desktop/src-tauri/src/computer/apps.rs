@@ -116,6 +116,14 @@ pub fn frontmost() -> Option<(String, String)> {
   })
 }
 
+/// The app in front: its process and its bundle id.
+pub fn frontmost_pid() -> Option<(i32, String)> {
+  objc2::rc::autoreleasepool(|_| {
+    let a = objc2_app_kit::NSWorkspace::sharedWorkspace().frontmostApplication()?;
+    Some((a.processIdentifier(), a.bundleIdentifier().map(|b| b.to_string()).unwrap_or_default()))
+  })
+}
+
 /// An app's windows, as Accessibility lists them (none without the permission).
 pub fn windows(app: &El) -> Vec<(Window, El)> {
   app

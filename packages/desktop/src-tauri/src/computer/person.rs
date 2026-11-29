@@ -1,6 +1,7 @@
 //! The person at the Mac. An agent works in an app behind them; when the person clicks or types in that same app, the
 //! agent stands back: its next act is refused for a few seconds after their last input, and the hub hears of it. A
-//! listen-only event tap sees the person's input; what this app posts itself carries a mark and never counts.
+//! listen-only event tap sees the person's input; what this app posts itself carries a mark and never counts. While
+//! someone records what the person does in an app (watch.rs), the tap also says what each input was.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Condvar, Mutex};
@@ -91,11 +92,49 @@ pub fn unix_ms() -> u64 {
   std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
 
-/// Starts watching the person's input (macOS; needs Accessibility: without it the tap is refused and `start` says
-/// so, to be tried again later). `on_input` runs for every mouse press and key press that is not this app's own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InputKind {
+  /// The left button went down.
+  Down,
+  RightDown,
+  /// The left button came up.
+  Up,
+  Key,
+  Scroll,
+}
+
+/// A key the tap does not name: pressed while the system's secure input was on.
+pub const HIDDEN_KEY: u16 = u16::MAX;
+
+/// One input of the person's, as the tap saw it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Input {
+  pub kind: InputKind,
+  /// Where the pointer was, in screen points.
+  pub at: (f64, f64),
+  /// A key's code and the modifiers held: only while someone records (`wants`). While the system's secure input is
+  /// on, a key that types is `HIDDEN_KEY`.
+  pub keycode: u16,
+  pub flags: u64,
+  /// What a key typed: only while someone records, and never while the system's secure input is on.
+  pub chars: String,
+  /// The system's secure input was on at this key.
+  pub secure: bool,
+}
+
+/// Did some app ask that no one else sees the keyboard (a password is being typed)?
 #[cfg(target_os = "macos")]
-pub fn start(on_input: Box<dyn Fn() + Send + Sync + 'static>) -> bool {
-  mac::start(on_input)
+pub fn secure_input() -> bool {
+  mac::secure_input()
+}
+
+/// Starts watching the person's input (macOS; needs Accessibility: without it the tap is refused and `start` says
+/// so, to be tried again later). `on_input` runs, on the tap's own thread, for every mouse press and key press that
+/// is not this app's own; while `wants` says someone records, also for the left button coming up and the scroll
+/// wheel, and keys then carry what they are. It has to be quick: the system switches a slow tap off.
+#[cfg(target_os = "macos")]
+pub fn start(wants: fn() -> bool, on_input: Box<dyn Fn(Input) + Send + Sync + 'static>) -> bool {
+  mac::start(wants, on_input)
 }
 
 #[cfg(target_os = "macos")]
@@ -105,15 +144,32 @@ mod mac {
   use std::sync::OnceLock;
 
   use super::super::act::{FIELD_USER_DATA, MARK};
+  use super::super::keys;
+  use super::{Input, InputKind, HIDDEN_KEY};
 
   type CGEventRef = *const c_void;
   type Callback = extern "C" fn(proxy: *const c_void, kind: u32, event: CGEventRef, user: *mut c_void) -> CGEventRef;
+
+  #[repr(C)]
+  #[derive(Clone, Copy)]
+  struct CGPoint {
+    x: f64,
+    y: f64,
+  }
 
   #[link(name = "CoreGraphics", kind = "framework")]
   extern "C" {
     fn CGEventTapCreate(tap: u32, place: u32, options: u32, events: u64, callback: Callback, user: *mut c_void) -> *const c_void;
     fn CGEventTapEnable(tap: *const c_void, enable: u8);
     fn CGEventGetIntegerValueField(event: CGEventRef, field: u32) -> i64;
+    fn CGEventGetLocation(event: CGEventRef) -> CGPoint;
+    fn CGEventGetFlags(event: CGEventRef) -> u64;
+    fn CGEventKeyboardGetUnicodeString(event: CGEventRef, max: usize, len: *mut usize, chars: *mut u16);
+  }
+
+  #[link(name = "Carbon", kind = "framework")]
+  extern "C" {
+    fn IsSecureEventInputEnabled() -> u8;
   }
 
   #[link(name = "CoreFoundation", kind = "framework")]
@@ -129,14 +185,41 @@ mod mac {
   const HEAD_INSERT: u32 = 0;
   const LISTEN_ONLY: u32 = 1;
   const LEFT_DOWN: u32 = 1;
+  const LEFT_UP: u32 = 2;
   const RIGHT_DOWN: u32 = 3;
   const KEY_DOWN: u32 = 10;
+  const SCROLL_WHEEL: u32 = 22;
+  const FIELD_KEYCODE: u32 = 9;
   /// The system switched the tap off (it was slow, or the person's input was held): switched on again.
   const TAP_DISABLED_BY_TIMEOUT: u32 = 0xFFFF_FFFE;
   const TAP_DISABLED_BY_USER: u32 = 0xFFFF_FFFF;
 
-  static ON_INPUT: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
+  static ON_INPUT: OnceLock<Box<dyn Fn(Input) + Send + Sync>> = OnceLock::new();
+  static WANTS: OnceLock<fn() -> bool> = OnceLock::new();
   static TAP: OnceLock<usize> = OnceLock::new();
+
+  /// What a key is, for someone who records: its code, the modifiers held and what it typed. While the system's
+  /// secure input is on, a key that types says neither its code nor its characters.
+  fn key(event: CGEventRef, input: &mut Input) {
+    unsafe {
+      input.secure = secure_input();
+      input.flags = CGEventGetFlags(event);
+      let code = CGEventGetIntegerValueField(event, FIELD_KEYCODE) as u16;
+      if input.secure {
+        input.keycode = if keys::named(code) { code } else { HIDDEN_KEY };
+        return;
+      }
+      input.keycode = code;
+      let mut buf = [0u16; 8];
+      let mut len = 0usize;
+      CGEventKeyboardGetUnicodeString(event, buf.len(), &mut len, buf.as_mut_ptr());
+      input.chars = String::from_utf16_lossy(&buf[..len.min(buf.len())]);
+    }
+  }
+
+  pub fn secure_input() -> bool {
+    unsafe { IsSecureEventInputEnabled() != 0 }
+  }
 
   extern "C" fn callback(_proxy: *const c_void, kind: u32, event: CGEventRef, _user: *mut c_void) -> CGEventRef {
     if kind == TAP_DISABLED_BY_TIMEOUT || kind == TAP_DISABLED_BY_USER {
@@ -145,24 +228,43 @@ mod mac {
       }
       return event;
     }
-    if !event.is_null() && unsafe { CGEventGetIntegerValueField(event, FIELD_USER_DATA) } != MARK {
-      if let Some(f) = ON_INPUT.get() {
-        f();
-      }
+    if event.is_null() || unsafe { CGEventGetIntegerValueField(event, FIELD_USER_DATA) } == MARK {
+      return event;
     }
+    let Some(f) = ON_INPUT.get() else { return event };
+    let kind = match kind {
+      LEFT_DOWN => InputKind::Down,
+      RIGHT_DOWN => InputKind::RightDown,
+      LEFT_UP => InputKind::Up,
+      KEY_DOWN => InputKind::Key,
+      SCROLL_WHEEL => InputKind::Scroll,
+      _ => return event,
+    };
+    let recording = WANTS.get().is_some_and(|w| w());
+    // With no one recording the tap tells only that the person clicked or typed, as before.
+    if !recording && matches!(kind, InputKind::Up | InputKind::Scroll) {
+      return event;
+    }
+    let at = unsafe { CGEventGetLocation(event) };
+    let mut input = Input { kind, at: (at.x, at.y), keycode: 0, flags: 0, chars: String::new(), secure: false };
+    if recording && kind == InputKind::Key {
+      key(event, &mut input);
+    }
+    f(input);
     event
   }
 
-  pub fn start(on_input: Box<dyn Fn() + Send + Sync + 'static>) -> bool {
+  pub fn start(wants: fn() -> bool, on_input: Box<dyn Fn(Input) + Send + Sync + 'static>) -> bool {
     if TAP.get().is_some() {
       return true;
     }
+    let _ = WANTS.set(wants);
     let _ = ON_INPUT.set(on_input);
     let (tx, rx) = mpsc::channel::<bool>();
     std::thread::Builder::new()
       .name("computer-person".into())
       .spawn(move || unsafe {
-        let mask = (1u64 << LEFT_DOWN) | (1u64 << RIGHT_DOWN) | (1u64 << KEY_DOWN);
+        let mask = (1u64 << LEFT_DOWN) | (1u64 << LEFT_UP) | (1u64 << RIGHT_DOWN) | (1u64 << KEY_DOWN) | (1u64 << SCROLL_WHEEL);
         let tap = CGEventTapCreate(SESSION_TAP, HEAD_INSERT, LISTEN_ONLY, mask, callback, std::ptr::null_mut());
         if tap.is_null() {
           let _ = tx.send(false);
