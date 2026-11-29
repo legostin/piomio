@@ -699,6 +699,11 @@ mod mac {
 
     fn press(&mut self, input: &Input, el: Option<El>, ms: u64) {
       let right = input.kind == InputKind::RightDown;
+      // A new press ends the one before it, wherever it lands: a frame drawn over the screen, or a drag in another
+      // app, must not read as a drag from the recorded app's last click.
+      if !right {
+        self.press = None;
+      }
       let Some(el) = el else { return };
       let Some(pid) = el.pid() else { return };
       let id = apps::of_pid(pid).map(|(id, _)| id).unwrap_or_default();
@@ -779,8 +784,11 @@ mod mac {
       // A key goes to the app in front: only the recorded app's is looked at.
       let (Whose::Watched, Some(into)) = self.whose(pid, &id) else { return };
       let key = id.to_lowercase();
-      if self.ctx(&key, pid, into).is_none() {
-        return;
+      // The app itself must say it is in front too: what is typed into another app is never this one's, even in a
+      // moment when the system's word on who is in front lags behind.
+      match self.ctx(&key, pid, into) {
+        Some(ctx) if ctx.app.flag("AXFrontmost") != Some(false) => {}
+        _ => return,
       }
       self.window(&key, ms);
       let (code, flags) = (input.keycode, input.flags);
