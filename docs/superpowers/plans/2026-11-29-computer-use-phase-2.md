@@ -399,4 +399,33 @@ tests beside the existing trigger tests for `skill`.
 
 ## Findings
 
-(filled in by the live check)
+2026-11-29, a Developer ID build of this branch started beside the installed app against a throwaway data folder.
+The Mac was locked (the person was away), so nothing that needs their input could run.
+
+- **Checked:** the app starts, inherits the installed app's grants and answers `version: 2`; `teach.begin` on a
+  terminal is `closed`, on Safari `read-only`, on a locked Mac `locked`; `teach.poll` with no lesson is "off";
+  `teach.take` and `teach.end` with none refuse in words; `record.take` with nothing kept is empty.
+- **Not checked (needs the person at the unlocked Mac):** everything the recording is for. In the order it is most
+  likely to be wrong:
+  1. Whether the listen-only tap gets key presses at all (it may need Input Monitoring besides Accessibility), and
+     characters of another layout (Russian). Phase 1's "the agent stands back while you type" rests on the same tap.
+  2. The control under a press: a toolbar button, a row in Finder, a click into a text body folding into the typing.
+  3. Menus: File › Save by the mouse and ⌘S both as a `menu` step; a press on the bar released on an item.
+  4. A password field: the step says a secret was typed and holds no value.
+  5. The bar: whether clicking it takes the app out of front and gives it back, whether it shows over a full-screen
+     app, that it is in no picture, its place on a second screen; the goal is cut short in the "on" state.
+  6. The microphone in the bar's page (`navigator.mediaDevices` there, the system's prompt).
+  7. Highlight: Esc, the frame's place on a Retina screen, the crop.
+  8. Open and save panels as a `file` step (the name field's identifier is a guess).
+  9. Then the whole way with a brain: `computer_teach`, the recording in the chat, `hub_skill_save` with `apps`
+     and `machine`, a run of the skill, a schedule; typing in the app while the agent works and the hint after.
+- **Left as it is, known:**
+  - A card for a call that names the app and the computer by their ids reads "com.apple.mail on <id>": the card's
+    line is made from the call's input. A skill's own calls are covered by its rules and show no card.
+  - A trigger's computer places the whole task there, the brain too: an agent with no brain on that Mac does not
+    start.
+  - A skill bound after its trigger was made is not checked again when the trigger fires (the run still stays on
+    the skill's computers).
+  - The app does not notice the taught app quitting mid-lesson: the bar stays until Done, Cancel or two minutes
+    without the hub.
+  - The bar's page takes the browser plugin's speech cutting from `plugins/browser/ui/src/voice.ts` (bundled).

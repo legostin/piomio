@@ -1,7 +1,7 @@
 ---
 title: Computer use
 nav: Computer use
-description: Agents work in the apps of your Mac in the background: turning it on, the two macOS permissions, the card for each app, what is closed to agents, actions that ask first, the whole screen, and the live view where you watch and take over.
+description: Agents work in the apps of your Mac in the background: turning it on, the two macOS permissions, the card for each app, what is closed to agents, actions that ask first, the whole screen, the live view where you watch and take over, and showing a task once so it becomes a skill of that Mac.
 ---
 
 Your agents can work in the apps of your Mac: write in Notes, fill a table in Numbers, sort files in Finder, draft a
