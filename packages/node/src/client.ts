@@ -1,5 +1,6 @@
 // Hub connection: outgoing WebSocket to <hub>/node/ws, Ed25519 challenge auth, then JSON-RPC 2.0.
-// Reconnects forever with exponential backoff (max 60 s); a 4401 close (revoked / unknown key) is fatal.
+// Reconnects forever with exponential backoff (max 60 s); a 4401 close (revoked / unknown key) is fatal,
+// except "auth timeout": older hubs sent it with 4401 when they were only slow (now 4408).
 
 import WebSocket from "ws";
 import { hostIdentity } from "@piomio/shared/host-identity";
@@ -120,7 +121,7 @@ export class NodeClient {
       // Only what this connection opened stops: the machine may be serving the hub over another one.
       if (peerOf) void this.o.service.detach(peerOf);
       if (this.state === "stopped") return;
-      if (code === CLOSE_UNAUTHORIZED && !this.o.secondary) {
+      if (code === CLOSE_UNAUTHORIZED && reason !== "auth timeout" && !this.o.secondary) {
         const message = t("client.rejected", { reason: reason || "unauthorized", hub: this.o.hubUrl });
         this.o.log(message);
         void this.stop();
