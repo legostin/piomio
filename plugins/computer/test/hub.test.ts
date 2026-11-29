@@ -1,8 +1,8 @@
 // The real computer plugin in a real hub, with the testkit's stand-in as the hub's desktop app: it ships off; turned
 // on, an agent's calls go through the gateway — the app card with its always-rule, the label guard, the submit card —
-// and reach the app.
+// and reach the app; and what the person shows there comes to the agent's chat with the skill that says what to do.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { mkdtempSync, symlinkSync } from "node:fs";
+import { existsSync, mkdtempSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ToolResult } from "@piomio/shared";
@@ -38,6 +38,7 @@ describe("the computer plugin in a hub", () => {
 
   beforeAll(async () => {
     fake = await startFakeComputer({
+      version: 2,
       apps: [fakeApp("com.apple.mail", "Mail", [{ role: "button", name: "Send" }, { role: "text area", name: "Message" }]), fakeApp("com.apple.Terminal", "Terminal", [], { closed: "terminal" })],
     });
     // The plugin where it lives (its imports resolve from there), next to the scripted fake brain.
@@ -87,7 +88,7 @@ describe("the computer plugin in a hub", () => {
       { field: "app", op: "eq", value: "Mail" },
     ]);
     // The same app again needs no card; another one does.
-    expect(text(await call("computer_app", { app: "Mail", machine: "local", description: "once more" }))).toContain("You work in Mail on");
+    expect(text(await call("computer_app", { app: "Mail", machine: "local", description: "once more" }))).toContain('You work in Mail (app "com.apple.mail") on');
     expect((await call("computer_app", { app: "Terminal", machine: "local", description: "run a command" }))._meta?.status).toBe("awaiting_approval");
     for (const p of hub.approvals.list(["pending"])) hub.approvals.resolve(p.id, "deny", { via: "web" });
   });
@@ -103,5 +104,24 @@ describe("the computer plugin in a hub", () => {
     const a = await approve("computer_submit");
     expect(a.summary).toBe("Mail, “Send”: send the reply to Anna");
     expect(fake.acts.filter((x) => x.method === "act").pop()).toMatchObject({ kind: "press", ref: "e1", by: "Clerk" });
+  });
+  it("brings what the person shows on the Mac to the agent's chat, its workspace and the journal, with the skill for it", async () => {
+    expect(hub.skills.get("teach-on-computer")?.description).toMatch(/Learn a task in an app on the person's Mac/);
+    expect(hub.tools.get("computer_teach")?.descriptor).toMatchObject({ effect: "local-write", source: true });
+    const said = text(await call("computer_teach", { app: "Mail", machine: "local", goal: "send the report" }));
+    expect(said).toContain("Nothing is recorded until they press Start there.");
+    expect(fake.teach.begun).toMatchObject({ app: "com.apple.mail", goal: "send the report", who: "Clerk" });
+    fake.show([{ kind: "type", at: Date.now(), target: { role: "text area", name: "Message" }, value: "The report is attached" }, { kind: "click", at: Date.now() + 5, target: { role: "button", name: "Send" }, count: 1 }]);
+    fake.pressDone();
+    const conv = hub.store.getSession(session)!.conversationId;
+    const note = await until(() => hub.store.listMessages(conv).map((m) => m.parts.map((p) => (p.type === "text" ? p.text : "")).join("")).find((t) => t.startsWith("[Computer] The person finished showing you")), "the recording in the chat");
+    expect(note).toContain("how to: send the report in Mail on");
+    expect(note).toContain("4. Clicked button «Send» — an action with consequences (computer_submit)");
+    expect(note).toContain("Follow the teach-on-computer skill");
+    const id = /downloads\/(rec-[a-z0-9]+)\.md/.exec(note)![1];
+    expect(existsSync(join(hub.runner.workspacePath(hub.store.getSession(session)!), "downloads", `${id}.json`))).toBe(true);
+    expect(text(await call("computer_journal", { action: "list" }))).toContain(`${id} · `);
+    expect(text(await call("computer_journal", { action: "forget", id }))).toBe("Forgotten: 1 recording(s).");
+    expect(text(await call("computer_snapshot"))).toContain('[e1] button "Send"');
   });
 });

@@ -13,7 +13,7 @@ const C: Record<string, CSSProperties> = {
   pre: { margin: "6px 0 0", padding: 8, borderRadius: 6, background: "rgba(127,127,127,.1)", whiteSpace: "pre-wrap", wordBreak: "break-word", maxHeight: 320, overflow: "auto", fontSize: 12 },
 };
 
-const LABELED = new Set(["apps", "setup", "app", "snapshot", "text", "look", "wait", "click", "type", "key", "menu", "scroll", "drag", "submit", "file", "screen"]);
+const LABELED = new Set(["apps", "setup", "app", "snapshot", "text", "look", "wait", "click", "type", "key", "menu", "scroll", "drag", "submit", "file", "screen", "teach", "journal"]);
 
 /** What was done, in the person's language, from the call's own input. */
 export function callLabel(name: string, input: Record<string, unknown>): string {
@@ -32,6 +32,10 @@ export function callLabel(name: string, input: Record<string, unknown>): string 
       return t("ui.call.submit", { label: cut(s("label"), 40) });
     case "screen":
       return t(input.off === true ? "ui.call.screenOff" : "ui.call.screen");
+    case "teach":
+      return t("ui.call.teach", { goal: cut(s("goal"), 60) });
+    case "journal":
+      return t(input.action === "forget" ? "ui.call.journalForget" : "ui.call.journal");
     default:
       return t(`ui.call.${name}`);
   }

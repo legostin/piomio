@@ -28,11 +28,21 @@ const CSS = `
 .occ-cursor b{padding:2px 8px;border-radius:999px;background:#f5a524;color:#1c1300;font:600 11px/1.4 inherit;white-space:nowrap;max-width:140px;overflow:hidden;text-overflow:ellipsis}
 .occ-lock{position:absolute;left:50%;bottom:12px;transform:translateX(-50%);padding:5px 12px;border-radius:999px;background:color-mix(in srgb,var(--fg) 82%,transparent);color:var(--surface);font-size:12px;white-space:nowrap;pointer-events:none}
 .occ-error{padding:6px 12px;border-bottom:1px solid var(--border);background:var(--danger-soft);color:var(--danger)}
+.occ-more{position:relative;flex:none}
+.occ-menu{position:absolute;right:0;top:calc(100% + 6px);z-index:20;min-width:210px;padding:4px;border:1px solid var(--border);border-radius:12px;background:var(--surface);box-shadow:var(--shadow)}
+.occ-menu button{display:flex;align-items:center;gap:10px;width:100%;padding:9px 10px;border:0;border-radius:8px;background:transparent;color:inherit;font:inherit;text-align:left;white-space:nowrap;cursor:pointer}
+.occ-menu button:hover{background:var(--surface-2)}
+.occ-menu svg{width:16px;height:16px;color:var(--muted)}
+.occ-teach{display:flex;align-items:center;gap:8px;min-height:42px;padding:5px 8px 5px 12px;border-bottom:1px solid var(--border);background:color-mix(in srgb,var(--accent-soft) 55%,var(--surface))}
+.occ-teach-text{flex:1;min-width:0;font-weight:500}
+.occ-rec{flex:none;width:9px;height:9px;border-radius:50%;background:var(--danger);animation:occ-rec 1.6s ease-out infinite}
+.occ-rec.is-ask{background:var(--muted);animation:none}
+@keyframes occ-rec{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--danger) 55%,transparent)}70%,100%{box-shadow:0 0 0 6px transparent}}
 .occ-foot{display:flex;align-items:center;gap:8px;min-height:34px;padding:4px 10px;border-top:1px solid var(--border);color:var(--muted)}
 .occ-kb{position:absolute;left:0;bottom:0;width:1px;height:1px;opacity:0;border:0;padding:0;font-size:16px}
 .occ-mini{display:flex;flex:1;min-height:0;align-items:center;justify-content:center;background:var(--surface-2)}
 .occ-mini img{max-width:100%;max-height:100%;object-fit:contain}
-@media (max-width:640px){.occ-frame{border-radius:0;border-left:0;border-right:0}.occ-btn span{display:none}.occ-chip{max-width:140px}}
+@media (max-width:640px){.occ-frame{border-radius:0;border-left:0;border-right:0}.occ-toolbar .occ-btn span{display:none}.occ-chip{max-width:140px}.occ-teach{flex-wrap:wrap}.occ-teach-text{flex-basis:calc(100% - 20px);white-space:normal}}
 `;
 
 let added = false;

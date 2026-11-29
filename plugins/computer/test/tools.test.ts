@@ -1,101 +1,13 @@
 // The computer_* tools against the testkit's stand-in for a Mac's desktop app: what they tell the model, what they
 // send to the app, and what they refuse.
 
-import { afterEach, describe, expect, it } from "vitest";
-import type { ToolCallContext, ToolResult } from "@piomio/shared";
-import { AppLink } from "@piomio/node";
-import { fakeApp, startFakeComputer, type FakeComputer } from "@piomio/testkit";
-import { Engine } from "../server/engine.ts";
-import { registerTools } from "../server/tools.ts";
-import { View } from "../server/view.ts";
-
-interface Rig {
-  fake: FakeComputer;
-  engine: Engine;
-  view: View;
-  specs: Map<string, any>;
-  emitted: Array<{ channel: string; payload: any }>;
-  delivered: string[];
-  /** Calls a tool as an agent's session; the result's text. */
-  tool(name: string, input?: Record<string, unknown>, o?: { session?: string; agent?: string }): Promise<string>;
-  raw(name: string, input?: Record<string, unknown>, o?: { session?: string; agent?: string }): Promise<ToolResult>;
-  close(): Promise<void>;
-}
-
-const rigs: Rig[] = [];
-
-afterEach(async () => {
-  for (const r of rigs.splice(0)) await r.close();
-});
-
-const mail = () =>
-  fakeApp("com.apple.mail", "Mail", [
-    { role: "button", name: "Send", bounds: { x: 10, y: 10, width: 60, height: 20 } },
-    { role: "text field", name: "To" },
-    { role: "text area", name: "Message" },
-    { role: "button", name: "Save as Draft" },
-    { role: "password field", name: "Password", secure: true },
-    { role: "button", name: "Delete", bounds: { x: 100, y: 10, width: 60, height: 20 } },
-  ]);
-
-async function rig(o: { online?: boolean; wait?: number } = {}): Promise<Rig> {
-  const fake = await startFakeComputer({
-    apps: [
-      mail(),
-      fakeApp("com.apple.Notes", "Notes", [{ role: "button", name: "New Note" }]),
-      fakeApp("com.apple.Terminal", "Terminal", [], { closed: "terminal" }),
-      fakeApp("com.apple.Safari", "Safari", [{ role: "link", name: "News" }], { readOnly: true }),
-      fakeApp("com.apple.Numbers", "Numbers", [], { running: false, windows: [] }),
-    ],
-  });
-  const link = AppLink.fromEnv(fake.env)!;
-  const specs = new Map<string, any>();
-  const emitted: Rig["emitted"] = [];
-  const delivered: string[] = [];
-  const host = {
-    core: {
-      call: async (method: string, p: any) => {
-        if (method === "computer.list") return [{ id: "local", name: "MacBook", online: o.online !== false, computerUse: { platform: "darwin", version: 1 } }];
-        if (method === "computer.call") return link.call(p.method, p.params, p.timeoutMs);
-        if (method === "agents.list") return [{ id: "clerk", name: "Clerk" }, { id: "scout", name: "Scout" }];
-        if (method === "files.deliver") {
-          delivered.push(p.name);
-          return { path: `downloads/${p.name}` };
-        }
-        throw new Error(`core method ${method} not in permissions.core`);
-      },
-    },
-    ui: { emit: (channel: string, payload: any) => emitted.push({ channel, payload }) },
-    log: { info() {}, warn() {}, error() {} },
-  };
-  const engine = new Engine(host as any);
-  engine.settings = { takeoverWaitSec: o.wait ?? 0.3 };
-  registerTools({ core: host.core, tools: { register: (t: any) => specs.set(t.name, t) } } as any, engine);
-  const view = new View(engine, host as any);
-  const ctx = (c: { session?: string; agent?: string } = {}): ToolCallContext => ({
-    sessionId: c.session ?? "s1", conversationId: "c1", agentId: c.agent ?? "clerk", callId: "call", tainted: false, background: false, workspace: "/tmp/ws", machineId: "local",
-  });
-  const raw: Rig["raw"] = (name, input, c) => specs.get(name).handler(input ?? {}, ctx(c));
-  const r: Rig = {
-    fake, engine, view, specs, emitted, delivered, raw,
-    tool: async (name, input, c) => (await raw(name, input, c)).content.map((p: any) => (p.type === "text" ? p.text : `[${p.type}]`)).join("\n"),
-    close: async () => {
-      view.dispose();
-      engine.dispose();
-      link.close();
-      await fake.close();
-    },
-  };
-  rigs.push(r);
-  return r;
-}
-
-const open = (r: Rig, app = "Mail", c?: { session?: string; agent?: string }) => r.tool("app", { app, machine: "local", description: "answer the letter" }, c);
+import { describe, expect, it } from "vitest";
+import { open, rig, type Rig } from "./rig.ts";
 
 describe("the tools as the hub sees them", () => {
   it("are all outside content, and three need the person's yes", async () => {
     const r = await rig();
-    expect([...r.specs.keys()].sort()).toEqual(["app", "apps", "click", "drag", "file", "key", "look", "menu", "screen", "scroll", "setup", "snapshot", "submit", "text", "type", "wait"]);
+    expect([...r.specs.keys()].sort()).toEqual(["app", "apps", "click", "drag", "file", "journal", "key", "look", "menu", "screen", "scroll", "setup", "snapshot", "submit", "teach", "text", "type", "wait"]);
     for (const t of r.specs.values()) expect(t.source, t.name).toBe(true);
     expect([...r.specs.values()].filter((t) => t.effect === "external").map((t) => t.name).sort()).toEqual(["app", "file", "submit"]);
     expect(r.specs.get("app").approvalSummary).toBe("%approval.app%");
@@ -110,7 +22,7 @@ describe("computer_apps and computer_setup", () => {
     r.fake.status.permissions.accessibility = false;
     expect(await r.tool("apps")).toContain("MacBook (local): Screen Recording on, Accessibility off");
     const apps = await r.tool("apps", { machine: "MacBook" });
-    expect(apps).toContain('Mail (com.apple.mail) — "Untitled"');
+    expect(apps).toContain('Mail (com.apple.mail) 16.0 — "Untitled"');
     expect(apps).toContain("Terminal (com.apple.Terminal) — \"Untitled\" — closed to agents");
     expect(apps).toContain("Safari (com.apple.Safari) — \"Untitled\" — look only");
     expect(apps).not.toContain("Numbers");
@@ -135,14 +47,14 @@ describe("computer_apps and computer_setup", () => {
 describe("computer_app", () => {
   it("starts a session in an app, by name or bundle id", async () => {
     const r = await rig();
-    expect(await open(r)).toBe('You work in Mail on MacBook now, window "Untitled". computer_snapshot shows its controls.');
+    expect(await open(r)).toBe('You work in Mail (app "com.apple.mail") on MacBook (machine "local") now, window "Untitled". computer_snapshot shows its controls.');
     expect(r.engine.sessions.get("s1")).toMatchObject({ app: "com.apple.mail", agentName: "Clerk", machine: "local" });
     expect(await open(r, "com.apple.notes")).toContain("You work in Notes");
   });
 
   it("starts an app that is not running, behind what the person does", async () => {
     const r = await rig();
-    expect(await open(r, "Numbers")).toContain("You work in Numbers on MacBook now");
+    expect(await open(r, "Numbers")).toContain('You work in Numbers (app "com.apple.Numbers") on MacBook (machine "local") now');
     expect(r.fake.acts).toEqual([{ method: "apps.open", app: "com.apple.Numbers" }]);
   });
 

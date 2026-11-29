@@ -1,11 +1,28 @@
 // Who works where: each agent session's app on a computer, the one-agent-per-app rule, and the waits (the person is
 // in the app, paused it, took it over, or stopped the work). Every call to a Mac's desktop app goes through here.
 
-import type { ComputerActivity, ComputerElement, ComputerMethod, ComputerUse } from "@piomio/shared";
+import type { ClosedWhy, ComputerActivity, ComputerApp, ComputerElement, ComputerMethod, ComputerStatus, ComputerUse } from "@piomio/shared";
 import { computerErrorCode } from "@piomio/shared";
 
 /** What a tool tells the model instead of doing the thing. */
-export class ToolError extends Error {}
+export class ToolError extends Error {
+  /** What kind of refusal it is (the app's code, or one of ours), for whoever words it for the person. */
+  code?: string;
+
+  constructor(message: string, code?: string) {
+    super(message);
+    if (code) this.code = code;
+  }
+}
+
+/**
+ * Whose call it is: the agent (audit, the computers it is bound to) and its session (the hub keeps a task that
+ * follows a skill bound to computers on them). A tool's call context fits.
+ */
+export interface Caller {
+  agentId?: string;
+  sessionId?: string;
+}
 
 export interface Host {
   core: { call<T = unknown>(method: string, params?: unknown): Promise<T> };
@@ -27,6 +44,8 @@ export interface Session {
   agentName: string;
   machine: string;
   machineName: string;
+  /** What the computer's desktop app can do (ComputerUse.version). */
+  version: number;
   /** Bundle id. */
   app: string;
   appName: string;
@@ -55,7 +74,8 @@ export interface Session {
 export const IDLE_MS = 10 * 60_000;
 /** After Stop nothing runs this long, unless the person presses Resume. */
 export const STOP_MS = 10 * 60_000;
-const PERSON_MS = 3_000;
+/** The person's input in an app keeps agents out of it this long. */
+export const PERSON_MS = 3_000;
 
 const lockKey = (machine: string, app: string) => `${machine}|${app.toLowerCase()}`;
 
@@ -68,6 +88,8 @@ export class Engine {
   sleep: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms));
   /** The live view hears of every change. */
   onChange: () => void = () => {};
+  /** Is the person showing a task in this app on this computer (teaching.ts)? Agents stand back meanwhile. */
+  showing: (machine: string, app: string) => boolean = () => false;
   private locks = new Map<string, string>();
   private pollers = new Set<string>();
   private names = new Map<string, string>();
@@ -102,9 +124,35 @@ export class Engine {
     return found;
   }
 
-  /** One of the desktop app's methods on a computer. */
-  call<T>(machine: string, method: ComputerMethod, params?: unknown, agentId?: string, timeoutMs?: number): Promise<T> {
-    return this.host.core.call<T>("computer.call", { machine, method, params: params ?? {}, ...(agentId ? { agentId } : {}), ...(timeoutMs ? { timeoutMs } : {}) });
+  /** One of the desktop app's methods on a computer, for `by` when an agent's tool asks (not the live view or a poll of our own). */
+  call<T>(machine: string, method: ComputerMethod, params?: unknown, by?: Caller, timeoutMs?: number): Promise<T> {
+    return this.host.core.call<T>("computer.call", {
+      machine,
+      method,
+      params: params ?? {},
+      ...(by?.agentId ? { agentId: by.agentId } : {}),
+      ...(by?.sessionId ? { sessionId: by.sessionId } : {}),
+      ...(timeoutMs ? { timeoutMs } : {}),
+    });
+  }
+
+  /** A computer an agent may start on: not locked, and allowed to see and use its apps. The app's own words otherwise. */
+  async ready(c: ComputerRef, by?: Caller): Promise<void> {
+    const status = await this.call<ComputerStatus>(c.id, "status", {}, by, 10_000);
+    if (status.locked) throw new ToolError(`${c.name} is locked. Nothing unlocks it: tell the person.`, "locked");
+    const missing = [!status.permissions.accessibility && "Accessibility (to use its apps)", !status.permissions.screen && "Screen Recording (to see them)"].filter(Boolean);
+    if (missing.length) throw new ToolError(`${c.name} has not allowed Piomio: ${missing.join(" and ")}. Ask the person to switch it on: computer_setup {machine: "${c.id}"} opens the place.`, "permission");
+  }
+
+  /** An app of a computer by its bundle id or name (a part of the name when it names one), installed or running; never one closed to agents. */
+  async app(c: ComputerRef, want: string, by?: Caller): Promise<ComputerApp> {
+    const { apps } = await this.call<{ apps: ComputerApp[] }>(c.id, "apps.list", { installed: true }, by);
+    const key = want.trim().toLowerCase();
+    const part = apps.filter((a) => a.name.toLowerCase().includes(key));
+    const found = apps.find((a) => a.id.toLowerCase() === key) ?? apps.find((a) => a.name.toLowerCase() === key) ?? (part.length === 1 ? part[0] : undefined);
+    if (!found) throw new ToolError(`No app "${want}" on ${c.name}. Running: ${apps.filter((a) => a.running).map((a) => a.name).join(", ") || "none"}. computer_apps {machine, installed: true} lists all.`);
+    if (found.closed) throw new ToolError(`${found.name} is closed to agents (${CLOSED[found.closed] ?? "the system's own"}). If the person needs something done there, they do it.`, "closed");
+    return found;
   }
 
   async agentName(agentId: string): Promise<string> {
@@ -145,6 +193,7 @@ export class Engine {
       agentName: o.agentName,
       machine: o.machine.id,
       machineName: o.machine.name,
+      version: o.machine.computerUse.version,
       app: o.app,
       appName: o.appName,
       readOnly: o.readOnly,
@@ -214,14 +263,14 @@ export class Engine {
   // ---------- running a tool ----------
 
   /**
-   * Runs a tool's work in the session's app: refused while the person has stopped the work, held while they paused
-   * it, drive it from the live view or use the app on the Mac themselves (up to the setting's wait), and with the
-   * app's refusals turned into words for the model.
+   * Runs a tool's work in the session's app: refused while the person has stopped the work, held while they show a
+   * task there, paused it, drive it from the live view or use the app on the Mac themselves (up to the setting's
+   * wait), and with the app's refusals turned into words for the model.
    */
   async run<T>(s: Session, tool: string, fn: () => Promise<T>): Promise<T> {
     if (this.now() < s.stoppedUntil) throw new ToolError(`The person stopped your work in ${s.appName}. Do not retry: tell them what you were doing and wait for them.`);
     const deadline = this.now() + Math.max(0, this.settings.takeoverWaitSec) * 1000;
-    const held = () => (s.paused ? "paused" : s.control ? "control" : this.now() - s.personAt < PERSON_MS ? "person" : undefined);
+    const held = () => (this.showing(s.machine, s.app) ? "teach" : s.paused ? "paused" : s.control ? "control" : this.now() - s.personAt < PERSON_MS ? "person" : undefined);
     s.busy = tool;
     s.lastUsed = this.now();
     this.onChange();
@@ -270,15 +319,15 @@ export class Engine {
     const rest = code ? message.slice(code.length).replace(/^:\s*/, "") : message;
     switch (code) {
       case "locked":
-        return new ToolError(`${s.machineName} is locked. Nothing unlocks it: tell the person.`);
+        return new ToolError(`${s.machineName} is locked. Nothing unlocks it: tell the person.`, "locked");
       case "closed":
-        return new ToolError(`${rest}. No agent works there; if the person needs something done in it, they do it.`);
+        return new ToolError(`${rest}. No agent works there; if the person needs something done in it, they do it.`, "closed");
       case "read-only":
-        return new ToolError(`${rest} (computer_snapshot, computer_text, computer_look): nothing is pressed or typed there. For websites use your own browser (browser_open).`);
+        return new ToolError(`${rest} (computer_snapshot, computer_text, computer_look): nothing is pressed or typed there. For websites use your own browser (browser_open).`, "read-only");
       case "permission:screen":
-        return new ToolError(`${s.machineName} has not let Piomio see its screen (Screen Recording). Ask the person to allow it: computer_setup {machine, pane: "screen"} opens the place.`);
+        return new ToolError(`${s.machineName} has not let Piomio see its screen (Screen Recording). Ask the person to allow it: computer_setup {machine, pane: "screen"} opens the place.`, "permission");
       case "permission:accessibility":
-        return new ToolError(`${s.machineName} has not let Piomio use its apps (Accessibility). Ask the person to allow it: computer_setup {machine, pane: "accessibility"} opens the place.`);
+        return new ToolError(`${s.machineName} has not let Piomio use its apps (Accessibility). Ask the person to allow it: computer_setup {machine, pane: "accessibility"} opens the place.`, "permission");
       case "stale":
         return new ToolError("The window changed since your last look: take a new computer_snapshot and use its refs.");
       case "gone":
@@ -346,6 +395,16 @@ const HELD: Record<string, (s: { machineName: string; appName: string }) => stri
   person: (s) => `The person is using ${s.appName} on ${s.machineName} themselves right now, so you stood back. Do not retry at once: tell them you are waiting, or come back later.`,
   paused: (s) => `The person paused your work in ${s.appName}. Wait for them to resume it; do not retry at once.`,
   control: (s) => `The person is driving ${s.appName} from the live view now. Wait until they hand it back; do not retry at once.`,
+  teach: (s) => `The person is showing something in ${s.appName} on ${s.machineName} now. Wait for the recording. It comes to the chat as a message from the hub; do not retry at once.`,
+};
+
+/** Why no agent works in an app, in words. */
+const CLOSED: Record<ClosedWhy, string> = {
+  terminal: "a terminal",
+  self: "Piomio itself",
+  secrets: "it keeps passwords",
+  agent: "another assistant's app, which runs commands",
+  system: "the system's own",
 };
 
 function cap(s: string): string {

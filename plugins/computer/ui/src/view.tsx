@@ -1,14 +1,82 @@
 // The computer's live view: the window of the app an agent works in, as pictures, with the agent's cursor and the
 // line of what it does now. The person pauses or stops the work, and takes the app over from here: their clicks and
-// keys go to the app on the Mac, in the background.
+// keys go to the app on the Mac, in the background. "Teach the agent" in the menu asks the Mac to record them showing
+// a task in that app; the showing happens at the Mac (its own bar), and here one line says how it goes.
 
 import { useEffect, useRef, useState } from "react";
-import { AppWindow, Hand, Keyboard as KeyboardIcon, Monitor, Pause, Play, Square } from "lucide-react";
-import { Badge, EmptyState, Spinner } from "@piomio/ui";
+import { AppWindow, GraduationCap, Hand, Keyboard as KeyboardIcon, Monitor, MoreHorizontal, Pause, Play, Square } from "lucide-react";
+import { Badge, Button, EmptyState, Spinner } from "@piomio/ui";
 import type { LiveViewProps } from "@piomio/ui";
-import { host, send, statusOf, t, touchScreen, viewerId, type Frame, type SessionView, type ViewState } from "./host.ts";
+import { errorText, host, lessonFor, lessonLine, send, shownIn, statusOf, t, touchScreen, viewerId, type Frame, type SessionView, type TeachView, type ViewError, type ViewState } from "./host.ts";
 import { Screen } from "./screen.tsx";
 import { addStyles } from "./styles.ts";
+
+/** A demonstration in one line, with what the bar on the Mac also offers: Done (once it records) and Cancel. */
+function TeachLine({ lesson }: { lesson: TeachView }) {
+  const end = (how: "done" | "cancel") => send({ type: "teach", on: false, machine: lesson.machine, how });
+  const line = lessonLine(lesson);
+  return (
+    <div className="occ-teach" role="status">
+      <span className={`occ-rec${lesson.state === "ask" ? " is-ask" : ""}`} aria-hidden />
+      <span className="occ-teach-text occ-trunc" title={line}>
+        {line}
+      </span>
+      {lesson.state === "on" && (
+        <Button variant="primary" size="sm" onClick={() => end("done")}>
+          {t("ui.teach.done")}
+        </Button>
+      )}
+      <Button variant="ghost" size="sm" onClick={() => end("cancel")}>
+        {t("ui.teach.cancel")}
+      </Button>
+    </div>
+  );
+}
+
+/** "⋯" beside Take control: what is not needed at every look. Today: teach the agent a task in this app. */
+function MoreMenu({ onTeach }: { onTeach: () => void }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: PointerEvent) => !ref.current?.contains(e.target as Node) && setOpen(false);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      // Close the menu, not the live view.
+      e.preventDefault();
+      e.stopPropagation();
+      setOpen(false);
+    };
+    document.addEventListener("pointerdown", onDown, true);
+    window.addEventListener("keydown", onKey, true);
+    return () => {
+      document.removeEventListener("pointerdown", onDown, true);
+      window.removeEventListener("keydown", onKey, true);
+    };
+  }, [open]);
+  return (
+    <div ref={ref} className="occ-more">
+      <button type="button" className="occ-btn" aria-label={t("ui.menu.more")} title={t("ui.menu.more")} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <MoreHorizontal aria-hidden />
+      </button>
+      {open && (
+        <div className="occ-menu" role="menu">
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setOpen(false);
+              onTeach();
+            }}
+          >
+            <GraduationCap aria-hidden />
+            {t("ui.teach.start")}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
 
 export function ComputerView({ mode }: LiveViewProps) {
   addStyles();
@@ -40,7 +108,8 @@ export function ComputerView({ mode }: LiveViewProps) {
         if (imgRef.current) imgRef.current.src = last.current.src;
         setFrame({ ...f, data: "" });
       }),
-      host.plugin.on("error", (e: { id: string; text: string }) => (!shown.current || e.id === shown.current) && setError(e.text)),
+      // One that names no session (a demonstration's Done or Cancel that did not go through) is for every view.
+      host.plugin.on("error", (e: ViewError) => (!shown.current || !e.id || e.id === shown.current) && setError(errorText(e))),
     ];
     return () => {
       clearInterval(renew);
@@ -75,13 +144,20 @@ export function ComputerView({ mode }: LiveViewProps) {
     return () => clearTimeout(timer);
   }, [error]);
 
+  // The person may be showing a task with no agent at work (computer_teach before any app was opened).
+  const lesson = lessonFor(state?.teach, session);
+
   if (!session) {
     return (
       <div className="occ" style={expanded ? undefined : { fontSize: 12 }}>
         {expanded ? (
-          <div className="occ-area">
-            <EmptyState icon="monitor" title={t("ui.idle.title")} hint={t("ui.idle.hint")} />
-          </div>
+          <>
+            {lesson && <TeachLine lesson={lesson} />}
+            {error && <div className="occ-error">{error}</div>}
+            <div className="occ-area">
+              <EmptyState icon="monitor" title={t("ui.idle.title")} hint={t("ui.idle.hint")} />
+            </div>
+          </>
         ) : (
           <div className="occ-mini">
             <span className="occ-muted">{t("ui.idle.title")}</span>
@@ -91,7 +167,9 @@ export function ComputerView({ mode }: LiveViewProps) {
     );
   }
 
-  const control = expanded && session.control;
+  // While they show a task in this app at the Mac, the view only watches: input from here would not be recorded.
+  const teaching = shownIn(lesson, session);
+  const control = expanded && session.control && !teaching;
   const picture = (
     <Screen session={session.id} control={control} frame={frame} imgRef={imgRef} agentName={session.control ? "" : session.agentName} kbRef={kbRef} />
   );
@@ -104,8 +182,10 @@ export function ComputerView({ mode }: LiveViewProps) {
     );
   }
 
-  const status = statusOf(session, "status")!;
-  const held = session.stopped || session.paused || session.control || session.person || session.screen;
+  const status = statusOf(session, "status", teaching)!;
+  const held = teaching || session.stopped || session.paused || session.control || session.person || session.screen;
+  // The lesson is for the agent whose chat is open under the view (the backend falls back to the one working here).
+  const onTeach = () => send({ type: "teach", on: true, session: session.id, chatAgent: host.chat.current()?.agentId });
   return (
     <div className="occ">
       <div className="occ-frame">
@@ -149,7 +229,7 @@ export function ComputerView({ mode }: LiveViewProps) {
             <Square aria-hidden />
             <span>{t("ui.stop")}</span>
           </button>
-          {!session.readOnly && !session.stopped && (
+          {!session.readOnly && !session.stopped && !teaching && (
             <button
               type="button"
               className={`occ-btn${session.control ? " is-on" : ""}`}
@@ -160,7 +240,9 @@ export function ComputerView({ mode }: LiveViewProps) {
               <span>{session.control ? t("ui.control.return") : t("ui.control.take")}</span>
             </button>
           )}
+          {session.canTeach && !session.stopped && !lesson && <MoreMenu onTeach={onTeach} />}
         </div>
+        {lesson && <TeachLine lesson={lesson} />}
         {error && <div className="occ-error">{error}</div>}
         <div className="occ-body">
           {picture}
@@ -170,7 +252,7 @@ export function ComputerView({ mode }: LiveViewProps) {
               <span className="occ-muted">{t("ui.waiting")}</span>
             </div>
           )}
-          {frame && !session.control && !session.readOnly && !session.stopped && <div className="occ-lock">{t("ui.screen.locked")}</div>}
+          {frame && !session.control && !session.readOnly && !session.stopped && !teaching && <div className="occ-lock">{t("ui.screen.locked")}</div>}
         </div>
         <div className="occ-foot">
           <Badge tone={held ? "warning" : session.busy ? "info" : "neutral"}>{status}</Badge>
