@@ -3,7 +3,7 @@
 
 import { useState, type ReactNode } from "react";
 import { Bot, ChevronRight, Code, Radio, ShieldCheck, Sparkles, type LucideIcon } from "lucide-react";
-import { builtinSource, configLines, describeMatch, formatAt, sourceLabel, webhookCheck, type TriggerView } from "../../lib/triggers";
+import { builtinSource, configLines, describeMatch, formatAt, idleLine, sourceLabel, webhookCheck, type TriggerView } from "../../lib/triggers";
 import { t } from "../../i18n";
 import { CopyButton, cx } from "../../components/ui";
 import { Mono, Muted, Section } from "./parts";
@@ -89,6 +89,7 @@ export function Pipeline({ tr, tz, agentName }: { tr: TriggerView; tz: string; a
             const label = sourceLabel(s.type);
             const config = configLines(s.config);
             const filter = describeMatch(s.where);
+            const idle = idleLine(s.idleMinutes);
             return (
               <div key={`${s.type}-${i}`} className="flex flex-col gap-1">
                 <span className="flex flex-wrap items-center gap-1.5">
@@ -97,6 +98,7 @@ export function Pipeline({ tr, tz, agentName }: { tr: TriggerView; tz: string; a
                 </span>
                 {config.length > 0 && <Muted>{config.join(" · ")}</Muted>}
                 {filter && <Muted>{t("triggers.pipeline.filter", { filter })}</Muted>}
+                {idle && <Muted>{idle}</Muted>}
               </div>
             );
           })}

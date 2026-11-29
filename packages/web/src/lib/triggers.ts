@@ -331,6 +331,14 @@ export function configLines(config: Record<string, unknown> | undefined): string
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
+/** An entry's idle time (Subscription.idleMinutes) as a line, in the largest whole unit; "" when it asks for none. */
+export function idleLine(minutes: number | undefined): string {
+  if (!minutes || minutes < 1) return "";
+  const time =
+    minutes % 1440 === 0 ? t("triggers.idle.days", { n: minutes / 1440 }) : minutes % 60 === 0 ? t("triggers.idle.hours", { n: minutes / 60 }) : t("triggers.idle.minutes", { n: minutes });
+  return t("triggers.pipeline.idle", { time });
+}
+
 /** A filter (where) in words: "subject contains "invoice" and (from is "a" or from is "b")". */
 export function describeMatch(m: unknown): string {
   if (!isObject(m)) return "";
