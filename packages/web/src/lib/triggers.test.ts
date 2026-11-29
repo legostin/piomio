@@ -14,6 +14,7 @@ import {
   parseTimes,
   reasonText,
   runBadge,
+  askLine,
   runNowText,
   settingsPatch,
   skillPatch,
@@ -67,6 +68,9 @@ describe("triggers in the web UI", () => {
     expect(runBadge({ status: "started" })).toEqual({ label: "started", tone: "success" });
     expect(runBadge({ status: "started", outcome: "note" })).toEqual({ label: "note", tone: "info" });
     expect(runBadge({ status: "started", outcome: "drop" })).toEqual({ label: "dropped", tone: "neutral" });
+    expect(runBadge({ status: "started", outcome: "ask" })).toEqual({ label: "asked you", tone: "info" });
+    expect(runNowText({ status: "started", outcome: "ask" })).toEqual({ text: "Checked: you will be asked whether to research it, no task started", ok: true });
+    expect(askLine({ graceSec: 300, perHour: 6 })).toBe("Asks you first: after 5 minutes, unless you answer there; at most 6 an hour");
     expect(runBadge({ status: "skipped" })).toEqual({ label: "skipped", tone: "warning" });
     // An error stays an error even when the pipeline had decided something before it failed.
     expect(runBadge({ status: "error", outcome: "note" })).toEqual({ label: "error", tone: "danger" });

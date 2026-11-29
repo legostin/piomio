@@ -105,6 +105,25 @@ describe("the trigger tools in the chat", () => {
     await h.engine.remove(t.id);
   });
 
+  it("creates an asking Telegram trigger from the chat", async () => {
+    const created = { id: idOf(
+      await h.invokeText("create", {
+        name: "Telegram: what people want from me",
+        prompt: "Tell me what is wanted and research it. Read the chat with telegram_account_read.",
+        on: [{ type: "mail.message", config: { folder: "inbox" } }],
+        triage: { brief: "Someone wants something from me" },
+        ask: true,
+        batch: { windowSec: 60 },
+      }),
+    ) };
+    expect(h.engine.get(created.id)!.ask).toEqual({ graceSec: 300, perHour: 6 });
+    const listed = await h.invokeText("list");
+    expect(listed).toContain('"ask"');
+    expect(listed).toContain('"graceSec": 300');
+    expect(h.tools.get("create")!.inputSchema.properties.ask).toBeTruthy();
+    await h.engine.remove(created.id);
+  });
+
   it("makes a schedule from an `on` entry, with no kind given", async () => {
     const out = await h.invokeText("create", { name: "Morning", prompt: "Brief me.", on: [{ type: "time.cron", config: { cron: "0 9 * * *" } }] });
     const t = h.engine.get(idOf(out))!;

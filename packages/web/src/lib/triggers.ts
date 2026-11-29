@@ -65,6 +65,8 @@ export interface TriggerView {
   weekdays?: number[];
   on: Subscription[];
   batch: { windowSec: number; max?: number } | null;
+  /** Asks the person instead of waking its agent (a conversation's signals): how long a question waits, how many an hour. */
+  ask?: { graceSec: number; perHour: number } | null;
   script: { code: string; hosts: string[] } | null;
   triage: { brief: string } | null;
   triagePerDay: number | null;
@@ -88,7 +90,7 @@ export interface TriggerView {
 
 /** One step of a run through the pipeline. */
 export interface StageRecord {
-  stage: "match" | "dedup" | "batch" | "script" | "triage" | "outcome";
+  stage: "match" | "dedup" | "batch" | "script" | "triage" | "thread" | "outcome";
   verdict?: string;
   why?: string;
   ms?: number;
@@ -103,7 +105,7 @@ export interface TriggerRun {
   at: string;
   reason: string;
   status: "started" | "skipped" | "error";
-  outcome?: "note" | "wake" | "drop";
+  outcome?: "note" | "wake" | "drop" | "ask";
   taskId?: string;
   taskStatus?: string;
   detail?: string;
@@ -237,6 +239,7 @@ export function lastErrorLine(tr: Pick<TriggerView, "lastErrorText" | "state">):
 export function runBadge(r: Pick<TriggerRun, "status" | "outcome">): { label: string; tone: Tone } {
   if (r.status !== "error" && r.outcome === "note") return { label: t("triggers.run.note"), tone: "info" };
   if (r.status !== "error" && r.outcome === "drop") return { label: t("triggers.run.drop"), tone: "neutral" };
+  if (r.status !== "error" && r.outcome === "ask") return { label: t("triggers.run.ask"), tone: "info" };
   if (r.status === "started") return { label: t("triggers.run.started"), tone: "success" };
   if (r.status === "skipped") return { label: t("triggers.run.skipped"), tone: "warning" };
   return { label: t("triggers.run.error"), tone: "danger" };
@@ -258,6 +261,7 @@ export function statusBadge(tr: Pick<TriggerView, "kind" | "enabled" | "state">)
 export function runNowText(r: Partial<TriggerRun> & { text?: string }): { text: string; ok: boolean } {
   if (r.status === "started" && r.outcome === "note") return { text: t("triggers.action.noted"), ok: true };
   if (r.status === "started" && r.outcome === "drop") return { text: t("triggers.action.dropped"), ok: true };
+  if (r.status === "started" && r.outcome === "ask") return { text: t("triggers.action.asked"), ok: true };
   if (r.status === "started") return { text: t("triggers.action.started"), ok: true };
   const reason = r.code ? (r.text ?? errorMessage(r.code, r.params, r.detail)) : errorMessage(undefined, r.params, r.detail ?? r.text);
   return { text: t("triggers.action.notStarted", { reason }), ok: false };
@@ -357,10 +361,16 @@ const STAGE_LABEL: Record<StageRecord["stage"], MessageKey> = {
   batch: "triggers.stage.batch",
   script: "triggers.stage.script",
   triage: "triggers.stage.triage",
+  thread: "triggers.stage.thread",
   outcome: "triggers.stage.outcome",
 };
 
-const VERDICT_TONE: Record<string, Tone> = { drop: "neutral", note: "info", wake: "success", triage: "info", unavailable: "warning" };
+const VERDICT_TONE: Record<string, Tone> = { drop: "neutral", note: "info", wake: "success", ask: "info", task: "success", triage: "info", unavailable: "warning" };
+
+/** How a trigger that asks asks, in a line. */
+export function askLine(ask: { graceSec: number; perHour: number }): string {
+  return t("triggers.pipeline.ask", { min: Math.round(ask.graceSec / 60), n: ask.perHour });
+}
 
 /** One stage of a run, ready to draw: its name, its verdict as a badge, and the details it carries. */
 export interface StageLine {

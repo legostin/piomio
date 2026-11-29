@@ -182,6 +182,10 @@ Each time something comes in, the check ends in one of three ways:
 | Note | Nothing starts: the agent keeps a short note and sees it before its next reply |
 | Drop | Nothing happens; the trigger's history says why |
 
+A trigger can also **ask you** instead of waking its agent, for what comes from a conversation (a Telegram chat): a card
+in the agent's chat with what is wanted and **Research** / **Not needed**, a few minutes after the message, unless you
+answered there yourself. Only **Research** starts the task. See [Your Telegram account](telegram-account.md#react-to-messages).
+
 A trigger without a check wakes its agent every time, as before. A trigger can also gather what comes in for a few minutes and look at it all at once; when very many events arrive in a minute, it does that by itself.
 
 ### A script that only reads

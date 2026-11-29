@@ -92,6 +92,30 @@ connect, your most recent chats are there in a few seconds and the rest of a lar
 after that the list is kept. If Telegram still
 asks to wait, the agent tells you how long and asks nothing more until then.
 
+## React to messages
+
+An agent can watch your Telegram for you and ask when someone wants something: say "when someone writes to me
+personally or mentions me in a group, tell me what they want and ask whether to look into it". The agent sets up a
+trigger (see [Tasks, schedules and the Inbox](tasks.md#what-a-trigger-does-before-it-wakes-an-agent)) and tells you what
+it will do.
+
+- **Which chats.** A rule for each kind: personal chats "everything", groups "only when I'm mentioned or someone replies
+  to me", channels and bots "never". Name single chats to change their rule: "everything from the Work chat", "never
+  the Family chat". Chats you muted in Telegram pass only when you are mentioned. Only chats open to agents count.
+- **Mentions** are the ones Telegram counts (your @name, and replies to your messages).
+- **A quick look first.** A quick model (Claude Code's or Codex's cheapest) reads the new messages with the chat's last
+  ones and decides: nothing to do, a note for the agent, or a question for you. Small talk and "thanks" ask nothing.
+- **The question** comes after 5 minutes: if you answer in that chat yourself meanwhile, nothing is sent. Its card says
+  who wants what, with **Research** and **Not needed**. Only **Research** starts the agent, and it gets the
+  conversation with it. More messages in the same chat change the waiting question instead of making a new one; if
+  research on it is already going, they go to that research. You can also just say "research Anna's one".
+- **When.** In your quiet hours questions wait and come together when they end. At most 6 question messages an hour;
+  the rest wait for the hour and come together.
+
+Piomio keeps the last 30 messages of each chat a trigger watches, on the computer that is signed in to your account and
+nowhere else: the quick look and the agent read them from there, so watching costs Telegram no requests. A chat you
+close to agents loses what was kept of it at once, and its waiting question closes.
+
 ## Disconnect
 
 - **Disconnect** on the card ends the session in Telegram, deletes its key from the vault and puts the mode back to

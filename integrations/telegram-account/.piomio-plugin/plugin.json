@@ -17,7 +17,7 @@
         "type": "message",
         "mode": "subscribe",
         "title": "%signal.message.title%",
-        "description": "A new incoming message in a chat of the person's own Telegram account that they opened to agents. Chats they have not opened never send one.",
+        "description": "A new incoming message in a chat of the person's own Telegram account that they opened to agents; closed chats never send one. For a trigger that reacts to personal messages and mentions, write the rules out: kinds {private: all, group: mentions, channel: off, bot: off}, muted: skip, and chats {<id>: all | mentions | off} for the chats the person names (ids from telegram_account_chats). Each signal carries its thread (the chat), message.mentioned, message.replyToMe and the chat's last messages (recent), at no request to Telegram. Give such a trigger a quick check, a batch of about 60 s and ask: true, so the person is asked before any research; its prompt should say to read the conversation with telegram_account_read, which answers from what is kept.",
         "config": {
           "type": "object",
           "properties": {
