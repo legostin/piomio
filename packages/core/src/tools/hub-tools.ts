@@ -1182,7 +1182,8 @@ export function registerHubTools(hub: Hub): void {
     },
     async (i) => {
       const asked = String(i.machine ?? "").trim() || "local";
-      const local = asked === "local" || [hubName(), hub.machines.localName()].some((n) => n.toLowerCase() === asked.toLowerCase());
+      // The replica's own name too: an offer names the computer it was made on, and it may be this one.
+      const local = asked === "local" || [hubName(), hub.machines.localName(), hub.cluster.identity?.name ?? ""].some((n) => n.toLowerCase() === asked.toLowerCase());
       const m = local ? undefined : hub.machines.find(asked);
       const replica = local || m ? undefined : hub.updates.replicaPeer(asked);
       if (!local && !m && !replica) return text(`No machine or hub replica ${asked}. See machine_list and cluster_status.`, true);
@@ -1224,6 +1225,9 @@ export function registerHubTools(hub: Hub): void {
             `The hub replica ${name} runs a Piomio from before replicas updated from the leader, so it can't be updated from here this once. ` +
             "On that computer: run the installer again as root on a server (curl -fsSL https://piomio.io/install.sh | sh), or Install update in the desktop app's icon menu. After that it updates from here.",
           noRelease: `The release ${e.version ?? hub.config.version} has nothing for ${name} yet (no archive for its computer): try again once the release is complete.`,
+          leaderFirst:
+            `${name} already runs this hub's version (${hub.config.version}), and computers of the hub follow this hub's version. Piomio ${e.version} is out: ` +
+            `update this hub first (machine_update with machine "local", the person's yes), then ${name} the same way. Nothing was changed.`,
         };
         return text(why[e.reason] ?? e.message, e.reason !== "upToDate");
       }
