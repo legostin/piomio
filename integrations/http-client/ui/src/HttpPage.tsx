@@ -39,7 +39,7 @@ export function HttpPage() {
   search.current = { query, filter };
 
   const loadState = useCallback(() => http<ClientState>("GET", "state").then(setState, fail), []);
-  /** A saved request's parameters by its name, for an entry that was a run of it. */
+  /** A saved request's parameters by its name, for an entry that was a run of it and kept none of its own. */
   const paramsOf = useRef((_name?: string): Param[] => []);
   paramsOf.current = (name) => (name ? (state?.requests.find((r) => r.name === name)?.params ?? []) : []);
 
@@ -64,7 +64,7 @@ export function HttpPage() {
       setEntry(e);
       setDraft(e.request);
       setValues(e.vars ?? {});
-      setDeclared(paramsOf.current(e.saved));
+      setDeclared(e.params ?? paramsOf.current(e.saved));
       setSavedId(undefined);
       setSaving(null);
       setDetail(true);

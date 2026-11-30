@@ -61,6 +61,11 @@ export interface Entry {
   request: RequestSpec;
   /** The values the call gave for the request's `{{names}}` (not the environment's or the defaults). */
   vars?: Record<string, string>;
+  /**
+   * The parameters the call itself described (a send from the page: the draft's defaults and descriptions), so the entry
+   * opens again as it was sent. A run of a saved request without them used the saved request's.
+   */
+  params?: Param[];
   /** The address as sent, variables filled in; secrets stay references. */
   url: string;
   method: Method;

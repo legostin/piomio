@@ -112,10 +112,43 @@ export function fillVars(spec: RequestSpec, vars: Record<string, string>): Reque
   return filled;
 }
 
+/** A part of an address's query as it reads ("a+b%26c" is "a b&c"); undefined when it is not valid percent-encoding. */
+function decodeQueryPart(s: string): string | undefined {
+  try {
+    return decodeURIComponent(s.replaceAll("+", " "));
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The address's query pairs whose value holds `from`, moved to the request's `query`, where a value is encoded as it
+ * leaves: swapped in the address's own text, `{{name}}` would be filled in raw, and a value given later with "&" or "#"
+ * would break into other parameters. Only a value an address has to encode moves; a plain id stays where it is.
+ */
+function moveQueryPairs(url: string, from: string): { url: string; moved: Pair[] } {
+  const none = { url, moved: [] };
+  const q = url.indexOf("?");
+  if (q < 0 || !/[^\w.~-]/.test(from)) return none;
+  const hash = url.indexOf("#", q);
+  const end = hash < 0 ? url.length : hash;
+  const kept: string[] = [];
+  const moved: Pair[] = [];
+  for (const part of url.slice(q + 1, end).split("&")) {
+    const eq = part.indexOf("=");
+    const name = eq < 0 ? undefined : decodeQueryPart(part.slice(0, eq));
+    const value = eq < 0 ? undefined : decodeQueryPart(part.slice(eq + 1));
+    if (name && value?.includes(from)) moved.push({ name, value });
+    else kept.push(part);
+  }
+  if (!moved.length) return none;
+  return { url: url.slice(0, q) + (kept.length ? `?${kept.join("&")}` : "") + url.slice(end), moved };
+}
+
 /**
  * A request that was sent, turned into one that takes a value: every place `from` stands, written as that place writes
- * it (percent-encoded in the address, escaped in a JSON string, form-encoded in a form), becomes `{{name}}`.
- * `count`: how many places did.
+ * it (percent-encoded in the address, escaped in a JSON string, form-encoded in a form), becomes `{{name}}`. A query
+ * value of the address that holds it moves to `query` (see moveQueryPairs). `count`: how many places did.
  */
 export function templatize(spec: RequestSpec, name: string, from: string): { spec: RequestSpec; count: number } {
   const mark = `{{${name}}}`;
@@ -134,10 +167,13 @@ export function templatize(spec: RequestSpec, name: string, from: string): { spe
   const place = placeOf(bodyType(spec));
   const json = jsonValue(from);
   const bodyForms = place === "json" ? [from, json, json.replaceAll("/", "\\/")] : place === "form" ? [formValue(from), encodeURIComponent(from), from] : [from];
+  // The address's own query first, where it stood: the request's `query` is added after it.
+  const { url, moved } = moveQueryPairs(spec.url, from);
+  const query = moved.length ? [...moved, ...(spec.query ?? [])] : spec.query;
   const out: RequestSpec = {
     ...spec,
-    url: swap(spec.url, [from, encodeURIComponent(from), formValue(from)]),
-    ...(spec.query ? { query: pairs(spec.query) } : {}),
+    url: swap(url, [from, encodeURIComponent(from), formValue(from)]),
+    ...(query ? { query: pairs(query) } : {}),
     ...(spec.headers ? { headers: pairs(spec.headers) } : {}),
     ...(spec.body !== undefined ? { body: swap(spec.body, bodyForms) } : {}),
   };

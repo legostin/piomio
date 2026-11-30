@@ -629,18 +629,22 @@ describe("parameters", () => {
     const { h, idOf } = await open();
     const cat = "https://cdn.example/cat.jpg";
     const text = await h.invokeText("send", {
-      url: `${a.base}/echo?img=${encodeURIComponent(cat)}`,
+      url: `${a.base}/echo?v=1&img=${encodeURIComponent(cat)}`,
       headers: { "X-Photo": cat },
       body: '{"photo": "https:\\/\\/cdn.example\\/cat.jpg", "other": "keep"}',
     });
     const made = await h.invokeText("save", { kind: "request", name: "Cat", fromHistory: idOf(text), params: { photo: { from: cat, description: "The photo" } } });
     expect(made).toContain("photo: 3 places became {{photo}}.");
-    expect(made).toContain(`POST ${a.base}/echo?img={{photo}}\n  X-Photo: {{photo}}\n  body (json): {"photo": "{{photo}}", "other": "keep"}`);
+    // The address's encoded value moves to the query, which is encoded when it leaves; a plain value stays.
+    expect(made).toContain(`POST ${a.base}/echo?v=1\n  ?img={{photo}}\n  X-Photo: {{photo}}\n  body (json): {"photo": "{{photo}}", "other": "keep"}`);
 
-    const dog = "https://cdn.example/dog.jpg";
+    // A value with "&" and "#" stays one value.
+    const dog = "https://cdn.example/dog.jpg?x=3&y=4#top";
     await h.invoke("send", { saved: "Cat", vars: { photo: dog } });
     const seen = a.seen[1];
-    expect(new URL(seen.url, "http://x").searchParams.get("img")).toBe(dog);
+    const query = new URL(seen.url, "http://x").searchParams;
+    expect([...query.keys()]).toEqual(["v", "img"]);
+    expect(query.get("img")).toBe(dog);
     expect(seen.headers["x-photo"]).toBe(dog);
     expect(JSON.parse(seen.body)).toEqual({ photo: dog, other: "keep" });
 
@@ -650,9 +654,12 @@ describe("parameters", () => {
   it("takes values and defaults from the page, and keeps the parameters it saves", async () => {
     const { h } = await open();
     const request = { method: "POST", url: `${a.base}/echo`, body: '{"u": "{{u}}", "n": {{n}}}', bodyType: "json" };
-    const sent = await h.http({ method: "POST", path: "/send", body: { request, vars: { u: "x" }, params: [{ name: "n", default: "7" }] } });
+    const sent = await h.http({ method: "POST", path: "/send", body: { request, vars: { u: "x" }, params: [{ name: "n", default: "7" }, { name: "zzz", description: "Not there" }] } });
     expect(JSON.parse(a.seen[0].body)).toEqual({ u: "x", n: 7 });
     expect((sent.body as Entry).vars).toEqual({ u: "x" });
+    // The entry opens again with the defaults it was sent with.
+    const entryId = (sent.body as Entry).id;
+    expect(((await h.http({ path: `/history/${entryId}` })).body as Entry).params).toEqual([{ name: "n", default: "7" }]);
 
     const made = await h.http({ method: "POST", path: "/requests", body: { name: "Count", request, params: [{ name: "n", default: "7", description: "How many" }, { name: "zzz", description: "Not there" }, { name: "u" }] } });
     expect((made.body as any).params).toEqual([{ name: "n", description: "How many", default: "7" }]);
@@ -660,6 +667,9 @@ describe("parameters", () => {
     const renamed = await h.http({ method: "PUT", path: `/requests/${id}`, body: { name: "Count 2" } });
     expect((renamed.body as any).params).toEqual([{ name: "n", description: "How many", default: "7" }]);
     expect(((await h.http({ path: "/state" })).body as any).requests[0].params).toHaveLength(1);
+
+    // Saved from the history by an agent, it keeps them too.
+    expect(await h.invokeText("save", { kind: "request", name: "From page", fromHistory: entryId })).toContain('n (default "7")');
   });
 });
 

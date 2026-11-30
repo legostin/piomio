@@ -419,10 +419,13 @@ export function registerTools(kit: Kit): void {
         const current = saved.findRequest(name);
         const given = input.params && typeof input.params === "object" && !Array.isArray(input.params) ? (input.params as Record<string, unknown>) : undefined;
         let spec: RequestSpec;
+        // A request saved over keeps its parameters; one saved from the page's send, the ones it was sent with.
+        let params = current?.params;
         if (input.fromHistory) {
           const e = history.get(String(input.fromHistory));
           if (!e) throw new ClientError("entryNotFound", { id: String(input.fromHistory).slice(0, 40) });
           spec = cleanSpec(input.request, e.request);
+          params ??= e.params;
         } else if (input.request) spec = cleanSpec(input.request, current?.request);
         else if (given && current) spec = current.request;
         else return text("Give `request` or `fromHistory`.", true);
@@ -438,10 +441,9 @@ export function registerTools(kit: Kit): void {
           spec = t.spec;
           made.push(`${param}: ${t.count === 1 ? "1 place" : `${t.count} places`} became {{${param}}}.`);
         }
-        let params = current?.params;
         if (given) {
           const named = cleanParams(given);
-          const old = new Map((current?.params ?? []).map((p) => [p.name, p]));
+          const old = new Map((params ?? []).map((p) => [p.name, p]));
           for (const p of named) old.set(p.name, { ...old.get(p.name), ...p });
           for (const [k, v] of Object.entries(given)) if (v === null) old.delete(k);
           params = [...old.values()];

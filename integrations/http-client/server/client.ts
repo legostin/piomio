@@ -7,7 +7,7 @@ import { MAX_STORED_BODY, type History } from "./history.ts";
 import type { Guard } from "./net.ts";
 import { cleanParams, cleanSpec, cleanVars, type Saved } from "./saved.ts";
 import { send, SendError, type SendOptions } from "./send.ts";
-import type { Entry, RequestSpec, ResponseData } from "./types.ts";
+import { templateNames, type Entry, type Param, type RequestSpec, type ResponseData } from "./types.ts";
 import { fillVars, prepare, redact, resolveSecrets, type VaultReader } from "./vars.ts";
 
 export interface RunInput {
@@ -45,11 +45,12 @@ export class Client {
    * The request a call means, as written (nothing filled in yet), and what it would be filled from: the call's values,
    * then the environment's, then the parameters' defaults. `given`: the call's own.
    */
-  plan(input: RunInput): { spec: RequestSpec; savedName?: string; environment?: string; vars: Record<string, string>; given: Record<string, string> } {
+  plan(input: RunInput): { spec: RequestSpec; savedName?: string; environment?: string; vars: Record<string, string>; given: Record<string, string>; described?: Param[] } {
     const saved = input.saved ? this.d.saved.request(input.saved) : undefined;
     const spec = cleanSpec(input.request, saved?.request);
     const env = input.environment === null ? undefined : input.environment ? this.d.saved.environment(input.environment) : this.d.saved.activeEnvironment();
-    const params = input.params !== undefined ? cleanParams(input.params) : (saved?.params ?? []);
+    const described = input.params !== undefined ? cleanParams(input.params).filter((p) => templateNames(spec).includes(p.name)) : undefined;
+    const params = described ?? saved?.params ?? [];
     const defaults = Object.fromEntries(params.flatMap((p) => (p.default !== undefined ? [[p.name, p.default]] : [])));
     const given = cleanVars(input.vars);
     return {
@@ -58,6 +59,7 @@ export class Client {
       ...(env ? { environment: env.name } : {}),
       vars: { ...defaults, ...(env?.vars ?? {}), ...given },
       given,
+      ...(described?.length ? { described } : {}),
     };
   }
 
@@ -66,7 +68,7 @@ export class Client {
    * there) throws ClientError and leaves no trace; one that went out, or was refused on its way, is an entry.
    */
   async run(input: RunInput): Promise<Entry> {
-    const { spec, savedName, environment, vars, given } = this.plan(input);
+    const { spec, savedName, environment, vars, given, described } = this.plan(input);
     const filled = fillVars(spec, vars);
     const prepared = prepare(filled);
     const { prepared: ready, secrets, secretHeaders } = await resolveSecrets(prepared, this.d.vault);
@@ -91,6 +93,7 @@ export class Client {
       ...(environment ? { environment } : {}),
       request: spec,
       ...(Object.keys(given).length ? { vars: given } : {}),
+      ...(described ? { params: described } : {}),
       // The address as it was sent, before the secrets went in: a reference stays a reference.
       url: readable(prepared.url),
       method: spec.method,
