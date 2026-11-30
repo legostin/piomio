@@ -191,6 +191,8 @@ const MIGRATIONS: string[] = [
   create index spend_conv on spend(conversation_id, at);`,
   // A task that starts with its skill's script, run by the hub with no model (Task.script, JSON {input}).
   `alter table tasks add column script text;`,
+  // The computers a skill belongs to (skills.ts SkillMachines): JSON list of computer ids; no row = not bound.
+  `create table skill_machines(skill text primary key, machines text not null);`,
 ];
 
 /**

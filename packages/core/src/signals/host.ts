@@ -135,6 +135,11 @@ export interface TriggerHost {
    * that is gone).
    */
   skillScript?(name: string): string | undefined;
+  /**
+   * The computers the skill `name` belongs to (one taught in an app on a Mac), by the ids `machines.list` gives, its
+   * first one first; one the hub no longer has by the id the skill keeps. Empty: not bound. Unset: no skill is.
+   */
+  skillMachines?(name: string): string[];
   /** How the watch loads pages; unset: the global fetch. */
   fetch?: FetchLike;
   /** What scripts and quick checks reach (pipeline.ts); unset: none of it is available. */

@@ -5,7 +5,7 @@ import { wireNetworkApprovals } from "./network-approvals.ts";
 import { NetworkDenied, networkPattern, privatePattern } from "./egress.ts";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { AgentDef, CatalogEntryState, Computer, ConnectionAccount, CoreMethod, DeviceNetwork, DevicePairing, GroupChat, Invite, MachineInfo, SpendPeriod, SpendReport, TaskStatus, ThinkingView, WorkRuleView } from "@piomio/shared";
+import type { AgentDef, CatalogEntryState, Computer, ConnectionAccount, CoreMethod, DeviceNetwork, DevicePairing, GroupChat, Invite, MachineInfo, RuleCondition, SpendPeriod, SpendReport, TaskStatus, ThinkingView, WorkRuleView } from "@piomio/shared";
 import { DEFAULT_LOCALE, catalogLookup, formatBrainRef, localizeValue, modelLabel, normalizeLocale, parseBrainRef, toolPrefixOf } from "@piomio/shared";
 import type { Config } from "./config.ts";
 import { hubDbFile, openDb, type Db } from "./db.ts";
@@ -22,7 +22,7 @@ import { ToolGateway } from "./tools/gateway.ts";
 import { AgentRegistry, agentFromMarkdown, agentMoved, agentName, brainMoved } from "./agents.ts";
 import { AgentsStateStore } from "./agents-state.ts";
 import { GroupsStateStore } from "./groups-state.ts";
-import { SkillHolders, SkillIndex } from "./skills.ts";
+import { SkillHolders, SkillIndex, SkillMachines } from "./skills.ts";
 import { PluginHost } from "./plugins/host.ts";
 import { EgressProxy } from "./egress.ts";
 import { BrainRegistry } from "./brains.ts";
@@ -63,6 +63,8 @@ import { MachineHub } from "./machines.ts";
 import { MachineSetups } from "./machine-setup.ts";
 import { Cluster } from "./cluster.ts";
 import { OwnNode } from "./own-node.ts";
+import { AppLink } from "@piomio/node";
+import { Computers } from "./computers.ts";
 import { MachineActivityFeed } from "./activity.ts";
 import { DeviceRegistry } from "./devices.ts";
 import { InviteRegistry } from "./invites.ts";
@@ -180,6 +182,9 @@ export class Hub {
   cluster: Cluster;
   /** This computer as a machine of the cluster while another replica leads (own-node.ts). */
   ownNode: OwnNode;
+  /** Computer use: this hub's own desktop app (a Mac), and the way to any computer's. */
+  appLink: AppLink | undefined;
+  computerUse: Computers;
   /** The realtime sockets this replica serves from its own bus: they follow the lead (server/realtime.ts). */
   readonly realtime = new RealtimeSockets();
   /** What every machine is doing now, for the machines block (activity.ts). */
@@ -225,6 +230,7 @@ export class Hub {
     mkdirSync(config.dataDir, { recursive: true });
     this.db = openDb(hubDbFile(config.dataDir));
     this.skills.holders = new SkillHolders(this.db);
+    this.skills.machines = new SkillMachines(this.db);
     this.pictures = new Pictures(this.db, this.egressGuard);
     this.pictures.backfill();
     this.store = new Store(this.db, this.bus);
@@ -310,6 +316,26 @@ export class Hub {
     this.machines.version = config.version;
     this.machines.here = () => ({ id: this.here(), name: this.machines.localName() });
     this.machines.boundTo = (id) => this.agents.get(id)?.machines;
+    this.appLink = config.computer ? new AppLink(config.computer.sock, config.computer.token) : undefined;
+    this.computerUse = new Computers({
+      link: this.appLink,
+      here: () => this.here(),
+      computers: () => this.computers(),
+      resolve: (name) => this.resolveComputer(name),
+      machine: (id) => this.machines.get(id),
+      canonical: (id) => this.machines.canonical(id),
+      callMachine: (machine, method, params, timeoutMs) => this.machines.call(machine, method, params, timeoutMs),
+      agent: (id) => {
+        const a = this.agents.get(id);
+        return a ? { name: agentName(a, "en"), machines: a.machines } : undefined;
+      },
+      skillOf: (sessionId) => {
+        const taskId = this.store.getSession(sessionId)?.taskId;
+        const name = taskId ? this.store.getTask(taskId)?.skill : undefined;
+        const machines = name ? this.skills.machines!.get(name) : [];
+        return name && machines.length ? { name, machines } : undefined;
+      },
+    });
     this.activity = new MachineActivityFeed(this.bus, this.machines);
     this.updates = new HubUpdates({
       config,
@@ -327,6 +353,7 @@ export class Hub {
       // Standby replicas behind this hub update themselves when asked over their link (cluster.ts).
       replicas: () => this.cluster.replicaPeers(),
       askReplica: (id, version) => this.cluster.askUpdate(id, version),
+      selfName: () => (this.cluster.identity && this.cluster.replicaPeers().length ? this.cluster.identity.name : undefined),
     });
     this.activity.updates = this.updates;
     this.bus.on("machine.updated", (m: { id?: string; info?: MachineInfo } | undefined) => m?.id && this.updates.machineChanged(m.id, m.info));
@@ -549,6 +576,7 @@ export class Hub {
       coreCall,
       hubUrl: config.internalUrl,
       skillScript: (name) => noModelProblem(this.skills, name),
+      skillMachines: (name) => this.skills.machines!.get(name).map((id) => this.taskMachine(id)),
       // Page loads go through the egress proxy, checked and audited like the plugin process's were: a token per start,
       // revoked with its connections when the engine stops (as the plugin's went with its process).
       fetch: () => {
@@ -639,6 +667,8 @@ export class Hub {
       route: (mode, stops) => roadRoute(config.routerUrl, mode, stops),
       userLocation: () => this.locations.get(),
       library: (q) => this.library(q),
+      computer: (id) => this.computerOf(id),
+      policyRules: () => this.rules.list(),
     });
     registerSkillScriptTools({
       registry: this.tools,
@@ -996,7 +1026,8 @@ export class Hub {
 
   /**
    * A removed machine record's computer paired again as `to` (machines.ts successor): the agents' brains and computers,
-   * the tasks not finished yet and the team's rules that named `from` go to `to`.
+   * the tasks not finished yet and the team's rules that named `from` go to `to`; so do the skills that belong to it
+   * (skill_machines) with what their cards allowed there.
    */
   machineReplaced(from: string, to: string): void {
     let agents = 0;
@@ -1022,7 +1053,18 @@ export class Hub {
       this.runner.rules.set({ ...r, machine: r.machine === from ? to : r.machine, brain });
       rules++;
     }
-    if (agents || tasks || rules) this.audit.append("core", "machine.replaced", to, { from, agents, tasks, rules });
+    let skills = 0;
+    for (const [skill, machines] of this.skills.machines!.all()) {
+      if (!machines.includes(from)) continue;
+      this.skills.machines!.set(skill, machines.map((m) => (m === from ? to : m)));
+      skills++;
+    }
+    // A skill's rule holds its computer's id (taught-skills.ts): the same computer under its new id.
+    const named = (c: RuleCondition) => c.field === "machine" && c.op === "eq" && c.value === from;
+    for (const r of this.rules.list()) {
+      if (r.createdVia === "skill" && r.conditions.some(named)) this.rules.update(r.id, { conditions: r.conditions.map((c): RuleCondition => (named(c) ? { field: c.field, op: "eq", value: to } : c)) });
+    }
+    if (agents || tasks || rules || skills) this.audit.append("core", "machine.replaced", to, { from, agents, tasks, rules, ...(skills ? { skills } : {}) });
   }
 
   /** The reviewer's environment: the egress proxy with the brains' hosts, as for a brain session (runner.ts). */
@@ -1173,6 +1215,27 @@ export class Hub {
           return m ? { id: r.id, aliases: [m.id], name: m.name, online: m.status === "online" } : { id: r.id, name: r.name, online: false, standby: true };
         }),
     ];
+  }
+
+  /**
+   * The computer a kept id names now (a skill's computers, as `computers()` gave them when it was saved; "local" and
+   * the id of a machine that serves it too); undefined when it is no longer one of the hub's.
+   */
+  computerOf(id: string): Computer | undefined {
+    const key = this.machines.canonical(id);
+    return this.computers().find((c) => c.id === key || c.id === id || c.aliases?.includes(id));
+  }
+
+  /**
+   * A skill's computer by the id tasks and triggers name computers by (`machines.list`: "local" for this hub's own,
+   * else the machine that serves it); the id as kept for one tasks cannot be placed on (gone, or a replica on standby).
+   */
+  private taskMachine(id: string): string {
+    const c = this.computerOf(id);
+    if (!c) return id;
+    if (c.id === this.here()) return "local";
+    const placed = new Set(this.runner.computers().map((x) => x.id));
+    return [c.id, ...(c.aliases ?? [])].find((x) => placed.has(x)) ?? id;
   }
 
   /** A computer by id or name ("local" is this hub's), as an agent's binding keeps it; undefined when there is none. */
@@ -1586,6 +1649,7 @@ export class Hub {
     this.updates.stop();
     await this.cluster.stop();
     await this.ownNode.stop();
+    this.appLink?.close();
     this.notifier.stop();
     this.feeds.stop();
     this.triggers.stop();

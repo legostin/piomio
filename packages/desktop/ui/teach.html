@@ -1,0 +1,35 @@
+<!doctype html>
+<!-- The bar of a demonstration (src-tauri/src/computer/teach.rs): above every window while the person shows an agent
+     a task in an app, never in a picture. First it asks (Start, Cancel); then the goal, the steps so far, the
+     microphone, Highlight, Done, Cancel. The app puts the texts in, in the person's language (window.piomioTeach). -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Piomio</title>
+    <style>
+      html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; }
+      body { font: 500 12px/1.3 -apple-system, BlinkMacSystemFont, sans-serif; color: #fff; cursor: default; user-select: none; -webkit-user-select: none; }
+      #root {
+        box-sizing: border-box; height: 100%; display: flex; align-items: center; gap: 6px; padding: 0 6px 0 12px;
+        border-radius: 12px; background: rgba(28, 25, 20, 0.94); border: 1px solid rgba(245, 165, 36, 0.55);
+      }
+      .text { flex: 1 1 0; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .steps { flex: none; color: #f5a524; font-variant-numeric: tabular-nums; }
+      button {
+        flex: none; height: 28px; padding: 0 10px; border: 0; border-radius: 8px; background: rgba(255, 255, 255, 0.12); color: #fff;
+        font: inherit; white-space: nowrap;
+      }
+      button:hover { background: rgba(255, 255, 255, 0.2); }
+      button.main { background: #f5a524; color: #1c1300; font-weight: 600; }
+      button.main:hover { background: #ffb739; }
+      button.mic { width: 28px; padding: 0; display: grid; place-items: center; }
+      button.mic svg { width: 14px; height: 14px; }
+      /* Listening: the ring grows with the voice (--level, 0…1). */
+      button.mic.on { background: #e5484d; box-shadow: 0 0 0 calc(var(--level, 0) * 4px) rgba(229, 72, 77, 0.45); }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="teach.js"></script>
+  </body>
+</html>

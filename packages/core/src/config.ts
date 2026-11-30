@@ -102,6 +102,11 @@ export interface Config {
   pushRelay?: string;
   /** The desktop app runs this hub (PIOMIO_DESKTOP=1): it shows what reaches the person as this computer's notifications. */
   desktopNotify: boolean;
+  /**
+   * The desktop app's computer-use socket and its token (PIOMIO_COMPUTER_SOCK, PIOMIO_COMPUTER_TOKEN: the app sets them
+   * for the hub it runs on a Mac), through which agents work in this computer's apps.
+   */
+  computer?: { sock: string; token: string };
   /** For tests: skip starting builtin plugins. */
   plugins: "all" | "none" | string[];
 }
@@ -182,6 +187,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, overrides: Part
     ...(env.PIOMIO_UPDATE_URL ? { updateUrl: env.PIOMIO_UPDATE_URL } : {}),
     ...(pushRelay(env.PIOMIO_PUSH_RELAY) ? { pushRelay: pushRelay(env.PIOMIO_PUSH_RELAY) } : {}),
     desktopNotify: env.PIOMIO_DESKTOP === "1",
+    ...(env.PIOMIO_COMPUTER_SOCK && env.PIOMIO_COMPUTER_TOKEN ? { computer: { sock: env.PIOMIO_COMPUTER_SOCK, token: env.PIOMIO_COMPUTER_TOKEN } } : {}),
     plugins: (env.PIOMIO_PLUGINS ?? "all") === "all" ? "all" : env.PIOMIO_PLUGINS === "none" ? "none" : (env.PIOMIO_PLUGINS ?? "").split(","),
   };
   const merged = { ...cfg, ...overrides };

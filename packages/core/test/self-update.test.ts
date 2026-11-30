@@ -584,6 +584,37 @@ describe("the leader and its replicas", () => {
     t.u.stop();
   });
 
+  it("sends the person to this hub's own update first when the computer asked for runs this hub's version already", async () => {
+    // 2026-11-29: vps offered 0.2.79 while it led; the tap came once the Mac (0.2.78) led again. The Mac then sent
+    // vps's machine program its own older build over the link, which broke off, and vps stayed where it was.
+    const names = [archiveName("0.2.5", "x64"), `${archiveName("0.2.5", "x64")}.sig`];
+    const info = { os: "linux", hostname: "vps", arch: "x64", clis: [], allowedDirs: [], nodeVersion: "v24", version: "0.2.1", selfUpdate: true };
+    const sent: string[] = [];
+    const { u, replicas, asked } = leader({ fetch: jsonFetch(release("v0.2.5", names)), machine: () => ({ name: "vps", online: true, info }), sendNode: async (id) => void sent.push(id) });
+    replicas[0] = peer({ version: "0.2.4" });
+    await u.check();
+    for (const target of ["m1", "rep_vps"]) {
+      const e = await u.update(target).catch((x) => x);
+      expect(e).toBeInstanceOf(UpdateError);
+      expect(e.reason).toBe("leaderFirst");
+      expect(e.version).toBe("0.2.5");
+    }
+    expect(sent).toEqual([]);
+    expect(asked).toEqual([]);
+    u.stop();
+  });
+
+  it("names its own computer in the offer to update, for whichever replica leads when the person answers", async () => {
+    const names = [archiveName("0.3.0", "x64"), `${archiveName("0.3.0", "x64")}.sig`];
+    const { u, told } = leader({ fetch: jsonFetch(release("v0.3.0", names)), selfName: () => "vps" });
+    await u.check();
+    expect(told[0]).toContain('hub_machine_update (machine "vps")');
+    u.stop();
+    const alone = updates(root("0.2.4"), { fetch: jsonFetch(release("v0.3.0", names)) });
+    await alone.u.check();
+    expect(alone.told[0]).toContain('hub_machine_update (machine "local")');
+  });
+
   it("offers to update a replica behind it in the chat, after a while, once per version and at most once a day", async () => {
     const { u, replicas, told, later, d } = leader();
     u.replicasChanged();

@@ -1480,6 +1480,7 @@ export default {
   "triggers.error.agentArchived": "The agent is in the archive",
   "triggers.error.unknownAgent": "Unknown agent \"{id}\". Available: {available}",
   "triggers.error.unknownMachine": "No computer \"{machine}\". Computers: {available}",
+  "triggers.error.skillMachine": "The skill “{skill}” works only on {machines}",
   "triggers.error.machineOffline": "The computer \"{machine}\" is offline",
   "triggers.error.machineGone": "The computer \"{machine}\" is no longer connected to the hub",
   "triggers.error.checkWatchOnly": "Only a watch trigger can be checked now",

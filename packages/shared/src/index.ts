@@ -13,3 +13,5 @@ export * from "./key-providers.ts";
 export * from "./brain-images.ts";
 export * from "./commands.ts";
 export * from "./replies.ts";
+export * from "./action-words.ts";
+export * from "./computer.ts";

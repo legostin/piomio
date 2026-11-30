@@ -1,0 +1,13 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "teach",
+  "description": "The bar of a demonstration and the window the person draws a frame in (src/computer/teach.rs): the app's own pages, and only their five commands.",
+  "windows": ["computer-teach", "computer-highlight"],
+  "permissions": [
+    "allow-computer-teach-start",
+    "allow-computer-teach-end",
+    "allow-computer-teach-highlight",
+    "allow-computer-teach-area",
+    "allow-computer-teach-speech"
+  ]
+}

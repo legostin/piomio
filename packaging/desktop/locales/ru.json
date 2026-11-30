@@ -63,5 +63,20 @@
   "pio.control.body": "Пио будет двигать мышь, нажимать и печатать на этом компьютере. Чтобы вернуть управление, нажмите Esc или переключатель в карточке Пио. Через 10 минут управление закончится само.",
   "pio.control.allow": "Разрешить",
   "pio.control.deny": "Не разрешать",
-  "pio.frame.label": "Управляет Пио — нажмите Esc, чтобы вернуть"
+  "pio.frame.label": "Управляет Пио — нажмите Esc, чтобы вернуть",
+  "computer.control.title": "Разрешить агенту «{who}» управлять мышью и клавиатурой?",
+  "computer.control.reason": "«{who}» хочет: {reason}",
+  "computer.control.body": "«{who}» будет двигать мышь, нажимать и печатать на этом компьютере, во всём, что есть на экране. Чтобы вернуть управление, нажмите Esc. Через 10 минут управление закончится само.",
+  "computer.frame.label": "Управляет «{who}» — нажмите Esc, чтобы вернуть",
+  "computer.teach.ask": "«{who}» просит показать: {goal} — в {app}",
+  "computer.teach.show": "Покажите: {goal} — в {app}",
+  "computer.teach.askApp": "«{who}» просит показать задачу в {app}",
+  "computer.teach.showApp": "Покажите задачу в {app}",
+  "computer.teach.start": "Начать",
+  "computer.teach.steps": "Шагов: {n}",
+  "computer.teach.highlight": "Выделить",
+  "computer.teach.done": "Готово",
+  "computer.teach.cancel": "Отмена",
+  "computer.teach.mic": "Микрофон",
+  "computer.teach.frame": "Обведите место рамкой — Esc, чтобы выйти"
 }

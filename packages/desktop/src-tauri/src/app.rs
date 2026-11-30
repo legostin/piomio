@@ -156,6 +156,8 @@ pub fn setup(app: &mut tauri::App, args: Args) -> Result<(), Box<dyn std::error:
     return Ok(());
   }
   app.manage(crate::pio::Pio::default());
+  // Before the hub or the daemon starts: it finds the socket in its environment.
+  crate::computer::start(&handle);
   crate::notify::init(&handle);
   let paths = Paths::resolve(&handle)?;
   // Before any window: WebView2's GPU caches go when the last run did not end cleanly (gpucache.rs). Tauri keeps the
@@ -251,6 +253,8 @@ fn apply_autostart(flavor: &Flavor, on: bool) {
 fn spec(st: &AppState, mode: Mode) -> Spec {
   let p = &st.paths;
   let mut env = vec![("PIOMIO_DESKTOP".to_string(), "1".to_string()), ("PIOMIO_DESKTOP_PORT".to_string(), p.flavor.port.to_string())];
+  // Computer use (a Mac): where this app listens for the process it runs, and the token to say.
+  env.extend(crate::computer::env());
   let delay = Duration::from_secs(2);
   match mode {
     Mode::Hub => {
@@ -642,6 +646,7 @@ pub fn on_run_event(app: &AppHandle, event: RunEvent) {
     // The last window was closed: the app stays in the tray. Quit and --quit exit with a code.
     RunEvent::ExitRequested { code: None, api, .. } => api.prevent_exit(),
     RunEvent::Exit => {
+      crate::computer::stop();
       if let Some(st) = app.try_state::<AppState>() {
         st.supervisor.stop();
         // Not reached when an update's installer takes over (update.rs) or the app is killed: the next start clears

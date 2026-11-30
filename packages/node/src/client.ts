@@ -21,6 +21,8 @@ export interface NodeClientOptions {
   service: NodeService;
   log: Logger;
   pingIntervalMs?: number;
+  /** How long a ping may wait for the hub's answer (default 15 s). */
+  pingTimeoutMs?: number;
   minBackoffMs?: number;
   maxBackoffMs?: number;
   /** Called once when the hub refuses this machine for good (close code 4401). */
@@ -163,9 +165,14 @@ export class NodeClient {
         this.o.log(t("client.connected", { hub: this.o.hubUrl, name: r?.name ?? this.o.machineId }));
         for (const w of this.onlineWaiters.splice(0)) w();
         clearInterval(this.pingTimer);
+        // A big message (an update's bundle over a slow link) holds the answer to a ping back; bytes still coming
+        // from the hub mean it is there. Raw socket bytes, as a frame only counts once it is whole.
+        let heardAt = Date.now();
+        (ws as unknown as { _socket?: NodeJS.EventEmitter })._socket?.on("data", () => (heardAt = Date.now()));
+        const pingWait = this.o.pingTimeoutMs ?? 15_000;
         this.pingTimer = setInterval(() => {
-          peer.request("node.ping", {}, { timeoutMs: 15_000 }).catch(() => {
-            if (this.peer === peer) {
+          peer.request("node.ping", {}, { timeoutMs: pingWait }).catch(() => {
+            if (this.peer === peer && Date.now() - heardAt > pingWait) {
               this.o.log(t("client.pingLost"));
               ws.terminate();
             }
@@ -191,7 +198,7 @@ export class NodeClient {
     const clis = probed ?? (await this.o.service.brains.probeAll());
     this.announced = cliState(clis);
     this.signedIn = clis.some((c) => c.authenticated);
-    const info = machineInfo(this.o.service.policy.get(), clis, await graphicsCards());
+    const info = machineInfo(this.o.service.policy.get(), clis, await graphicsCards(), await this.o.service.computer?.ready());
     const brains = this.o.service.brains.available();
     const r = await peer.request<{ machineId: string; name: string; language?: string }>("node.hello", { info, brains }, { timeoutMs: 30_000 });
     setHubLocale(normalizeLocale(r?.language));

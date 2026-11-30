@@ -38,9 +38,11 @@ export interface PolicyResult {
 
 /**
  * What a run of a taught skill may do by itself beyond reading: drive the browser the person showed it in, by hand or
- * with the skill's script (each of the script's steps is a browser tool call of its own), and fix that script.
+ * with the skill's script (each of the script's steps is a browser tool call of its own), work in the apps of a Mac
+ * the same way (the plugin `computer`: an app and a step with consequences still need a rule or a card), and fix that
+ * script.
  */
-export const SKILL_RUN_TOOLS = /^(?:browser_|skill_run$|skill_script_save$)/;
+export const SKILL_RUN_TOOLS = /^(?:browser_|computer_|skill_run$|skill_script_save$)/;
 
 /** The note of the rules a skill's card made (taught-skills.ts skillNote): they go with the skill. */
 export const skillRuleNote = (skill: string): string => `skill:${skill}`;
@@ -205,7 +207,7 @@ export function suggestRule(tool: string, input: unknown, agentId?: string): Omi
   // Prefer narrowing by recipients/domains found in well-known fields.
   // The brains' own tools (native-permission.ts): the exact command or file. The hub's: the machine or replica it is for.
   // A tool that runs other tools by name (composio_tool_run): that tool only, never all it can run.
-  const fields = ["to", "recipient", "email", "chat", "chatId", "channel", "url", "domain", "host", "command", "file_path", "notebook_path", "path", "machine", "replica", "tool"];
+  const fields = ["to", "recipient", "email", "chat", "chatId", "channel", "url", "domain", "host", "command", "file_path", "notebook_path", "path", "machine", "replica", "tool", "app"];
   for (const f of fields) {
     const v = getField(input, f);
     if (typeof v !== "string" || !v) continue;

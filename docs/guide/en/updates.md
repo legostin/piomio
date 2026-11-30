@@ -71,7 +71,7 @@ A `piomio-node.mjs` from before this feature doesn't report its version, so the 
 
 A Mac or PC joined through the desktop app (**Connect to my Piomio**) doesn't get **Update** on its row: the app updates it, from its own icon menu, as above. More in [Machines and other computers](machines.md).
 
-A replica of your hub (the hub on several computers) that runs an older version than the replica that leads shows **Update** on its row too, and the assistant offers it in the chat once. The leader only asks: the replica downloads that release from GitHub itself, checks its signature and updates as above (a server with the way back, the desktop app with its own update). One on Piomio 0.2.42 or older has to be updated once on its computer first. More in [Machines and other computers](machines.md#updates).
+A replica of your hub (the hub on several computers) that runs an older version than the replica that leads shows **Update** on its row too, and the assistant offers it in the chat once. The leader only asks: the replica downloads that release from GitHub itself, checks its signature and updates as above (a server with the way back, the desktop app with its own update). One on Piomio 0.2.42 or older has to be updated once on its computer first. A replica only follows the leader's version: when a newer release is out, update the replica that leads first, and the others then get that version from it. More in [Machines and other computers](machines.md#updates).
 
 ## From source
 

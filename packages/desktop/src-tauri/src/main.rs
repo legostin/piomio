@@ -6,6 +6,7 @@
 mod app;
 mod autostart;
 mod commands;
+mod computer;
 mod deeplink;
 mod flavor;
 mod gpucache;
@@ -64,7 +65,12 @@ fn main() {
       pio::commands::pio_control_end,
       pio::commands::pio_act,
       pio::commands::pio_hotkey,
-      pio::commands::pio_hide
+      pio::commands::pio_hide,
+      computer::teach::computer_teach_start,
+      computer::teach::computer_teach_end,
+      computer::teach::computer_teach_highlight,
+      computer::teach::computer_teach_area,
+      computer::teach::computer_teach_speech
     ])
     .on_window_event(window::on_event)
     .setup(move |app| app::setup(app, args))

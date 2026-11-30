@@ -63,6 +63,18 @@ mod tests {
   }
 
   #[test]
+  fn has_the_teaching_bars_texts() {
+    let (en, ru) = (Texts::for_locale(Some("en")), Texts::for_locale(Some("ru")));
+    for key in ["ask", "askApp", "show", "showApp", "start", "steps", "highlight", "done", "cancel", "mic", "frame"] {
+      let key = format!("computer.teach.{key}");
+      assert_ne!(en.t(&key), key);
+      assert_ne!(ru.t(&key), en.t(&key), "{key}");
+    }
+    assert_eq!(en.f("computer.teach.ask", &[("who", "Ada"), ("goal", "export the report"), ("app", "Numbers")]), "Ada asks you to show: export the report — in Numbers");
+    assert_eq!(ru.f("computer.teach.steps", &[("n", "3")]), "Шагов: 3");
+  }
+
+  #[test]
   fn has_pios_texts() {
     let ru = Texts::for_locale(Some("ru"));
     assert_eq!(ru.t("pio.name"), "Пио");

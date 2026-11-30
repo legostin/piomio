@@ -2,12 +2,12 @@
 
 import { existsSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, relative, resolve, sep } from "node:path";
-import type { BehindEntry, ImageItem, InboxEntry, LibraryItem, LibraryKind, MapIcon, MapMarker, MapRoute, MessagePart, ModelSkill, RouteMode, ThinkingChoice, ToolDescriptor, ToolResult } from "@piomio/shared";
+import type { BehindEntry, ImageItem, InboxEntry, LibraryItem, LibraryKind, MapIcon, MapMarker, MapRoute, MessagePart, ModelSkill, RouteMode, Rule, ThinkingChoice, ToolDescriptor, ToolResult } from "@piomio/shared";
 import { brainsFor, EFFORT_SCALE, isThinkingPreset, MAP_ICONS, sameBrain, truncate } from "@piomio/shared";
 import type { ToolRegistry } from "./registry.ts";
 import type { SkillIndex } from "../skills.ts";
 import { numbered, SKILL_SCRIPT_FILE } from "../skill-scripts.ts";
-import { readSkillScript } from "../taught-skills.ts";
+import { boundSkillNote, readSkillScript } from "../taught-skills.ts";
 import type { VaultService } from "../vault/service.ts";
 import type { Store } from "../store.ts";
 import { notifyInputError, notifyRefusal, type Notifier } from "../notifier.ts";
@@ -55,6 +55,10 @@ export interface CoreToolDeps {
   userLocation?: () => UserLocation | undefined;
   /** An agent's library (library.ts): what the person and the agent sent each other, and its pages. */
   library?: (q: LibraryQuery) => LibraryPage;
+  /** One of the hub's computers by the id a skill keeps for it (Hub.computerOf); unset: no skill is said to be bound. */
+  computer?: (id: string) => { name: string; online: boolean } | undefined;
+  /** The person's rules: skill_load spells the calls a bound skill's card covers. */
+  policyRules?: () => Rule[];
 }
 
 /** Who is writing to a task: the agent, its conversation and, inside a task, that task; tainted when it had read outside content. */
@@ -758,7 +762,9 @@ export function registerCoreTools(d: CoreToolDeps): void {
           : `\n\n---\nThis skill has a script (${script.split("\n").length} lines). Run it first: skill_run {name: "${name}", input: {…}} with the Inputs above. ` +
             "It does the steps in one call; where it stops, go on by hand as the instructions say, then fix it with skill_script_save " +
             "(skill_load with script: true shows its text).";
-      return text(s + has);
+      // A skill taught in an app on a Mac: where it works, and the calls that need no card there.
+      const where = d.computer ? boundSkillNote(name, d.skills.machines?.get(name) ?? [], d.computer, d.policyRules?.() ?? []) : "";
+      return text(s + has + where);
     },
   );
 

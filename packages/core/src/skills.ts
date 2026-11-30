@@ -18,6 +18,15 @@ export interface Skill {
   taught: boolean;
   /** The sites it works on (frontmatter `sites`). */
   sites: string[];
+  /** The apps it works in on a Mac (frontmatter `apps`): the bundle id, the name, the version it was taught in. */
+  apps: SkillApp[];
+}
+
+/** An app a skill works in: its bundle id is what the rules and the tools name it by. */
+export interface SkillApp {
+  id: string;
+  name: string;
+  version?: string;
 }
 
 /** The source of the skills in the hub's data dir (`<dataDir>/skills`), where taught skills are saved. */
@@ -27,6 +36,19 @@ export const USER_SKILLS = "user";
 function sitesOf(v: unknown): string[] {
   const list = Array.isArray(v) ? v : typeof v === "string" ? [v] : [];
   return list.filter((x): x is string => typeof x === "string" && !!x.trim()).map((x) => x.trim());
+}
+
+/** Frontmatter `apps`: a list of {id, name, version?}; an entry without an id or a name is left out. */
+function appsOf(v: unknown): SkillApp[] {
+  if (!Array.isArray(v)) return [];
+  const text = (x: unknown): string => (typeof x === "string" ? x.trim() : typeof x === "number" ? String(x) : "");
+  return v.flatMap((a): SkillApp[] => {
+    if (!a || typeof a !== "object") return [];
+    const id = text(a.id);
+    const name = text(a.name);
+    const version = text(a.version);
+    return id && name ? [{ id, name, ...(version ? { version } : {}) }] : [];
+  });
 }
 
 export interface Command {
@@ -73,12 +95,44 @@ export class SkillHolders {
   }
 }
 
+/**
+ * The computers a skill belongs to (table skill_machines): one taught in an app on a Mac works there only. The ids are
+ * the hub's computers' (Hub.computers()). A skill with no row is not bound: it runs anywhere, as every skill did.
+ */
+export class SkillMachines {
+  private db: Db;
+
+  constructor(db: Db) {
+    this.db = db;
+  }
+
+  /** The skill's computers; empty: not bound. */
+  get(skill: string): string[] {
+    const r = this.db.prepare("select machines from skill_machines where skill = ?").get(skill) as { machines: string } | undefined;
+    return json<string[]>(r?.machines, []);
+  }
+
+  all(): Map<string, string[]> {
+    const rows = this.db.prepare("select skill, machines from skill_machines").all() as Array<{ skill: string; machines: string }>;
+    return new Map(rows.map((r) => [r.skill, json<string[]>(r.machines, [])]));
+  }
+
+  /** The skill works on these computers only; none: not bound. */
+  set(skill: string, machines: string[]): void {
+    const list = [...new Set(machines)];
+    if (!list.length) this.db.prepare("delete from skill_machines where skill = ?").run(skill);
+    else this.db.prepare("insert into skill_machines(skill, machines) values (?, ?) on conflict(skill) do update set machines = excluded.machines").run(skill, JSON.stringify(list));
+  }
+}
+
 export class SkillIndex {
   private skills = new Map<string, Skill>();
   private commands = new Map<string, Command>();
   roots: Array<{ source: string; skillsDir?: string; commandsDir?: string }> = [];
   /** Who has each skill (the hub sets it); without it every skill is the whole team's. */
   holders?: SkillHolders;
+  /** The computers each skill belongs to (the hub sets it); without it no skill is bound. */
+  machines?: SkillMachines;
 
   setRoots(roots: Array<{ source: string; skillsDir?: string; commandsDir?: string }>): void {
     this.roots = roots;
@@ -98,7 +152,7 @@ export class SkillIndex {
             const { data } = parseFrontmatter(readFileSync(file, "utf8"));
             const name = String(data.name ?? d);
             const taught = r.source === USER_SKILLS && data.taught === true;
-            this.skills.set(name, { name, description: String(data.description ?? ""), dir, source: r.source, taught, sites: sitesOf(data.sites) });
+            this.skills.set(name, { name, description: String(data.description ?? ""), dir, source: r.source, taught, sites: sitesOf(data.sites), apps: appsOf(data.apps) });
           } catch (e) {
             console.error(`[skills] bad SKILL.md in ${dir}:`, (e as Error).message);
           }

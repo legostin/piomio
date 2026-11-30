@@ -364,6 +364,56 @@ describe("trigger engine", () => {
     e.stop();
   });
 
+  it("a skill that belongs to computers runs on one of them: its first by default, and no other", async () => {
+    const f = fakeCtx(new Map<string, unknown>([["initialized", true]]));
+    // mail-report was taught on the Studio and transferred to the MacBook too; one of old-mac's computers is gone.
+    (f.ctx as any).skillMachines = (name: string) => (name === "mail-report" ? ["m_studio", "local"] : name === "notes" ? ["local"] : name === "old-mac" ? ["m_sold", "local"] : []);
+    const e = new TriggerEngine(f.ctx);
+    await e.start();
+    const schedule = { kind: "schedule", name: "Report", prompt: "Send the report", cron: "0 9 * * 5" };
+
+    // No machine: the skill's first computer, though it is off now (its runs wait, as a trigger's with a machine do).
+    const t = await e.create({ ...schedule, skill: "mail-report" }, { createdBy: "agent:assistant" });
+    expect(t).toMatchObject({ skill: "mail-report", machine: "m_studio", machineName: "Studio" });
+    expect(await e.runNow(t.id)).toMatchObject({ status: "error", code: "machineOffline", params: { machine: "Studio" } });
+    expect(f.created()).toHaveLength(0);
+    // One of its computers, by name: kept.
+    const onMac = await e.create({ ...schedule, skill: "mail-report", machine: "macbook" }, { createdBy: "user" });
+    expect(onMac).toMatchObject({ machine: "local", machineName: "MacBook-Pro-legostin" });
+    await e.runNow(onMac.id);
+    expect(f.created()[0].params).toMatchObject({ skill: "mail-report", machine: "local" });
+    // Another computer: refused with the skill's computers by name.
+    await expect(e.create({ ...schedule, skill: "notes", machine: "studio" }, { createdBy: "user" })).rejects.toMatchObject({
+      code: "skillMachine",
+      message: 'The skill "notes" works only on MacBook-Pro-legostin: leave machine out, or set it to one of them',
+      params: { skill: "notes", machines: "MacBook-Pro-legostin" },
+    });
+    // A computer of the skill that is gone is passed over for one the hub has.
+    expect(await e.create({ ...schedule, skill: "old-mac" }, { createdBy: "user" })).toMatchObject({ machine: "local" });
+
+    // An update that points a trigger on another computer at the skill is refused, and the trigger stays as it was.
+    const plain = await e.create({ ...schedule, machine: "studio" }, { createdBy: "user" });
+    await expect(e.update(plain.id, { skill: "notes" })).rejects.toMatchObject({ code: "skillMachine" });
+    expect(e.get(plain.id)).toMatchObject({ machine: "m_studio" });
+    expect(e.get(plain.id)!.skill).toBeUndefined();
+    // With the computer in the same update, or with none on the trigger, it takes the skill.
+    expect(await e.update(plain.id, { skill: "notes", machine: "local" })).toMatchObject({ skill: "notes", machine: "local" });
+    const free = await e.create(schedule, { createdBy: "user" });
+    expect(await e.update(free.id, { skill: "mail-report" })).toMatchObject({ machine: "m_studio", machineName: "Studio" });
+    // Moving it off the skill's computers is refused; between them is fine; clearing the machine goes back to the first.
+    await expect(e.update(plain.id, { machine: "studio" })).rejects.toMatchObject({ code: "skillMachine" });
+    expect(await e.update(t.id, { machine: "local" })).toMatchObject({ machine: "local" });
+    expect(await e.update(t.id, { machine: "" })).toMatchObject({ machine: "m_studio", machineName: "Studio" });
+    // A change of something else leaves the computer alone.
+    expect(await e.update(onMac.id, { name: "Weekly report" })).toMatchObject({ name: "Weekly report", machine: "local" });
+
+    // A skill that belongs to no computer changes nothing.
+    const water = await e.create({ ...schedule, skill: "order-water" }, { createdBy: "user" });
+    expect(water.machine).toBeUndefined();
+    expect(await e.update(water.id, { machine: "studio" })).toMatchObject({ skill: "order-water", machine: "m_studio" });
+    e.stop();
+  });
+
   it("runs on the computer the trigger names, and says so when that computer cannot take a run", async () => {
     const now = Date.now();
     const f = fakeCtx(new Map<string, unknown>([["initialized", true]]));
