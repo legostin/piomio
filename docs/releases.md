@@ -35,8 +35,8 @@ creating the release. A late older build is published with `--latest=false`, nev
 Each build job also runs `scripts/telegram-app-keys.mjs`: the repository secrets `TELEGRAM_API_ID` and
 `TELEGRAM_API_HASH` (the Piomio application's keys from my.telegram.org → API development tools) become
 `integrations/telegram-account/app-keys.json` in the runner's checkout, which the installers carry and the Telegram
-account integration signs in with. The file is git-ignored and never committed; a build without the secrets (a fork's
-pull request) has no keys, and its integration says so. For a local build, run
+account integration signs in with. The file is git-ignored and never committed; a build that is not published (a
+pull request, a dry run) has no keys, and its integration says so. For a local build, run
 `TELEGRAM_API_ID=… TELEGRAM_API_HASH=… npm run telegram:app-keys` once in the checkout before `npm run package:desktop`.
 
 The website's download version and assets already come from GitHub's latest published release. The docs now use
@@ -58,6 +58,17 @@ those nested names are not the contexts required on the PR. There are no path fi
 PRs touching packaging or release code automatically run `release-tags.yml` as a preview: resolve the next version,
 stamp it, run checks, build/install/test Windows, universal macOS, Linux x64 and arm64. The publish job is disabled
 for every PR. No tag or release is created. The artifacts are for CI validation, not distribution.
+
+Only a build that is published gets the keys that sign a release: the update key (`TAURI_SIGNING_PRIVATE_KEY`), the
+Developer ID (`APPLE_CERTIFICATE`), the notary's Apple ID, and the Telegram application keys. `release-tags.yml`
+passes each one to `desktop.yml` only when its `version` job says `publish`, and `desktop.yml` reads them only when
+called with `sign: true`. A preview (a pull request, a dry run, `desktop app` started by hand) runs the branch's own
+code, its packages' install scripts included, so it builds unsigned: macOS ad hoc, no `.sig` files, no notarization.
+Other people's actions in these workflows are pinned to a commit; raise the commit on purpose, with the tag it is.
+
+This keeps unreviewed code away from the keys, but a branch can still edit the workflow file itself, and the secrets
+are the repository's. Moving them into an environment limited to `v*` tags would close that too; it needs the secrets
+entered again there, and a decision on that environment's reviewer (a required one makes every release wait for a yes).
 
 The site can't follow a release through `workflow_run`: a run started by the workflow token, as every automatic
 release is, doesn't send it (v0.2.38 and v0.2.39 left the site on the old version). So the publish job starts

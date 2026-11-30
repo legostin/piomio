@@ -70,6 +70,10 @@ describe("symlink traversal before ownership checks", () => {
     expect(decideNative({ kind: "command", tool: "Bash", command: "cat link/../victim", cwd: workspace }, scope).decision).toBe("deny");
   });
 
+  it("follows a cd through a link to where the next word really is", () => {
+    expect(decideNative({ kind: "command", tool: "Bash", command: "cd link/.. && cat victim", cwd: workspace }, scope).decision).toBe("deny");
+  });
+
   it("does not collapse traversal while expanding the home", () => {
     const path = expandHome("~/hub/workspaces/dev/task/link/../victim", home);
     expect(decideNative({ kind: "read", tool: "Read", path }, scope).decision).toBe("deny");

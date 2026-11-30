@@ -46,6 +46,30 @@ describe("invites", () => {
     expect(invites.consume(`${typed.slice(0, 4)}-${typed.slice(4)}`.toLowerCase(), "x")).toBe(true);
   });
 
+  it("is for a device or for a replica of the hub, never both: a replica gets everything the hub holds", () => {
+    const { db, bus, audit, invites } = setup();
+    const devices = new DeviceRegistry({ db, bus, audit, invites });
+    const machines = new MachineHub({ db, bus, audit, brains: {} as any, invites });
+
+    // What a computer or a phone was given does not make a replica.
+    const forDevice = invites.create().code;
+    expect(invites.consume(forDevice, "replica:r1", "replica")).toBe(false);
+    expect(invites.valid(forDevice)).toBe(true);
+    expect(invites.consume(forDevice, "machine:m1")).toBe(true);
+
+    // A replica's invite pairs no computer and no phone, and the join page does not know it.
+    const forReplica = invites.create("replica", 10 * 60_000);
+    expect(Date.parse(forReplica.expiresAt) - Date.now()).toBeLessThanOrEqual(10 * 60_000);
+    expect(invites.valid(forReplica.code)).toBe(false);
+    expect(invites.valid(forReplica.code, "replica")).toBe(true);
+    expect(() => machines.pair({ code: forReplica.code, publicKey: machineKey(), name: "pc" })).toThrow(/expired or was already used/);
+    expect(() => devices.pair({ code: forReplica.code, name: "iPhone", platform: "ios", publicKey: phoneKey() })).toThrow();
+    expect(invites.consume(forReplica.code, "replica:r1", "replica")).toBe(true);
+    expect(invites.usedBy(forReplica.code)).toBe("replica:r1");
+    expect(invites.usedBy(forDevice)).toBe("machine:m1");
+    expect(invites.usedBy("NOPE1234")).toBeUndefined();
+  });
+
   it("pairs either a phone or a machine, and says which joined", () => {
     const { db, bus, audit, invites } = setup();
     const devices = new DeviceRegistry({ db, bus, audit, invites });

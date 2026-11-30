@@ -2,9 +2,9 @@
 // file changes, Kimi Code's tools (which have no sandbox around them). The brains run them in their own processes, outside the hub's tool gateway; the CLI asks the hub here
 // (Claude Code through its permission prompt tool, Codex through its approval requests: tools/native-permission.ts).
 // Inside the agent's own folder (and the temp folders, and the CLI's own folder for the session's saved tool output)
-// they just work, and so does a command that runs inside the sandbox or only reads (policy/commands.ts); the agent's
-// other folders (its earlier tasks and dialogs) it may read. Reading or writing elsewhere in the person's home, any
-// other command outside the sandbox, network from a command, and anything unknown wait for a yes: auto mode's
+// they just work, and so does a command that runs inside the sandbox; the agent's other folders (its earlier tasks
+// and dialogs) it may read. Reading or writing elsewhere in the person's home, any command outside the sandbox but
+// one that reports how the computer is doing, network from a command, and anything unknown wait for a yes: auto mode's
 // (policy/auto.ts) or the person's on an approval card, like an external action. Outside the home (system files,
 // tools) reading is fine. The person's credentials and the hub's own data (conversations, the vault, other agents'
 // folders) are never theirs to read, and a command that names them is refused.
@@ -12,13 +12,17 @@ import { absolutePath, realPath } from "@piomio/shared/agent-workspaces";
 import { existsSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, normalize, relative, resolve, sep } from "node:path";
-import { commandParts, deniedPathIn, readOnlyCommand } from "./policy/commands.ts";
+import { commandParts, deniedBehindPattern, deniedPathIn, longOption, readOnlyCommand, type ShellEnv } from "./policy/commands.ts";
 
 export type NativeAction =
   | { kind: "read"; tool: string; path: string }
   | { kind: "write"; tool: string; path: string }
-  /** A shell command the CLI wants to run outside its sandbox. */
-  | { kind: "command"; tool: string; command: string; cwd?: string; reason?: string; network?: string }
+  /**
+   * A shell command that needs a look: one the CLI wants to run outside its sandbox, or (`sandboxed`) one that stays
+   * inside it but can reach the network. Only the second may pass for "only reads": the sandbox is what keeps it there.
+   * `cwdKnown`: the CLI said where the command runs (Codex does); otherwise `cwd` is only where the session started.
+   */
+  | { kind: "command"; tool: string; command: string; cwd?: string; reason?: string; network?: string; sandboxed?: boolean; cwdKnown?: boolean }
   /**
    * A shell command that runs inside the sandbox: no network, writes only in the agent's folders and temp, the
    * person's credentials unreadable. Claude Code still asks about some (paths outside its folder); they need no yes.
@@ -35,6 +39,11 @@ export interface NativeScope {
   roots?: string[];
   /** Folders it may read but not write: its agent's whole folder, folders the person or auto mode opened this session. */
   readRoots?: string[];
+  /**
+   * Of those, the ones the person put on the agent's list for reading (agent-folders.ts). The agent cannot write there,
+   * so a command outside the sandbox that only reads and stays in them needs no yes (staysIn).
+   */
+  readOnly?: string[];
   /** Folders no tool of the brain may read or write, whatever the person says (see `confinement`). */
   denied?: string[];
   /**
@@ -73,7 +82,7 @@ export function classifyClaudeTool(tool: string, input: unknown, cwd: string, re
   if (WRITE.has(tool)) return { kind: "write", tool, path: at(str(i.file_path) ?? str(i.notebook_path)) };
   if (tool === "Bash") {
     if (i.dangerouslyDisableSandbox !== true && !reviewSandboxed) return { kind: "sandboxed", tool, command: str(i.command) ?? "" };
-    return { kind: "command", tool, command: str(i.command) ?? "", cwd, reason: str(i.description) };
+    return { kind: "command", tool, command: str(i.command) ?? "", cwd, reason: str(i.description), ...(i.dangerouslyDisableSandbox !== true ? { sandboxed: true } : {}) };
   }
   return { kind: "other", tool, input };
 }
@@ -205,6 +214,7 @@ export function decideNative(a: NativeAction, scope: NativeScope): NativeDecisio
       readRoots: scope.readRoots?.map(realPath),
       // One the hub cannot resolve only opens less.
       owned: scope.owned?.flatMap((p) => { try { return [realPath(p)]; } catch { return []; } }),
+      readOnly: scope.readOnly?.flatMap((p) => { try { return [realPath(p)]; } catch { return []; } }),
       denied: scope.denied?.map(realPath),
     };
   } catch { return { decision: "deny", reason: "cannot resolve the real permission roots" }; }
@@ -235,19 +245,116 @@ export function decideNative(a: NativeAction, scope: NativeScope): NativeDecisio
       // Retain the lexical check for complex command words that cannot be resolved as paths.
       if (deniedPathIn(a.command, original.denied ?? [], openIn(original.denied ?? [], originalExemptRead), env)) return { decision: "deny", reason: "names the person's credentials or the hub's own data" };
       if (deniedPathIn(a.command, scope.denied ?? [], openIn(scope.denied ?? [], exemptRead), env)) return { decision: "deny", reason: "names the person's credentials or the hub's own data" };
-      const words = commandParts(a.command, env)?.flat() ?? [];
-      for (const word of words) {
-        if (word.startsWith("-")) continue;
-        try {
-          const path = realPath(absolutePath(expandHome(word, env.home), a.cwd ?? original.workspace));
-          if (denied(path, exemptRead)) return { decision: "deny", reason: "a file path resolves into the person's credentials or the hub's data" };
-        } catch { /* Complex or absent paths stay subject to the usual review. */ }
+      // Each word as the path it would be from where the line stands, a `cd` earlier in it included: as written (also
+      // behind a pattern the shell expands), and where it really is.
+      let from = a.cwd ?? original.workspace;
+      for (const [name, ...args] of commandParts(a.command, env) ?? []) {
+        for (const word of [name, ...args]) {
+          if (word.startsWith("-")) continue;
+          let at: string;
+          try {
+            at = absolutePath(expandHome(word, env.home), from);
+          } catch { continue; }
+          // `link/..` is the folder above what the link points at: only the real path knows where that is.
+          try {
+            if (denied(realPath(at), exemptRead)) return { decision: "deny", reason: "a file path resolves into the person's credentials or the hub's data" };
+          } catch { /* Complex or absent paths stay subject to the usual review. */ }
+          const written = resolve(at);
+          if (deniedIn(written, original.denied ?? [], originalExemptRead) || deniedIn(written, scope.denied ?? [], exemptRead)) return { decision: "deny", reason: "a file path leads into the person's credentials or the hub's data" };
+          if (deniedBehindPattern(written, original.denied ?? [], openIn(original.denied ?? [], originalExemptRead)) || deniedBehindPattern(written, scope.denied ?? [], openIn(scope.denied ?? [], exemptRead))) return { decision: "deny", reason: "a pattern reaches the person's credentials or the hub's data" };
+        }
+        const to = name === "cd" ? args.find((x) => !x.startsWith("-")) : undefined;
+        if (to) from = absolutePath(expandHome(to, env.home), from);
       }
       if (!a.network && systemStatusOnly(a.command)) return { decision: "allow", reason: "only reads how the computer is doing" };
-      if (!a.network && readOnlyCommand(a.command, env)) return { decision: "allow", reason: "only reads" };
+      // Outside the sandbox nothing holds a "reading" command to what its words say: where the shell stands, what a
+      // pattern expands to, a link in its folder, a repository's own settings. Inside it the sandbox does.
+      if (!a.network && a.sandboxed && readOnlyCommand(a.command, env)) return { decision: "allow", reason: "only reads, inside the sandbox" };
+      // The one place it holds outside the sandbox: folders the person opened for reading only, where the agent could
+      // not have left a link or a repository's settings. One that lies inside something it writes is not such a place.
+      const writable = [...own, ...(scope.owned ?? [])];
+      const quiet = (scope.readOnly ?? []).filter((d) => !writable.some((w) => within(d, w)));
+      if (!a.network && quiet.length && readOnlyCommand(a.command, env) && staysIn(a.command, env, a.cwdKnown ? a.cwd : undefined, quiet)) {
+        return { decision: "allow", reason: "only reads, in a folder the person opened for reading" };
+      }
       return { decision: "ask", reason: a.network ? `a command reaching ${a.network}` : "a command outside the sandbox" };
     }
   }
+}
+
+/** Reading that is not in the line's words: links followed down a folder, files a program names itself, scratch files. */
+function readsBeyondItsWords(name: string, args: string[]): boolean {
+  const short = (letters: RegExp) => args.some((x) => /^-[A-Za-z]/.test(x) && letters.test(x.slice(1)));
+  switch (name) {
+    case "grep":
+    case "egrep":
+    case "fgrep":
+      return short(/[RSO]/) || args.some((x) => longOption(x, ["dereference-recursive"]));
+    case "rg":
+      return short(/L/) || args.some((x) => longOption(x, ["follow"]));
+    case "diff":
+      return short(/r/) || args.some((x) => longOption(x, ["recursive"]));
+    // A jq program loads modules and data files by name, from a search path of its own choosing.
+    case "jq":
+      return args.some((x) => /\b(?:import|include)\b/.test(x));
+    // -T is where sort writes its scratch files.
+    case "sort":
+      return short(/T/) || args.some((x) => longOption(x, ["temporary-directory"]));
+    default:
+      return false;
+  }
+}
+
+/**
+ * Whether a line that only reads (readOnlyCommand) stays in `folders` (real paths): every path it names, as a word, an
+ * option's value or a `cd`, is really there, links followed. `start`: where its shell stands, when that is known; a
+ * relative path with no known place, a pattern for the shell to expand, or reading that is not in the words (links
+ * followed down a folder) is not staying. git works on the repository where it stands, so it needs a place.
+ */
+export function staysIn(command: string, env: ShellEnv, start: string | undefined, folders: string[]): boolean {
+  const parts = commandParts(command, env);
+  if (!parts || !folders.length) return false;
+  /** The real path a word names from `from`, when it is in the folders. */
+  const place = (word: string, from: string | undefined): string | undefined => {
+    if (/[*?[]/.test(word)) return undefined;
+    const p = expandHome(word, env.home);
+    if (!isAbsolute(p) && from === undefined) return undefined;
+    try {
+      const real = realPath(absolutePath(p, from));
+      return folders.some((d) => within(real, d)) ? real : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  // A known place outside the folders is no place for a relative path, but a full one may still lie in them.
+  let from = start === undefined ? undefined : place(start, undefined);
+  for (const [name, ...args] of parts) {
+    if (name === "cd") {
+      const to = args.length === 1 && !args[0].startsWith("-") ? place(args[0], from) : undefined;
+      if (!to) return false;
+      from = to;
+      continue;
+    }
+    if (readsBeyondItsWords(name, args)) return false;
+    let base = from;
+    if (name === "git") {
+      const c = args.indexOf("-C");
+      if (c >= 0) base = args[c + 1] === undefined ? undefined : place(args[c + 1], from);
+      if (base === undefined) return false;
+    }
+    for (const arg of args) {
+      let word: string | undefined = arg;
+      if (arg.startsWith("-")) {
+        // An option's value may be a file: `--from-file=x`, `-fx`. Bare letters after a short option are flags, unless
+        // the place is known and they could be a name in it.
+        const eq = arg.indexOf("=");
+        word = eq >= 0 ? arg.slice(eq + 1) : !arg.startsWith("--") && arg.length > 2 ? arg.slice(2) : undefined;
+        if (word !== undefined && eq < 0 && base === undefined && !/[/~.]/.test(word)) word = undefined;
+      }
+      if (word && !place(word, base)) return false;
+    }
+  }
+  return true;
 }
 
 /**
@@ -439,9 +546,11 @@ export function confinement(
   allow: string[] = [],
   home = homedir(),
   folders: string[] = [],
+  /** The agent's folders for reading only: in the sandbox's reads, not its writes. */
+  readFolders: string[] = [],
 ): { denyRead: string[]; allowRead: string[]; allowWrite: string[] } {
   const own = agentRoot(workspace);
-  const allowRead = [workspace, ...(own && within(own, dataDir) ? [own] : []), ...allow.filter((d) => within(d, dataDir)), ...folders];
+  const allowRead = [workspace, ...(own && within(own, dataDir) ? [own] : []), ...allow.filter((d) => within(d, dataDir)), ...folders, ...readFolders];
   return { denyRead: [...privateDirs(home), dataDir], allowRead, allowWrite: [...userTemp(), ...folders] };
 }
 

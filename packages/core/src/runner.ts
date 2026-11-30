@@ -11,7 +11,7 @@ import { cardBrief, cardCaption } from "./cards.ts";
 import { MAX_SYNC_FILE_BYTES } from "@piomio/replica";
 import { confinement } from "./native-permissions.ts";
 import type { PersonAnswer, Unanswered } from "./native-questions.ts";
-import { foldersOn, localFolderPaths } from "./agent-folders.ts";
+import { foldersOn, localFolders } from "./agent-folders.ts";
 import { NATIVE_PERMISSION_TOOL } from "./tools/native-permission.ts";
 import type { Config } from "./config.ts";
 import type { Store, SessionRow } from "./store.ts";
@@ -2416,7 +2416,7 @@ export class SessionRunner {
 
     // The agent's project folders on this computer open in its sandbox; the prompt names them and the ones elsewhere.
     const folders = foldersOn(agent.folders, ref.machineId, this.here());
-    const folderPaths = local ? localFolderPaths(folders, { dataDir: this.d.config.dataDir }) : [];
+    const folderPaths = local ? localFolders(folders, { dataDir: this.d.config.dataDir }) : { read: [], write: [] };
     const elsewhere = (agent.folders ?? []).filter((f) => !folders.includes(f)).map((f) => ({ ...f, computer: this.computerName(f.machine ?? "local") }));
 
     const s = this.d.settings.get();
@@ -2485,7 +2485,7 @@ export class SessionRunner {
       // The brain's own shell and file tools stay in its folder; the rest it asks for (native-permissions.ts).
       ...(local && this.d.config.sandboxBrains
         ? { confine: {
-            ...confinement(this.d.config.dataDir, workspace, local && ref.brainId === "claude-code" ? this.d.claudePluginDirs() : [], undefined, folderPaths),
+            ...confinement(this.d.config.dataDir, workspace, local && ref.brainId === "claude-code" ? this.d.claudePluginDirs() : [], undefined, folderPaths.write, folderPaths.read),
             permissionTool: NATIVE_PERMISSION_TOOL,
             network: { allowedDomains: ["*"] },
           } }
