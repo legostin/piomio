@@ -18,13 +18,14 @@ On the page, choose the method, type the address and press **Send**. Under the a
 
 - **Params**: query parameters added to the address.
 - **Headers**: the request's headers.
-- **Body**: for anything but GET and HEAD. Choose **JSON**, **Text** or **Form**; the matching `Content-Type` is set unless you set one in **Headers**.
+- **Body**: for anything but GET and HEAD. Choose **JSON**, **Text** or **Form**; the matching `Content-Type` is set unless you set one in **Headers**. JSON is coloured as you type, and `{{variables}}` and `vault://` references are marked.
+- **Variables**: shows when the request holds a `{{name}}`, see [Parameters](#parameters).
 
 A line of **Params** or **Headers** can be switched off with its checkbox without removing it.
 
 Paste a `curl` command into the address field and it turns into the request: method, address, headers and body. **Copy as curl** does the opposite.
 
-The response shows below: the status, the time it took, the size, then **Body** (JSON is spread out for reading) and **Headers**.
+The response shows below: the status, the time it took, the size, then **Body** (JSON is spread out and coloured for reading) and **Headers**.
 
 Limits: a request waits 30 seconds for an answer (an agent can ask for up to 120), up to 5 redirects are followed, and up to 5 MB of a response is read. A binary response (an image, an archive) is only measured, not kept.
 
@@ -37,6 +38,7 @@ Limits: a request waits 30 seconds for an answer (an agent can ask for up to 120
 | "what did the orders API answer yesterday?" | The agent searches the history. |
 | "save this request as Create order" | It goes to **Saved**, and can be run by name. |
 | "run Create order with name = Lamp" | The agent runs the saved request with that variable. |
+| "save the last request as Upload photo, with the photo's address as a parameter" | The agent saves it, and every place the address stood becomes `{{photoUrl}}`. Next time it sends only the new address, not the whole body. |
 
 ### Approvals
 
@@ -51,6 +53,16 @@ After an agent has read something from outside (a web page, a mail, a response),
 An environment is a set of variables. Write `{{name}}` anywhere in a request (the address, a header, the body) and it is filled from the active environment when the request leaves. Choose the active one beside the tabs; **Environments…** in the same list opens them for editing. Typical use: `{{base}}` is `https://staging.example.com` in one environment and `https://api.example.com` in another.
 
 In the chat: "make an environment Staging with base = https://staging.example.com and make it active".
+
+### Parameters
+
+Every `{{name}}` in a saved request is a parameter: an agent calls the request by name and gives only those values. A request with a long body that changes in one place (a photo's address, an id) is then sent without the agent writing the body out again each time, which keeps its context short.
+
+A value comes from, in this order: the call, the active environment, the parameter's default. A number, a list or an object goes into a JSON body as JSON, so `"tags": {{tags}}` can take `["cats", "dogs"]`; put the name in quotes, `"{{caption}}"`, for text.
+
+On the page, **Variables** lists the request's names. For each: a value for this send (the environment's value or the default shows as a hint), a default, and a description. Agents read the description to know what to give, so write what the value is: "the photo's public address". **Save** keeps the defaults and descriptions with the request.
+
+The history keeps the values each call gave, so an entry shows what was sent.
 
 ## Keys and tokens
 

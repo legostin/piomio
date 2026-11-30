@@ -2,7 +2,7 @@
 // vault for `vault://<id>` (or `vault://<id>#<field>`) references. The request as written is what the history keeps.
 
 import { ClientError } from "./errors.ts";
-import type { Pair, RequestSpec } from "./types.ts";
+import { sendsBody, type Pair, type RequestSpec } from "./types.ts";
 import type { Prepared } from "./send.ts";
 
 const VAR = /\{\{\s*([\w.-]+)\s*\}\}/g;
@@ -98,16 +98,50 @@ export function fillVars(spec: RequestSpec, vars: Record<string, string>): Reque
     return undefined;
   };
   const raw = (s: string) => fill(s, VAR, "raw", value);
-  const pairs = (list: Pair[] | undefined) => list?.map((p) => ({ ...p, name: raw(p.name), value: raw(p.value) }));
+  // A line switched off is not sent: it needs no value.
+  const pairs = (list: Pair[] | undefined) => list?.map((p) => (p.off ? p : { ...p, name: raw(p.name), value: raw(p.value) }));
   const filled: RequestSpec = {
     ...spec,
     url: raw(spec.url),
     ...(spec.query ? { query: pairs(spec.query) } : {}),
     ...(spec.headers ? { headers: pairs(spec.headers) } : {}),
-    ...(spec.body !== undefined ? { body: fill(spec.body, VAR, placeOf(bodyType(spec)), value, true) } : {}),
+    // A body that is not sent needs no values.
+    ...(spec.body !== undefined && sendsBody(spec) ? { body: fill(spec.body, VAR, placeOf(bodyType(spec)), value, true) } : {}),
   };
   if (missing.size) throw new ClientError("missingVars", { names: [...missing].join(", ") });
   return filled;
+}
+
+/**
+ * A request that was sent, turned into one that takes a value: every place `from` stands, written as that place writes
+ * it (percent-encoded in the address, escaped in a JSON string, form-encoded in a form), becomes `{{name}}`.
+ * `count`: how many places did.
+ */
+export function templatize(spec: RequestSpec, name: string, from: string): { spec: RequestSpec; count: number } {
+  const mark = `{{${name}}}`;
+  let count = 0;
+  const swap = (text: string, forms: string[]): string => {
+    let out = text;
+    // The longest first: an escaped form holds the plain one inside it.
+    for (const form of [...new Set(forms)].filter(Boolean).sort((x, y) => y.length - x.length)) {
+      const parts = out.split(form);
+      count += parts.length - 1;
+      out = parts.join(mark);
+    }
+    return out;
+  };
+  const pairs = (list: Pair[] | undefined) => list?.map((p) => ({ ...p, value: swap(p.value, [from]) }));
+  const place = placeOf(bodyType(spec));
+  const json = jsonValue(from);
+  const bodyForms = place === "json" ? [from, json, json.replaceAll("/", "\\/")] : place === "form" ? [formValue(from), encodeURIComponent(from), from] : [from];
+  const out: RequestSpec = {
+    ...spec,
+    url: swap(spec.url, [from, encodeURIComponent(from), formValue(from)]),
+    ...(spec.query ? { query: pairs(spec.query) } : {}),
+    ...(spec.headers ? { headers: pairs(spec.headers) } : {}),
+    ...(spec.body !== undefined ? { body: swap(spec.body, bodyForms) } : {}),
+  };
+  return { spec: out, count };
 }
 
 /** The address with its query parameters. A bare "api.example.com/x" is https. */
@@ -135,7 +169,7 @@ export function prepare(spec: RequestSpec): Prepared {
   const url = buildUrl(spec);
   const headers: Array<[string, string]> = [];
   for (const h of spec.headers ?? []) if (!h.off && h.name.trim()) headers.push([h.name.trim(), h.value]);
-  const carries = spec.method !== "GET" && spec.method !== "HEAD" && !!spec.body;
+  const carries = sendsBody(spec);
   if (carries && !headers.some(([name]) => name.toLowerCase() === "content-type")) headers.push(["content-type", DEFAULT_TYPE[spec.bodyType ?? "json"]]);
   return { method: spec.method, url: url.href, headers, ...(carries ? { body: spec.body } : {}) };
 }
