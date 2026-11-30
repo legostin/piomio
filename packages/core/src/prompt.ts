@@ -178,7 +178,7 @@ function projectFolders(f: NonNullable<PromptContext["folders"]>): string[] {
   const lines = ["## Your project folders"];
   if (f.here.length) {
     lines.push(
-      "The user's projects you work on, on this computer. You read and write them like your own folder (in the dialog you only look: changes go to a task). Your session still runs in its own folder: change what belongs to the project in its folder, and keep your notes, drafts and downloads in yours.",
+      "The user's projects you work on, on this computer. You read and write them like your own folder (in the dialog you only look: changes go to a task); one marked read only you only read, and a change there asks the user like anywhere else in their home. Your session still runs in its own folder: change what belongs to the project in its folder, and keep your notes, drafts and downloads in yours.",
       ...f.here.map((x) => `- ${folderLine(x)}`),
     );
   }

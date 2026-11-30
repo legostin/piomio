@@ -20,6 +20,7 @@ import { readSkillScript } from "../taught-skills.ts";
 import { canPipeToLeader, pipeToLeader } from "./forward.ts";
 import { isPing, keepAlive, PONG } from "./realtime.ts";
 import { attachmentDisposition, HttpError, safeFile, sendFile } from "./http.ts";
+import { folderFor } from "../agent-folders.ts";
 import { StreamError } from "../streams/store.ts";
 import { UpdateError } from "../self-update.ts";
 import { imageFileName, MediaError, parseImageUrl } from "../media.ts";
@@ -405,6 +406,25 @@ export async function registerApi(api: FastifyInstance, hub: Hub, opts: ApiOptio
     if ("codeKeep" in b) b.codeKeep = Array.isArray(b.codeKeep) ? [...new Set(b.codeKeep.map(String).filter((g) => /^[a-zA-Z0-9_*-]{1,64}$/.test(g)))] : undefined;
     const agent: AgentDef = b.markdown ? agentFromMarkdown(id, b.markdown, "user") : { ...patchAgent(base, b, requestLocale(req)), id, source: "user" };
     return hub.saveAgent(agent, "user");
+  });
+  // The agent's two lists of folders (agent-folders.ts: read, or read and write), kept by the person in the agent's
+  // own card or form. Their own act, so no approval card; what no agent opens stays closed here too.
+  api.post("/api/agents/:id/folders", async (req) => {
+    const id = (req.params as { id: string }).id;
+    if (!hub.agents.get(id)) throw new HttpError(404, "agent.notFound");
+    const b = (req.body ?? {}) as Record<string, unknown>;
+    // Named after the folder itself unless the person named it.
+    const name = typeof b.name === "string" && b.name.trim() ? b.name : String(b.path ?? "").trim().replace(/[\\/]+$/, "").split(/[\\/]/).pop();
+    const folder = folderFor({ ...b, name }, { dataDir: hub.config.dataDir, here: () => hub.here(), resolveComputer: (c) => hub.resolveComputer(c), computers: () => hub.computers() });
+    if ("error" in folder) throw new HttpError(400, `agents.folder.${folder.code}`, folder.params);
+    return { folders: hub.addAgentFolder(id, folder, "user", "the agent's own lists").folders ?? [] };
+  });
+  api.post("/api/agents/:id/folders/remove", async (req) => {
+    const id = (req.params as { id: string }).id;
+    if (!hub.agents.get(id)) throw new HttpError(404, "agent.notFound");
+    const name = String((req.body as { name?: unknown } | undefined)?.name ?? "");
+    if (!hub.removeAgentFolder(id, name, "user").length) throw new HttpError(404, "agents.folder.none", { name });
+    return { folders: hub.agents.get(id)?.folders ?? [] };
   });
   // The agent's menu in the list (web, desktop, phone). The default agent leaves only with a successor in its place.
   api.delete("/api/agents/:id", async (req) => {

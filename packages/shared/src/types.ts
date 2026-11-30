@@ -822,6 +822,8 @@ export interface AgentFolder {
   machine?: string;
   /** A line on what is there or how to work with it. */
   note?: string;
+  /** "read": the agent only reads there. Unset ("write"): it reads and writes, as every folder did before there were two lists. */
+  access?: "read" | "write";
 }
 
 /**

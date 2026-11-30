@@ -135,7 +135,7 @@ Each change waits for your approval. The card then shows the setup in a line, wi
 
 A hub can live on more than one of your computers, so it keeps working while one sleeps. Each **replica** holds the whole hub; one leads at a time.
 
-1. Say "make my server a replica of the hub". The assistant asks for your approval, then gives a one-time `piomio://replica?…` link.
+1. Say "make my server a replica of the hub". The assistant asks for your approval, then gives a one-time `piomio://replica?…` link, good for 10 minutes. That card is always yours to answer: auto mode never does, and "always allow" counts as this one yes. The link is its own kind of invite: one for a computer or a phone makes no replica.
 2. On the other computer, where Piomio is installed, run as the user the hub runs as:
 
    ```bash

@@ -24,7 +24,7 @@ import { t } from "../i18n.ts";
 import { classifyClaudeTool, classifyKimiTool, confinement, decideNative, grantFolder, realOr, shownPath, simpleCommand, type NativeAction } from "../native-permissions.ts";
 import { shownCommand } from "../policy/commands.ts";
 import { askPlan, askQuestions, planOf, type AskWhere, type PersonAnswer, type Unanswered } from "../native-questions.ts";
-import { foldersOn, localFolderPaths } from "../agent-folders.ts";
+import { foldersOn, localFolders } from "../agent-folders.ts";
 
 export const NATIVE_PERMISSION_TOOL = "native_permission";
 /** How long a brain's question waits for the person: the CLI holds its turn meanwhile. */
@@ -68,7 +68,7 @@ const str = (v: unknown): string | undefined => (typeof v === "string" && v.trim
 function classifyCodex(kind: string, input: Record<string, unknown>, cwd: string): NativeAction {
   if (kind === "codex.command") {
     const net = input.network && typeof input.network === "object" ? (input.network as Record<string, unknown>) : undefined;
-    return { kind: "command", tool: kind, command: str(input.command) ?? "", cwd: str(input.cwd) ?? cwd, reason: str(input.reason), network: str(net?.host) };
+    return { kind: "command", tool: kind, command: str(input.command) ?? "", cwd: str(input.cwd) ?? cwd, reason: str(input.reason), network: str(net?.host), ...(str(input.cwd) ? { cwdKnown: true } : {}) };
   }
   if (kind === "codex.fileChange") return { kind: "write", tool: kind, path: str(input.grantRoot) ?? str(input.path) ?? cwd };
   return { kind: "other", tool: kind, input };
@@ -194,8 +194,8 @@ export function registerNativePermission(d: NativePermissionDeps): void {
       const owned = d.ownedFolders?.(ctx) ?? [];
       // Its project folders on the hub's computer are its own too (agent-folders.ts); a paired computer's policy decides there.
       const machine = ctx.machineId ?? "local";
-      const folders = machine === "local" ? localFolderPaths(foldersOn(d.agents.get(ctx.agentId)?.folders, machine, d.here?.() ?? "local"), { dataDir: d.dataDir }) : [];
-      let decided = decideNative(action, { workspace: ctx.workspace, roots: [...d.roots(), ...folders], readRoots, owned, denied: denyRead });
+      const folders = machine === "local" ? localFolders(foldersOn(d.agents.get(ctx.agentId)?.folders, machine, d.here?.() ?? "local"), { dataDir: d.dataDir }) : { read: [], write: [] };
+      let decided = decideNative(action, { workspace: ctx.workspace, roots: [...d.roots(), ...folders.write], readRoots: [...readRoots, ...folders.read], readOnly: folders.read, owned, denied: denyRead });
       // The hub's own refusal stands: its rules already leave the agent's own folders open, so ownership never lifts it.
       if (decided.decision !== "deny" && (await d.ownedFiles?.(autoAction(action, input, decided.reason), ctx))) {
         // Ask mode still asks for a write outside this session; ordinary auto work needs no model vote.

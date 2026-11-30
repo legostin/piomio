@@ -12,10 +12,11 @@ import { extractTargets, suggestRule } from "./policy/engine.ts";
 import { LocalizedError } from "./i18n.ts";
 
 /**
- * Cards whose yes grants something lasting (a taught skill with its pre-approvals, an always-allow rule): "always"
- * there would let the next one through without the person, so it counts as a single yes.
+ * Cards whose yes grants something lasting (a taught skill with its pre-approvals, an always-allow rule, a new replica
+ * of the hub or the vault's key for one): "always" there would let the next one through without the person, so it
+ * counts as a single yes.
  */
-const NO_STANDING_YES = new Set(["hub_skill_save", "hub_permission_always"]);
+const NO_STANDING_YES = new Set(["hub_skill_save", "hub_permission_always", "hub_cluster_invite", "hub_replica_unlock"]);
 
 const fromRow = (r: any): Approval => ({
   id: r.id,

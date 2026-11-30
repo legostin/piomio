@@ -1,5 +1,10 @@
 # Builds the desktop app and its installers, and the Linux server archives, and checks them on clean runners: install,
 # the hub answers, quit or uninstall, the data stays. release-tags.yml calls it on a version tag and publishes what it built.
+#
+# The keys that sign a release (the update key every app and hub trusts, the Developer ID, the notary's password) are
+# read only when the caller says `sign`, which release-tags.yml does for a build it publishes. Any other run (a pull
+# request, a dry run, this workflow started by hand on a branch) runs that branch's own code, its packages' install
+# scripts included, so it builds unsigned, as a fork's pull request does.
 name: desktop app
 
 on:
@@ -10,6 +15,27 @@ on:
       release_version:
         type: string
         required: true
+      sign:
+        description: Sign with the project's keys (a build that is published)
+        type: boolean
+        default: false
+    secrets:
+      TAURI_SIGNING_PRIVATE_KEY:
+        required: false
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD:
+        required: false
+      APPLE_CERTIFICATE:
+        required: false
+      APPLE_CERTIFICATE_PASSWORD:
+        required: false
+      APPLE_ID:
+        required: false
+      APPLE_PASSWORD:
+        required: false
+      TELEGRAM_API_ID:
+        required: false
+      TELEGRAM_API_HASH:
+        required: false
 
 permissions:
   contents: read
@@ -29,8 +55,9 @@ jobs:
         with:
           go-version-file: packages/tailnet/go.mod
           cache-dependency-path: packages/tailnet/go.sum
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      # Pinned to a commit of its `stable` branch: a moved branch or tag would run in the job that signs.
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable, 2026-11-15
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: packages/desktop/src-tauri
       - run: npm ci
@@ -40,19 +67,19 @@ jobs:
           RELEASE_VERSION: ${{ inputs.release_version }}
         run: node scripts/release-version.mjs
       # The Piomio application's Telegram API keys go into the build (the Telegram account integration signs in with
-      # them); without the secrets (a fork's PR) the build has none and the integration says so.
+      # them); a build that is not published has none and the integration says so.
       - name: Put the Telegram application keys into the build
         env:
-          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
-          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+          TELEGRAM_API_ID: ${{ inputs.sign && secrets.TELEGRAM_API_ID || '' }}
+          TELEGRAM_API_HASH: ${{ inputs.sign && secrets.TELEGRAM_API_HASH || '' }}
         run: node scripts/telegram-app-keys.mjs
       - run: npm run build:ui -w @piomio/desktop
       - run: cargo test --manifest-path packages/desktop/src-tauri/Cargo.toml
-      # The update files are signed with the project's key; without the secret (a fork's PR) they are left out.
+      # The update files are signed with the project's key; a build that is not published leaves them out.
       - run: npm run package:desktop
         env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ inputs.sign && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ inputs.sign && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
       - name: Install, start, check, quit, uninstall
         shell: pwsh
         run: |
@@ -123,17 +150,17 @@ jobs:
           RELEASE_VERSION: ${{ inputs.release_version }}
         run: node scripts/release-version.mjs
       # The Piomio application's Telegram API keys go into the build (the Telegram account integration signs in with
-      # them); without the secrets (a fork's PR) the build has none and the integration says so.
+      # them); a build that is not published has none and the integration says so.
       - name: Put the Telegram application keys into the build
         env:
-          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
-          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+          TELEGRAM_API_ID: ${{ inputs.sign && secrets.TELEGRAM_API_ID || '' }}
+          TELEGRAM_API_HASH: ${{ inputs.sign && secrets.TELEGRAM_API_HASH || '' }}
         run: node scripts/telegram-app-keys.mjs
-      # Signed with the project's update key, which hubs check before they update; a fork's PR builds without the .sig.
+      # Signed with the project's update key, which hubs check before they update; a build that is not published has no .sig.
       - run: node packaging/linux/build.mjs --arch ${{ matrix.arch }}
         env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ inputs.sign && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ inputs.sign && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
       - name: "install.sh as root: the user piomio, its service answers, uninstall keeps the data"
         run: |
           set -eu
@@ -164,9 +191,10 @@ jobs:
     timeout-minutes: 90
     env:
       # The project's Developer ID (a .p12 in base64 and its password) signs the app for Gatekeeper, and the Apple ID
-      # with an app-specific password notarizes it (packaging/macos/sign.mjs). A fork's PR has neither and builds ad hoc.
-      SIGNED: ${{ secrets.APPLE_CERTIFICATE != '' }}
-      NOTARIZED: ${{ secrets.APPLE_CERTIFICATE != '' && secrets.APPLE_ID != '' && secrets.APPLE_PASSWORD != '' }}
+      # with an app-specific password notarizes it (packaging/macos/sign.mjs). A build that is not published has neither and
+      # is signed ad hoc.
+      SIGNED: ${{ inputs.sign && secrets.APPLE_CERTIFICATE != '' }}
+      NOTARIZED: ${{ inputs.sign && secrets.APPLE_CERTIFICATE != '' && secrets.APPLE_ID != '' && secrets.APPLE_PASSWORD != '' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -178,10 +206,11 @@ jobs:
         with:
           go-version-file: packages/tailnet/go.mod
           cache-dependency-path: packages/tailnet/go.sum
-      - uses: dtolnay/rust-toolchain@stable
+      # Pinned to a commit of its `stable` branch: a moved branch or tag would run in the job that signs.
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable, 2026-11-15
         with:
           targets: aarch64-apple-darwin,x86_64-apple-darwin
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: packages/desktop/src-tauri
       - run: npm ci
@@ -191,11 +220,11 @@ jobs:
           RELEASE_VERSION: ${{ inputs.release_version }}
         run: node scripts/release-version.mjs
       # The Piomio application's Telegram API keys go into the build (the Telegram account integration signs in with
-      # them); without the secrets (a fork's PR) the build has none and the integration says so.
+      # them); a build that is not published has none and the integration says so.
       - name: Put the Telegram application keys into the build
         env:
-          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
-          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+          TELEGRAM_API_ID: ${{ inputs.sign && secrets.TELEGRAM_API_ID || '' }}
+          TELEGRAM_API_HASH: ${{ inputs.sign && secrets.TELEGRAM_API_HASH || '' }}
         run: node scripts/telegram-app-keys.mjs
       - run: npm run build:ui -w @piomio/desktop
       - run: cargo test --manifest-path packages/desktop/src-tauri/Cargo.toml
@@ -204,8 +233,8 @@ jobs:
       - name: The Developer ID, in a keychain of its own
         if: env.SIGNED == 'true'
         env:
-          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_CERTIFICATE: ${{ inputs.sign && secrets.APPLE_CERTIFICATE || '' }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ inputs.sign && secrets.APPLE_CERTIFICATE_PASSWORD || '' }}
         run: |
           set -eu
           kc="$RUNNER_TEMP/signing.keychain-db"
@@ -226,13 +255,13 @@ jobs:
           installer=$(security find-identity -v "$kc" | sed -nE 's/.*"(Developer ID Installer: [^"]+)".*/\1/p' | head -n 1)
           if [ -n "$installer" ]; then echo "APPLE_INSTALLER_IDENTITY=$installer" >> "$GITHUB_ENV"; fi
           echo "signing as $id${installer:+, packages as $installer}"
-      # The update files are signed with the project's key; without the secret (a fork's PR) they are left out.
+      # The update files are signed with the project's key; a build that is not published leaves them out.
       - run: npm run package:desktop
         env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ inputs.sign && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ inputs.sign && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
+          APPLE_ID: ${{ inputs.sign && secrets.APPLE_ID || '' }}
+          APPLE_PASSWORD: ${{ inputs.sign && secrets.APPLE_PASSWORD || '' }}
       - name: "Developer ID: signed, notarized, stapled"
         if: env.SIGNED == 'true'
         run: |

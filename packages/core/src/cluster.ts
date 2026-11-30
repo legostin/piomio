@@ -33,6 +33,9 @@ import { ruleMatches } from "./policy/engine.ts";
 import { dialLink, linkPeer, serveLink, type LinkAnswer, type LinkCall } from "./replica-link.ts";
 import { UpdateError, type ReplicaPeer, type SelfUpdateState, type UpdateKind, type UpdateRefusal } from "./self-update.ts";
 
+/** How long an invite for a new replica lasts: it is used at once, on a machine the person is setting up. */
+export const REPLICA_INVITE_TTL = 10 * 60_000;
+
 /** piomio.db tables every replica shares (the rest stays per replica: audit's hash chain, pairing codes). */
 export const MAIN_TABLES: ReplTable[] = [
   { name: "conversations", pk: ["id"] },
@@ -947,7 +950,7 @@ export class Cluster {
       t.unref();
       this.timers.push(t);
     }
-    const { code } = this.hub.invites.create();
+    const { code } = this.hub.invites.create("replica", REPLICA_INVITE_TTL);
     return { code, link: replicaLink(code, this.ownUrls(), this.hub.deviceTls().fingerprint) };
   }
 
@@ -957,18 +960,20 @@ export class Cluster {
     const pub = Buffer.from(String(p.publicKey ?? ""), "base64url");
     if (pub.length !== 32) throw new Error("bad public key");
     let id = newId("rep_");
-    if (this.hub.invites.consume(p.code, `replica:${id}`)) {
+    // Only an invite made for a replica (invites.ts): one for a computer or a phone is not a way to the hub's data.
+    if (this.hub.invites.consume(p.code, `replica:${id}`, "replica")) {
       const max = (this.hub.db.prepare("select coalesce(max(priority), 0) as p from replicas").get() as { p: number }).p;
       this.hub.db
         .prepare("insert into replicas(id, name, public_key, urls, node_urls, priority, created_at) values (?,?,?,?,?,?,?)")
         .run(id, String(p.name || "replica").slice(0, 40), p.publicKey, JSON.stringify(p.urls ?? []), JSON.stringify(p.nodeUrls ?? []), max + 1, nowIso());
       this.hub.audit.append("user", "replica.join", id, { name: p.name });
     } else {
-      // The same machine again (its answer was lost on the way): the same key gets the snapshot once more.
+      // The same machine again (its answer was lost on the way): the snapshot once more, for the key that joined with
+      // this very invite. The key alone is not enough: it is public.
       const again = this.hub.db
         .prepare("select id from replicas where public_key = ? and revoked = 0 and created_at > ?")
         .get(p.publicKey, new Date(Date.now() - 15 * 60_000).toISOString()) as { id: string } | undefined;
-      if (!again) throw new Error("The invite has expired or was already used");
+      if (!again || this.hub.invites.usedBy(p.code) !== `replica:${again.id}`) throw new Error("The invite has expired or was already used");
       id = again.id;
     }
     this.main!.drain();
@@ -1137,7 +1142,7 @@ export async function joinCluster(o: { dataDir: string; link: string; name: stri
  * `piomio replica invite` from the hub's own machine, the hub running or not: this hub gets its replica identity (if it
  * has none) and a one-time invite. A running hub that had no identity starts acting as a replica after a restart.
  */
-export function localInvite(o: { dataDir: string; db: import("./db.ts").Db; invites: { create(): { code: string } }; name: string; urls: string[]; nodeUrls: string[]; fingerprint: string }): { link: string; created: boolean } {
+export function localInvite(o: { dataDir: string; db: import("./db.ts").Db; invites: { create(kind: "replica", ttlMs: number): { code: string } }; name: string; urls: string[]; nodeUrls: string[]; fingerprint: string }): { link: string; created: boolean } {
   const file = join(o.dataDir, "replica", "identity.json");
   let created = false;
   let identity: Identity;
@@ -1157,6 +1162,6 @@ export function localInvite(o: { dataDir: string; db: import("./db.ts").Db; invi
   } else if (o.urls.length) {
     o.db.prepare("update replicas set urls = ?, node_urls = ? where id = ?").run(JSON.stringify(o.urls), JSON.stringify(o.nodeUrls), identity.id);
   }
-  const { code } = o.invites.create();
+  const { code } = o.invites.create("replica", REPLICA_INVITE_TTL);
   return { link: replicaLink(code, o.urls, o.fingerprint), created };
 }

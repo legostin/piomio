@@ -205,6 +205,9 @@ const MIGRATIONS: string[] = [
     primary key(stream_id, start));
   create table stream_items(stream_id text not null, key text not null, at text not null, external integer not null default 0,
     data text not null, primary key(stream_id, key));`,
+  // What an invite is for (invites.ts): a device (a computer or a phone) or a replica of the hub, which gets all the
+  // hub holds. Invites from before were all for devices.
+  `alter table invites add column kind text not null default 'device';`,
 ];
 
 /**
