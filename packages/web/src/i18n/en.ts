@@ -72,6 +72,9 @@ export default {
   "mobile.noChatHint": "Open a chat from the app.",
   "mobile.computerOnly": "This page is in the web UI on the computer.",
   "link.openFailed": "Could not open the link: {error}",
+  "link.preview.held": "Preview not loaded",
+  "link.preview.heldHint": "Not loaded on its own: this address could carry data from the chat to {host}",
+  "link.preview.show": "Show",
 
   // navigation and header
   "nav.chat": "Chat",

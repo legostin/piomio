@@ -944,6 +944,25 @@ export async function registerApi(api: FastifyInstance, hub: Hub, opts: ApiOptio
       throw mediaFailure(e);
     }
   });
+  /**
+   * The card over a link the pointer rests on. The page is fetched only for an address the hub decided may go out
+   * (policy/pictures.ts: links are decided like pictures); otherwise `held`, unless a card was read before (that sends
+   * nothing out). Show (/api/media/show) lets it out. Its picture and icon come from the page, not the chat: shown.
+   */
+  api.get("/api/link-preview", async (req) => {
+    const url = parseImageUrl((req.query as { url?: unknown }).url);
+    if (!url) throw new HttpError(400, "media.badUrl");
+    const host = url.hostname.replace(/^www\./, "");
+    if (hub.pictures.state(url.href) !== "shown") return hub.media.cachedLink(url.href) ?? { url: url.href, host, held: true };
+    try {
+      const card = await hub.media.link(url.href);
+      hub.pictures.trust([card.image, card.icon].filter((v): v is string => !!v));
+      return card;
+    } catch {
+      // No page to read (down, not HTML, refused): the card names the site.
+      return { url: url.href, host };
+    }
+  });
   // A picture that did not load: held (the chat offers Show) or just unavailable.
   api.get("/api/media/state", async (req) => {
     const url = (req.query as { url?: unknown }).url;

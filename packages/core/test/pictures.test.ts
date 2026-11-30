@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest";
 import { openDb } from "../src/db.ts";
 import { EgressGuard, type EgressGiven } from "../src/policy/egress.ts";
-import { markdownPictures, partPictures, Pictures, picturesIn } from "../src/policy/pictures.ts";
+import { markdownPictures, partPictures, Pictures, picturesIn, textLinks } from "../src/policy/pictures.ts";
 
 const nobody = (texts: string[] = [], known: string[] = []): (() => EgressGiven) => () => ({ texts, knownHost: (h) => known.includes(h) });
 const secret = Buffer.from("passport 4510 123456").toString("base64");
@@ -50,6 +50,33 @@ describe("the pictures a text shows", () => {
         { type: "notification", level: "silent", title: "R", body: "![b](https://img.example.com/b.png)" },
       ]),
     ).toEqual(["https://img.example.com/a.jpg", "https://cdn.example.com/n.jpg", "https://cdn.example.com/c.jpg", "https://img.example.com/t.png", "https://img.example.com/b.png"]);
+  });
+});
+
+describe("the links a text shows", () => {
+  it("bare and Markdown links, as the proxy compares them, once each and without what clings to them", () => {
+    expect(textLinks("See [a page](https://news.example.com/a), https://example.org/b. And https://news.example.com/a!")).toEqual(["https://news.example.com/a", "https://example.org/b"]);
+    expect(textLinks("Кот: https://ru.wikipedia.org/wiki/Кот")).toEqual(["https://ru.wikipedia.org/wiki/%D0%9A%D0%BE%D1%82"]);
+    expect(textLinks("no links, javascript:alert(1), ftp://x.example/y")).toEqual([]);
+  });
+
+  it("links as the chat renders them: parentheses, entities, escapes, www, references", () => {
+    const has = (text: string, href: string) => expect(textLinks(text)).toContain(href);
+    has("[Wiki](https://en.wikipedia.org/wiki/Function_(mathematics))", "https://en.wikipedia.org/wiki/Function_(mathematics)");
+    has("see https://example.com/a_(b) now", "https://example.com/a_(b)");
+    has("(https://example.com/c).", "https://example.com/c");
+    has("[q](https://example.com/s?a=1&amp;b=2)", "https://example.com/s?a=1&b=2");
+    has("[esc](https://example.com/a\\_b)", "https://example.com/a_b");
+    has("[x](<https://example.com/with space>)", "https://example.com/with%20space");
+    has("[r]: https://example.com/ref?x=1&amp;y=2", "https://example.com/ref?x=1&y=2");
+    has("and www.example.com/path.", "http://www.example.com/path");
+    has("[p](https://example.com/a|b)", "https://example.com/a%7Cb");
+  });
+
+  it("reads a hostile text in linear time", () => {
+    const start = performance.now();
+    for (const text of ["](".repeat(100_000), "](<".repeat(100_000), `https://x.test/${")".repeat(200_000)}`, `${"https://x.test/".padEnd(1000, ".")} `.repeat(200)]) textLinks(text);
+    expect(performance.now() - start).toBeLessThan(1000);
   });
 });
 

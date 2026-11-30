@@ -424,6 +424,22 @@ export interface LibraryItem {
   at: ISODate;
 }
 
+/**
+ * The card a chat shows over a link the pointer rests on (GET /api/link-preview). The hub fetches the page only for an
+ * address it decided may go out (policy/pictures.ts); otherwise `held`, and the card names the site until the person
+ * taps Show. `image` and `icon` load through the image proxy.
+ */
+export interface LinkPreview {
+  url: string;
+  host: string;
+  held?: boolean;
+  title?: string;
+  description?: string;
+  site?: string;
+  image?: string;
+  icon?: string;
+}
+
 /** One card of a `news` part. */
 export interface NewsItem {
   title: string;

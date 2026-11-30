@@ -12,6 +12,7 @@ import { remarkUserText } from "../lib/user-markdown";
 import { openOutside } from "../lib/native";
 import { CopyButton, cx } from "./ui";
 import { PictureGate } from "./picture";
+import { PreviewLink, previewable } from "./LinkPreview";
 
 type MdNode = { type: string; value?: string; children?: MdNode[] };
 
@@ -70,12 +71,16 @@ function ImageLink({ src, alt }: { src: string; alt?: string }) {
 }
 
 // Inside the iOS app, links that leave the hub open in Safari (openOutside); in a browser, in a new tab.
+// A web link shows the site's card when the pointer rests on it (LinkPreview.tsx).
 const components: Components = {
-  a: ({ href, children }) => (
-    <a href={href} target="_blank" rel="noopener noreferrer nofollow" onClick={(e) => openOutside(e, href)}>
-      {children}
-    </a>
-  ),
+  a: ({ href, children }) =>
+    previewable(href) ? (
+      <PreviewLink href={href}>{children}</PreviewLink>
+    ) : (
+      <a href={href} target="_blank" rel="noopener noreferrer nofollow" onClick={(e) => openOutside(e, href)}>
+        {children}
+      </a>
+    ),
   // The page CSP loads images from the hub only (img-src 'self' data: blob:): web images come through its proxy, which
   // fetches only what the hub decided to show. Anything else (another scheme, another hub route) stays a link.
   img: ({ src, alt }) => {
