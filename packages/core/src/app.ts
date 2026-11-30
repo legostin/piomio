@@ -53,6 +53,8 @@ import { EgressGuard } from "./policy/egress.ts";
 import { Pictures } from "./policy/pictures.ts";
 import { brainReviewer } from "./policy/reviewer.ts";
 import { Pages } from "./pages.ts";
+import { Streams } from "./streams/store.ts";
+import { registerStreamTools } from "./streams/tools.ts";
 import { readLibrary, type LibraryQuery } from "./library.ts";
 import { registerCoreTools } from "./tools/core-tools.ts";
 import { McpEndpoint } from "./mcp/server.ts";
@@ -156,6 +158,8 @@ export class Hub {
   feeds: Feeds;
   /** Pages agents make (pages.ts). */
   pages: Pages;
+  /** Data streams: what agents, scripts, triggers and plugins write for dashboards and triggers on a condition. */
+  streams: Streams;
   /** An agent's library (library.ts): the files, pictures and pages of its chats, newest first. */
   library(q: LibraryQuery = {}) {
     return readLibrary({ db: this.db, workspacesRoot: join(this.config.dataDir, "workspaces"), pages: this.pages }, q);
@@ -513,6 +517,8 @@ export class Hub {
       getTask: (id) => this.store.getTask(id),
     });
     this.pages = new Pages({ db: this.db, bus: this.bus, dir: join(config.dataDir, "pages") });
+    // A stream under a plugin's id is that plugin's to write, whether the plugin is on or not.
+    this.streams = new Streams({ db: this.db, bus: this.bus, pluginIds: () => this.plugins.list().map((p) => p.id) });
     this.mcpClients = new McpClientManager({ config, registry: this.tools, vault: this.vault, audit: this.audit, egress: this.egress });
     this.readers = quickModel({ brains: this.brains, dataDir: config.dataDir, env: () => this.quickEnv(), spend: (e) => recordSpend(this.db, e) }, { maxInFlight: READERS_IN_FLIGHT });
     const coreCall = createCoreCall(this);
@@ -561,6 +567,7 @@ export class Hub {
       db: this.db,
       bus: this.bus,
       tools: this.tools,
+      streams: this.streams,
       // Part of the hub: it runs on the leader. A plugin list names plugins to start, which triggers no longer are; "none"
       // is the bare hub, without them too.
       wanted: () => this.leading && !this.stopping && config.plugins !== "none",
@@ -772,6 +779,12 @@ export class Hub {
       given: (s) => this.gateway.egressGiven(s),
       askPerson: (ctx, text, options, waitMs) => this.runner.askPerson(ctx.conversationId, ctx.sessionId, text, options, waitMs),
       callInput: (ctx, toolUseId) => this.runner.toolCallInput(ctx.conversationId, toolUseId),
+    });
+    registerStreamTools({
+      registry: this.tools,
+      streams: this.streams,
+      approvals: this.approvals,
+      approvalWaitMs: () => Math.max(120_000, this.settings.get().approvalInlineWaitSec * 1000),
     });
     registerPageTools({
       registry: this.tools,
@@ -1516,6 +1529,7 @@ export class Hub {
     this.mcpClients.onChange = () => this.bus.emit("plugins.updated", {});
     this.runner.start();
     this.feeds.start();
+    this.streams.start();
     this.setupChats.sweep();
     this.setup.start();
     this.notifier.startDigestTimer();
@@ -1566,6 +1580,10 @@ export class Hub {
     this.triggers.stop();
     this.setup.stop();
     await this.runner.stop();
+    // Series' points not yet written out: the leader gets them, unless it led while this replica slept: these rows
+    // would then win over its newer ones (newest write wins), so they are dropped.
+    if (o.stale) this.streams.dropTail();
+    else this.streams.stop();
     // Its tasks go back to the queue: the leader carries them on from where they stopped. One that led while this
     // replica slept queued them when it took over and may have finished them since: this one's older copies queued
     // again would win over that (newest write wins) and run them twice.
@@ -1664,6 +1682,7 @@ export class Hub {
     this.triggers.stop();
     this.setup.stop();
     await this.runner.stop();
+    this.streams.stop();
     this.speech.stop();
     this.media.previews.stop();
     pageReader.stop();

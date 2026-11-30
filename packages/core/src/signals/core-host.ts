@@ -25,6 +25,8 @@ import { gatewayReads } from "./pio.ts";
 import type { SignalSources } from "./sources.ts";
 import { migrateRunLists, sqlStore, type NoteQuery, type NoteRow, type TriggerStore } from "./store.ts";
 import type { RunReason, Signal, Trigger, TriggerRun } from "./types.ts";
+import { pipelineStreams } from "../streams/pio.ts";
+import type { Streams } from "../streams/store.ts";
 
 /** The triggers plugin's id, which the engine keeps: its storage, its tools' owner, its webhook addresses (/hooks/triggers/…) and its UI events carry it. */
 export const TRIGGERS_ID = "triggers";
@@ -63,6 +65,8 @@ export interface CoreTriggersDeps {
   gateway?: Pick<ToolGateway, "callRead">;
   /** The quick model of triage and pio.llm.ask (bare-ask.ts); unset: unavailable. */
   quick?: QuickModel;
+  /** The hub's data streams, for pio.streams; unset: a script's stream calls are refused. */
+  streams?: Streams;
   /**
    * The egress proxy a script's fetches go through, and its port on loopback: each run gets a token of its own (owner
    * trigger:<id>, allowlist the trigger's hosts, no session context), revoked when the run ends. Unset: no fetches.
@@ -338,6 +342,7 @@ export class CoreTriggers {
       quick: {
         ask: (prompt, o) => open(() => (d.quick ? d.quick.ask(prompt, o) : Promise.reject(new Error("no quick model on this hub"))), true),
       },
+      ...(d.streams ? { streams: pipelineStreams(d.streams) } : {}),
     };
     // The hub settings under the names the engine reads (engine.ts readEngineSettings), as the card's form had them.
     const engineSettings = () => {

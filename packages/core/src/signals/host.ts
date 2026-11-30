@@ -5,6 +5,7 @@
 import type { AskStatus, CoreMethod, Locale, Params, ToolCallContext, ToolEffect, ToolResult, ToolSpec } from "@piomio/shared";
 import type { QuickModel } from "../bare-ask.ts";
 import type { TriggerStore } from "./store.ts";
+import type { StreamWrite, StreamWriter } from "../streams/store.ts";
 
 export interface TriggerHttpRequest {
   method: string;
@@ -93,6 +94,21 @@ export interface PipelineServices {
   /** A fetch for one script run, with an egress token of its own (owner trigger:<id>, allowlist `hosts`); `release` lets it go. */
   fetchFor(triggerId: string, hosts: string[]): { fetch: FetchLike; release(): void };
   quick: QuickModel;
+  /** The hub's data streams, for pio.streams (streams/pio.ts); unset: a script's stream calls are refused. */
+  streams?: PipelineStreams;
+}
+
+/** What pio.streams.read answers: a series' points, or a set's items (`external`: some were written from outside content). */
+export type StreamRead =
+  | { kind: "series"; unit?: string; points: Array<{ at: string; value: number }> }
+  | { kind: "items"; items: Array<{ key: string; at: string; data: Record<string, unknown> }>; external: boolean };
+
+/** The data streams as a trigger's run uses them: a write is checked when the script makes it and carried out with the run's outcome. */
+export interface PipelineStreams {
+  /** Throws (StreamError) for a write the store would refuse; changes nothing. */
+  check(name: string, w: StreamWrite, by: StreamWriter): void;
+  write(name: string, w: StreamWrite, by: StreamWriter): void;
+  read(name: string, o?: { last?: number; sinceMin?: number }): StreamRead;
 }
 
 /** One question in an ask message: its id, the conversation's title, what is wanted. */

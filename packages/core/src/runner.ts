@@ -32,7 +32,7 @@ import { stepLine, threadLines } from "./task-thread.ts";
 import { needOf, route, skillOfGoal, type Route } from "./model-router.ts";
 import type { EgressProxy } from "./egress.ts";
 import { urlsIn, type EgressGiven, type EgressGuard } from "./policy/egress.ts";
-import { markdownPictures, type Pictures } from "./policy/pictures.ts";
+import { markdownPictures, textLinks, type Pictures } from "./policy/pictures.ts";
 import { previewOf } from "./policy/previews.ts";
 import { DEFAULT_BRAIN_EGRESS } from "./settings.ts";
 import { briefingNote, buildSystemPrompt, dispatchBrief, goalPrompt, taskEnding } from "./prompt.ts";
@@ -455,8 +455,8 @@ export class SessionRunner {
     );
     const attachments = opts.attachments ?? [];
     const parts: MessagePart[] = [...(replyPart ? [replyPart] : []), ...(text || !attachments.length ? [{ type: "text" as const, text }] : []), ...attachments];
-    // The person's own pictures are theirs to show.
-    if (text) this.d.pictures?.trust(markdownPictures(text));
+    // The person's own pictures are theirs to show, and their links' cards too.
+    if (text) this.d.pictures?.trust([...markdownPictures(text), ...textLinks(text)]);
     const msg = this.d.store.addMessage({ conversationId, role: "user", parts, status: "complete", channel: opts.channel });
     if (cap.withheld) this.d.store.addMessage({ conversationId, role: "system", parts: [{ type: "error", message: t("secrets.withheld") }], status: "complete" });
     if (cap.refused) this.d.store.addMessage({ conversationId, role: "system", parts: [{ type: "error", message: t("secrets.refused") }], status: "complete" });
@@ -3218,7 +3218,9 @@ export class SessionRunner {
     let given: EgressGiven | undefined;
     const decidePictures = (text: string, added: number) => {
       if (!this.d.pictures) return;
-      const urls = markdownPictures(text.slice(-(added + PICTURE_OVERLAP))).filter((u) => !pictured.has(u));
+      // Links too: the card over a link fetches its page (policy/pictures.ts, textLinks).
+      const tail = text.slice(-(added + PICTURE_OVERLAP));
+      const urls = [...new Set([...markdownPictures(tail), ...textLinks(tail)])].filter((u) => !pictured.has(u));
       if (!urls.length) return;
       for (const u of urls) pictured.add(u);
       // The hub's own web tools mark the stored session, not this turn's copy of it.

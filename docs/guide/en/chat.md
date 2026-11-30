@@ -94,6 +94,12 @@ Whatever a card does, you can also say in words in the chat.
 
 Replies are Markdown: headings, lists, tables, links and code blocks with a Copy button. Raw HTML is shown as plain text, never run.
 
+### Link cards
+
+Rest the pointer on a link (in the web UI and the desktop app) and a card of the site appears: its icon and name, the page's title, description and picture. Click the card to open the link.
+
+The hub reads the page for the card, so the link's address reaches its site before you click. The rule is the one for pictures below: after the agent has read outside content, a link whose address it put together itself could carry data from the chat, so its card shows only the site and the full address, with **Preview not loaded** and **Show**. Tap **Show** and the card loads, from then on everywhere. Links from what the agent read and from your own messages show their cards as usual.
+
 ### Pictures and carousels
 
 An agent can show pictures right in the chat: one picture as a card, two to ten as a carousel you swipe. Tap one to open it full screen. Pictures a task shows also reach the dialog that started the task.

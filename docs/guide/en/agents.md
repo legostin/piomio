@@ -181,7 +181,7 @@ It is off by default and is set per agent. Say to the assistant "turn code mode 
 | **Beside the tools** | The agent keeps its whole tool list and gets two more tools: one finds a tool by words, the other runs a script |
 | **Code first** | Most tools leave the agent's list. It finds them by search and calls them from a script. The list takes about half the context, and less still with many connected services |
 
-At **Code first** the list keeps what an agent uses a step at a time: answering you (buttons, cards, pictures, files), tasks and teammates, skills, memory and the browser. Triggers, pages, channels, web search, computers and every connected service are found by search. **Tools that stay on the list** changes that: add `web_*` to keep web search there, for example, or `trigger_*` for an agent that sets reminders all day. A change takes effect in the agent's next session.
+At **Code first** the list keeps what an agent uses a step at a time: answering you (buttons, cards, pictures, files), tasks and teammates, skills, memory and the browser. Triggers, pages, channels, [data streams](streams.md), web search, computers and every connected service are found by search. **Tools that stay on the list** changes that: add `web_*` to keep web search there, for example, or `trigger_*` for an agent that sets reminders all day. A change takes effect in the agent's next session.
 
 What a script can and cannot do:
 
