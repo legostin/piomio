@@ -75,7 +75,7 @@ export class ThreadBuffer {
     if (!t || t.messages.some((x) => x.id === m.id)) return;
     t.messages.push(this.kept(m));
     t.messages.sort((a, b) => a.id - b.id);
-    if (t.messages.length > this.keep) t.messages.splice(0, t.messages.length - this.keep);
+    this.trim(t);
     this.touch(chatId);
   }
 
@@ -109,8 +109,15 @@ export class ThreadBuffer {
     if (newestFirst.length < FILL) t.whole = true;
     for (const m of newestFirst) if (!t.messages.some((x) => x.id === m.id)) t.messages.push(this.kept(m));
     t.messages.sort((a, b) => a.id - b.id);
-    if (t.messages.length > this.keep) t.messages.splice(0, t.messages.length - this.keep);
+    this.trim(t);
     this.touch(chatId);
+  }
+
+  /** Down to the bound: once the oldest leave, the chat is no longer held from its start. */
+  private trim(t: Thread): void {
+    if (t.messages.length <= this.keep) return;
+    t.messages.splice(0, t.messages.length - this.keep);
+    delete t.whole;
   }
 
   /** The newest `n`, newest first. */

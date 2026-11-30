@@ -114,6 +114,14 @@ describe("the thread buffer", () => {
     expect(whole.page("1", 10)).toBeUndefined(); // a clipped message is read from Telegram whole
   });
 
+  it("stops calling a chat whole once new messages pushed its oldest out", () => {
+    const b = watched(dir(), "1");
+    b.fill("1", [msg(2), msg(1)]); // the whole chat
+    for (let id = 3; id <= 32; id++) b.add("1", msg(id)); // 30 newer: #1 and #2 leave the buffer
+    expect(b.page("1", 5, 3)).toBeUndefined(); // older than #3 is in Telegram, not "nothing"
+    expect(b.page("1", 5)!.map((m) => m.id)).toEqual([32, 31, 30, 29, 28]);
+  });
+
   it("fills an empty chat with one history request, once", async () => {
     const b = watched(dir(), "1");
     let calls = 0;
