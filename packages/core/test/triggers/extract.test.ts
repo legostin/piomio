@@ -69,7 +69,8 @@ describe("reading a watched page off the hub's thread", () => {
     }
     expect(Date.now() - t0).toBeLessThan(8000);
     expect(ticks).toBeGreaterThan(10);
-    expect(gap).toBeLessThan(1000);
+    // Read on the hub's thread this page stops its timers for tens of seconds; a busy machine alone stalls them a second or two.
+    expect(gap).toBeLessThan(4000);
     // The next page gets a fresh reader.
     expect(await reader.read("<p>ok</p>", "text/html", {})).toBe("ok");
   });
