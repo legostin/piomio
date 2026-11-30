@@ -234,10 +234,13 @@ describe("auto mode in the hub", () => {
   });
 
   it("reads through Codex's `zsh -lc` wrapper, on Codex's own reviewer, and Allow survives a new reason", async () => {
-    // Reads need nobody, wrapped or not.
+    // What Codex asks about runs outside its sandbox, where a read is reviewed like any command: as the script, not the wrapper.
     prompts = [];
+    answers = [...ALLOW];
     expect((await codex("git log --oneline | head -3", "look at history")).behavior).toBe("allow");
-    expect(prompts).toHaveLength(0);
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]).toContain("git log --oneline | head -3");
+    prompts = [];
     // Publishing inside the wrapper is still the person's: a card, no review.
     const push = answer("deny");
     const [pushed, card] = await Promise.all([codex("git push origin main", "ship it"), push]);

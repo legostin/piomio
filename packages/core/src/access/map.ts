@@ -122,7 +122,7 @@ export function accessView(m: AccessMap, opts: { reviewer?: boolean } = {}): str
   lines.push("Computers:");
   for (const c of m.computers) {
     const facts = [c.here ? "the hub's own computer" : "", c.online ? "online" : "offline", c.commands === true ? "commands on" : c.commands === false ? "commands off" : ""].filter(Boolean);
-    const folders = c.folders.length ? `; project folders: ${c.folders.map((f) => `${f.name} ${f.path}`).join(", ")}` : "";
+    const folders = c.folders.length ? `; project folders: ${c.folders.map((f) => `${f.name} ${f.path}${f.access === "read" ? " (read only)" : ""}`).join(", ")}` : "";
     lines.push(`- ${c.name} (${c.id}): ${facts.join(", ")}${folders}`);
   }
   if (m.ownFolder) lines.push(`The agent's own folder: ${m.ownFolder}`);

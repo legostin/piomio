@@ -1,11 +1,12 @@
 // What replicas of this hub ask of each other (cluster.ts), on the device app: TLS with the hub's certificate, every
-// request signed by a replica's key (join alone takes an invite instead). Bodies stay raw strings so the signature can
-// be checked over exactly what was sent.
+// request signed by a replica's key (join alone takes an invite instead: a replica's own, and wrong ones run out and
+// are written down). Bodies stay raw strings so the signature can be checked over exactly what was sent.
 
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type WebSocket from "ws";
 import type { Hub } from "../app.ts";
 import { LINK_PATH } from "../replica-link.ts";
+import { clientIp, FailureBudget } from "./http.ts";
 
 export async function registerReplicaRoutes(app: FastifyInstance, hub: Hub): Promise<void> {
   // A peer's lasting link (replica-link.ts): signed at the upgrade, then RPC both ways.
@@ -86,7 +87,10 @@ export async function registerReplicaRoutes(app: FastifyInstance, hub: Hub): Pro
       return reply.code(a.status).send(a.body);
     });
 
+    // Wrong invites for a replica: 10 per address in 15 minutes, as for a computer or a phone.
+    const joinBudget = new FailureBudget(10, 15 * 60_000);
     r.post("/api/replica/join", async (req, reply) => {
+      if (joinBudget.exhausted(req)) return reply.code(429).send({ error: "too many attempts" });
       let body: any;
       try {
         body = JSON.parse(((req.body as Buffer | undefined) ?? Buffer.alloc(0)).toString("utf8"));
@@ -102,6 +106,8 @@ export async function registerReplicaRoutes(app: FastifyInstance, hub: Hub): Pro
           nodeUrls: Array.isArray(body.nodeUrls) ? body.nodeUrls.map(String) : [],
         });
       } catch (e: any) {
+        joinBudget.fail(req);
+        hub.audit.append("core", "replica.join-refused", undefined, { ip: clientIp(req), reason: String(e?.message ?? e).slice(0, 200) });
         return reply.code(403).send({ error: e?.message ?? String(e) });
       }
     });

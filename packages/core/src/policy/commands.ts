@@ -1,8 +1,10 @@
-// Shell lines a brain wants to run outside its sandbox (native-permissions.ts, policy/auto.ts): which only read (they
+// Shell lines a brain wants to run (native-permissions.ts, policy/auto.ts): which only read (inside the sandbox they
 // need nobody's yes), which name a path no agent may touch (refused), and which publish (always the person's call).
 // The words are read the way a shell would, quotes and escapes included; anything that could hide another command
 // (a substitution, a redirection into a file, a heredoc, a background job, a subshell, an unknown variable) is not
-// read at all, and such a line is never "only reading".
+// read at all, and such a line is never "only reading". "Only reading" is a judgement of the words alone: where the
+// shell stands, what a pattern expands to and what a repository's own settings run are not in them, so outside the
+// sandbox it opens nothing by itself.
 import { isAbsolute, normalize, relative } from "node:path";
 
 export interface ShellEnv {
@@ -90,7 +92,9 @@ export function shellParts(line: string, env: ShellEnv): string[][] | undefined 
       word = undefined;
       let j = c === "&" ? i + 2 : i + 1;
       if (line[j] === ">") j++;
+      // `>&1` copies a descriptor; `>&1a` (anything glued on) is the file `1a`, which the shell writes.
       if (line[j] === "&" && /[012]/.test(line[j + 1] ?? "")) {
+        if (!/^(?:[\s;|&]|$)/.test(line.slice(j + 2))) return undefined;
         i = j + 1;
         continue;
       }
@@ -174,6 +178,8 @@ export function longOption(a: string, names: string[]): boolean {
 }
 const withoutLong = (names: string[], short?: RegExp) => (args: string[]) => !args.some((a) => longOption(a, names) || (!!short && !a.startsWith("--") && short.test(a)));
 const positional = (args: string[]) => args.filter((a) => !a.startsWith("-"));
+/** The files a filter is given: `-` is one (its input), so a name after it is the file written. */
+const operands = (args: string[]) => args.filter((a) => a === "-" || !a.startsWith("-"));
 
 /** Programs that only read (files, the repository, the computer), with what would make one write or run something. */
 const READERS: Record<string, (args: string[]) => boolean> = {
@@ -213,8 +219,8 @@ const READERS: Record<string, (args: string[]) => boolean> = {
   // --compress-program runs a program on what it sorts.
   sort: withoutLong(["output", "compress-program"], /^-[A-Za-z]*o/),
   // A second name is the file it writes.
-  uniq: (args) => positional(args).length <= 1,
-  xxd: (args) => !args.some((a) => /^-r/.test(a)) && positional(args).length <= 1,
+  uniq: (args) => operands(args).length <= 1,
+  xxd: (args) => !args.some((a) => /^-r/.test(a)) && operands(args).length <= 1,
   shasum: any,
   sha256sum: any,
   md5: any,
@@ -320,9 +326,51 @@ function roughWords(line: string, env: ShellEnv): string[] {
     .map((w) => w.replace(/\u0000/g, " ").replace(/^~(?=\/|$)/, env.home));
 }
 
+const PATTERN = /[*?[]/;
+
+/** One name of a path against one piece of a shell pattern (`*`, `?`, `[…]`); letter case does not count. */
+function pieceMatches(piece: string, name: string): boolean {
+  let re = "";
+  for (let i = 0; i < piece.length; i++) {
+    const c = piece[i];
+    const close = c === "[" ? piece.indexOf("]", i + 2) : -1;
+    if (c === "*") re += ".*";
+    else if (c === "?") re += ".";
+    else if (close > 0) {
+      const set = piece.slice(i + 1, close).replace(/\\/g, "\\\\").replace(/^[!^]/, "^");
+      re += `[${set}]`;
+      i = close;
+    } else re += c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  }
+  try {
+    return new RegExp(`^${re}$`, "i").test(name);
+  } catch {
+    // A set nobody here can read could be anything.
+    return true;
+  }
+}
+
+/**
+ * The first of `denied` an absolute path with a shell pattern in it could expand to, or into (`~/.ss?/id_rsa`,
+ * `~/.s[sx]h/id_rsa`), unless its plain start already lies in an open folder: a pattern only goes deeper. A leading
+ * dot counts as matched (dotglob, GLOB_DOTS), and two stars as any depth. Undefined for a path with no pattern.
+ */
+export function deniedBehindPattern(path: string, denied: string[], open: (path: string) => boolean): string | undefined {
+  if (!path.startsWith("/") || !PATTERN.test(path)) return undefined;
+  const have = normalize(path).split("/").filter(Boolean);
+  const first = have.findIndex((piece) => PATTERN.test(piece));
+  if (open(`/${have.slice(0, first).join("/")}`)) return undefined;
+  for (const d of denied) {
+    const want = normalize(d).split("/").filter(Boolean);
+    const reaches = want.every((name, i) => i < have.length && (have.slice(0, i + 1).includes("**") || pieceMatches(have[i], name)));
+    if (reaches) return d;
+  }
+  return undefined;
+}
+
 /**
  * The first of `denied` a command names (outside `exempt`, folders or a check of the path named), however it is
- * written: `~`, `$HOME`, quotes, escapes. Letter case does not count (macOS disks ignore it).
+ * written: `~`, `$HOME`, quotes, escapes, a pattern the shell expands. Letter case does not count (macOS disks ignore it).
  */
 export function deniedPathIn(line: string, denied: string[], exempt: string[] | ((path: string) => boolean), env: ShellEnv): string | undefined {
   const open = typeof exempt === "function" ? exempt : (path: string) => exempt.some((e) => inside(path.toLowerCase(), e.toLowerCase()));
@@ -337,6 +385,8 @@ export function deniedPathIn(line: string, denied: string[], exempt: string[] | 
         if (!open(w.slice(at))) return d;
       }
     }
+    const behind = deniedBehindPattern(w, denied, open);
+    if (behind) return behind;
   }
   return undefined;
 }
