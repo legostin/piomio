@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { EgressProxy } from "../src/egress.ts";
 import { FileCache, MediaError, MediaService, fetchImage, imageContentType, imageFileName, parseImageUrl, parseTile, readWorkspaceImage } from "../src/media.ts";
 import { attachmentDisposition, byteRange } from "../src/server/http.ts";
+import { decodePage, parseLinkPreview } from "../src/link-preview.ts";
 
 const PNG = Buffer.from("89504e470d0a1a0a0000000d4948445200000001", "hex");
 const egress = new EgressProxy();
@@ -150,5 +151,93 @@ describe("workspace images", () => {
     expect(await readWorkspaceImage(root, "agent/conv/link.png")).toBeUndefined();
     expect(await readWorkspaceImage(root, "../" + outside.split("/").pop() + "/secret.png")).toBeUndefined();
     expect(await readWorkspaceImage(root, "agent/conv/missing.png")).toBeUndefined();
+  });
+});
+
+describe("link cards", () => {
+  let server: http.Server;
+  let port = 0;
+  const asked: string[] = [];
+  const PAGE = `<!doctype html><html><head><meta charset="utf-8">
+    <title>Fallback title</title>
+    <meta property="og:title" content="Barn owls &amp; their &quot;night&quot; life">
+    <meta name="description" content="  How   owls hunt in the dark. ">
+    <meta property="og:site_name" content='Owl News'>
+    <meta property="og:image" content="/img/owl.jpg">
+    <link rel="mask-icon" href="/mask.svg"><link rel="icon" href="//cdn.public.test/fav.png">
+    </head><body><meta property="og:title" content="not this one"></body></html>`;
+  beforeAll(async () => {
+    server = http.createServer((req, res) => {
+      asked.push(req.url ?? "");
+      const u = new URL(req.url ?? "/", "http://x");
+      if (u.pathname === "/article") res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(PAGE);
+      else if (u.pathname === "/moved") res.writeHead(301, { location: "/article" }).end();
+      else if (u.pathname === "/cp1251") res.writeHead(200, { "content-type": "text/html; charset=windows-1251" }).end(Buffer.from([0x3c, 0x74, 0x69, 0x74, 0x6c, 0x65, 0x3e, 0xcf, 0xf0, 0xe8, 0xe2, 0xe5, 0xf2, 0x3c, 0x2f, 0x74, 0x69, 0x74, 0x6c, 0x65, 0x3e]));
+      else if (u.pathname === "/huge") res.writeHead(200, { "content-type": "text/html" }).end(`<title>Huge</title>${" ".repeat(2 * 1024 * 1024)}`);
+      else if (u.pathname === "/file.pdf") res.writeHead(200, { "content-type": "application/pdf" }).end("%PDF");
+      else res.writeHead(404).end();
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    port = (server.address() as { port: number }).port;
+  });
+  afterAll(() => new Promise<void>((r) => server.close(() => r())));
+  const resolve = async (host: string) => (host === "public.test" ? ["127.0.0.1"] : realResolve(host));
+  const status = async (p: Promise<unknown>) => p.then(() => 200, (e) => (e instanceof MediaError ? e.status : String(e)));
+
+  it("reads a page's head: Open Graph first, entities decoded, addresses made absolute", () => {
+    const url = new URL("https://www.example.com/a/b?x=1");
+    expect(parseLinkPreview(PAGE, url)).toEqual({
+      url: url.href,
+      host: "example.com",
+      title: 'Barn owls & their "night" life',
+      description: "How owls hunt in the dark.",
+      site: "Owl News",
+      image: "https://www.example.com/img/owl.jpg",
+      icon: "https://cdn.public.test/fav.png",
+    });
+    // A bare page: its <title>, the site's /favicon.ico; a picture that is no web address is left out.
+    expect(parseLinkPreview(`<title>\n  Just a  page </title><meta property="og:image" content="javascript:alert(1)">`, url)).toEqual({
+      url: url.href,
+      host: "example.com",
+      title: "Just a page",
+      description: undefined,
+      site: undefined,
+      image: undefined,
+      icon: "https://www.example.com/favicon.ico",
+    });
+    expect(parseLinkPreview(`<title>${"x".repeat(400)}</title>`, url).title).toHaveLength(300);
+    expect(decodePage(Buffer.from([0xcf, 0xf0, 0xe8]), "text/html; charset=windows-1251")).toBe("При");
+    expect(decodePage(Buffer.from("<meta charset=koi8-r>\xd0\xd2", "latin1"), "text/html")).toContain("пр");
+  });
+
+  it("reads a hostile page in linear time", () => {
+    const url = new URL("https://www.example.com/a/b?x=1");
+    const start = performance.now();
+    const pages = ["<meta ".repeat(87_000), `${"<meta".repeat(100_000)}>`, `<meta ${"a".repeat(16_000)}>`.repeat(30), `<meta ${"a ".repeat(8000)}>`.repeat(30), `<meta a='${"b='".repeat(4000)}>`.repeat(30), "<title>".repeat(70_000), "<link ".repeat(80_000)];
+    for (const page of pages) {
+      parseLinkPreview(page, url);
+      decodePage(Buffer.from(page), "text/html");
+    }
+    expect(performance.now() - start).toBeLessThan(1000);
+    expect(parseLinkPreview(`<TITLE>Hi</title><META property="og:image" content="/i.png"><meta property=og:title content=Plain><link rel=icon href=/f.png>`, url)).toMatchObject({ title: "Plain", image: "https://www.example.com/i.png", icon: "https://www.example.com/f.png" });
+  });
+
+  it("fetches the start of a page, follows checked redirects, caches the card and refuses what is no page", async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "owl-links-"));
+    const svc = new MediaService({ dataDir, version: "9.9.9", resolve });
+    const card = await svc.link(`http://public.test:${port}/moved`);
+    expect(card).toMatchObject({ url: `http://public.test:${port}/moved`, host: "public.test", title: 'Barn owls & their "night" life', image: `http://public.test:${port}/img/owl.jpg` });
+    expect((await svc.link(`http://public.test:${port}/cp1251`)).title).toBe("Привет");
+    // Longer than the hub reads: the start is enough.
+    expect((await svc.link(`http://public.test:${port}/huge`)).title).toBe("Huge");
+    expect(await status(svc.link(`http://public.test:${port}/file.pdf`))).toBe(415);
+    expect(await status(svc.link(`http://127.0.0.1:${port}/article`))).toBe(403);
+    expect(await status(svc.link("javascript:alert(1)"))).toBe(400);
+    // From the cache now: nothing goes out again.
+    const before = asked.length;
+    expect(await svc.link(`http://public.test:${port}/moved`)).toEqual(card);
+    expect(asked.length).toBe(before);
+    expect(svc.cachedLink(`http://public.test:${port}/moved`)).toEqual(card);
+    expect(svc.cachedLink(`http://public.test:${port}/never`)).toBeUndefined();
   });
 });
