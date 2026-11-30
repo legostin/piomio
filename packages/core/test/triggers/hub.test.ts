@@ -283,6 +283,20 @@ describe("the hub's trigger engine", () => {
     }
   });
 
+  it("gives a trigger's script the hub's data streams: a webhook's number becomes a point, with no agent woken", async () => {
+    const code = `export default async (s, pio) => { await pio.streams.write("deploys/seconds", s.data.payload.seconds); return { drop: "measured" } }`;
+    const out = await hub.tools.get("trigger_create")!.invoke({ kind: "event", name: "Deploy time", prompt: "Look.", script: { code } }, call);
+    const text = (out.content[0] as { text: string }).text;
+    const id = /trigger (t_[0-9a-f]+)/.exec(text)![1];
+    const secret = /Secret: (\S+)/.exec(text)![1];
+    const r = await fetch(`${base}/hooks/triggers/${id}`, { method: "POST", headers: { "x-piomio-secret": secret, "content-type": "application/json" }, body: JSON.stringify({ seconds: 93 }) });
+    expect(r.status).toBe(202);
+    const stream = await until(() => hub.streams.get("deploys/seconds"), "the script's point");
+    expect(stream).toMatchObject({ kind: "series", owner: `trigger:${id}`, external: false, last: { value: 93 } });
+    expect(hub.store.listTasks({ limit: 50 }).some((t) => t.triggerId === id)).toBe(false);
+    await hub.tools.get("trigger_delete")!.invoke({ id }, call);
+  });
+
   it("marks hub.task.finished as outside content when the task's session read a source tool, though the task was started plain", async () => {
     const created = await hub.tools.get("trigger_create")!.invoke(
       { name: "Finished tasks", prompt: "Look at the result.", on: [{ type: "hub.task.finished" }], script: { code: "export default (s) => ({ note: 'finished ' + s.data.taskId })" } },
