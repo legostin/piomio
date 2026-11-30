@@ -424,6 +424,22 @@ export interface LibraryItem {
   at: ISODate;
 }
 
+/**
+ * The card a chat shows over a link the pointer rests on (GET /api/link-preview). The hub fetches the page only for an
+ * address it decided may go out (policy/pictures.ts); otherwise `held`, and the card names the site until the person
+ * taps Show. `image` and `icon` load through the image proxy.
+ */
+export interface LinkPreview {
+  url: string;
+  host: string;
+  held?: boolean;
+  title?: string;
+  description?: string;
+  site?: string;
+  image?: string;
+  icon?: string;
+}
+
 /** One card of a `news` part. */
 export interface NewsItem {
   title: string;
@@ -1692,6 +1708,62 @@ export interface SpeechStatus {
   downloading?: { item: string; received: number; total: number };
 }
 
+// ---------- Data streams (core streams/) ----------
+
+/** A series is one number over time; items are a set of JSON records by key. */
+export type StreamKind = "series" | "items";
+
+/** How far back a chart looks. */
+export type StreamPeriod = "1h" | "6h" | "24h" | "7d" | "30d";
+
+/**
+ * A data stream: where agents, scripts, triggers and plugins put what changes over time, for dashboards and for
+ * triggers on a condition (docs/superpowers/specs/2026-11-29-dashboards-streams-design.md).
+ */
+export interface Stream {
+  /** str_… */
+  id: string;
+  /** Unique path: "site/api/ms". A first segment equal to a plugin's id is that plugin's. */
+  name: string;
+  kind: StreamKind;
+  /** For the person; the name when nobody set one. */
+  title: string;
+  /** "ms", "%": shown beside values. */
+  unit?: string;
+  /** "agent:<id>" | "trigger:<id>" | "plugin:<id>" | "user": who made it. */
+  owner: string;
+  /** Its title or unit came from outside content: agents get its name and numbers only. */
+  external: boolean;
+  /** Days a series' points are kept. */
+  retentionDays: number;
+  createdAt: string;
+  updatedAt: string;
+  /** A series' newest point. */
+  last?: { at: string; value: number };
+  /** How many items a set holds. */
+  count?: number;
+}
+
+/** A point to write: `at` (ISO) is now when left out. */
+export interface StreamPoint {
+  at?: string;
+  value: number;
+}
+
+/** A record of a set. Lists read `title` and, when present, `text`, `url`, `at`, `state` ("open" | "done") and `tag` of `data`. */
+export interface StreamItem {
+  key: string;
+  at: string;
+  data: Record<string, unknown>;
+  /** It was written from outside content. */
+  external?: boolean;
+}
+
+/** A range of a series: its points when few, else buckets. Times are epoch milliseconds. */
+export type StreamRange =
+  | { kind: "points"; points: Array<[at: number, value: number]> }
+  | { kind: "buckets"; stepMs: number; buckets: Array<[at: number, min: number, avg: number, max: number, n: number]> };
+
 // ---------- Realtime events (hub → web) ----------
 
 export type UiEvent =
@@ -1709,6 +1781,12 @@ export type UiEvent =
   | { type: "feed.post"; data: FeedPost }
   | { type: "page.updated"; data: PageView }
   | { type: "page.deleted"; data: { id: string } }
+  | { type: "stream.updated"; data: Stream }
+  | { type: "stream.deleted"; data: { id: string } }
+  /** New points of a series, gathered (at most one event a second per stream): [at ms, value]. */
+  | { type: "stream.points"; data: { id: string; points: Array<[number, number]> } }
+  /** A set's items changed: re-read them. */
+  | { type: "stream.items"; data: { id: string } }
   | { type: "task.updated"; data: Task }
   | { type: "notification.created"; data: Notification }
   | { type: "inbox.changed"; data: { unread: number } }

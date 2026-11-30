@@ -193,6 +193,18 @@ const MIGRATIONS: string[] = [
   `alter table tasks add column script text;`,
   // The computers a skill belongs to (skills.ts SkillMachines): JSON list of computer ids; no row = not bound.
   `create table skill_machines(skill text primary key, machines text not null);`,
+  // Data streams (streams/store.ts): what agents, scripts, triggers and plugins write for dashboards and for triggers
+  // on a condition. A series' points are kept as chunks: a row is a run of points from `start` (its first point's
+  // time, ms) with their summary, `data` the points packed; only the leading hub writes, so rows never collide. A
+  // set's items are a row per key. Replicated (cluster.ts).
+  `create table streams(id text primary key, name text not null unique, kind text not null, title text not null, unit text,
+    owner text not null, external integer not null default 0, retention_days integer not null default 30,
+    created_at text not null, updated_at text not null);
+  create table stream_chunks(stream_id text not null, start integer not null, n integer not null, min real not null,
+    max real not null, sum real not null, last_at integer not null, last real not null, data text not null,
+    primary key(stream_id, start));
+  create table stream_items(stream_id text not null, key text not null, at text not null, external integer not null default 0,
+    data text not null, primary key(stream_id, key));`,
   // What an invite is for (invites.ts): a device (a computer or a phone) or a replica of the hub, which gets all the
   // hub holds. Invites from before were all for devices.
   `alter table invites add column kind text not null default 'device';`,
