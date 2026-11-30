@@ -9,7 +9,8 @@ import type { ToolResult } from "@piomio/shared";
 import { hostMatches } from "@piomio/shared";
 import type { QuickModel } from "../bare-ask.ts";
 import type { ToolGateway, TriggerCaller } from "../tools/gateway.ts";
-import type { FetchLike } from "./host.ts";
+import type { StreamWrite } from "../streams/store.ts";
+import type { FetchLike, PipelineStreams } from "./host.ts";
 import { truncateBytes } from "./prompt.ts";
 import type { HostCall } from "./sandbox.ts";
 import { formatLocal } from "./schedule.ts";
@@ -56,6 +57,11 @@ export interface PioDeps {
   /** Takes one quick-model check from the day's triagePerDay; false when none is left. */
   triageBudget: () => boolean;
   store: TriggerStore;
+  /**
+   * The hub's data streams (pio.streams): `write` checks the write and holds it for the run's outcome (pipeline.ts);
+   * unset: stream calls are refused.
+   */
+  streams?: { read: PipelineStreams["read"]; write(name: string, w: StreamWrite): void };
   /** Lets the run's egress token and connections go; close() calls it once nothing is in flight. */
   release?: () => void;
   /** How long close() waits for calls still out, at most (default and cap 5 s). */
@@ -281,6 +287,24 @@ export function pioFor(d: PioDeps): PioRun {
     return notes.map((x) => x.text);
   }
 
+  const NO_STREAMS = "pio.streams is not available here";
+
+  /** A number is a series' value now; an object is the write as it is ({ value, at }, { points }, { item }, { items, replace }, { remove }). */
+  function streamsWrite(name: unknown, value: unknown): void {
+    if (!d.streams) throw new Error(NO_STREAMS);
+    const w = value && typeof value === "object" && !Array.isArray(value) ? (value as StreamWrite) : ({ value } as StreamWrite);
+    d.streams.write(name as string, w);
+  }
+
+  function streamsRead(name: unknown, o: unknown): unknown {
+    if (!d.streams) throw new Error(NO_STREAMS);
+    const r = d.streams.read(name as string, o && typeof o === "object" ? (o as { last?: number; sinceMin?: number }) : {});
+    if (r.kind === "series") return r;
+    // Records written from outside content are outside content for the run that reads them.
+    if (r.external) external = true;
+    return { kind: r.kind, items: r.items };
+  }
+
   async function dispatch(name: string, args: unknown[]): Promise<unknown> {
     switch (name) {
       case "tools.call":
@@ -302,6 +326,11 @@ export function pioFor(d: PioDeps): PioRun {
       }
       case "notes.recent":
         return recent(args[0]);
+      case "streams.write":
+        streamsWrite(args[0], args[1]);
+        return undefined;
+      case "streams.read":
+        return streamsRead(args[0], args[1]);
       default:
         throw new Error(`unknown pio call ${name}`);
     }

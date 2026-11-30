@@ -2,10 +2,10 @@
 // Old page URLs (/brains, /plugins, …) still work: they open the matching panel section over the chat.
 
 import type { ComponentType } from "react";
-import { AlarmClock, Bot, Brain, ChartBar, Inbox, Laptop, ListChecks, Puzzle, Server, SlidersHorizontal, Smartphone, Sparkles, type LucideProps } from "lucide-react";
+import { Activity, AlarmClock, Bot, Brain, ChartBar, Inbox, Laptop, ListChecks, Puzzle, Server, SlidersHorizontal, Smartphone, Sparkles, type LucideProps } from "lucide-react";
 import type { MessageKey } from "../i18n";
 
-export type CoreSection = "settings" | "agents" | "brains" | "plugins" | "machines" | "devices" | "mcp" | "skills" | "triggers" | "tasks" | "notifications" | "spend";
+export type CoreSection = "settings" | "agents" | "brains" | "plugins" | "machines" | "devices" | "mcp" | "skills" | "triggers" | "streams" | "tasks" | "notifications" | "spend";
 /** A core section, or "plugin:<route key>" for a page a UI plugin added to the navigation. */
 export type PanelSection = CoreSection | `plugin:${string}`;
 
@@ -24,6 +24,7 @@ export const SECTIONS: SectionDef[] = [
   { id: "skills", path: "/skills", label: "nav.skills", hint: "panel.hint.skills", icon: Sparkles, group: "assistant" },
   // In the place the Triggers plugin's page had, at its address: a plugin page at a section's address gives way to it.
   { id: "triggers", path: "/triggers", label: "nav.triggers", hint: "panel.hint.triggers", icon: AlarmClock, group: "assistant" },
+  { id: "streams", path: "/streams", label: "nav.streams", hint: "panel.hint.streams", icon: Activity, group: "assistant" },
   { id: "tasks", path: "/tasks", label: "nav.tasks", hint: "panel.hint.tasks", icon: ListChecks, group: "activity" },
   { id: "notifications", path: "/inbox", label: "nav.notifications", hint: "panel.hint.notifications", icon: Inbox, group: "activity" },
   { id: "spend", path: "/spend", label: "nav.spend", hint: "panel.hint.spend", icon: ChartBar, group: "activity" },
