@@ -44,6 +44,8 @@ interface State {
   slowList?: number;
   /** The list is still loading: only this many of the most recent chats are known without waiting. */
   partial?: number;
+  /** A chat's messages take this long. */
+  slowHistory?: number;
   onMessage: Set<(m: TgMessage, chat: TgChat) => void>;
   onEdit: Set<(m: TgMessage, chat: TgChat) => void>;
   onDelete: Set<(chatId: string | undefined, ids: number[]) => void>;
@@ -98,6 +100,7 @@ const control = createServer(async (req, res) => {
       return send({ ok: true });
     case "/slow":
       state.slowList = b.ms || undefined;
+      state.slowHistory = b.history || undefined;
       return send({ ok: true });
     case "/revoke":
       state.fixture.sessions = [];
@@ -176,6 +179,7 @@ const factory: TgClientFactory = () => {
     },
     async history(chatId, { limit, beforeId }) {
       state.histories++;
+      if (state.slowHistory) await new Promise((r) => setTimeout(r, state.slowHistory));
       if (state.flood) throw new RateLimited(state.flood);
       return sorted(chatId).filter((m) => !beforeId || m.id < beforeId).slice(0, limit).map(strip);
     },

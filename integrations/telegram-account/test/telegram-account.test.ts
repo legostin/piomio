@@ -643,6 +643,20 @@ describe("reacting to messages: rules, mentions and threads", () => {
     await until(() => r.h.coreCalls.some((c) => c.method === "signals.activity" && c.params.closed === true && c.params.thread === ANNA.id), "the closed call");
     await r.h.stopSignal(current);
   });
+
+  it("emits nothing for a chat closed while its history was still coming", async () => {
+    await r.post("/exception", { chatId: ANNA.id, to: "open" });
+    current = await r.h.subscribeSignal("message", RULES);
+    await r.control("/slow", { history: 300 });
+    const asked = (await r.control("/state")).histories;
+    await r.control("/incoming", { chatId: ANNA.id, message: { text: "Secret plans", sender: "Anna Petrova" } });
+    await until(async () => (await r.control("/state")).histories > asked, "the fill asked for");
+    await r.post("/exception", { chatId: ANNA.id, to: "closed" });
+    await new Promise((res) => setTimeout(res, 500));
+    await r.control("/slow", {});
+    expect(mine()).toHaveLength(0);
+    await r.h.stopSignal(current);
+  });
 });
 
 describe("the session over time", () => {
