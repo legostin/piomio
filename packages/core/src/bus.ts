@@ -1,6 +1,6 @@
 // In-process event bus. Web clients and plugin subscribers are attached by the server and plugin host.
 
-import type { AgentDraft, BrainLoginState, DeviceNetwork, Feed, FeedPost, GroupChat, InviteUsed, MachineActivity, PageView, RemoteView, ReplicaState, SpeechStatus, TeamMember, UiEvent } from "@piomio/shared";
+import type { AgentDraft, BrainLoginState, DeviceNetwork, Feed, FeedPost, GroupChat, InviteUsed, MachineActivity, PageView, RemoteView, ReplicaState, SpeechStatus, Stream, TeamMember, UiEvent } from "@piomio/shared";
 
 /** A hub's launch or wake, as the leading hub tells its triggers. */
 export interface HubStarted {
@@ -33,6 +33,12 @@ export type BusEvents = {
   /** A page was made or changed (pages.ts), or deleted. */
   "page.updated": PageView;
   "page.deleted": { id: string };
+  /** A data stream was made or its title, unit or keeping changed; deleted; new points of a series (gathered, at most
+   *  one event a second per stream: [at ms, value]); a set's items changed (streams/store.ts). */
+  "stream.updated": Stream;
+  "stream.deleted": { id: string };
+  "stream.points": { id: string; points: Array<[number, number]> };
+  "stream.items": { id: string };
   "task.updated": any;
   "notification.created": any;
   "notification.feedback": any;
@@ -141,6 +147,10 @@ export function toUiEvent(name: string, payload: any): UiEvent | null {
     case "feed.post":
     case "page.updated":
     case "page.deleted":
+    case "stream.updated":
+    case "stream.deleted":
+    case "stream.points":
+    case "stream.items":
     case "task.updated":
     case "notification.created":
     case "inbox.changed":

@@ -124,6 +124,7 @@ export default defineConfig(({ mode }) => ({
       "@piomio/shared/commands": resolve(import.meta.dirname, "../shared/src/commands.ts"),
       "@piomio/shared/replies": resolve(import.meta.dirname, "../shared/src/replies.ts"),
       "@piomio/shared/models": resolve(import.meta.dirname, "../shared/src/models.ts"),
+      "@piomio/shared/streams": resolve(import.meta.dirname, "../shared/src/streams.ts"),
     },
   },
   build: {
@@ -135,8 +136,25 @@ export default defineConfig(({ mode }) => ({
     ...(mode === "demo"
       ? { rollupOptions: { input: resolve(import.meta.dirname, "demo.html") } }
       : // The libraries in a file of their own: a release usually changes only our code, and a browser keeps the rest.
-        // Leaflet and the icon set load only when they are needed.
-        { rolldownOptions: { output: { advancedChunks: { groups: [{ name: "vendor", test: /node_modules[\\/](?!leaflet|lucide-react)/ }] } } } }),
+        // Leaflet and the icon set load only when they are needed, and so do charts (recharts with what only it brings:
+        // d3, redux): a chart is first drawn in Settings → Data streams. Small things recharts shares with the rest
+        // (use-sync-external-store, which the router uses too) stay in "vendor": named here, they would make the app
+        // load the charts at its start.
+        {
+          rolldownOptions: {
+            output: {
+              advancedChunks: {
+                // A group holds only what its test names: with their dependencies along, React would move into
+                // "charts" and the app would load the charts at its start.
+                includeDependenciesRecursively: false,
+                groups: [
+                  { name: "charts", priority: 2, test: /node_modules[\\/](?:recharts|d3-[a-z-]+|victory-vendor|@reduxjs|react-redux|redux|redux-thunk|immer|reselect|decimal\.js-light|es-toolkit|internmap)[\\/]/ },
+                  { name: "vendor", priority: 1, test: /node_modules[\\/](?!leaflet|lucide-react)/ },
+                ],
+              },
+            },
+          },
+        }),
   },
   server: {
     port: 5173,

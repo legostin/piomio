@@ -11,6 +11,8 @@ import { readFile, realpath, stat } from "node:fs/promises";
 import { basename, dirname, extname, join, sep } from "node:path";
 import { pinnedLookup } from "./egress.ts";
 import { PicturePreviews } from "./picture-previews.ts";
+import { decodePage, parseLinkPreview } from "./link-preview.ts";
+import type { LinkPreview } from "@piomio/shared";
 
 /**
  * Largest image an agent can show from its workspace, or a channel gets inline: a PNG render or a full-size screenshot
@@ -24,6 +26,16 @@ export const TILE_TTL_MS = 30 * 24 * 3600_000;
 /** API answers pages fetch (a forecast) stay fresh this long. */
 export const API_TTL_MS = 10 * 60_000;
 const MAX_API_BYTES = 2 * 1024 * 1024;
+/** A link's card stays fresh this long; the start of its page is all that is read. */
+export const LINK_TTL_MS = 24 * 3600_000;
+const MAX_PAGE_BYTES = 512 * 1024;
+
+/** The page types a link's card is read from, with their charset; anything else gets no card. */
+export function pageContentType(header: string | undefined): string | undefined {
+  const h = (header ?? "").trim().toLowerCase();
+  const t = h.split(";")[0].trim();
+  return t === "text/html" || t === "application/xhtml+xml" ? h : undefined;
+}
 /** tile.openstreetmap.org serves zoom levels 0–19. */
 export const MAX_TILE_ZOOM = 19;
 const MAX_TILE_BYTES = 1024 * 1024;
@@ -136,6 +148,8 @@ export interface FetchOptions {
   contentType?: (header: string | undefined) => string | undefined;
   /** Hosts the fetch may reach, checked on every redirect hop too; any by default. */
   hostAllowed?: (host: string) => boolean;
+  /** Keep the first `maxBytes` of a longer body instead of refusing it (a page's head is all a preview needs). */
+  truncate?: boolean;
 }
 
 interface Upstream {
@@ -169,7 +183,7 @@ function requestOnce(url: URL, addrs: string[], o: FetchOptions): Promise<Upstre
           reject(new MediaError(415, o.contentType ? "media.badType" : "media.notImage"));
           return;
         }
-        if (Number(res.headers["content-length"] ?? 0) > o.maxBytes) {
+        if (!o.truncate && Number(res.headers["content-length"] ?? 0) > o.maxBytes) {
           res.destroy();
           reject(new MediaError(413, "media.tooLarge"));
           return;
@@ -178,6 +192,12 @@ function requestOnce(url: URL, addrs: string[], o: FetchOptions): Promise<Upstre
         let size = 0;
         res.on("data", (c: Buffer) => {
           size += c.length;
+          if (size > o.maxBytes && o.truncate) {
+            chunks.push(c.subarray(0, c.length - (size - o.maxBytes)));
+            res.destroy();
+            resolve({ status, type, body: Buffer.concat(chunks) });
+            return;
+          }
           if (size > o.maxBytes) {
             res.destroy();
             reject(new MediaError(413, "media.tooLarge"));
@@ -201,11 +221,12 @@ function requestOnce(url: URL, addrs: string[], o: FetchOptions): Promise<Upstre
 
 /** GET an image: every hop is resolved and checked, at most a few redirects, only image/* bodies within the limit. */
 export async function fetchImage(url: URL, o: FetchOptions): Promise<{ data: Buffer; type: string }> {
-  return fetchChecked(url, o);
+  const { data, type } = await fetchChecked(url, o);
+  return { data, type };
 }
 
-/** GET with the checks of fetchImage, for the body types and hosts `o` allows. */
-export async function fetchChecked(url: URL, o: FetchOptions): Promise<{ data: Buffer; type: string }> {
+/** GET with the checks of fetchImage, for the body types and hosts `o` allows; `url` is where it ended after redirects. */
+export async function fetchChecked(url: URL, o: FetchOptions): Promise<{ data: Buffer; type: string; url: URL }> {
   let current = url;
   for (let hop = 0; ; hop++) {
     if (o.hostAllowed && !o.hostAllowed(current.hostname)) throw new MediaError(403, "media.hostNotAllowed", current.hostname);
@@ -223,7 +244,7 @@ export async function fetchChecked(url: URL, o: FetchOptions): Promise<{ data: B
       continue;
     }
     if (r.status !== 200 || !r.body || !r.type) throw new MediaError(502, "media.unavailable", `upstream ${r.status}`);
-    return { data: r.body, type: r.type };
+    return { data: r.body, type: r.type, url: current };
   }
 }
 
@@ -312,6 +333,7 @@ export class MediaService {
   private media: FileCache;
   private tiles: FileCache;
   private apis: FileCache;
+  private links: FileCache;
   private o: MediaServiceOptions;
   private inflight = new Map<string, Promise<{ data: Buffer; type: string }>>();
   private tileLimit = new Limiter(TILE_CONNECTIONS);
@@ -324,6 +346,7 @@ export class MediaService {
     this.media = new FileCache(join(o.dataDir, "cache", "media"), MEDIA_TTL_MS);
     this.tiles = new FileCache(join(o.dataDir, "cache", "tiles"), TILE_TTL_MS);
     this.apis = new FileCache(join(o.dataDir, "cache", "api"), API_TTL_MS);
+    this.links = new FileCache(join(o.dataDir, "cache", "links"), LINK_TTL_MS);
     this.previews = new PicturePreviews(join(o.dataDir, "cache", "previews"));
   }
 
@@ -401,7 +424,7 @@ export class MediaService {
         });
         this.apis.put(`${key}.type`, got.type);
         this.apis.put(key, got.data);
-        return got;
+        return { data: got.data, type: got.type };
       } catch (e) {
         if (cached && type && e instanceof MediaError && e.status === 502) return { data: cached.data, type };
         throw e;
@@ -409,8 +432,56 @@ export class MediaService {
     });
   }
 
+  /**
+   * The card of a link (title, description, picture), read from the start of its page and cached for a day. Only for
+   * addresses the hub decided may go out: the caller checks (policy/pictures.ts).
+   */
+  async link(raw: unknown): Promise<LinkPreview> {
+    const url = parseImageUrl(raw);
+    if (!url) throw new MediaError(400, "media.badUrl");
+    const key = createHash("sha256").update(url.href).digest("hex");
+    const cached = this.cachedLink(url.href, true);
+    if (cached) return cached;
+    const got = await this.once(`l:${key}`, async () => {
+      try {
+        const page = await fetchChecked(url, {
+          resolve: this.o.resolve,
+          userAgent: this.userAgent,
+          maxBytes: MAX_PAGE_BYTES,
+          truncate: true,
+          timeoutMs: 10_000,
+          accept: "text/html,application/xhtml+xml;q=0.9,*/*;q=0.1",
+          contentType: pageContentType,
+        });
+        const card = parseLinkPreview(decodePage(page.data, page.type), url, page.url);
+        const data = Buffer.from(JSON.stringify(card));
+        this.links.put(key, data);
+        return { data, type: "application/json" };
+      } catch (e) {
+        const stale = this.cachedLink(url.href);
+        if (stale && e instanceof MediaError && e.status === 502) return { data: Buffer.from(JSON.stringify(stale)), type: "application/json" };
+        throw e;
+      }
+    });
+    return JSON.parse(got.data.toString("utf8")) as LinkPreview;
+  }
+
+  /** A link's card read before, without going out; `fresh`: only one still fresh. */
+  cachedLink(raw: unknown, fresh = false): LinkPreview | undefined {
+    const url = parseImageUrl(raw);
+    if (!url) return undefined;
+    const hit = this.links.get(createHash("sha256").update(url.href).digest("hex"));
+    if (!hit || (fresh && !hit.fresh)) return undefined;
+    try {
+      return JSON.parse(hit.data.toString("utf8")) as LinkPreview;
+    } catch {
+      return undefined;
+    }
+  }
+
   /** Drop cache entries nobody used for a long time. */
   prune(): void {
+    this.links.prune();
     this.media.prune();
     this.tiles.prune();
     this.apis.prune();
