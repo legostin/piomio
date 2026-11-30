@@ -98,6 +98,19 @@ export function createCoreCall(hub: Hub) {
         hub.runner.tellAgent(conv.id, text, { taint: true });
         return { conversationId: conv.id, delivered: "dialog" };
       }
+      // The person wrote in a thread of one of this plugin's signal types, or its chat closed to agents: the questions
+      // the triggers asked about it are settled (signals/asks.ts).
+      case "signals.activity": {
+        const type = String(p.type ?? "");
+        const thread = String(p.thread ?? "").slice(0, 64);
+        if (!/^[a-z][a-z0-9_]{0,40}$/.test(type) || !thread) throw new Error("type and thread are required");
+        const asks = hub.triggers.engine?.asks;
+        if (!asks) return { ok: true };
+        const full = `${pluginId}.${type}`;
+        if (p.closed === true) await asks.closed(full, thread);
+        else await asks.activity(full, thread, typeof p.at === "string" && !Number.isNaN(Date.parse(p.at)) ? new Date(p.at).toISOString() : undefined);
+        return { ok: true };
+      }
       case "agents.presence": {
         // A companion's live state on the team list: only an agent this plugin ships (its agents dir).
         const id = String(p.agentId ?? "");
@@ -246,6 +259,15 @@ export function createCoreCall(hub: Hub) {
       case "machines.list":
         // The computers tasks run on: the hub's own first (id "local"), then the paired ones.
         return hub.runner.computers().map((c) => ({ id: c.id, name: c.name, status: c.online ? "online" : "offline" }));
+      // A tap on a question's button in a channel (the Telegram bot): signed, so only the hub's own buttons count.
+      case "asks.answer": {
+        const value = p.value;
+        if (value !== "research" && value !== "dismiss") throw new Error("value must be research or dismiss");
+        if (typeof p.token !== "string" || !p.token) throw new Error("token is required");
+        const asks = hub.triggers.engine?.asks;
+        if (!asks) throw new Error("triggers are not running");
+        return asks.answer(String(p.id ?? "").slice(0, 64), value, p.token);
+      }
       case "notifications.feedback": {
         const n = hub.notifier.feedback(String(p.id), p.value, String(p.token ?? ""));
         return { id: n.id, feedback: n.feedback };

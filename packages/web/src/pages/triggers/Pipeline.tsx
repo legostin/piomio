@@ -3,7 +3,7 @@
 
 import { useState, type ReactNode } from "react";
 import { Bot, ChevronRight, Code, Radio, ShieldCheck, Sparkles, type LucideIcon } from "lucide-react";
-import { builtinSource, configLines, describeMatch, formatAt, sourceLabel, webhookCheck, type TriggerView } from "../../lib/triggers";
+import { builtinSource, configLines, describeMatch, formatAt, sourceLabel, webhookCheck, type TriggerView, askLine } from "../../lib/triggers";
 import { t } from "../../i18n";
 import { CopyButton, cx } from "../../components/ui";
 import { Mono, Muted, Section } from "./parts";
@@ -134,6 +134,7 @@ export function Pipeline({ tr, tz, agentName }: { tr: TriggerView; tz: string; a
             <Muted>{t("triggers.pipeline.triageHint")}</Muted>
             <p className="rounded-xl bg-surface-2/60 px-3 py-2 text-sm whitespace-pre-wrap">{tr.triage.brief}</p>
             {tr.triagePerDay ? <Muted>{t("triggers.pipeline.triagePerDay", { n: tr.triagePerDay })}</Muted> : null}
+            {tr.ask ? <Muted>{askLine(tr.ask)}</Muted> : null}
           </Step>
         )}
         <Step icon={Bot} title={t("triggers.pipeline.does", { agent: agentName })} last>

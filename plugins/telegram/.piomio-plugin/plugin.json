@@ -49,7 +49,7 @@
   "permissions": {
     "network": ["api.telegram.org"],
     "vault": ["telegram_bot_token"],
-    "core": ["channels.inbound", "approvals.resolve", "notifications.feedback", "tasks.list", "settings.get", "ui.emit"],
+    "core": ["channels.inbound", "approvals.resolve", "notifications.feedback", "asks.answer", "tasks.list", "settings.get", "ui.emit"],
     "ui": ["settings.section"]
   }
 }

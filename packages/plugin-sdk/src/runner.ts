@@ -122,6 +122,7 @@ function sendSignal(type: string, data: unknown, o: SignalEmitOptions | undefine
     data: JSON.parse(text),
     ...(o?.key !== undefined ? { key: o.key } : {}),
     ...(o?.subject !== undefined ? { subject: o.subject } : {}),
+    ...(o?.thread !== undefined ? { thread: o.thread } : {}),
     ...(subscription !== undefined ? { subscription } : {}),
   };
   void peer.request("signals.emit", params, { timeoutMs: 30_000 }).catch((e: any) => signalLog("warn", `signal ${type} was refused: ${e?.message ?? e}`));

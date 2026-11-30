@@ -604,6 +604,22 @@ export class TelegramBot {
       }
       return;
     }
+    const ask = /^q:([^:]+):([rd]):(.+)$/.exec(data);
+    if (ask) {
+      const value = ask[2] === "r" ? "research" : "dismiss";
+      try {
+        const r = await this.ctx.core.call<{ status: string }>("asks.answer", { id: ask[1], value, token: ask[3] });
+        // Which question it was: the row's first button names it when there are several.
+        const row = msg.reply_markup?.inline_keyboard?.find((b) => b.some((x) => x.callback_data?.startsWith(`q:${ask[1]}:`)));
+        const name = /^[^:]*:\s*(.+)$/.exec(row?.[0]?.text ?? "")?.[1];
+        const label = this.t(`ask.${r.status}`);
+        await answer(label);
+        await this.markOutcome(msg, name ? `${name}: ${label}` : label, (b) => !b.callback_data?.startsWith(`q:${ask[1]}:`));
+      } catch (e: any) {
+        await answer(this.t("callback.error", { error: e?.message ?? String(e) }), true);
+      }
+      return;
+    }
     const f = /^f:([^:]+):([ulo]):(.+)$/.exec(data);
     if (f) {
       const value = ({ u: "useful", l: "less", o: "off" } as const)[f[2] as "u" | "l" | "o"];
@@ -621,10 +637,11 @@ export class TelegramBot {
   }
 
   /** Append the outcome to the message and drop the callback buttons (URL buttons stay). */
-  private async markOutcome(msg: TgMessage, label: string): Promise<void> {
+  /** `stays`: callback buttons that stay too (the other questions of the same message). */
+  private async markOutcome(msg: TgMessage, label: string, stays?: (b: InlineButton) => boolean): Promise<void> {
     const api = this.api;
     if (!api) return;
-    const keep = (msg.reply_markup?.inline_keyboard ?? []).map((row) => row.filter((b) => b.url)).filter((row) => row.length);
+    const keep = (msg.reply_markup?.inline_keyboard ?? []).map((row) => row.filter((b) => b.url || (stays && b.callback_data && stays(b)))).filter((row) => row.length);
     const base = { chat_id: msg.chat.id, message_id: msg.message_id };
     const html = `${entitiesToHtml(msg.text ?? "", msg.entities)}\n\n<b>${escapeHtml(label)}</b>`;
     try {
@@ -660,6 +677,14 @@ export class TelegramBot {
         footer = `\n\n${this.t("approval.footer", { link: escapeHtml(msg.link) })}`;
         if (isPublicHttpUrl(msg.link, { httpsOnly: true })) buttons.push([{ text: this.t("button.console"), url: msg.link }]);
       }
+    }
+    // Questions about conversations: a row each, Research and Not needed (named by the conversation when there are several).
+    for (const q of msg.asks ?? []) {
+      const row = [
+        { text: msg.asks!.length > 1 ? this.t("button.researchOf", { name: q.label }) : this.t("button.research"), callback_data: `q:${q.id}:r:${q.tokens.research}` },
+        { text: this.t("button.dismiss"), callback_data: `q:${q.id}:d:${q.tokens.dismiss}` },
+      ];
+      if (row.every((b) => fitsCallback(b.callback_data))) buttons.push(row);
     }
     if (msg.feedback) {
       const id = msg.feedback.notificationId;

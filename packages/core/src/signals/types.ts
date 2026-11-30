@@ -23,16 +23,20 @@ export interface Signal {
   data: unknown;
   key?: string;
   subject?: string;
+  /** The conversation it belongs to (a source's thread: a chat's id): handled with the thread's other signals. */
+  thread?: string;
+  /** Top-level data fields the journal does not keep (the source's declaration says which). */
+  transient?: string[];
   external: boolean;
 }
 
 /** What a trigger's script (or the triage step) decides. */
 export type Verdict = { drop: string } | { note: string } | { wake: string; context?: unknown } | { triage: unknown };
-export type Outcome = "drop" | "note" | "wake";
+export type Outcome = "drop" | "note" | "wake" | "ask";
 
 /** One step of a run through the pipeline, for the journal. */
 export interface StageRecord {
-  stage: "match" | "dedup" | "batch" | "script" | "triage" | "outcome";
+  stage: "match" | "dedup" | "batch" | "script" | "triage" | "thread" | "outcome";
   verdict?: string;
   why?: string;
   ms?: number;
@@ -118,6 +122,11 @@ export interface Trigger {
   weekdays?: number[];
   /** Subscriptions to non-built-in sources (kind "signal" needs at least one). */
   on?: Subscription[];
+  /**
+   * Asks the person instead of waking the agent (signals carrying a thread): a question with Research / Not needed,
+   * sent `graceSec` after it is decided, at most `perHour` question messages an hour (asks.ts).
+   */
+  ask?: { graceSec: number; perHour: number };
   /** Collect signals for windowSec seconds (at most max) and handle them as one run. */
   batch?: { windowSec: number; max?: number };
   /** Code that looks at signals and returns a Verdict; fetches only from `hosts`. */
@@ -178,6 +187,8 @@ export interface TriggerInput {
   /** Subscriptions; null clears them. Built-in sources (see BUILTIN_SOURCES) become the kind and its fields in normalizeOn. */
   on?: Subscription[] | null;
   batch?: { windowSec: number; max?: number } | null;
+  /** Ask the person instead of waking the agent: true takes the defaults (300 s, 6 an hour); null or false clears it. */
+  ask?: { graceSec?: number; perHour?: number } | boolean | null;
   script?: { code: string; hosts?: string[] } | null;
   triage?: { brief: string } | null;
   triagePerDay?: number | null;

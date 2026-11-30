@@ -44,13 +44,17 @@ interface State {
   slowList?: number;
   /** The list is still loading: only this many of the most recent chats are known without waiting. */
   partial?: number;
+  /** A chat's messages take this long. */
+  slowHistory?: number;
   onMessage: Set<(m: TgMessage, chat: TgChat) => void>;
+  onEdit: Set<(m: TgMessage, chat: TgChat) => void>;
+  onDelete: Set<(chatId: string | undefined, ids: number[]) => void>;
   onSignedOut: Set<() => void>;
   nextId: number;
 }
 
 const file = process.env.TELEGRAM_ACCOUNT_TEST_FIXTURE!;
-const state: State = { fixture: JSON.parse(readFileSync(file, "utf8")), sent: [], loggedOut: 0, open: 0, passwords: [], searches: 0, histories: 0, onMessage: new Set(), onSignedOut: new Set(), nextId: 9000 };
+const state: State = { fixture: JSON.parse(readFileSync(file, "utf8")), sent: [], loggedOut: 0, open: 0, passwords: [], searches: 0, histories: 0, onMessage: new Set(), onEdit: new Set(), onDelete: new Set(), onSignedOut: new Set(), nextId: 9000 };
 
 const body = (req: import("node:http").IncomingMessage) =>
   new Promise<any>((resolve) => {
@@ -74,6 +78,19 @@ const control = createServer(async (req, res) => {
       for (const cb of state.onMessage) cb(m, chat);
       return send({ id: m.id });
     }
+    case "/edit": {
+      const chat = state.fixture.chats.find((c) => c.id === b.chatId)!;
+      const m = (state.fixture.messages[chat.id] ?? []).find((x) => x.id === b.id)!;
+      m.text = b.text;
+      for (const cb of state.onEdit) cb({ ...m }, chat);
+      return send({ ok: true });
+    }
+    case "/delete": {
+      // A deletion as Telegram sends it: the chat named only for channels and supergroups.
+      for (const list of Object.values(state.fixture.messages)) for (let i = list.length - 1; i >= 0; i--) if (b.ids.includes(list[i].id) && (!b.chatId || list[i].chatId === b.chatId)) list.splice(i, 1);
+      for (const cb of state.onDelete) cb(b.chatId ?? undefined, b.ids);
+      return send({ ok: true });
+    }
     case "/flood":
       state.flood = b.seconds || undefined;
       state.floodList = !!b.seconds && b.list === true;
@@ -83,6 +100,7 @@ const control = createServer(async (req, res) => {
       return send({ ok: true });
     case "/slow":
       state.slowList = b.ms || undefined;
+      state.slowHistory = b.history || undefined;
       return send({ ok: true });
     case "/revoke":
       state.fixture.sessions = [];
@@ -161,6 +179,7 @@ const factory: TgClientFactory = () => {
     },
     async history(chatId, { limit, beforeId }) {
       state.histories++;
+      if (state.slowHistory) await new Promise((r) => setTimeout(r, state.slowHistory));
       if (state.flood) throw new RateLimited(state.flood);
       return sorted(chatId).filter((m) => !beforeId || m.id < beforeId).slice(0, limit).map(strip);
     },
@@ -190,6 +209,18 @@ const factory: TgClientFactory = () => {
     onMessage(cb) {
       state.onMessage.add(cb);
       const off = () => state.onMessage.delete(cb);
+      offs.push(off);
+      return off;
+    },
+    onEdit(cb) {
+      state.onEdit.add(cb);
+      const off = () => state.onEdit.delete(cb);
+      offs.push(off);
+      return off;
+    },
+    onDelete(cb) {
+      state.onDelete.add(cb);
+      const off = () => state.onDelete.delete(cb);
       offs.push(off);
       return off;
     },

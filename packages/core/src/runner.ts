@@ -2534,10 +2534,13 @@ export class SessionRunner {
 
   /**
    * Whether a card the hub delivered came from outside content: the digest (its writer reads the channels' posts and
-   * runs tainted), or one from a task or conversation that read some (a report run that browsed, a check's alert).
+   * runs tainted), a question about a conversation, or one from a task or conversation that read some (a report run
+   * that browsed, a check's alert).
    */
   private cardFromOutside(m: Message, p: NotificationPart): boolean {
     if (cardKind(p) === "digest") return true;
+    // A question about a conversation (a trigger that asks) sums up, or quotes, a stranger's message.
+    if (p.ask) return true;
     const n = p.notificationId ? this.d.notifier.get(p.notificationId) : undefined;
     const taskId = m.taskId ?? n?.taskId;
     const task = taskId ? this.d.store.getTask(taskId) : undefined;

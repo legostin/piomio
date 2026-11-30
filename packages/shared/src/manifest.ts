@@ -122,6 +122,11 @@ export const SignalDeclSchema = z.object({
   config: z.record(z.string(), z.unknown()).optional(),
   sample: z.unknown().optional(),
   external: z.boolean().default(true),
+  /**
+   * Top-level data fields a trigger's run uses but the hub does not keep: dropped from its journal (the recent
+   * messages of a conversation, read again from the source when needed). Each must be a property of `data`.
+   */
+  transient: z.array(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,40}$/)).max(10).optional(),
 });
 export type SignalDecl = z.infer<typeof SignalDeclSchema>;
 
@@ -209,6 +214,8 @@ export const CORE_METHODS = [
   "plugins.enabled", // { id } → { enabled }: is another plugin on (an ability whose card is a plugin of its own, e.g. browser-traffic)
   "quick.ask", // { prompt, system? } → { text }: one bare question to the hub's quick model (a signed-in brain's cheapest; no tools, no memory)
   "computer.list", // the computers whose desktop app lets agents work in their apps: [{ id, name, online, computerUse }], the hub's own first
+  "signals.activity", // { type, thread, at?, closed? }: the person wrote in a thread of one of its signal types (or its chat closed to agents); the hub's questions about it are settled
+  "asks.answer", // { id, value: "research" | "dismiss", token }: apply a signed button press on a question about a thread
   "computer.call", // { machine, method, params?, agentId?, timeoutMs? }: one of COMPUTER_METHODS on that computer's desktop app
 ] as const;
 export type CoreMethod = (typeof CORE_METHODS)[number];

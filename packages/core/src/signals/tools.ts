@@ -107,6 +107,14 @@ const FIELDS: Record<string, JsonSchema> = {
     required: ["windowSec"],
   },
   script: SCRIPT,
+  ask: {
+    description:
+      "Ask the person instead of waking you, for signals that belong to a conversation (a Telegram chat): with a quick check, it answers drop, note or ask, and an ask is a card in your dialog " +
+      "with what is wanted and Research / Not needed; only Research starts your task (its goal carries the summary and the conversation's id, so read the conversation with the source's tools). " +
+      "A question waits graceSec (default 300) first and is dropped if the person writes in the conversation meanwhile; quiet hours hold questions until they end; at most perHour (default 6) question messages an hour. " +
+      "While your research on a conversation runs, its new messages come to that task. true takes the defaults; null or false clears it.",
+    oneOf: [{ type: "boolean" }, { type: "object", properties: { graceSec: { type: "integer", minimum: 0, maximum: 3600 }, perHour: { type: "integer", minimum: 1, maximum: 60 } } }],
+  },
   triage: {
     type: "object",
     description:
@@ -232,6 +240,7 @@ function summary(e: TriggerEngine, t: Trigger) {
     prompt: t.prompt.length > 300 ? `${t.prompt.slice(0, 300)}…` : t.prompt,
     ...(t.on?.length ? { on: t.on } : {}),
     ...(t.batch ? { batch: t.batch } : {}),
+    ...(t.ask ? { ask: t.ask } : {}),
     ...(t.script ? { script: { code: clip(t.script.code, 200), hosts: t.script.hosts } } : {}),
     ...(t.triage ? { triage: clip(t.triage.brief, 300) } : {}),
     // The day's quick-model checks: the quick check's and the script's pio.llm.ask together.
@@ -278,7 +287,7 @@ const pick = (input: any): TriggerInput => {
   const out: Record<string, unknown> = {};
   for (const k of [
     "kind", "name", "prompt", "agent", "machine", "skill", "scriptRun", "report", "enabled", "maxRunsPerDay", "cron", "at", "url", "selector", "jsonPath", "intervalMinutes", "times", "weekdays",
-    "on", "batch", "script", "triage", "triagePerDay", "verify",
+    "on", "batch", "ask", "script", "triage", "triagePerDay", "verify",
   ]) {
     if (input?.[k] !== undefined) out[k] = input[k];
   }
@@ -593,6 +602,31 @@ export function registerTools(ctx: TriggerHost, e: TriggerEngine): void {
           1,
         )}`;
         return marked ? outside(body) : text(body);
+      }),
+  });
+
+  // A question a trigger that asks put to the person (a card with Research / Not needed), answered in words instead.
+  ctx.tools.register({
+    name: "ask_answer",
+    fullName: "trigger_ask_answer",
+    description:
+      "Answer a question card about a conversation (Research / Not needed, from a trigger that asks) for the person, when they say so in words: " +
+      "research starts the trigger's agent on it, dismiss closes it. `ask` is the question's id (q_…) from the card. Only on the person's own say-so.",
+    effect: "local-write",
+    inputSchema: {
+      type: "object",
+      properties: {
+        ask: { type: "string", description: "The question's id (q_…)." },
+        value: { type: "string", enum: ["research", "dismiss"] },
+      },
+      required: ["ask", "value"],
+    },
+    handler: (input) =>
+      guarded(async () => {
+        const value = input?.value === "dismiss" ? "dismiss" : input?.value === "research" ? "research" : undefined;
+        if (!value) return { ...text("value must be research or dismiss"), isError: true };
+        const r = await e.asks.answer(String(input?.ask ?? "").slice(0, 64), value);
+        return text(r.taskId ? `The question is ${r.status}: research runs as task ${r.taskId}.` : `The question is ${r.status}.`);
       }),
   });
 

@@ -78,7 +78,7 @@ function mediaOf(m: any): TgMedia | undefined {
   };
 }
 
-function messageOf(m: any): TgMessage {
+export function messageOf(m: any): TgMessage {
   const sender = m.sender;
   const fwd = m.forward?.sender;
   const replyTo = m.replyToMessage?.id;
@@ -91,9 +91,18 @@ function messageOf(m: any): TgMessage {
     ...(sender?.displayName ? { sender: String(sender.displayName) } : {}),
     text: String(m.text ?? ""),
     ...(typeof replyTo === "number" ? { replyTo } : {}),
+    ...(m.isMention === true ? { mentioned: true } : {}),
     ...(fwd?.displayName ? { forwardedFrom: String(fwd.displayName) } : {}),
     ...(media ? { media } : {}),
   };
+}
+
+/**
+ * The chat a deletion is in, by the marked id the rest of the integration uses: a channel's (or supergroup's) raw id
+ * marked as -100…; undefined for private chats and small groups, where Telegram does not say.
+ */
+export function deletedChatId(u: { channelId: number | null }): string | undefined {
+  return typeof u.channelId === "number" ? String(-1000000000000 - u.channelId) : undefined;
 }
 
 export async function createMtcuteClient(o: TgClientOptions): Promise<TgClient> {
@@ -317,6 +326,24 @@ export async function createMtcuteClient(o: TgClientOptions): Promise<TgClient> 
       };
       tg.onNewMessage.add(listener);
       return () => tg.onNewMessage.remove(listener);
+    },
+
+    onEdit(cb) {
+      const listener = (m: any) => {
+        try {
+          cb(messageOf(m), chatOf(m.chat));
+        } catch (e) {
+          o.log("warn", `telegram: an edited message could not be read: ${errorText(e)}`);
+        }
+      };
+      tg.onEditMessage.add(listener);
+      return () => tg.onEditMessage.remove(listener);
+    },
+
+    onDelete(cb) {
+      const listener = (u: any) => cb(deletedChatId(u), [...u.messageIds]);
+      tg.onDeleteMessage.add(listener);
+      return () => tg.onDeleteMessage.remove(listener);
     },
 
     onSignedOut(cb) {

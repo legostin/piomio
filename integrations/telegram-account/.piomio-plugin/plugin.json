@@ -17,11 +17,30 @@
         "type": "message",
         "mode": "subscribe",
         "title": "%signal.message.title%",
-        "description": "A new incoming message in a chat of the person's own Telegram account that they opened to agents. Chats they have not opened never send one.",
+        "description": "A new incoming message in a chat of the person's own Telegram account that they opened to agents; closed chats never send one. For a trigger that reacts to personal messages and mentions, write the rules out: kinds {private: all, group: mentions, channel: off, bot: off}, muted: skip, and chats {<id>: all | mentions | off} for the chats the person names (ids from telegram_account_chats). Each signal carries its thread (the chat), message.mentioned, message.replyToMe and the chat's last messages (recent), at no request to Telegram. Give such a trigger a quick check, a batch of about 60 s and ask: true, so the person is asked before any research; its prompt should say to read the conversation with telegram_account_read, which answers from what is kept.",
         "config": {
           "type": "object",
           "properties": {
-            "chat": {"type": "string", "pattern": "^-?[0-9]+$", "maxLength": 20, "description": "Only this chat: its id from telegram_account_chats. Without it, every chat open to agents."}
+            "chat": {"type": "string", "pattern": "^-?[0-9]+$", "maxLength": 20, "description": "Only this chat: its id from telegram_account_chats. Without it, every chat open to agents."},
+            "kinds": {
+              "type": "object",
+              "description": "A rule per kind of chat: all (every message), mentions (only when the person is mentioned or replied to), off. A kind left out is off. Without kinds: every message of every open chat.",
+              "properties": {
+                "private": {"type": "string", "enum": ["all", "mentions", "off"]},
+                "group": {"type": "string", "enum": ["all", "mentions", "off"]},
+                "channel": {"type": "string", "enum": ["all", "mentions", "off"]},
+                "bot": {"type": "string", "enum": ["all", "mentions", "off"]}
+              },
+              "additionalProperties": false
+            },
+            "chats": {
+              "type": "object",
+              "description": "A rule per chat (all, mentions, off), by its id from telegram_account_chats; it wins over its kind.",
+              "patternProperties": {"^-?[0-9]+$": {"type": "string", "enum": ["all", "mentions", "off"]}},
+              "additionalProperties": false,
+              "maxProperties": 500
+            },
+            "muted": {"type": "string", "enum": ["skip", "include"], "description": "Chats the person muted in Telegram: skip (the default with kinds) lets only mentions through there."}
           },
           "additionalProperties": false
         },
@@ -40,15 +59,28 @@
                 "date": {"type": "string", "description": "ISO time"},
                 "sender": {"type": "string"},
                 "text": {"type": "string"},
-                "attachment": {"type": "string", "description": "photo, video, audio, voice, document, sticker or other, when the message has one"}
+                "attachment": {"type": "string", "description": "photo, video, audio, voice, document, sticker or other, when the message has one"},
+                "mentioned": {"type": "boolean", "description": "It mentions the person, as Telegram counts it"},
+                "replyToMe": {"type": "boolean", "description": "It replies to one of the person's own messages"}
               },
               "required": ["id", "date", "text"]
+            },
+            "recent": {
+              "type": "array",
+              "maxItems": 10,
+              "description": "The chat's messages just before this one, oldest first; `from` is \"me\" for the person. Not kept in the trigger's journal.",
+              "items": {
+                "type": "object",
+                "properties": {"id": {"type": "integer"}, "date": {"type": "string"}, "from": {"type": "string"}, "text": {"type": "string"}},
+                "required": ["id", "date", "from", "text"]
+              }
             }
           },
           "required": ["chat", "message"]
         },
         "sample": {"chat": {"id": "-1001234567890", "title": "Family", "kind": "group"}, "message": {"id": 4821, "date": "2026-11-15T09:30:00.000Z", "sender": "Anna", "text": "Dinner at seven?"}},
-        "external": true
+        "external": true,
+        "transient": ["recent"]
       }
     ]
   },
@@ -56,7 +88,7 @@
   "permissions": {
     "network": ["*.web.telegram.org"],
     "vault": ["telegram_account_session"],
-    "core": ["ui.emit", "vault.check", "files.deliver", "files.fetch", "conversations.tell"],
+    "core": ["ui.emit", "vault.check", "files.deliver", "files.fetch", "conversations.tell", "signals.activity"],
     "ui": ["settings.section"]
   }
 }

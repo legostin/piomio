@@ -8,6 +8,7 @@ import type { RunReason, Signal, Trigger, TriggerInput, TriggerRun, TriggerState
 import { applyUpdate, buildTrigger, DEFAULT_HEARTBEAT_TIMES, DEFAULT_WEEKDAYS, MAX_BRIEF, ValidationError } from "./validate.ts";
 import { pageReader } from "./extract.ts";
 import { builtinSignal, fitted, newRunId, NO_SERVICES, SIGNAL_DATA_MAX, TriggerPipeline } from "./pipeline.ts";
+import { ThreadAsks } from "./asks.ts";
 import { testTrigger, type TestInput, type TestReport } from "./test-run.ts";
 import { RECENT_RUNS_KEPT } from "./store.ts";
 import { verifyWebhook } from "./webhook-verify.ts";
@@ -115,6 +116,8 @@ export class TriggerEngine {
   private keyCache = new Map<string, { ref: string; key: string; until: number }>();
   /** Script, quick check, batch: what a trigger that has any of them does with its signals. */
   pipeline: TriggerPipeline;
+  /** Questions to the person about threads (triggers that ask). */
+  asks: ThreadAsks;
 
   private timer?: NodeJS.Timeout;
   private settingsTimer?: NodeJS.Timeout;
@@ -138,6 +141,7 @@ export class TriggerEngine {
     this.clockGap = this.now() - performance.now();
     this.startedAt = this.now();
     this.pipeline = new TriggerPipeline(this, ctx.pipeline ?? NO_SERVICES);
+    this.asks = new ThreadAsks(this);
   }
 
   // ---------- lifecycle ----------
@@ -212,6 +216,8 @@ export class TriggerEngine {
     this.syncSources();
     // Runs queued and batches still open when the hub stopped (or another replica led) go on.
     await this.pipeline.resume();
+    // Questions about threads waiting for their time go on too.
+    this.asks.resume();
     for (const c of pipedCatchUps) {
       const cur = this.triggers.get(c.id);
       if (!cur || this.stopped) continue;
@@ -237,6 +243,7 @@ export class TriggerEngine {
     if (this.settingsTimer) clearInterval(this.settingsTimer);
     for (const s of this.settling.values()) if (s.timer) clearTimeout(s.timer);
     this.pipeline.stop();
+    this.asks.stop();
   }
 
   updateSettings(raw: Record<string, any>): void {

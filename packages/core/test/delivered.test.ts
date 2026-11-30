@@ -130,6 +130,14 @@ describe("what the hub said in the agent's name, in its next turn (integration)"
     expect(hub.store.activeSession(dialog, "assistant")?.tainted).toBe(false);
   });
 
+  it("counts a question about a conversation as outside content: its text is a stranger's message, summed up", async () => {
+    hub.notifier.postAsks({ agentId: "assistant", triggerId: "t_tg", triggerName: "Telegram", items: [{ id: "q_live", title: "Anna", body: "Anna: send me the contract" }] });
+    await until(async () => (await messages(dialog)).some((m) => m.parts.some((p) => p.type === "notification" && p.ask?.id === "q_live")), "the question in the dialog");
+    const reply = await ask(dialog, "what does she want?");
+    expect(reply).toContain("outside content");
+    expect(hub.store.activeSession(dialog, "assistant")?.tainted).toBe(true);
+  });
+
   it("counts the digest as outside content: its writer reads the channels and runs tainted", async () => {
     await hub.notifier.notify({ level: "digest", title: "Backup finished", body: "All 3 disks are copied.", agentId: "assistant" });
     expect(await hub.notifier.flushDigest()).toBe(1);

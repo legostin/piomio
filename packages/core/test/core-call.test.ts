@@ -86,6 +86,31 @@ function fakeHub(opts: { tasks?: Task[]; engine?: boolean; transcribe?: (file: s
 const task = (over: Partial<Task> = {}): Task => ({ id: "t_1", conversationId: "c_task", agentId: "coder", title: "Order", goal: "", status: "running", createdBy: "agent", background: false, createdAt: "", updatedAt: "", ...over }) as Task;
 
 describe("core methods for plugins", () => {
+  it("asks.answer applies a signed button press on a question, and needs the token", async () => {
+    const f = fakeHub();
+    const seen: unknown[] = [];
+    (f.hub as any).triggers = { engine: { asks: { answer: async (...a: unknown[]) => (seen.push(a), { status: "researching", taskId: "task_1" }) } } };
+    const call = createCoreCall(f.hub);
+    expect(await call("telegram", "asks.answer", { id: "q_1", value: "research", token: "tok" })).toEqual({ status: "researching", taskId: "task_1" });
+    expect(seen).toEqual([["q_1", "research", "tok"]]);
+    await expect(call("telegram", "asks.answer", { id: "q_1", value: "research" })).rejects.toThrow("token");
+    await expect(call("telegram", "asks.answer", { id: "q_1", value: "maybe", token: "tok" })).rejects.toThrow("value");
+  });
+
+  it("signals.activity settles the triggers' questions about a thread: the person wrote there, or its chat closed", async () => {
+    const f = fakeHub();
+    const seen: unknown[] = [];
+    (f.hub as any).triggers = { engine: { asks: { activity: async (...a: unknown[]) => void seen.push(["activity", ...a]), closed: async (...a: unknown[]) => void seen.push(["closed", ...a]) } } };
+    const call = createCoreCall(f.hub);
+    expect(await call("telegram-account", "signals.activity", { type: "message", thread: "501", at: "2026-11-29T10:00:00Z" })).toEqual({ ok: true });
+    expect(await call("telegram-account", "signals.activity", { type: "message", thread: "501", closed: true })).toEqual({ ok: true });
+    expect(seen).toEqual([
+      ["activity", "telegram-account.message", "501", "2026-11-29T10:00:00.000Z"],
+      ["closed", "telegram-account.message", "501"],
+    ]);
+    await expect(call("telegram-account", "signals.activity", { type: "Bad Type", thread: "1" })).rejects.toThrow("type and thread");
+  });
+
   it("conversations.tell wakes the task that exists, with the note stored in it as outside content", async () => {
     const f = fakeHub({ tasks: [task()] });
     const r = await createCoreCall(f.hub)("browser", "conversations.tell", { taskId: "t_1", conversationId: "c_dialog", text: "[System] The person showed: 1) clicked «Каталог»" });

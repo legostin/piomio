@@ -162,6 +162,8 @@ export interface SignalSubscription {
 export interface SignalEmitOptions {
   key?: string;
   subject?: string;
+  /** The conversation it belongs to (a chat's id): the hub handles a thread's signals together and keeps its state. */
+  thread?: string;
 }
 export interface SignalProvider {
   /**

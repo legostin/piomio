@@ -98,11 +98,19 @@ const until = async (fn: () => unknown, what: string, timeoutMs = 5000) => {
 };
 
 describe("the trigger engine's host in core", () => {
+  it("words a plain question from the hub's own catalog, not as its key", async () => {
+    const s = setup();
+    await s.ct.start();
+    expect(s.ct.engine!.ctx.i18n.t("ask.plain", { subject: "Anna: are you there?" })).toBe("Anna: are you there?");
+    s.ct.stop();
+  });
+
   it("runs on the plugin's storage, with its tools named trigger_* and owned by \"triggers\" as the plugin's were", async () => {
     const s = setup();
     await s.ct.start();
     // Owned by "triggers", as the plugin's were: "always allow", the catalog's uses and the card's tool list go by it.
     expect(triggerTools(s.tools).map((t) => [t.name, t.owner]).sort()).toEqual([
+      ["trigger_ask_answer", "triggers"],
       ["trigger_create", "triggers"],
       ["trigger_delete", "triggers"],
       ["trigger_list", "triggers"],
@@ -160,7 +168,7 @@ describe("the trigger engine's host in core", () => {
     expect((await s.ct.http(req({}))).status).toBe(404);
     await s.ct.start();
     expect(s.ct.engine).toBeDefined();
-    expect(triggerTools(s.tools)).toHaveLength(8);
+    expect(triggerTools(s.tools)).toHaveLength(9);
     s.ct.stop();
   });
 
@@ -168,7 +176,7 @@ describe("the trigger engine's host in core", () => {
     const s = setup();
     await s.ct.start();
     const names = triggerTools(s.tools).map((t) => t.name);
-    expect(names).toHaveLength(8);
+    expect(names).toHaveLength(9);
     for (const n of names) expect(n).toMatch(/^trigger_[a-z_]+$/);
     s.ct.stop();
   });
@@ -426,7 +434,7 @@ describe("the trigger engine's host in core", () => {
     expect((await s.ct.http(req({}))).status).toBe(404);
     await s.ct.start();
     expect(s.ct.engine).toBeDefined();
-    expect(triggerTools(s.tools)).toHaveLength(8);
+    expect(triggerTools(s.tools)).toHaveLength(9);
     s.ct.stop();
   });
 

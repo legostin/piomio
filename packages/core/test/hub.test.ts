@@ -642,6 +642,9 @@ describe("hub (integration)", () => {
     await consoleClient.req("POST", `/console-api/approvals/${a.id}`, { decision: "approve" });
     expect((await consoleClient.raw("POST", `/console-api/approvals/${a.id}`, { decision: "approve" })).status).toBe(409);
     expect((await consoleClient.raw("POST", "/console-api/approvals/nope", { decision: "approve" })).status).toBe(404);
+    // A question about a conversation the hub does not have; a value that is not an answer.
+    expect((await web.raw("POST", "/api/asks/q_nope", { value: "research" })).status).toBe(404);
+    expect((await web.raw("POST", "/api/asks/q_nope", { value: "maybe" })).status).toBe(400);
     expect((await consoleClient.raw("GET", "/console-api/auth/state")).json).toMatchObject({ language: "en", locales: ["en", "ru"] });
     expect((await consoleClient.raw("PUT", "/console-api/vault/items", { id: "../x", name: "x", type: "note", fields: {} })).status).toBe(400);
 

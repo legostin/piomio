@@ -12,7 +12,7 @@ import { nowIso, type MessagePart, type OutboundMessage, type Task } from "@piom
 import { Settings, type CoreSettings } from "../src/settings.ts";
 import { HookRegistry } from "../src/hooks.ts";
 import type { ChannelRegistry } from "../src/channels.ts";
-import { humanFailure, Notifier, notifyInputError, notifyRefusal } from "../src/notifier.ts";
+import { humanFailure, Notifier, notifyInputError, notifyRefusal, quietEndsAt } from "../src/notifier.ts";
 import { buildSystemPrompt, taskEnding } from "../src/prompt.ts";
 import { ToolRegistry } from "../src/tools/registry.ts";
 import { registerCoreTools, type CoreToolDeps } from "../src/tools/core-tools.ts";
@@ -123,6 +123,39 @@ function setup(opts: { settings?: Partial<CoreSettings>; digestWriteMs?: number;
   const row = (id: string) => db.prepare("select * from notifications where id = ?").get(id) as any;
   return { db, bus, settings, store, hooks, notifier, sent, started, events, cancelled, notes, row };
 }
+
+describe("questions about conversations", () => {
+  it("says when quiet hours end, only inside them", () => {
+    const q = { enabled: true, start: "23:00", end: "08:00" };
+    expect(quietEndsAt(q, "Europe/Moscow", new Date("2026-11-29T23:00:00Z"))?.toISOString()).toBe("2026-11-30T05:00:00.000Z"); // 02:00 local
+    expect(quietEndsAt(q, "Europe/Moscow", new Date("2026-11-29T09:00:00Z"))).toBeUndefined(); // 12:00 local
+    expect(quietEndsAt({ ...q, enabled: false }, "Europe/Moscow", new Date("2026-11-29T23:00:00Z"))).toBeUndefined();
+  });
+
+  it("posts questions in one message with their buttons, and changes one in place without a push", async () => {
+    const { notifier, notes, sent, row, store } = setup();
+    const r = notifier.postAsks({ agentId: "assistant", triggerId: "t_tg", triggerName: "Telegram", items: [{ id: "q_1", title: "Anna", body: "Wants the contract" }, { id: "q_2", title: "Boris", body: "Asks about Friday" }] });
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    expect(notes().map((p) => [p.title, p.body, p.ask])).toEqual([
+      ["Anna", "Wants the contract", { id: "q_1", status: "pending" }],
+      ["Boris", "Asks about Friday", { id: "q_2", status: "pending" }],
+    ]);
+    expect(row(r.notificationId)).toMatchObject({ level: "ask", kind: "question", trigger_id: "t_tg", message_id: r.messageId });
+    expect(sent[0].asks).toEqual([
+      { id: "q_1", label: "Anna", tokens: { research: "sig:ask:q_1:research", dismiss: "sig:ask:q_1:dismiss" } },
+      { id: "q_2", label: "Boris", tokens: { research: "sig:ask:q_2:research", dismiss: "sig:ask:q_2:dismiss" } },
+    ]);
+    expect(sent[0].text).toContain("Wants the contract");
+    notifier.updateAsk(r.messageId, "q_2", { status: "researching", taskId: "task_9" });
+    notifier.updateAsk(r.messageId, "q_1", { body: "Wants the contract today" });
+    expect(notes().map((p) => [p.body, p.ask])).toEqual([
+      ["Wants the contract today", { id: "q_1", status: "pending" }],
+      ["Asks about Friday", { id: "q_2", status: "researching", taskId: "task_9" }],
+    ]);
+    expect(sent).toHaveLength(1);
+    expect(store.getMessage(r.messageId)).toBeTruthy();
+  });
+});
 
 describe("notification intake", () => {
   it("files each level under its kind and delivers alerts and questions as cards that know their notification", async () => {

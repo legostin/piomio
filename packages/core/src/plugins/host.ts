@@ -113,7 +113,7 @@ export interface HostDeps {
    * plugin logs), and it hears when a plugin starts (its subscriptions are made again) and stops.
    */
   signals?: {
-    fromPlugin(pluginId: string, m: { type: string; data: unknown; key?: string; subject?: string; subscription?: string }): { ok: true } | { ok: false; error: string };
+    fromPlugin(pluginId: string, m: { type: string; data: unknown; key?: string; subject?: string; thread?: string; subscription?: string }): { ok: true } | { ok: false; error: string };
     pluginUp(pluginId: string): Promise<void>;
     pluginDown(pluginId: string): void;
     /** A provider failed a subscription it had taken (the runner's signals.failed). */
@@ -587,7 +587,7 @@ export class PluginHost {
     // A signal (ctx.signals.emit, or a provider's emit by its subscription). An undeclared type is denied, audited once
     // per type (a plugin may emit often); the registry checks the rest and routes it. Known secrets are taken out there.
     const deniedSignals = new Set<string>();
-    peer.handle("signals.emit", (p: { type?: unknown; data?: unknown; key?: unknown; subject?: unknown; subscription?: unknown }) => {
+    peer.handle("signals.emit", (p: { type?: unknown; data?: unknown; key?: unknown; subject?: unknown; thread?: unknown; subscription?: unknown }) => {
       const type = typeof p?.type === "string" ? p.type.slice(0, 64) : "";
       if (!(m.contributes.signals ?? []).some((s) => s.type === type)) {
         const what = `signal "${type}" is not declared in contributes.signals`;
@@ -602,6 +602,7 @@ export class PluginHost {
         data: p.data,
         ...(p.key !== undefined ? { key: p.key as string } : {}),
         ...(p.subject !== undefined ? { subject: p.subject as string } : {}),
+        ...(p.thread !== undefined ? { thread: p.thread as string } : {}),
         ...(p.subscription !== undefined ? { subscription: String(p.subscription) } : {}),
       }) ?? { ok: true };
       if (!r.ok) throw new Error(r.error);

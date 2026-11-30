@@ -154,6 +154,19 @@ describe("signal sources", () => {
     expect(f.deliveries.map((d) => (d.signals[0].data as { from: string }).from)).toEqual(["a0", "a1", "a2", "a3", "d"]);
   });
 
+  it("carries a plugin signal's thread and its transient fields", async () => {
+    const chat = decl({ type: "said", data: { type: "object", properties: { text: { type: "string" }, recent: { type: "array" } } }, transient: ["recent"] });
+    const f = setup({ decls: { tg: [chat] }, triggers: [trigger("t1", [{ type: "tg.said" }])] });
+    expect(f.s.fromPlugin("tg", { type: "said", data: { text: "hi", recent: [] }, thread: "42" })).toEqual({ ok: true });
+    await vi.waitFor(() => expect(f.deliveries).toHaveLength(1));
+    expect(f.deliveries[0].signals[0]).toMatchObject({ thread: "42", transient: ["recent"] });
+  });
+
+  it("refuses a transient name that is not a data property", () => {
+    const f = setup({ decls: { tg: [decl({ type: "said", data: { type: "object", properties: { text: { type: "string" } } }, transient: ["recent"] })] } });
+    expect(f.s.refused()).toEqual([{ type: "tg.said", source: "tg", why: expect.stringContaining("transient") }]);
+  });
+
   it("lists the declarations it refuses, with why", () => {
     const f = setup({ decls: { mail: [...MAIL, decl({ type: "slow", data: { type: "object", properties: { id: { type: "string", pattern: "^[A-Z0-9_-]{1,32}$" } } } })] } });
     expect(f.s.refused()).toEqual([{ type: "mail.slow", source: "mail", why: expect.stringContaining("linear time") }]);
