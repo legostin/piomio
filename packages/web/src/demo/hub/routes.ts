@@ -217,6 +217,8 @@ export function registerRoutes(hub: DemoHub, notInDemo: string): void {
     const zero = { usd: 0, estimatedUsd: 0, turns: 0, unpriced: 0, input: 0, cacheRead: 0, cacheWrite: 0, output: 0 };
     return { period: "today", since: new Date().toISOString(), timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, total: zero, threads: [], moreThreads: 0, agents: [], models: [] };
   });
+  // Settings → Data streams: nothing writes one in the demo yet (the demo's dashboard brings its streams).
+  r.route("GET", "/api/streams", () => []);
   r.route("PATCH", "/api/settings", ({ body }) => {
     Object.assign(changed, body ?? {});
     return settings();

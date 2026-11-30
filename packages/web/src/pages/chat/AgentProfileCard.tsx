@@ -1,5 +1,5 @@
-// An agent's own profile in its chat (profile_show): the person picks its look and how proactive it is right here,
-// saved at once; its name and character change in words, and the card follows.
+// An agent's own profile in its chat (profile_show): the person picks its look, how proactive it is and the folders it
+// reads and writes right here, saved at once; its name and character change in words, and the card follows.
 
 import { useEffect } from "react";
 import type { AgentDef } from "@piomio/shared";
@@ -9,6 +9,7 @@ import { api, errorText } from "../../lib/api";
 import { agents, ensureAgents, refreshAgents } from "../../state/app";
 import { toast } from "../../state/toast";
 import { AgentAvatar } from "../../components/AgentAvatar";
+import { AgentFolders } from "../../components/AgentFolders";
 import { Spinner } from "../../components/ui";
 import { AvatarPicker, InitiativeChoice } from "../Agents";
 import { t } from "../../i18n";
@@ -52,6 +53,11 @@ export function AgentProfileCard({ agentId }: { agentId: string }) {
       <div className="mt-4">
         <div className="mb-2 text-sm font-medium">{t("agentDraft.initiative")}</div>
         <InitiativeChoice value={agent.initiative} onChange={(initiative) => save({ initiative })} />
+      </div>
+      <div className="mt-4 border-t border-border pt-4">
+        <div className="text-sm font-medium">{t("agentFolders.title")}</div>
+        <div className="mb-3 text-xs leading-relaxed text-muted">{t("agentFolders.titleHint")}</div>
+        <AgentFolders agentId={agent.id} />
       </div>
       <div className="mt-4 border-t border-border pt-3 text-xs text-muted">{t("agentProfile.hint")}</div>
     </div>

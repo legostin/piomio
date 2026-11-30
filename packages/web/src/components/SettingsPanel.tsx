@@ -27,6 +27,7 @@ import { SettingsPage } from "../pages/Settings";
 import { TasksPage } from "../pages/Tasks";
 import { TriggersPage } from "../pages/Triggers";
 import { SpendPage } from "../pages/Spend";
+import { StreamsPage } from "../pages/Streams";
 
 function SectionBody({ section }: { section: PanelSection }) {
   const { routes } = usePluginRegistry();
@@ -49,6 +50,8 @@ function SectionBody({ section }: { section: PanelSection }) {
       return <SkillsPage />;
     case "triggers":
       return <TriggersPage />;
+    case "streams":
+      return <StreamsPage />;
     case "settings":
       return <SettingsPage />;
     case "tasks":
@@ -71,6 +74,7 @@ const TILE: Record<string, AvatarColor> = {
   agents: "violet",
   skills: "pink",
   triggers: "teal",
+  streams: "amber",
   tasks: "blue",
   notifications: "red",
   spend: "green",

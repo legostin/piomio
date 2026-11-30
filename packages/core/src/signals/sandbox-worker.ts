@@ -228,6 +228,7 @@ const PRELUDE = String.raw`(() => {
         delete: (...a) => call("state.delete", a),
       }),
       notes: Object.freeze({ recent: (...a) => call("notes.recent", a) }),
+      streams: Object.freeze({ write: (...a) => call("streams.write", a), read: (...a) => call("streams.read", a) }),
       log: (...a) => {
         const line = a.map(text).join(" ");
         log(line.length > ${LOG_CHARS} ? slice(line, 0, ${LOG_CHARS + 1}) : line);

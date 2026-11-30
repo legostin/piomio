@@ -5,6 +5,33 @@ import { githubApi, publishTagRelease } from "../../../scripts/release-tag.mjs";
 
 const workflow = (file: string) => readFileSync(resolve(import.meta.dirname, "../../../.github/workflows", file), "utf8");
 
+describe("the keys that sign a release", () => {
+  const SIGNING = ["TAURI_SIGNING_PRIVATE_KEY", "TAURI_SIGNING_PRIVATE_KEY_PASSWORD", "APPLE_CERTIFICATE", "APPLE_CERTIFICATE_PASSWORD", "APPLE_ID", "APPLE_PASSWORD"];
+
+  it("go only to a build that publishes: a preview of a branch or a pull request runs that branch's code and gets none", () => {
+    const tags = workflow("release-tags.yml");
+    expect(tags).not.toMatch(/secrets:\s*inherit/);
+    const installers = tags.split(/^  installers:$/m)[1]!.split(/^  publish:$/m)[0]!;
+    expect(installers).toMatch(/^      sign: \$\{\{ needs\.version\.outputs\.publish == 'true' \}\}$/m);
+    const passed = new Map([...installers.split(/^    secrets:$/m)[1]!.matchAll(/^      ([A-Z_]+): (.+)$/gm)].map((m) => [m[1]!, m[2]!]));
+    for (const name of SIGNING) expect(passed.get(name), name).toBe(`\${{ needs.version.outputs.publish == 'true' && secrets.${name} || '' }}`);
+    for (const [name, value] of passed) expect(value, name).toContain("needs.version.outputs.publish == 'true' && ");
+  });
+
+  it("are read by the build only when it was told to sign, so a run started by hand on a branch has none either", () => {
+    const desktop = workflow("desktop.yml");
+    const uses = [...desktop.matchAll(/\$\{\{([^}]*\bsecrets\.[^}]*)\}\}/g)];
+    expect(uses.length).toBeGreaterThan(SIGNING.length);
+    for (const m of uses) expect(m[1]!.trim(), m[0]).toMatch(/^inputs\.sign && /);
+    for (const name of SIGNING) expect(desktop, name).toContain(`secrets.${name}`);
+  });
+
+  it("are never in a job with an action that can change under it: other people's actions are pinned to a commit", () => {
+    for (const file of ["desktop.yml", "release-tags.yml", "release-on-push.yml", "checks.yml", "site.yml"])
+      for (const m of workflow(file).matchAll(/^\s*-?\s*uses: (?!actions\/|\.\/)(\S+)/gm)) expect(m[1], file).toMatch(/@[0-9a-f]{40}$/);
+  });
+});
+
 describe("the site after a release", () => {
   it("is started by the publish job, once the release is out", () => {
     const publish = workflow("release-tags.yml").split(/^  publish:$/m)[1]!;

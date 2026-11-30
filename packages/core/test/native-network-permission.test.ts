@@ -27,8 +27,10 @@ describe("networked commands through the real hub approval handler (no listeners
       expect(cards[0].ask).toMatchObject({ kind: "command", detail: "git push origin main" });
       expect(body(await call("git fetch https://github.com/legostin/piomio.git main"))).toMatchObject({ behavior: "allow" });
       expect(cards).toHaveLength(2);
+      // A read inside the sandbox (Claude Code's Bash in a task) needs nobody; what Codex asks about runs outside its
+      // sandbox, where a read waits for a yes like any command.
       expect(body(await call("git status --short"))).toMatchObject({ behavior: "allow" });
-      expect(cards).toHaveLength(2);
+      expect(cards).toHaveLength(tool === "Bash" ? 2 : 3);
     } finally {
       off();
       await hub.stop();

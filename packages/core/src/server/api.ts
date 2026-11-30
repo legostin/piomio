@@ -20,6 +20,8 @@ import { readSkillScript } from "../taught-skills.ts";
 import { canPipeToLeader, pipeToLeader } from "./forward.ts";
 import { isPing, keepAlive, PONG } from "./realtime.ts";
 import { attachmentDisposition, HttpError, safeFile, sendFile } from "./http.ts";
+import { folderFor } from "../agent-folders.ts";
+import { StreamError } from "../streams/store.ts";
 import { UpdateError } from "../self-update.ts";
 import { imageFileName, MediaError, parseImageUrl } from "../media.ts";
 import { entryRef, googleScopes, listCatalog, listIntegrations, logoFile } from "../integrations.ts";
@@ -320,6 +322,44 @@ export async function registerApi(api: FastifyInstance, hub: Hub, opts: ApiOptio
     return { taskId: task.id };
   });
 
+  // ----- data streams (streams/store.ts): what agents, scripts, triggers and plugins write over time -----
+  api.get("/api/streams", async () => hub.streams.list());
+  const stream = (req: FastifyRequest) => {
+    const s = hub.streams.get((req.params as { id: string }).id);
+    if (!s) throw new HttpError(404, "stream.notFound");
+    return s;
+  };
+  /** A refusal of the store is the caller's mistake (a set asked for points, a title too long), not the hub's. */
+  const streamCall = <T>(fn: () => T): T => {
+    try {
+      return fn();
+    } catch (e) {
+      if (e instanceof StreamError) throw new HttpError(400, "stream.invalid");
+      throw e;
+    }
+  };
+  const num = (v: unknown): number | undefined => (typeof v === "string" && v.trim() && Number.isFinite(Number(v)) ? Number(v) : undefined);
+  api.get("/api/streams/:id", async (req) => stream(req));
+  api.get("/api/streams/:id/points", async (req) => {
+    const q = req.query as { from?: string; to?: string; buckets?: string };
+    const id = stream(req).id;
+    return streamCall(() => hub.streams.points(id, { from: num(q.from), to: num(q.to), buckets: num(q.buckets) }));
+  });
+  api.get("/api/streams/:id/items", async (req) => {
+    const id = stream(req).id;
+    return streamCall(() => hub.streams.items(id, { limit: num((req.query as { limit?: string }).limit) }));
+  });
+  // The person's own title, unit and keeping: text they typed, so an outside mark on the stream goes.
+  api.patch("/api/streams/:id", async (req) => {
+    const b = (req.body ?? {}) as { title?: string; unit?: string; retentionDays?: number };
+    const id = stream(req).id;
+    return streamCall(() => hub.streams.save(id, { title: b.title, unit: b.unit, retentionDays: b.retentionDays }, { owner: "user", external: false }));
+  });
+  api.delete("/api/streams/:id", async (req) => {
+    hub.streams.delete(stream(req).id);
+    return { ok: true };
+  });
+
   // ----- tasks -----
   api.get("/api/tasks", async (req) => {
     const q = req.query as { status?: string; limit?: string };
@@ -357,6 +397,25 @@ export async function registerApi(api: FastifyInstance, hub: Hub, opts: ApiOptio
     if ("codeKeep" in b) b.codeKeep = Array.isArray(b.codeKeep) ? [...new Set(b.codeKeep.map(String).filter((g) => /^[a-zA-Z0-9_*-]{1,64}$/.test(g)))] : undefined;
     const agent: AgentDef = b.markdown ? agentFromMarkdown(id, b.markdown, "user") : { ...patchAgent(base, b, requestLocale(req)), id, source: "user" };
     return hub.saveAgent(agent, "user");
+  });
+  // The agent's two lists of folders (agent-folders.ts: read, or read and write), kept by the person in the agent's
+  // own card or form. Their own act, so no approval card; what no agent opens stays closed here too.
+  api.post("/api/agents/:id/folders", async (req) => {
+    const id = (req.params as { id: string }).id;
+    if (!hub.agents.get(id)) throw new HttpError(404, "agent.notFound");
+    const b = (req.body ?? {}) as Record<string, unknown>;
+    // Named after the folder itself unless the person named it.
+    const name = typeof b.name === "string" && b.name.trim() ? b.name : String(b.path ?? "").trim().replace(/[\\/]+$/, "").split(/[\\/]/).pop();
+    const folder = folderFor({ ...b, name }, { dataDir: hub.config.dataDir, here: () => hub.here(), resolveComputer: (c) => hub.resolveComputer(c), computers: () => hub.computers() });
+    if ("error" in folder) throw new HttpError(400, `agents.folder.${folder.code}`, folder.params);
+    return { folders: hub.addAgentFolder(id, folder, "user", "the agent's own lists").folders ?? [] };
+  });
+  api.post("/api/agents/:id/folders/remove", async (req) => {
+    const id = (req.params as { id: string }).id;
+    if (!hub.agents.get(id)) throw new HttpError(404, "agent.notFound");
+    const name = String((req.body as { name?: unknown } | undefined)?.name ?? "");
+    if (!hub.removeAgentFolder(id, name, "user").length) throw new HttpError(404, "agents.folder.none", { name });
+    return { folders: hub.agents.get(id)?.folders ?? [] };
   });
   // The agent's menu in the list (web, desktop, phone). The default agent leaves only with a successor in its place.
   api.delete("/api/agents/:id", async (req) => {
@@ -903,6 +962,25 @@ export async function registerApi(api: FastifyInstance, hub: Hub, opts: ApiOptio
       return sendImage(reply, r.data, r.type, 24 * 3600);
     } catch (e) {
       throw mediaFailure(e);
+    }
+  });
+  /**
+   * The card over a link the pointer rests on. The page is fetched only for an address the hub decided may go out
+   * (policy/pictures.ts: links are decided like pictures); otherwise `held`, unless a card was read before (that sends
+   * nothing out). Show (/api/media/show) lets it out. Its picture and icon come from the page, not the chat: shown.
+   */
+  api.get("/api/link-preview", async (req) => {
+    const url = parseImageUrl((req.query as { url?: unknown }).url);
+    if (!url) throw new HttpError(400, "media.badUrl");
+    const host = url.hostname.replace(/^www\./, "");
+    if (hub.pictures.state(url.href) !== "shown") return hub.media.cachedLink(url.href) ?? { url: url.href, host, held: true };
+    try {
+      const card = await hub.media.link(url.href);
+      hub.pictures.trust([card.image, card.icon].filter((v): v is string => !!v));
+      return card;
+    } catch {
+      // No page to read (down, not HTML, refused): the card names the site.
+      return { url: url.href, host };
     }
   });
   // A picture that did not load: held (the chat offers Show) or just unavailable.

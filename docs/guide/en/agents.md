@@ -60,7 +60,7 @@ You plan meals for the family. Ask about allergies once, remember them, and keep
 | `avatar` | The face: a colour (teal, blue, indigo, violet, pink, red, orange, amber, green, slate) and a shape (circle, square, hexagon, diamond, triangle, star, flower, drop). The eyes are drawn from the agent's id |
 | `brains` | The brains it may use, in order. `api:*` means every API provider you set up |
 | `machines` | The computers it may work on. Empty means any |
-| `folders` | Its project folders: `name`, `path`, the computer (`machine`, none for the hub's own) and a `note` (see below) |
+| `folders` | Its project folders: `name`, `path`, the computer (`machine`, none for the hub's own), a `note`, and `access: read` for one it only reads (see below) |
 | `thinking` | How it thinks for each kind of work: `chat`, `task`, `feed`, `schedule` |
 | `initiative` | 0, 1 or 2 (see below). Default 1 |
 | `tools`, `skills` | Which tools and skills it may use, as name patterns. `*` is all |
@@ -132,6 +132,15 @@ An agent can be bound to computers: "let the coder work only on my laptop". It t
 
 Tell an agent where a project lives, in your own words: "the site is in ~/code/site", "my thesis is in Documents/Thesis on the PC". It adds the folder with a card in the chat, and the folder opens when you tap **Allow**. From the next task on, the agent's brains on that computer read and change the files there without asking you each time, and the agent knows each project by its name: "fix the footer on the site" goes to the right folder. "Stop working in the site folder" closes it again, with no card.
 
+An agent keeps two lists of folders:
+
+- **Reads and writes**: a project it works in, like its own folder.
+- **Reads**: a place it only looks at ("read my notes in ~/Documents/Notes", "look at the old project, don't touch it"). It reads there without asking, and a change there still asks you like anywhere else in your home.
+
+You see and change both lists on the agent itself: on its card in the chat (ask it "show your profile") and in its form under **Agents** → **Edit** → **Folders**. In the iPhone app the same two lists are under **Folders**: in the agent's menu (hold its row) and in its chat's **⋯** menu. **Add folder** takes the full path; with several computers you choose which one it is on. A folder you add there opens at once, with no card: it is your own act. The same folder added to the other list moves there.
+
+On the hub's Mac a command that only reads (`cat`, `grep`, `git log`…) and has to run outside the sandbox needs no yes when every path it names lies in a folder on the **Reads** list: `cd ~/Documents/Notes && git log`. The agent cannot write there, so nothing it left can change what such a command does. In a **Reads and writes** folder the same commands run inside the sandbox without asking; outside it they are reviewed, see [Approvals and auto mode](approvals.md#the-brains-own-commands-and-files).
+
 The agent still works in a folder of its own for each task, so its notes, drafts, downloads and skills never land in your project. A folder never opens if it is your whole home, a system folder, the hub's own data or one with your keys and passwords (such as `~/.ssh`). On a connected computer, that computer's own settings still decide what the agent may touch there. In a dialog the agent only looks; changing the files is work for a task.
 
 ## What an agent knows
@@ -181,7 +190,7 @@ It is off by default and is set per agent. Say to the assistant "turn code mode 
 | **Beside the tools** | The agent keeps its whole tool list and gets two more tools: one finds a tool by words, the other runs a script |
 | **Code first** | Most tools leave the agent's list. It finds them by search and calls them from a script. The list takes about half the context, and less still with many connected services |
 
-At **Code first** the list keeps what an agent uses a step at a time: answering you (buttons, cards, pictures, files), tasks and teammates, skills, memory and the browser. Triggers, pages, channels, web search, computers and every connected service are found by search. **Tools that stay on the list** changes that: add `web_*` to keep web search there, for example, or `trigger_*` for an agent that sets reminders all day. A change takes effect in the agent's next session.
+At **Code first** the list keeps what an agent uses a step at a time: answering you (buttons, cards, pictures, files), tasks and teammates, skills, memory and the browser. Triggers, pages, channels, [data streams](streams.md), web search, computers and every connected service are found by search. **Tools that stay on the list** changes that: add `web_*` to keep web search there, for example, or `trigger_*` for an agent that sets reminders all day. A change takes effect in the agent's next session.
 
 What a script can and cannot do:
 
