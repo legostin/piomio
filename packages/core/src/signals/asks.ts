@@ -293,6 +293,15 @@ export class ThreadAsks {
     const t = this.e.get(triggerId);
     const delivery = this.delivery;
     if (!t || !delivery) return;
+    if (!t.enabled || !t.ask) {
+      // Turned off, or no longer asking, while its questions waited: none of them goes out.
+      for (const s of this.waiting(triggerId)) {
+        this.settle(triggerId, s);
+        this.saveThread(triggerId, s);
+      }
+      this.arm(triggerId);
+      return;
+    }
     const now = this.e.now();
     const due = this.waiting(triggerId).filter((s) => Date.parse(s.ask!.sendAt) <= now);
     if (due.length) {

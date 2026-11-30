@@ -133,6 +133,19 @@ describe("questions about a thread", () => {
     e.stop();
   });
 
+  it("sends nothing for a trigger turned off, or no longer asking, while its questions waited", async () => {
+    for (const patch of [{ enabled: false }, { ask: false }]) {
+      const f = setup();
+      const e = await f.start();
+      await ask(e, "A", "Anna");
+      await e.update("t_tg", patch as any);
+      await f.at(e, 300);
+      expect(f.posted).toEqual([]);
+      expect(f.thread("A")?.ask).toBeUndefined();
+      e.stop();
+    }
+  });
+
   it("drops an ask the person answered during its grace", async () => {
     const f = setup();
     const e = await f.start();
