@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { newSince, unreadStart, type Row } from "./unread-line.ts";
 
-const row = (id: string, own = false, shown = true): Row => ({ id, own, shown });
+const row = (id: string, own = false, shown = true, counted = !own): Row => ({ id, own, shown, counted });
 
 describe("the New line of a dialog", () => {
   const rows = [row("u1", true), row("a1"), row("a2"), row("hidden", false, false), row("u2", true), row("a3")];
@@ -16,10 +16,24 @@ describe("the New line of a dialog", () => {
   });
 
   it("a dialog opened with unread messages starts its line above the first of them", () => {
-    expect(unreadStart(rows, 2)).toEqual({ seen: "a1", first: "a2" });
+    // The hub counts the hidden message too: three unread are a2, the hidden one and a3.
+    expect(unreadStart(rows, 3)).toEqual({ seen: "a1", first: "a2" });
+    expect(unreadStart(rows, 2)).toEqual({ seen: "u2", first: "a3" });
     expect(unreadStart(rows, 1)).toEqual({ seen: "u2", first: "a3" });
     expect(unreadStart(rows, 0)).toBeUndefined();
     expect(unreadStart([row("u1", true)], 3)).toBeUndefined();
+  });
+
+  it("a hidden unread message does not push the line into what was read", () => {
+    // Read: a1. Unread: a tool-only message (not drawn) and the answer after it.
+    const turn = [row("u1", true), row("a1"), row("tool", false, false), row("a2")];
+    expect(unreadStart(turn, 2)).toEqual({ seen: "tool", first: "a2" });
+    expect(newSince(turn, "tool").map((r) => r.id)).toEqual(["a2"]);
+    // What the hub does not count (a quiet line, a reply still streaming) does not move it either.
+    const quiet = [row("a1"), row("note", false, true, false), row("a2")];
+    expect(unreadStart(quiet, 1)).toEqual({ seen: "note", first: "a2" });
+    // Only hidden messages are unread: no line.
+    expect(unreadStart([row("a1"), row("tool", false, false)], 1)).toBeUndefined();
   });
 
   it("more unread than is loaded: the line stands above everything loaded", () => {

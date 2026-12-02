@@ -7,6 +7,8 @@ export interface Row {
   own: boolean;
   /** Drawn at all (a message of only hidden details is not). */
   shown: boolean;
+  /** The hub counts it as unread while it is new: not the person's, finished, not quiet; drawn or not (Store.unreadCount). */
+  counted: boolean;
 }
 
 /**
@@ -21,14 +23,21 @@ export function newSince<R extends Row>(rows: R[], seen: string | undefined): R[
 }
 
 /**
- * A dialog opened with `unread` messages waiting: the id of the last message seen before them ("" when all of what is
- * loaded is new), and the first unread one, where the line goes. Undefined with nothing unread.
+ * A dialog opened with `unread` messages waiting, as the hub counts them (hidden ones too): the first of them that is
+ * drawn, where the line goes, and the id of the message before it ("" when all of what is loaded is new). Undefined
+ * with nothing unread, or nothing of it to draw.
  */
 export function unreadStart<R extends Row>(rows: R[], unread: number): { seen: string; first: string } | undefined {
   if (unread <= 0) return undefined;
-  const theirs = rows.filter((r) => r.shown && !r.own);
-  const first = theirs[Math.max(0, theirs.length - unread)];
-  if (!first) return undefined;
-  const at = rows.findIndex((r) => r.id === first.id);
-  return { seen: at > 0 ? rows[at - 1].id : "", first: first.id };
+  // Where the unread ones begin: the `unread`-th counted row from the end, or the top when fewer are loaded.
+  let from = 0;
+  for (let i = rows.length - 1, left = unread; i >= 0; i--) {
+    if (rows[i].counted && --left === 0) {
+      from = i;
+      break;
+    }
+  }
+  const at = rows.findIndex((r, i) => i >= from && r.shown && !r.own);
+  if (at < 0) return undefined;
+  return { seen: at > 0 ? rows[at - 1].id : "", first: rows[at].id };
 }

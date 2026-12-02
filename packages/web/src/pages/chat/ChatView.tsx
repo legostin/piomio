@@ -252,7 +252,7 @@ export function ChatView({
   useLayoutEffect(() => {
     // The device's own copy shows first; what is unread comes with the hub's answer.
     if (!conv.loaded || conv.loading) return;
-    const marks = rows.map((r) => ({ id: r.m.id, own: r.m.role === "user" && !r.m.agentId, shown: r.shown }));
+    const marks = rows.map((r) => ({ id: r.m.id, own: r.m.role === "user" && !r.m.agentId, shown: r.shown, counted: r.m.role !== "user" && r.m.status !== "streaming" && !r.m.quiet }));
     const last = marks[marks.length - 1];
     if (openedAtLine.current !== conversationId) {
       openedAtLine.current = conversationId;
