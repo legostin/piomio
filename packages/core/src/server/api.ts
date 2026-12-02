@@ -973,7 +973,7 @@ export async function registerApi(api: FastifyInstance, hub: Hub, opts: ApiOptio
     const url = parseImageUrl((req.query as { url?: unknown }).url);
     if (!url) throw new HttpError(400, "media.badUrl");
     const host = url.hostname.replace(/^www\./, "");
-    if (hub.pictures.state(url.href) !== "shown") return hub.media.cachedLink(url.href) ?? { url: url.href, host, held: true };
+    if (!hub.pictures.linkReadable(url.href)) return hub.media.cachedLink(url.href) ?? { url: url.href, host, held: true };
     try {
       const card = await hub.media.link(url.href);
       hub.pictures.trust([card.image, card.icon].filter((v): v is string => !!v));
