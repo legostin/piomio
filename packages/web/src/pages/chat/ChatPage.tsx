@@ -1,5 +1,7 @@
 // /chat/:id: a group chat, or an older ad-hoc chat.
 
+import { useEffect, useRef } from "react";
+import { useLocation } from "wouter";
 import { useStore } from "../../lib/store";
 import { conversations, groups, session, useSelector } from "../../state/app";
 import { SetupGate } from "../../components/BrainSetupCard";
@@ -18,6 +20,16 @@ export function ChatPage({ conversationId }: { conversationId?: string }) {
   const archived = useSelector(groups, (list) => list?.find((g) => g.conversationId === id && g.archived));
   useReadMarker(conv?.kind === "group" ? id : undefined, unread);
   useChatOnScreen(id);
+  // A chat deleted while open (a group by an agent, a channel's settings chat with its channel) leaves for the start.
+  const [, navigate] = useLocation();
+  const seen = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (conv) seen.current = conv.id;
+    else if (seen.current && seen.current === id) {
+      seen.current = undefined;
+      navigate("/");
+    }
+  }, [conv, id, navigate]);
   if (!s || !id) return null;
   return (
     <ChatView

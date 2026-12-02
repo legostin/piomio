@@ -25,6 +25,14 @@ export function feedForPath(path: string): string | undefined {
   return m ? decodeURIComponent(m[1]) : undefined;
 }
 
+/** What a channel's menu offers (right click, a long press, "⋯"), in the order shown. */
+export type ChannelMenuAction = "read" | "settings" | "archive" | "restore" | "delete";
+
+export function channelMenuActions(o: { archived?: boolean; unread: number }): ChannelMenuAction[] {
+  if (o.archived) return ["restore", "delete"];
+  return [...(o.unread > 0 ? (["read"] as const) : []), "settings", "archive", "delete"];
+}
+
 /** The local day of a moment ("2026-10-29"), to put posts under their day. */
 export function dayKey(iso: string): string {
   const d = new Date(iso);

@@ -57,6 +57,7 @@ describe("a channel's time on a replica that slept through it", () => {
         return { id: `task_${created.length}`, createdAt: new Date().toISOString() } as Task;
       },
       getTask: () => undefined,
+      cancelTask: () => {},
     });
     const f = feeds.create({ brief: "Video game news", times: ["12:00"] }, { run: false });
     expect(f.nextRunAt).toBe("2026-10-31T07:00:00.000Z");
@@ -96,6 +97,7 @@ describe("a channel's time on a replica that slept through it", () => {
         return { id: `task_${created.length}`, createdAt: new Date().toISOString() } as Task;
       },
       getTask: () => undefined,
+      cancelTask: () => {},
     });
     const f = feeds.create({ brief: "Video game news", times: ["12:00"] }, { run: false });
     feeds.tick();
