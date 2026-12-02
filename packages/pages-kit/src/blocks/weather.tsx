@@ -66,7 +66,7 @@ export function Weather({ lat, lon, days = 5, title, className }: WeatherProps) 
   return (
     <Card className={cn("gap-4 py-5", className)}>
       <CardContent className="flex items-center gap-4">
-        <kind.icon className="size-12 shrink-0 text-amber-500" strokeWidth={1.5} />
+        <kind.icon className="size-12 shrink-0 text-muted-foreground" strokeWidth={1.5} />
         <div className="min-w-0 flex-1">
           {title && <div className="truncate text-sm text-muted-foreground">{title}</div>}
           <div className="flex items-baseline gap-2">

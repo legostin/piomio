@@ -1,6 +1,6 @@
 // The site's few icons, drawn inline (no icon font, no outside requests). Stroke icons follow lucide's 24px grid.
 
-import { useId, type SVGProps } from "react";
+import type { SVGProps } from "react";
 
 type P = SVGProps<SVGSVGElement> & { size?: number };
 
@@ -12,33 +12,32 @@ function Stroke({ size = 18, children, ...p }: P) {
   );
 }
 
-/** The owl from the app icon: two amber eyes and a beak on warm ink. */
-export function OwlMark({ size = 28, className }: { size?: number; className?: string }) {
-  const uid = useId().replace(/[^a-zA-Z0-9_-]/g, "");
-  const eye = (cx: number) => (
-    <g>
-      <circle cx={cx} cy="29.6" r="10.9" fill={`url(#e${uid})`} />
-      <circle cx={cx} cy="29.6" r="6.6" fill="#0f0d0b" />
-      <circle cx={cx + 2.75} cy="26.1" r="1.6" fill="#f6f1e8" />
-    </g>
-  );
+/**
+ * Piomio's mark: "io" on an ink tile, a bar and a ring (the app's components/OwlMark.tsx and public/favicon.svg draw the
+ * same). `inverse` is for an ink background: a light tile with an ink glyph.
+ */
+export function OwlMark({ size = 28, className, inverse = false }: { size?: number; className?: string; inverse?: boolean }) {
   return (
     <svg viewBox="0 0 64 64" width={size} height={size} className={className} aria-hidden="true">
-      <defs>
-        <linearGradient id={`t${uid}`} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0" stopColor="#2f2a25" />
-          <stop offset="1" stopColor="#11100e" />
-        </linearGradient>
-        <linearGradient id={`e${uid}`} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0" stopColor="#ffd774" />
-          <stop offset="1" stopColor="#f7ad2c" />
-        </linearGradient>
-      </defs>
-      <rect width="64" height="64" rx="16" fill={`url(#t${uid})`} />
-      <rect x="0.5" y="0.5" width="63" height="63" rx="15.5" fill="none" stroke="#fff" strokeOpacity="0.07" />
-      {eye(20.6)}
-      {eye(43.4)}
-      <rect x="27" y="42.4" width="10" height="2.9" rx="1.45" fill="#f6f1e8" />
+      <rect width="64" height="64" rx="15" fill={inverse ? "var(--bg)" : "var(--fg)"} />
+      <g fill={inverse ? "var(--fg)" : "var(--bg)"}>
+        <rect x="12.5" y="19" width="9" height="26" rx="4.5" />
+        <path fillRule="evenodd" d="M38.5 19a13 13 0 1 1 0 26 13 13 0 0 1 0-26zm0 8.5a4.5 4.5 0 1 0 0 9 4.5 4.5 0 0 0 0-9z" />
+      </g>
+    </svg>
+  );
+}
+
+/** The app's avatar colours (packages/shared/src/avatar.ts), flat. */
+export const FACE_COLORS = { teal: "#12a594", blue: "#3e7bea", indigo: "#5b5bd6", violet: "#8e4ec6", pink: "#d6409f", orange: "#ef6c2a", green: "#30a46c", slate: "#6b7280" } as const;
+
+/** An agent's face the way the app draws it (its AgentAvatar): a flat circle in the agent's colour and two white capsule eyes. */
+export function AgentFace({ color, size = 26, className = "" }: { color: string; size?: number; className?: string }) {
+  return (
+    <svg viewBox="0 0 40 40" width={size} height={size} className={`shrink-0 ${className}`} aria-hidden="true">
+      <circle cx="20" cy="20" r="19" fill={color} />
+      <rect x="12" y="15.1" width="4.8" height="8.8" rx="2.4" fill="#fff" />
+      <rect x="23.2" y="15.1" width="4.8" height="8.8" rx="2.4" fill="#fff" />
     </svg>
   );
 }

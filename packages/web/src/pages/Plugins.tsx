@@ -214,7 +214,7 @@ function PluginCatalog() {
                 }}
                 placeholder={t("plugins.search")}
                 aria-label={t("plugins.search")}
-                className="h-10 rounded-full border-transparent! bg-surface-2! pl-10 focus:border-accent! focus:bg-surface!"
+                className="h-10 rounded-lg border-transparent! bg-surface-2! pl-10 focus:border-accent! focus:bg-surface!"
               />
             </div>
             <div className="no-scrollbar -mx-4 flex gap-1 overflow-x-auto px-4 sm:-mx-5 sm:px-5" role="tablist" aria-label={t("plugins.categories")}>
@@ -226,7 +226,7 @@ function PluginCatalog() {
                   aria-selected={category === s.id}
                   onClick={() => setCategory(s.id)}
                   className={cx(
-                    "press inline-flex h-8 shrink-0 items-center rounded-full px-3 text-[13px] font-medium whitespace-nowrap",
+                    "press inline-flex h-8 shrink-0 items-center rounded-lg px-3 text-[13px] font-medium whitespace-nowrap",
                     category === s.id ? "bg-fg text-bg" : "text-muted hover:bg-surface-2 hover:text-fg",
                   )}
                 >
@@ -366,7 +366,7 @@ function PluginPage({ id }: { id: string }) {
         <PluginIcon v={v} situation={situation} size="lg" />
         <div className="min-w-0 flex-1 pt-0.5">
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <h3 className="font-display text-lg leading-tight font-semibold">{v.name}</h3>
+            <h3 className="text-lg leading-tight font-semibold">{v.name}</h3>
             {v.via && <ViaBadge via={v.via} />}
           </div>
           <p className="mt-0.5 text-xs text-muted">

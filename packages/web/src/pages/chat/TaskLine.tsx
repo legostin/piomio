@@ -73,7 +73,7 @@ export function TaskLine({ taskId, text, reply, from }: { taskId: string; text?:
       <Link
         href={`/tasks/${encodeURIComponent(task.id)}`}
         title={`${name}: ${task.title}`}
-        className="press flex w-full items-center gap-2.5 rounded-full border border-hairline bg-surface/70 py-1.5 pr-3.5 pl-1.5 text-[13px] hover:bg-surface"
+        className="press flex w-full items-center gap-2.5 rounded-lg border border-hairline bg-surface/70 py-1.5 pr-3.5 pl-1.5 text-[13px] hover:bg-surface"
       >
         <AgentAvatar avatar={agent?.avatar} id={task.agentId} name={name} size={22} running={task.status === "running"} />
         {goal && <Target className="size-3.5 shrink-0 text-accent-text" aria-label={t("task.goal")} />}
@@ -104,9 +104,9 @@ function Progress({ task, inset }: { task: Task; inset: string }) {
 /** A task's state: a word in its tone, with a breathing amber dot while it works. */
 function Status({ label, tone, working }: { label: string; tone: Tone; working: boolean }) {
   return (
-    <span className={cx("inline-flex max-w-[45%] min-w-0 shrink-0 items-center gap-1.5 text-xs font-medium", working ? "text-accent-text" : toneText(tone))}>
+    <span className={cx("inline-flex max-w-[45%] min-w-0 shrink-0 items-center gap-1.5 text-xs font-medium", working ? "text-muted" : toneText(tone))}>
       {working && <span className="live-dot size-1.5 shrink-0 rounded-full" />}
-      <span className="truncate">{label}</span>
+      <span className={cx("truncate", working && "text-working")}>{label}</span>
     </span>
   );
 }
@@ -126,7 +126,7 @@ function MessageLine({ task, text, reply, from, agentList }: { task: Task; text:
   // Cut text opens with a click on it, or on the chevron in the header line: no row of its own for that.
   const foldable = open || cutText || (!!answer && cutAnswer);
   return (
-    <div className="w-full max-w-md rounded-[20px] border border-hairline bg-surface px-3.5 py-2.5 text-sm shadow-card">
+    <div className="w-full max-w-md rounded-xl border border-hairline bg-surface px-3.5 py-2.5 text-sm shadow-card">
       <div className="flex items-center gap-1.5">
         <Link
           href={`/tasks/${encodeURIComponent(task.id)}`}

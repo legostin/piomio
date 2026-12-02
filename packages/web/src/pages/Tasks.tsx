@@ -132,7 +132,7 @@ export function TasksPage() {
         <Segmented<Kind> value={kind} onChange={setKind} options={(Object.keys(KIND_LABELS) as Kind[]).map((k) => ({ value: k, label: t(KIND_LABELS[k]) }))} />
         <div className="relative w-full sm:w-52">
           <Search className="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-muted" />
-          <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("common.search")} className="h-9 rounded-full border-transparent! bg-surface-2! pl-10 focus:border-accent! focus:bg-surface!" aria-label={t("tasks.searchLabel")} />
+          <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("common.search")} className="h-9 rounded-lg border-transparent! bg-surface-2! pl-10 focus:border-accent! focus:bg-surface!" aria-label={t("tasks.searchLabel")} />
         </div>
       </div>
       <div className="mb-4">
@@ -147,7 +147,7 @@ export function TasksPage() {
                 role="tab"
                 aria-selected={filter === f}
                 onClick={() => setFilter(f)}
-                className={`press inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-[13px] font-medium ${filter === f ? "bg-fg text-bg" : "text-muted hover:bg-surface-2 hover:text-fg"}`}
+                className={`press inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-[13px] font-medium ${filter === f ? "bg-fg text-bg" : "text-muted hover:bg-surface-2 hover:text-fg"}`}
               >
                 {t(FILTER_LABELS[f])}
                 {counts[f] > 0 && <span className={`tabular-nums ${filter === f ? "opacity-60" : "text-muted/70"}`}>{counts[f]}</span>}
@@ -222,7 +222,7 @@ export function TasksPage() {
                   </div>
                 </div>
                 {running ? (
-                  <span className="inline-flex items-center gap-1.5 rounded-full bg-accent-soft px-2 py-0.5 text-xs font-medium text-accent-text">
+                  <span className="inline-flex items-center gap-1.5 rounded-md bg-accent-soft px-2 py-0.5 text-xs font-medium text-accent-text">
                     <span className="live-dot size-1.5 rounded-full" />
                     {st.label}
                   </span>

@@ -242,7 +242,7 @@ function CreateVault({ onDone }: { onDone: () => Promise<void> }) {
           {t("vault.passphrase.warn.body")}
         </Callout>
         <label className="flex cursor-pointer items-start gap-2.5 text-sm text-fg">
-          <input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} className="mt-0.5 size-4 accent-[var(--color-accent-700)]" />
+          <input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} className="mt-0.5 size-4 accent-brand" />
           {t("vault.passphrase.ack")}
         </label>
         <ErrorText>{error}</ErrorText>
@@ -255,7 +255,7 @@ function CreateVault({ onDone }: { onDone: () => Promise<void> }) {
 }
 
 function StrengthMeter({ score, label }: { score: number; label: string }) {
-  const color = score <= 1 ? "bg-red-500" : score === 2 ? "bg-amber-500" : "bg-emerald-500";
+  const color = score <= 1 ? "bg-danger" : score === 2 ? "bg-warn" : "bg-ok";
   return (
     <div className="-mt-1 flex items-center gap-3">
       <div className="flex flex-1 gap-1" aria-hidden>
@@ -532,7 +532,7 @@ function ItemRow({ item, unlocked, onEdit, onChanged }: { item: VaultItemMeta; u
             ))}
           </div>
           <div className="mt-2 h-1 overflow-hidden rounded-full bg-line">
-            <div className="h-full bg-accent-500 transition-[width] duration-300 ease-linear" style={{ width: `${(left / REVEAL_SECONDS) * 100}%` }} />
+            <div className="h-full bg-muted transition-[width] duration-300 ease-linear" style={{ width: `${(left / REVEAL_SECONDS) * 100}%` }} />
           </div>
         </div>
       )}
@@ -704,7 +704,7 @@ function ItemEditor({ state, existingIds, onClose, onSaved }: { state: EditorSta
                   onClick={() => setDraft((d) => ({ ...d, type, scope: { ...d.scope, plugins: type === "login" && d.scope.plugins.length === 0 ? ["browser"] : d.scope.plugins } }))}
                   className={cx(
                     "flex items-center gap-2 rounded-lg border px-3 py-2 text-left text-sm font-medium transition-colors",
-                    draft.type === type ? "border-accent-600 bg-brand-soft text-brand-fg ring-1 ring-accent-600" : "border-line-strong bg-surface text-muted hover:text-fg",
+                    draft.type === type ? "border-brand bg-brand-soft text-brand-fg ring-1 ring-brand" : "border-line-strong bg-surface text-muted hover:text-fg",
                   )}
                 >
                   {TYPE_ICONS[type]}

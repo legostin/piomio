@@ -1,6 +1,13 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect width="64" height="64" rx="15" fill="#000"/>
-  <rect x="11.5" y="17" width="15" height="24" rx="7.5" fill="none" stroke="#fff" stroke-width="4.5"/>
-  <rect x="37.5" y="17" width="15" height="24" rx="7.5" fill="none" stroke="#fff" stroke-width="4.5"/>
-  <rect x="26" y="42.5" width="12" height="4.5" rx="1.5" fill="#fff"/>
+  <style>
+    .tile { fill: #18181b; }
+    .glyph { fill: #ffffff; }
+    @media (prefers-color-scheme: dark) {
+      .tile { fill: #ededef; }
+      .glyph { fill: #111113; }
+    }
+  </style>
+  <rect class="tile" width="64" height="64" rx="15"/>
+  <rect class="glyph" x="12.5" y="19" width="9" height="26" rx="4.5"/>
+  <path class="glyph" fill-rule="evenodd" d="M38.5 19a13 13 0 1 1 0 26 13 13 0 0 1 0-26zm0 8.5a4.5 4.5 0 1 0 0 9 4.5 4.5 0 0 0 0-9z"/>
 </svg>

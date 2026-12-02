@@ -1,4 +1,4 @@
-// A command to copy: the code on the dark block with a Copy button (the install section and the server guide).
+// A command to copy: the code on the code block (the app's --code-bg) with a Copy button (the install section and the server guide).
 
 import { useState } from "react";
 import { useI18n } from "../i18n";
@@ -10,7 +10,7 @@ export function CopyBlock({ code }: { code: string }) {
   return (
     <div className="relative">
       {/* Long commands wrap rather than scroll under the button (above the code on a phone); copying takes the code as it is. */}
-      <pre className="rounded-2xl bg-[var(--code-bg)] pt-14 pr-5 pb-4 pl-5 font-mono sm:pt-4 sm:pr-32 text-[13px] leading-relaxed whitespace-pre-wrap text-[var(--code-fg)] [overflow-wrap:anywhere]">{code}</pre>
+      <pre className="rounded-lg bg-code-bg pt-12 pr-4 pb-3.5 pl-4 font-mono text-[13px] leading-relaxed whitespace-pre-wrap text-code-fg edge [overflow-wrap:anywhere] sm:pt-3.5 sm:pr-28">{code}</pre>
       <button
         type="button"
         onClick={() => {
@@ -19,7 +19,7 @@ export function CopyBlock({ code }: { code: string }) {
             setTimeout(() => setDone(false), 1600);
           });
         }}
-        className="absolute top-3 right-3 inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1.5 text-[12px] font-semibold text-[var(--code-fg)] transition-colors hover:bg-white/20"
+        className="absolute top-2 right-2 inline-flex items-center gap-1.5 rounded-md bg-surface px-2.5 py-1.5 text-[12px] font-medium text-fg-2 edge transition-colors hover:text-fg"
       >
         {done ? <Check size={13} /> : <Copy size={13} />}
         {done ? t("install.copied") : t("install.copy")}

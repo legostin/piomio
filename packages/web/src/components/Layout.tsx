@@ -1,6 +1,6 @@
 // App shell, kept minimal: the team on the left, right on the canvas (each agent with its dialog, then group chats,
-// then the machines and what runs there; a drawer on phones), and the current view as a sheet of paper floating on the
-// canvas, with the settings panel as a second sheet beside it. Views put their own slim top bar (TopBar): the view's
+// then the machines and what runs there; a drawer on phones), and the current view as a sheet on the canvas, with the
+// settings panel as a second sheet beside it. Views put their own slim top bar (TopBar): the view's
 // own content and only the status that needs the person right now.
 
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
@@ -34,16 +34,16 @@ interface Shell {
 }
 const ShellContext = createContext<Shell>({ openDrawer: () => {}, pane: false, togglePane: () => {} });
 
-/** The owl in the corner: its eyes say whether the hub answers. */
+/** The mark in the corner: its eye says whether the hub answers. */
 function Brand() {
   const c = useStore(connection);
   const s = useStore(session);
   const mood: OwlMood = c === "open" ? "awake" : c === "offline" ? "asleep" : "sleepy";
   return (
-    <div {...dragRegion()} className="flex px-4 pt-4 pb-3 titlebar:pt-[18px] titlebar:pl-[100px]">
-      <Link href="/" className="flex items-center gap-2.5" title={s?.version ? `Piomio ${s.version}` : "Piomio"}>
-        <OwlMark size={28} mood={mood} />
-        <span className="font-display text-[16px] font-semibold">Piomio</span>
+    <div {...dragRegion()} className="flex px-4 pt-3.5 pb-3 titlebar:pt-[18px] titlebar:pl-[100px]">
+      <Link href="/" className="flex items-center gap-2" title={s?.version ? `Piomio ${s.version}` : "Piomio"}>
+        <OwlMark size={22} mood={mood} />
+        <span className="text-[14.5px] font-semibold tracking-[-0.02em]">Piomio</span>
       </Link>
     </div>
   );
@@ -63,9 +63,9 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const inboxOpen = p.open && p.section === "notifications";
   // One row of icons: the live views (the agents' browser), the Inbox, tasks and the settings; their names on hover.
   const item = (on: boolean) =>
-    cx("press relative flex size-10 items-center justify-center rounded-xl", on ? "bg-surface text-fg shadow-card" : "text-muted hover:bg-surface/60 hover:text-fg");
+    cx("press relative flex size-8 items-center justify-center rounded-lg", on ? "bg-row-active text-fg" : "text-muted hover:bg-row-hover hover:text-fg");
   const count = (n: number) => (
-    <span className="absolute top-0.5 right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 text-[10px] leading-none font-semibold text-white tabular-nums">{n}</span>
+    <span className="absolute top-0.5 right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-live px-1 text-[10px] leading-none font-semibold text-live-fg tabular-nums">{n}</span>
   );
   return (
     <>
@@ -79,7 +79,7 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
         <SidebarPanels />
       </div>
       <AppUpdateButton />
-      <nav className="flex items-center justify-between gap-1 px-3 pt-1 pb-3">
+      <nav className="flex items-center justify-between gap-1 px-3 pt-1 pb-2.5">
         {liveViews.map((v) => (
           <button
             key={v.key}
@@ -94,7 +94,7 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
             title={v.title}
             className={item(live.expanded === v.key)}
           >
-            <Icon name={v.icon} className="size-[18px]" />
+            <Icon name={v.icon} className="size-[17px]" />
           </button>
         ))}
         <button
@@ -109,7 +109,7 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
           title={t("nav.notifications")}
           className={item(inboxOpen)}
         >
-          <Inbox className="size-[18px]" />
+          <Inbox className="size-[17px]" />
           {!!s?.inboxUnread && count(s.inboxUnread)}
         </button>
         <button
@@ -124,7 +124,7 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
           title={activeTasks > 0 ? `${t("nav.tasks")} · ${t("team.activeTasks", { n: activeTasks })}` : t("nav.tasks")}
           className={item(tasksOpen)}
         >
-          <ListChecks className="size-[18px]" />
+          <ListChecks className="size-[17px]" />
           {activeTasks > 0 && <span className="live-dot absolute top-1.5 right-1.5 size-1.5 rounded-full" aria-hidden />}
         </button>
         <button
@@ -139,7 +139,7 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
           title={t("nav.settings")}
           className={item(p.open && !tasksOpen && !inboxOpen)}
         >
-          <Settings className="size-[18px]" />
+          <Settings className="size-[17px]" />
         </button>
       </nav>
     </>
@@ -210,14 +210,14 @@ export function Layout({ children }: { children: ReactNode }) {
     <ShellContext.Provider value={{ openDrawer: () => setDrawer(true), pane, togglePane: () => setPane((v) => !v) }}>
       {/* The shell never scrolls as a whole: it holds what escapes its panels (relative) and cannot be scrolled (clip). */}
       <div {...dragRegion()} className="relative flex h-dvh overflow-clip bg-canvas">
-        <aside className="hidden w-[272px] shrink-0 flex-col md:flex">
+        <aside className="hidden w-[264px] shrink-0 flex-col md:flex">
           <Brand />
           <Sidebar />
         </aside>
 
         {drawer && (
           <div className="fixed inset-0 z-40 md:hidden">
-            <div className="animate-fade absolute inset-0 bg-[rgb(20_14_6/0.32)] backdrop-blur-[3px]" onClick={() => setDrawer(false)} />
+            <div className="animate-fade absolute inset-0 bg-scrim" onClick={() => setDrawer(false)} />
             <aside className="animate-in absolute inset-y-0 left-0 flex w-[86%] max-w-80 flex-col bg-canvas shadow-pop">
               <div className="flex items-center justify-between pr-2">
                 <Brand />
@@ -230,7 +230,7 @@ export function Layout({ children }: { children: ReactNode }) {
           </div>
         )}
 
-        <main className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-bg md:my-2 md:mr-2 md:rounded-[22px] md:shadow-sheet">{children}</main>
+        <main className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-bg md:my-1.5 md:mr-1.5 md:rounded-xl md:shadow-sheet">{children}</main>
         <SettingsPanel />
         <RightPane open={pane && panes.length > 0} onClose={() => setPane(false)} />
         <LiveViewWindow />

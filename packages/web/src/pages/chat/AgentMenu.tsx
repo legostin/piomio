@@ -244,7 +244,7 @@ function SuccessorDialog({
               </button>
             ))}
             <button type="button" disabled={!!busy} onClick={onNew} className={cx(row, "group text-[14px] font-medium text-muted hover:text-fg")}>
-              <span className="flex size-[34px] shrink-0 items-center justify-center rounded-full border border-dashed border-muted/40 transition-colors group-hover:border-accent group-hover:bg-accent-soft group-hover:text-accent-text">
+              <span className="flex size-[34px] shrink-0 items-center justify-center rounded-lg border border-dashed border-muted/40 transition-colors group-hover:border-muted group-hover:text-fg">
                 <Plus className="size-4" />
               </span>
               {t("agentMenu.successor.new")}
@@ -316,7 +316,7 @@ export function MoreButton({ label, open, onOpen, className }: { label: string; 
       }}
       // Hidden, it lets taps through to the row (touch screens have no hover: a long press opens the menu there).
       className={cx(
-        "press absolute z-10 flex size-7 items-center justify-center rounded-full bg-surface text-muted shadow-card hover:text-fg",
+        "press absolute z-10 flex size-6 items-center justify-center rounded-md border border-border bg-surface text-muted hover:text-fg",
         "group-hover/agent:pointer-events-auto group-hover/agent:opacity-100 group-has-[:focus-visible]/agent:pointer-events-auto group-has-[:focus-visible]/agent:opacity-100",
         open ? "opacity-100" : "pointer-events-none opacity-0",
         className,
@@ -341,7 +341,7 @@ export function RestoreBar({ text, onRestore }: { text: string; onRestore: () =>
     setBusy(false);
   };
   return (
-    <div className="flex items-center gap-3 rounded-[26px] border border-hairline bg-surface py-1.5 pr-1.5 pl-4 shadow-pop">
+    <div className="flex items-center gap-3 rounded-xl border border-hairline bg-surface py-1.5 pr-1.5 pl-4 shadow-pop">
       <Archive className="size-4 shrink-0 text-muted" />
       <span className="min-w-0 flex-1 truncate text-[13.5px] text-muted">{text}</span>
       <Button size="sm" variant="primary" loading={busy} onClick={() => void restore()} icon={<ArchiveRestore className="size-3.5" />}>

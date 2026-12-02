@@ -182,8 +182,8 @@ function MicButton({
       aria-pressed={held}
       title={t("composer.mic")}
       className={cx(
-        "mic-button inline-flex size-9 items-center justify-center rounded-full transition-transform duration-200",
-        held ? "scale-125 bg-danger text-white shadow-[0_0_0_6px_color-mix(in_srgb,var(--danger)_22%,transparent)]" : "candy",
+        "mic-button inline-flex size-8 items-center justify-center rounded-lg transition-transform duration-200",
+        held ? "bg-danger text-white shadow-[0_0_0_4px_color-mix(in_srgb,var(--danger)_20%,transparent)]" : "candy",
       )}
     >
       <Mic className={cx("size-[18px]", held && "animate-pulse")} />
@@ -398,7 +398,7 @@ export function DefaultComposer({ conversationId, placeholder }: { conversationI
                 className={cx("flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm", i === active ? "bg-accent-soft" : "")}
               >
                 {o.all ? (
-                  <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-surface-2 text-muted">
+                  <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-surface-2 text-muted">
                     <UsersRound className="size-3.5" />
                   </span>
                 ) : (
@@ -414,14 +414,14 @@ export function DefaultComposer({ conversationId, placeholder }: { conversationI
           })}
         </div>
       )}
-      <div className="composer-box rounded-[26px] border border-hairline bg-surface p-1.5 shadow-pop transition-[border-color,box-shadow] duration-200 focus-within:border-accent/50 focus-within:shadow-[var(--shadow-pop),0_0_0_4px_color-mix(in_srgb,var(--accent)_16%,transparent)]">
+      <div className="composer-box rounded-xl border border-border bg-surface p-1.5 shadow-[0_1px_3px_rgb(0_0_0/0.05)] transition-[border-color,box-shadow] duration-150 focus-within:border-muted/60 focus-within:shadow-[0_0_0_3px_color-mix(in_srgb,var(--fg)_7%,transparent)]">
         {reply && (
-          <div className="flex items-center gap-2 border-l-[3px] border-accent mx-3 my-2 pl-3" role="status">
+          <div className="flex items-center gap-2 border-l-2 border-muted/50 mx-3 my-2 pl-3" role="status">
             <div className="min-w-0 flex-1 text-sm">
               <div className="font-semibold text-accent-text">{t("message.replyingTo", { name: reply.author ?? t("message.you") })}</div>
               <div className="truncate text-muted">{reply.text}</div>
             </div>
-            <button type="button" aria-label={t("message.cancelReply")} title={t("message.cancelReply")} onClick={() => clearReply(conversationId)} className="inline-flex size-9 shrink-0 items-center justify-center rounded-full hover:bg-surface-2"><X className="size-4" /></button>
+            <button type="button" aria-label={t("message.cancelReply")} title={t("message.cancelReply")} onClick={() => clearReply(conversationId)} className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg hover:bg-surface-2"><X className="size-4" /></button>
           </div>
         )}
         {files.length > 0 && <AttachmentChips conversationId={conversationId} files={files} />}
@@ -431,7 +431,7 @@ export function DefaultComposer({ conversationId, placeholder }: { conversationI
             onClick={() => picker.current?.click()}
             title={t("composer.attach")}
             aria-label={t("composer.attach")}
-            className="press inline-flex size-9 shrink-0 items-center justify-center rounded-full text-muted hover:bg-surface-2 hover:text-fg"
+            className="press inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-muted hover:bg-surface-2 hover:text-fg"
           >
             <Paperclip className="size-[18px]" />
           </button>
@@ -460,7 +460,7 @@ export function DefaultComposer({ conversationId, placeholder }: { conversationI
             readOnly={listening}
             placeholder={listening ? t("composer.listening") : placeholder ? placeholder : isGroup ? t(mobileMode ? "composer.groupPlaceholderShort" : "composer.groupPlaceholder") : mobileMode ? t("composer.placeholderShort") : t("composer.placeholder")}
             aria-label={t("composer.message")}
-            className="max-h-[40vh] min-h-9 flex-1 resize-none overflow-hidden bg-transparent py-2 text-[15px] leading-relaxed outline-none focus-visible:outline-none placeholder:text-muted/80"
+            className="max-h-[40vh] min-h-9 flex-1 resize-none overflow-hidden bg-transparent py-1.5 text-[14px] leading-relaxed outline-none focus-visible:outline-none placeholder:text-muted/80"
           />
           <div className="flex shrink-0 items-center gap-1 pb-0.5">
             <ComposerActions conversationId={conversationId} />
@@ -483,7 +483,7 @@ export function DefaultComposer({ conversationId, placeholder }: { conversationI
                 disabled={stopping}
                 title={t("composer.stop")}
                 aria-label={t("composer.stop")}
-                className="press animate-pop inline-flex size-9 items-center justify-center rounded-full bg-fg text-bg hover:opacity-90 disabled:opacity-50"
+                className="press animate-pop inline-flex size-8 items-center justify-center rounded-lg bg-fg text-bg hover:opacity-90 disabled:opacity-50"
               >
                 <Square className="size-3 fill-current" />
               </button>
@@ -496,8 +496,8 @@ export function DefaultComposer({ conversationId, placeholder }: { conversationI
                 title={t("composer.sendTitle")}
                 aria-label={t("composer.send")}
                 className={cx(
-                  "press inline-flex size-9 items-center justify-center rounded-full transition-[transform,background,color,box-shadow] duration-300",
-                  sendable && !busy ? "candy scale-100" : "scale-90 bg-surface-2 text-muted/70",
+                  "press inline-flex size-8 items-center justify-center rounded-lg transition-[background,color] duration-150",
+                  sendable && !busy ? "candy" : "bg-surface-2 text-muted/70",
                 )}
               >
                 <ArrowUp className="size-[18px]" strokeWidth={2.4} />

@@ -1,74 +1,77 @@
 @import "tailwindcss";
 
 /*
- * The site wears the app's look, "Amber": warm paper and ink, one light in it (the owl's amber eyes). Onest for text,
- * Unbounded for the few display moments. The fonts are the app's own files (no outside requests).
+ * The site wears the app's look, "Graphite" (packages/web/src/index.css): a working tool. Neutral greys, hairlines
+ * instead of shadows, small even corners, and near-black ink for what you press. Amber is left for one thing only:
+ * the small dot that says something is alive right now (--live).
+ * Geist for everything and Geist Mono for what is technical (commands, versions, small labels). The fonts are the
+ * app's own files (no outside requests).
  */
 @font-face {
-  font-family: "Onest Variable";
+  font-family: "Geist Variable";
   font-style: normal;
   font-display: swap;
   font-weight: 100 900;
-  src: url("../../web/src/assets/fonts/onest-cyrillic-ext-wght-normal.woff2") format("woff2-variations");
+  src: url("../../web/src/assets/fonts/geist-cyrillic-ext-wght-normal.woff2") format("woff2-variations");
   unicode-range: U+0460-052F, U+1C80-1C8A, U+20B4, U+2DE0-2DFF, U+A640-A69F, U+FE2E-FE2F;
 }
 @font-face {
-  font-family: "Onest Variable";
+  font-family: "Geist Variable";
   font-style: normal;
   font-display: swap;
   font-weight: 100 900;
-  src: url("../../web/src/assets/fonts/onest-cyrillic-wght-normal.woff2") format("woff2-variations");
+  src: url("../../web/src/assets/fonts/geist-cyrillic-wght-normal.woff2") format("woff2-variations");
   unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
 }
 @font-face {
-  font-family: "Onest Variable";
+  font-family: "Geist Variable";
   font-style: normal;
   font-display: swap;
   font-weight: 100 900;
-  src: url("../../web/src/assets/fonts/onest-latin-ext-wght-normal.woff2") format("woff2-variations");
+  src: url("../../web/src/assets/fonts/geist-latin-ext-wght-normal.woff2") format("woff2-variations");
   unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
 }
 @font-face {
-  font-family: "Onest Variable";
+  font-family: "Geist Variable";
   font-style: normal;
   font-display: swap;
   font-weight: 100 900;
-  src: url("../../web/src/assets/fonts/onest-latin-wght-normal.woff2") format("woff2-variations");
+  src: url("../../web/src/assets/fonts/geist-latin-wght-normal.woff2") format("woff2-variations");
   unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 @font-face {
-  font-family: "Unbounded Variable";
+  font-family: "Geist Mono Variable";
   font-style: normal;
   font-display: swap;
-  font-weight: 200 900;
-  src: url("../../web/src/assets/fonts/unbounded-cyrillic-ext-wght-normal.woff2") format("woff2-variations");
+  font-weight: 100 900;
+  src: url("../../web/src/assets/fonts/geist-mono-cyrillic-ext-wght-normal.woff2") format("woff2-variations");
   unicode-range: U+0460-052F, U+1C80-1C8A, U+20B4, U+2DE0-2DFF, U+A640-A69F, U+FE2E-FE2F;
 }
 @font-face {
-  font-family: "Unbounded Variable";
+  font-family: "Geist Mono Variable";
   font-style: normal;
   font-display: swap;
-  font-weight: 200 900;
-  src: url("../../web/src/assets/fonts/unbounded-cyrillic-wght-normal.woff2") format("woff2-variations");
+  font-weight: 100 900;
+  src: url("../../web/src/assets/fonts/geist-mono-cyrillic-wght-normal.woff2") format("woff2-variations");
   unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
 }
 @font-face {
-  font-family: "Unbounded Variable";
+  font-family: "Geist Mono Variable";
   font-style: normal;
   font-display: swap;
-  font-weight: 200 900;
-  src: url("../../web/src/assets/fonts/unbounded-latin-ext-wght-normal.woff2") format("woff2-variations");
+  font-weight: 100 900;
+  src: url("../../web/src/assets/fonts/geist-mono-latin-ext-wght-normal.woff2") format("woff2-variations");
   unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
 }
 @font-face {
-  font-family: "Unbounded Variable";
+  font-family: "Geist Mono Variable";
   font-style: normal;
   font-display: swap;
-  font-weight: 200 900;
-  src: url("../../web/src/assets/fonts/unbounded-latin-wght-normal.woff2") format("woff2-variations");
+  font-weight: 100 900;
+  src: url("../../web/src/assets/fonts/geist-mono-latin-wght-normal.woff2") format("woff2-variations");
   unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
-/* Onest and Unbounded have no CJK. Noto Sans SC (OFL, src/assets/fonts) covers Simplified Chinese; a missing glyph
+/* Geist has no CJK. Noto Sans SC (OFL, src/assets/fonts) covers Simplified Chinese; a missing glyph
    still falls through to the system fonts listed after it. unicode-range keeps English and Russian pages from fetching it. */
 @font-face {
   font-family: "Noto Sans SC";
@@ -88,64 +91,64 @@
 }
 
 :root {
-  --canvas: #ece7e0;
-  --bg: #f7f4ef;
+  /* Greys: the page is the sheet (--bg); --canvas is the band under every other section and the demo window's frame. */
+  --canvas: #f4f4f5;
+  --bg: #ffffff;
   --surface: #ffffff;
-  --surface-2: #f1ece5;
-  --surface-3: #e5ded4;
-  --fg: #1c1814;
-  --fg-2: #5d564d;
-  --muted: #7b7369;
-  --border: #e4ddd3;
-  --hairline: rgb(70 50 20 / 0.09);
-  --accent: #f4a11a;
-  --accent-fg: #2b1a03;
-  --accent-soft: #fff0d0;
-  --accent-text: #a35c00;
-  --candy-top: #ffd56b;
-  --candy-bottom: #ffad29;
-  --candy-glow: rgb(245 158 11 / 0.42);
-  --marker-top: #ffd56b;
-  --marker-bottom: #ffc43d;
-  --success: #1c8a4b;
-  --danger: #d33a2c;
-  --code-bg: #1c1814;
-  --code-fg: #f4eee6;
-  --shadow: 0 1px 1px rgb(70 45 10 / 0.04), 0 2px 6px -2px rgb(70 45 10 / 0.07), 0 10px 24px -14px rgb(70 45 10 / 0.12);
-  --shadow-window: 0 0 0 1px rgb(70 50 20 / 0.08), 0 24px 60px -24px rgb(70 45 10 / 0.32), 0 60px 110px -60px rgb(70 45 10 / 0.3);
-  --glass: rgb(247 244 239 / 0.78);
+  --surface-2: #f4f4f5;
+  --surface-3: #e8e8eb;
+  --fg: #18181b;
+  --fg-2: #52525b;
+  --muted: #71717a;
+  --border: #e4e4e7;
+  --hairline: rgb(0 0 0 / 0.08);
+  /* Ink: what you press and what is selected. */
+  --accent: #18181b;
+  --accent-fg: #ffffff;
+  --accent-soft: #ececef;
+  --accent-text: #18181b;
+  /* The one spark: what is alive now. Never a button, a link or a background. */
+  --live: #f59e0b;
+  --link: #2563eb;
+  --success: #16803c;
+  --danger: #d1242f;
+  --info: #2563eb;
+  --user-bubble: #f0f0f2;
+  --code-bg: #f6f6f7;
+  --code-fg: #18181b;
+  /* Only what floats gets a shadow, small and neutral: the demo window, the phone. */
+  --shadow-window: 0 0 0 1px rgb(0 0 0 / 0.08), 0 2px 6px rgb(0 0 0 / 0.04), 0 16px 40px -16px rgb(0 0 0 / 0.16);
+  --glass: rgb(255 255 255 / 0.82);
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   color-scheme: light;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --canvas: #090807;
-    --bg: #12100e;
-    --surface: #1d1a17;
-    --surface-2: #26221e;
-    --surface-3: #332d27;
-    --fg: #f4eee6;
-    --fg-2: #c9bfb2;
-    --muted: #a0968a;
-    --border: #2c2722;
-    --hairline: rgb(255 235 205 / 0.075);
-    --accent: #ffb52e;
-    --accent-fg: #241602;
-    --accent-soft: #382910;
-    --accent-text: #ffc857;
-    --candy-top: #ffd061;
-    --candy-bottom: #f7a01c;
-    --candy-glow: rgb(255 176 32 / 0.34);
-    --marker-top: rgb(255 190 58 / 0.5);
-    --marker-bottom: rgb(255 170 30 / 0.42);
-    --success: #4cd787;
-    --danger: #ff6a58;
-    --code-bg: #0e0c0a;
-    --code-fg: #f4eee6;
-    --shadow: 0 1px 0 rgb(255 240 220 / 0.03) inset, 0 1px 2px rgb(0 0 0 / 0.45), 0 10px 28px -14px rgb(0 0 0 / 0.7);
-    --shadow-window: 0 0 0 1px rgb(255 240 220 / 0.08), 0 30px 70px -24px rgb(0 0 0 / 0.85), 0 0 120px -40px rgb(255 170 40 / 0.18);
-    --glass: rgb(18 16 14 / 0.74);
+    --canvas: #0b0b0c;
+    --bg: #111113;
+    --surface: #18181a;
+    --surface-2: #1e1e21;
+    --surface-3: #2a2a2e;
+    --fg: #ededef;
+    --fg-2: #b4b4bd;
+    --muted: #8e8e97;
+    --border: #27272b;
+    --hairline: rgb(255 255 255 / 0.08);
+    --accent: #ededef;
+    --accent-fg: #111113;
+    --accent-soft: #27272b;
+    --accent-text: #ededef;
+    --live: #fbbf24;
+    --link: #7aa7ff;
+    --success: #4ac27a;
+    --danger: #f2685f;
+    --info: #7aa7ff;
+    --user-bubble: #232326;
+    --code-bg: #0c0c0d;
+    --code-fg: #ededef;
+    --shadow-window: 0 0 0 1px rgb(255 255 255 / 0.08), 0 16px 40px -16px rgb(0 0 0 / 0.7);
+    --glass: rgb(17 17 19 / 0.8);
     color-scheme: dark;
   }
 }
@@ -165,140 +168,132 @@
   --color-accent-fg: var(--accent-fg);
   --color-accent-soft: var(--accent-soft);
   --color-accent-text: var(--accent-text);
+  --color-live: var(--live);
+  --color-link: var(--link);
   --color-success: var(--success);
   --color-danger: var(--danger);
-  --font-sans: "Onest Variable", "Noto Sans SC", "PingFang SC", "Noto Sans CJK SC", "Source Han Sans SC", "Microsoft YaHei", "WenQuanYi Micro Hei", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
-  --font-display: "Unbounded Variable", "Onest Variable", "Noto Sans SC", "PingFang SC", "Noto Sans CJK SC", "Source Han Sans SC", "Microsoft YaHei", "WenQuanYi Micro Hei", ui-sans-serif, system-ui, sans-serif;
-  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --color-user-bubble: var(--user-bubble);
+  --color-code-bg: var(--code-bg);
+  --color-code-fg: var(--code-fg);
+  --font-sans: "Geist Variable", "Noto Sans SC", "PingFang SC", "Noto Sans CJK SC", "Source Han Sans SC", "Microsoft YaHei", "WenQuanYi Micro Hei", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-display: var(--font-sans);
+  --font-mono: "Geist Mono Variable", ui-monospace, "SF Mono", Menlo, Consolas, "Noto Sans SC", "PingFang SC", "Microsoft YaHei", monospace;
+  /* Corners: small and even, a tool's (the app's scale): 6, 8, 10, 12, and 16 for the demo window alone. */
+  --radius-md: 0.375rem;
+  --radius-lg: 0.5rem;
+  --radius-xl: 0.625rem;
+  --radius-2xl: 0.75rem;
+  --radius-3xl: 1rem;
   --ease-out: var(--ease-out);
 }
 
-html {
-  scroll-behavior: smooth;
-  scroll-padding-top: 88px;
-  -webkit-text-size-adjust: 100%;
-}
-body {
-  margin: 0;
-  background: var(--bg);
-  color: var(--fg);
-  font-family: var(--font-sans);
-  font-feature-settings: "ss01", "cv11";
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
-  text-rendering: optimizeLegibility;
-  overflow-x: hidden;
-}
-::selection {
-  background: var(--marker-bottom);
-  color: var(--accent-fg);
-}
-:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 3px;
-  border-radius: 6px;
+/* A hairline around a card or a control, in place of a shadow. */
+@utility edge {
+  box-shadow: 0 0 0 1px var(--border);
 }
 
-/* The candy button: the app's send button, grown up. */
-.candy {
-  background: linear-gradient(180deg, var(--candy-top), var(--candy-bottom));
-  color: var(--accent-fg);
-  box-shadow:
-    0 1px 0 rgb(255 255 255 / 0.55) inset,
-    0 -1px 0 rgb(160 80 0 / 0.18) inset,
-    0 8px 22px -8px var(--candy-glow);
-  transition:
-    transform 160ms var(--ease-out),
-    box-shadow 160ms var(--ease-out),
-    filter 160ms;
-}
-.candy:hover {
-  transform: translateY(-1px);
-  filter: saturate(1.08) brightness(1.02);
-  box-shadow:
-    0 1px 0 rgb(255 255 255 / 0.55) inset,
-    0 -1px 0 rgb(160 80 0 / 0.18) inset,
-    0 14px 30px -10px var(--candy-glow);
-}
-.candy:active {
-  transform: translateY(0);
-}
-.ghost {
-  box-shadow: 0 0 0 1px var(--border) inset;
-  transition:
-    background-color 160ms,
-    box-shadow 160ms;
-}
-.ghost:hover {
-  background: var(--surface);
-  box-shadow: 0 0 0 1px var(--surface-3) inset;
+/* The small label over a heading, and a column's caption: technical, quiet. */
+@utility eyebrow {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.4;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
 }
 
-/* The amber marker under a phrase; it draws in once the page is up. */
-.marker {
-  background-image: linear-gradient(transparent 58%, var(--marker-top) 58%, var(--marker-bottom) 92%, transparent 92%);
-  background-repeat: no-repeat;
-  background-size: 100% 100%;
-  padding: 0 0.12em;
-  margin: 0 -0.06em;
-  -webkit-box-decoration-break: clone;
-  box-decoration-break: clone;
+/* A link in running text. */
+@utility link {
+  color: var(--link);
+  font-weight: 500;
+  text-underline-offset: 3px;
+  &:hover {
+    text-decoration-line: underline;
+  }
 }
-.js .marker {
-  background-size: 0% 100%;
-  animation: marker-draw 900ms 280ms var(--ease-out) forwards;
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    scroll-padding-top: 72px;
+    -webkit-text-size-adjust: 100%;
+  }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--fg);
+    font-family: var(--font-sans);
+    font-feature-settings: normal;
+    letter-spacing: -0.006em;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+    overflow-x: hidden;
+  }
+  ::selection {
+    background: color-mix(in srgb, var(--info) 24%, transparent);
+  }
+  :focus-visible {
+    outline: 2px solid color-mix(in srgb, var(--info) 70%, transparent);
+    outline-offset: 2px;
+    border-radius: 6px;
+  }
 }
-@keyframes marker-draw {
-  to {
-    background-size: 100% 100%;
+
+@layer components {
+  /* The primary thing on a screen (download, send): solid ink. The class keeps the name it has in the app. */
+  .candy {
+    background: var(--accent);
+    color: var(--accent-fg);
+    transition:
+      background-color 120ms,
+      transform 120ms var(--ease-out);
+  }
+  .candy:where(:hover:not(:disabled)) {
+    background: color-mix(in srgb, var(--accent) 86%, var(--bg));
+  }
+  .candy:where(:active:not(:disabled)) {
+    transform: scale(0.985);
+  }
+  /* The second thing: a hairline box. */
+  .ghost {
+    background: var(--surface);
+    box-shadow: 0 0 0 1px var(--border);
+    transition: background-color 120ms;
+  }
+  .ghost:hover {
+    background: var(--surface-2);
   }
 }
 
 /* Things arrive: a short rise and fade when they come into view (the page adds .in). */
 .js .reveal {
   opacity: 0;
-  transform: translateY(18px);
+  transform: translateY(10px);
   transition:
-    opacity 700ms var(--ease-out),
-    transform 700ms var(--ease-out);
+    opacity 500ms var(--ease-out),
+    transform 500ms var(--ease-out);
 }
 .js .reveal.in {
   opacity: 1;
   transform: none;
 }
 
-/* Paper grain, very quiet. */
-.grain::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  opacity: 0.35;
-  mix-blend-mode: multiply;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0.45 0 0 0 0 0.35 0 0 0 0 0.2 0 0 0 0.06 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
-}
-@media (prefers-color-scheme: dark) {
-  .grain::before {
-    mix-blend-mode: screen;
-    opacity: 0.25;
-  }
-}
-
-/* The live dot of the demo badge. */
+/* The live dot: the demo's badge, a teammate at work. The one place amber shows. */
 .live-dot {
-  background: var(--accent);
-  box-shadow: 0 0 0 0 var(--candy-glow);
+  background: var(--live);
   animation: live 2.4s ease-out infinite;
 }
 @keyframes live {
   0% {
-    box-shadow: 0 0 0 0 var(--candy-glow);
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--live) 45%, transparent);
   }
   70% {
-    box-shadow: 0 0 0 7px rgb(0 0 0 / 0);
+    box-shadow: 0 0 0 5px transparent;
   }
   100% {
-    box-shadow: 0 0 0 0 rgb(0 0 0 / 0);
+    box-shadow: 0 0 0 0 transparent;
   }
 }
 
@@ -324,10 +319,6 @@ body {
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
-  }
-  .js .marker {
-    animation: none;
-    background-size: 100% 100%;
   }
   .js .reveal {
     opacity: 1;
@@ -356,4 +347,3 @@ body {
     width: 50%;
   }
 }
-

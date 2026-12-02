@@ -1,10 +1,9 @@
 // A conversation: top bar (agent and title, or a group's members), scrolling message list with history loading, composer.
 // Files dropped anywhere on it go to the composer.
 
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type ReactNode } from "react";
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { ArrowDown, Check, Paperclip, Pencil, X } from "lucide-react";
 import type { Message } from "@piomio/shared";
-import { AVATAR_PALETTE, defaultAvatar } from "@piomio/shared/avatar";
 import { useStore } from "../../lib/store";
 import { stickAfterScroll } from "../../lib/stick";
 import { errorText } from "../../lib/api";
@@ -286,9 +285,7 @@ export function ChatView({
                 <EmptyState
                   title={host.name}
                   art={
-                    <span className="block" style={{ "--halo": `${AVATAR_PALETTE[(host.avatar ?? defaultAvatar(host.id)).color].bottom}66` } as CSSProperties}>
-                      <AgentAvatar avatar={host.avatar} id={host.id} name={host.name} size={76} />
-                    </span>
+                    <AgentAvatar avatar={host.avatar} id={host.id} name={host.name} size={44} />
                   }
                   hint={
                     <>

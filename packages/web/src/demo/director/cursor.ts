@@ -3,7 +3,7 @@
 
 import type { Clock } from "./clock";
 
-const ARROW = `<svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><path d="M4 2.5 18.2 12l-6.3 1.3 3.6 6.6-2.6 1.4-3.6-6.6L4.6 19z" fill="#1c1814" stroke="#fff" stroke-width="1.6" stroke-linejoin="round"/></svg>`;
+const ARROW = `<svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><path d="M4 2.5 18.2 12l-6.3 1.3 3.6 6.6-2.6 1.4-3.6-6.6L4.6 19z" fill="#18181b" stroke="#fff" stroke-width="1.6" stroke-linejoin="round"/></svg>`;
 
 export class Cursor {
   private el: HTMLDivElement;

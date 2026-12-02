@@ -332,7 +332,7 @@ export function MapCard({ part }: { part: MapPart }) {
       ref={card}
       className={cx(
         "flex flex-col overflow-hidden bg-surface",
-        full ? "window-overlay animate-zoom fixed inset-0 z-[70] m-0 pb-[env(safe-area-inset-bottom)]" : "w-full max-w-xl rounded-[22px] border border-hairline shadow-card",
+        full ? "window-overlay animate-zoom fixed inset-0 z-[70] m-0 pb-[env(safe-area-inset-bottom)]" : "w-full max-w-xl rounded-xl border border-hairline shadow-card",
       )}
       aria-label={t("message.map.label", { place })}
       data-map-full={full || undefined}
@@ -389,7 +389,7 @@ export function MapCard({ part }: { part: MapPart }) {
               nudge ? "opacity-100" : "opacity-0 group-hover/map:opacity-100",
             )}
           >
-            <span className="glass rounded-full border border-hairline px-3 py-1 text-xs font-medium text-fg shadow-card">{t("message.map.hint")}</span>
+            <span className="glass rounded-md border border-hairline px-3 py-1 text-xs font-medium text-fg shadow-card">{t("message.map.hint")}</span>
           </div>
         )}
       </div>
@@ -439,7 +439,7 @@ export function MapCard({ part }: { part: MapPart }) {
               setMenu((v) => !v);
             }}
             aria-expanded={menu}
-            className="press inline-flex h-7 items-center gap-1 rounded-full bg-surface-2 px-2.5 text-[12.5px] font-medium text-fg hover:bg-surface-3"
+            className="press inline-flex h-7 items-center gap-1 rounded-md bg-surface-2 px-2.5 text-[12.5px] font-medium text-fg hover:bg-surface-3"
           >
             {t("message.map.openIn")} <ChevronDown className={cx("size-3.5 transition-transform", menu && "rotate-180")} />
           </button>

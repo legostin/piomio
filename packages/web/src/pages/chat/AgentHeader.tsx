@@ -32,13 +32,13 @@ export function AgentHeader({ agentId, settings = true }: { agentId?: string; se
         disabled={!canEdit}
         onClick={() => agent && editAgent(agent.id)}
         title={canEdit ? `${t("agent.settings")}${agent?.description ? ` · ${agent.description}` : ""}` : agent?.description}
-        className="press flex min-w-0 items-center gap-2 rounded-full py-1 pr-3 pl-1 text-left enabled:hover:bg-surface-2"
+        className="press flex min-w-0 items-center gap-2 rounded-lg py-1 pr-2.5 pl-1 text-left enabled:hover:bg-surface-2"
       >
-        <AgentAvatar avatar={agent?.avatar} id={agentId} name={name} size={28} running={running} />
+        <AgentAvatar avatar={agent?.avatar} id={agentId} name={name} size={24} running={running} />
         <span className="min-w-0">
-          <span className="block truncate text-[14.5px] leading-tight font-semibold">{name}</span>
-          <span className={cx("block overflow-hidden text-[11.5px] leading-tight text-accent-text transition-all duration-300", running ? "max-h-4 opacity-100" : "max-h-0 opacity-0")}>
-            {t("team.working")}
+          <span className="block truncate text-[13.5px] leading-tight font-semibold">{name}</span>
+          <span className={cx("block overflow-hidden text-[11px] leading-tight transition-all duration-300", running ? "max-h-4 opacity-100" : "max-h-0 opacity-0")}>
+            <span className="text-working">{t("team.working")}</span>
           </span>
         </span>
       </button>

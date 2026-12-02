@@ -43,8 +43,8 @@ function ShareLink() {
     setTimeout(() => setCopied(false), 1800);
   };
   return (
-    <button type="button" onClick={() => void share()} className="candy inline-flex items-center gap-2.5 rounded-full px-6 py-3.5 text-[16px] font-semibold">
-      <Share size={18} />
+    <button type="button" onClick={() => void share()} className="candy inline-flex h-11 items-center gap-2.5 rounded-lg px-5 text-[15px] font-medium">
+      <Share size={17} />
       {t(copied ? "hero.shared" : "hero.share")}
     </button>
   );
@@ -55,7 +55,7 @@ export function DownloadButton({ size = "lg" }: { size?: "sm" | "lg" }) {
   const os = useOs();
   if (os === "phone")
     return size === "sm" ? (
-      <a href={`https://github.com/${data.repo}`} data-ga="github" className="candy inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[14px] font-semibold">
+      <a href={`https://github.com/${data.repo}`} data-ga="github" className="candy inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-[13.5px] font-medium">
         <GitHub size={15} />
         GitHub
       </a>
@@ -65,14 +65,14 @@ export function DownloadButton({ size = "lg" }: { size?: "sm" | "lg" }) {
   const Icon = os === "mac" ? Apple : Windows;
   if (size === "sm")
     return (
-      <a href={downloadHref(os)} data-ga="download" className="candy inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[14px] font-semibold sm:px-3.5">
+      <a href={downloadHref(os)} data-ga="download" className="candy inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-[13.5px] font-medium">
         <Icon size={15} />
         {t("nav.download")}
       </a>
     );
   return (
-    <a href={downloadHref(os)} data-ga="download" className="candy inline-flex items-center gap-2.5 rounded-full px-6 py-3.5 text-[16px] font-semibold">
-      <Icon size={19} />
+    <a href={downloadHref(os)} data-ga="download" className="candy inline-flex h-11 items-center gap-2.5 rounded-lg px-5 text-[15px] font-medium">
+      <Icon size={17} />
       {t(os === "mac" ? "hero.downloadMac" : "hero.downloadWin")}
     </a>
   );

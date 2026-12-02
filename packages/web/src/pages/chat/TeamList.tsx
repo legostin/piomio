@@ -50,6 +50,8 @@ function MemberRow({
   active,
   menu,
   onNavigate,
+  lead,
+  children,
 }: {
   agent: AgentDef;
   member?: TeamMember;
@@ -57,6 +59,10 @@ function MemberRow({
   active: boolean;
   menu: AgentMenuApi;
   onNavigate?: () => void;
+  /** The default agent: first in the list, with a star by its name. */
+  lead?: boolean;
+  /** The always-on companion beside the default agent (CompanionFace). */
+  children?: React.ReactNode;
 }) {
   const unread = member?.unread ?? 0;
   const running = !!member?.running;
@@ -65,10 +71,11 @@ function MemberRow({
   const triggers = useMenuTriggers(agent.id, menu);
   return (
     <div className="group/agent relative">
-      <Link href={href} onClick={onNavigate} aria-current={active ? "page" : undefined} className={cx(rowClass(active), NO_CALLOUT, !active && menu.openFor === agent.id && "bg-surface/55")} {...triggers}>
-        <AgentAvatar avatar={agent.avatar} id={agent.id} name={agent.name} size={38} running={running} className={agent.archived ? "opacity-75 saturate-50" : undefined} />
+      <Link href={href} onClick={onNavigate} aria-current={active ? "page" : undefined} className={cx(rowClass(active), NO_CALLOUT, !active && menu.openFor === agent.id && "bg-row-hover")} {...triggers}>
+        <AgentAvatar avatar={agent.avatar} id={agent.id} name={agent.name} size={30} running={running} className={agent.archived ? "opacity-75 saturate-50" : undefined} />
         <RowText
           title={agent.name}
+          mark={lead ? <Star className="size-3 shrink-0 fill-muted/60 text-transparent" role="img" aria-label={t("team.defaultAgent")} /> : undefined}
           time={last ? shortTime(last.createdAt) : undefined}
           unread={unread}
           running={running ? t("team.working") : undefined}
@@ -77,69 +84,14 @@ function MemberRow({
           menuOpen={menu.openFor === agent.id}
         />
       </Link>
-      <MoreButton label={t("agentMenu.open", { name: agent.name })} open={menu.openFor === agent.id} onOpen={(anchor) => menu.toggle(agent.id, anchor)} className="top-0.5 right-2" />
-    </div>
-  );
-}
-
-/** The default agent, large on top like a profile: its face with a star, its name, whether it works, what is unread. */
-function DefaultAgentCard({
-  agent,
-  member,
-  active,
-  menu,
-  onNavigate,
-  children,
-}: {
-  agent: AgentDef;
-  member?: TeamMember;
-  active: boolean;
-  menu: AgentMenuApi;
-  onNavigate?: () => void;
-  /** The always-on companion flying beside it (CompanionFace). */
-  children?: React.ReactNode;
-}) {
-  const unread = member?.unread ?? 0;
-  const running = !!member?.running;
-  const triggers = useMenuTriggers(agent.id, menu);
-  return (
-    <div className="group/agent relative mb-1.5">
-      <Link
-        href="/"
-        onClick={onNavigate}
-        aria-current={active ? "page" : undefined}
-        title={agent.description || undefined}
-        className={cx(
-          "press flex flex-col items-center gap-1 rounded-3xl px-3 pt-4 pb-3 text-center",
-          active ? "bg-surface shadow-card" : menu.openFor === agent.id ? "bg-surface/55" : "hover:bg-surface/55",
-          NO_CALLOUT,
-        )}
-        {...triggers}
-      >
-        <span className="relative mb-1">
-          <AgentAvatar avatar={agent.avatar} id={agent.id} name={agent.name} size={68} running={running} />
-          <span className="absolute -right-1 -bottom-0.5 flex size-[22px] items-center justify-center rounded-full bg-surface shadow-card" role="img" title={t("team.defaultAgent")} aria-label={t("team.defaultAgent")}>
-            <Star className="size-3 fill-accent text-accent" />
-          </span>
-          {unread > 0 && (
-            <span className="absolute -top-1 -right-2">
-              <UnreadBadge n={unread} />
-            </span>
-          )}
-        </span>
-        <span className={cx("max-w-full truncate text-[15px]", unread ? "font-bold" : "font-semibold")}>{agent.name}</span>
-        <span className={cx("overflow-hidden text-[12px] leading-tight font-medium text-accent-text transition-all duration-300", running ? "max-h-4 opacity-100" : "max-h-0 opacity-0")}>
-          {t("team.working")}
-        </span>
-      </Link>
       {children}
-      <MoreButton label={t("agentMenu.open", { name: agent.name })} open={menu.openFor === agent.id} onOpen={(anchor) => menu.toggle(agent.id, anchor)} className="top-2 right-2" />
+      <MoreButton label={t("agentMenu.open", { name: agent.name })} open={menu.openFor === agent.id} onOpen={(anchor) => menu.toggle(agent.id, anchor)} className="inset-y-0 right-1.5 my-auto" />
     </div>
   );
 }
 
 /**
- * The always-on companion (Pio) flying beside the default agent: its small face bobbing at the big one's upper left,
+ * The always-on companion (Pio) beside the default agent: its small face at the corner of the agent's own,
  * a dot on it while it watches, listens, speaks or drives (its name and state on hover). A tap opens its chat and, in
  * the desktop app, brings its face back onto the screen (the face's ✕ puts it away).
  */
@@ -161,13 +113,12 @@ function CompanionFace({ agent, member, active, onSurface, menu, onNavigate }: {
       aria-current={active ? "page" : undefined}
       aria-label={`${agent.name} · ${state}`}
       title={`${agent.name} · ${state}`}
-      className={cx("press absolute top-[7px] z-10 rounded-full", NO_CALLOUT)}
-      style={{ left: "calc(50% - 64px)" }}
+      className={cx("press absolute top-[19px] left-[27px] z-10 rounded-full", NO_CALLOUT)}
       {...triggers}
     >
-      <span className={cx("owl-fly relative block rounded-full", (active || menu.openFor === agent.id) && "ring-2 ring-accent/40 ring-offset-2", onSurface ? "ring-offset-surface" : "ring-offset-canvas")}>
-        <AgentAvatar avatar={agent.avatar} id={agent.id} name={agent.name} size={30} running={running && !presence} />
-        {presence && <span className={cx("live-dot absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full ring-2", onSurface ? "ring-surface" : "ring-canvas")} aria-hidden />}
+      <span className={cx("relative block rounded-full ring-2", active || menu.openFor === agent.id ? "ring-fg/40" : onSurface ? "ring-row-active" : "ring-canvas")}>
+        <AgentAvatar avatar={agent.avatar} id={agent.id} name={agent.name} size={17} running={running && !presence} />
+        {presence && <span className={cx("live-dot absolute -right-0.5 -bottom-0.5 size-2 rounded-full ring-2", onSurface ? "ring-row-active" : "ring-canvas")} aria-hidden />}
         {unread > 0 && (
           <span className="absolute -top-2 -right-2.5">
             <UnreadBadge n={unread} />
@@ -184,9 +135,9 @@ function CompanionFace({ agent, member, active, onSurface, menu, onNavigate }: {
  */
 function WaitingPluginRow({ name, onAsk }: { name: string; onAsk: () => void }) {
   return (
-    <button type="button" onClick={onAsk} className="press group mb-1.5 flex w-full items-center gap-3 rounded-2xl px-2.5 py-1.5 text-left text-[13px] text-muted hover:bg-surface/55 hover:text-fg">
-      <span className="flex w-[38px] shrink-0 justify-center">
-        <span className="flex size-7 items-center justify-center rounded-full bg-accent-soft text-accent-text transition-transform group-hover:scale-105">
+    <button type="button" onClick={onAsk} className="press group mb-0.5 flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left text-[13px] text-muted hover:bg-row-hover hover:text-fg">
+      <span className="flex w-[30px] shrink-0 justify-center">
+        <span className="flex size-6 items-center justify-center rounded-md bg-accent-soft text-accent-text">
           <Sparkles className="size-3.5" />
         </span>
       </span>
@@ -198,8 +149,8 @@ function WaitingPluginRow({ name, onAsk }: { name: string; onAsk: () => void }) 
 /** "Archive · N" at the end of the team: quiet, only when someone is there. */
 function ArchiveRow({ n, onOpen }: { n: number; onOpen: () => void }) {
   return (
-    <button type="button" onClick={onOpen} className="press flex w-full items-center gap-3 rounded-2xl px-2.5 py-1.5 text-left text-[13px] text-muted hover:bg-surface/55 hover:text-fg">
-      <span className="flex w-[38px] shrink-0 justify-center">
+    <button type="button" onClick={onOpen} className="press flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left text-[13px] text-muted hover:bg-row-hover hover:text-fg">
+      <span className="flex w-[30px] shrink-0 justify-center">
         <Archive className="size-4" />
       </span>
       <span className="min-w-0 flex-1 truncate">{t("team.archiveCount", { n })}</span>
@@ -215,33 +166,33 @@ function ArchiveHeader({ onBack }: { onBack: () => void }) {
       <IconButton label={t("common.back")} onClick={onBack} className="size-8">
         <ArrowLeft className="size-4" />
       </IconButton>
-      <span className="text-[13.5px] font-semibold">{t("team.archive")}</span>
+      <span className="text-[13px] font-semibold">{t("team.archive")}</span>
     </div>
   );
 }
 
-/** A row on the canvas; the open one is a sheet of paper lifted off it. */
+/** A row on the canvas; the open one is filled. */
 function rowClass(active: boolean): string {
-  return cx(
-    "press group flex items-center gap-3 rounded-2xl px-2.5 py-2",
-    active ? "bg-surface shadow-card" : "hover:bg-surface/55",
-  );
+  return cx("press group flex items-center gap-2.5 rounded-lg px-2 py-1.5", active ? "bg-row-active" : "hover:bg-row-hover");
 }
 
 /**
  * Name and time, then the last line (or what is happening now) and what is unread. In a row with a menu the time gives
  * way to the menu's button on hover (`menuOpen`: while the menu is open too).
  */
-function RowText({ title, time, unread, running, preview, pinned, menuOpen }: { title: string; time?: string; unread: number; running?: string; preview: string; pinned?: boolean; menuOpen?: boolean }) {
+function RowText({ title, mark, time, unread, running, preview, pinned, menuOpen }: { title: string; mark?: React.ReactNode; time?: string; unread: number; running?: string; preview: string; pinned?: boolean; menuOpen?: boolean }) {
   return (
     <span className="min-w-0 flex-1">
       <span className="flex items-baseline gap-2">
-        <span className={cx("min-w-0 flex-1 truncate text-[14px]", unread ? "font-semibold" : "font-medium")}>{title}</span>
+        <span className="flex min-w-0 flex-1 items-center gap-1.5">
+          <span className={cx("min-w-0 truncate text-[13.5px]", unread ? "font-semibold" : "font-medium")}>{title}</span>
+          {mark}
+        </span>
         {time && (
           <span
             className={cx(
-              "shrink-0 text-[11px] tabular-nums transition-opacity",
-              unread ? "font-medium text-accent-text" : "text-muted",
+              "shrink-0 font-mono text-[10.5px] tabular-nums transition-opacity",
+              unread ? "text-fg" : "text-muted",
               menuOpen === undefined ? undefined : menuOpen ? "opacity-0" : "group-hover/agent:opacity-0 group-has-[:focus-visible]/agent:opacity-0",
             )}
           >
@@ -249,13 +200,15 @@ function RowText({ title, time, unread, running, preview, pinned, menuOpen }: { 
           </span>
         )}
       </span>
-      <span className="mt-0.5 flex items-center gap-2">
+      <span className="flex items-center gap-2">
         {running ? (
-          <span className="min-w-0 flex-1 truncate text-[12.5px] font-medium text-accent-text">{running}</span>
+          <span className="min-w-0 flex-1 truncate text-[12px]">
+            <span className="text-working">{running}</span>
+          </span>
         ) : (
-          <span className={cx("min-w-0 flex-1 truncate text-[12.5px]", unread ? "text-fg" : "text-muted")}>{preview}</span>
+          <span className={cx("min-w-0 flex-1 truncate text-[12px]", unread ? "text-fg" : "text-muted")}>{preview}</span>
         )}
-        {unread > 0 ? <UnreadBadge n={unread} /> : pinned && <Pin className="size-3.5 shrink-0 rotate-45 text-muted/70" aria-label={t("team.pinned")} />}
+        {unread > 0 ? <UnreadBadge n={unread} /> : pinned && <Pin className="size-3 shrink-0 rotate-45 text-muted/70" aria-label={t("team.pinned")} />}
       </span>
     </span>
   );
@@ -281,14 +234,14 @@ function GroupRow({ group, byId, active, menu, onNavigate }: { group: GroupChat;
         href={groupPath(group.conversationId)}
         onClick={onNavigate}
         aria-current={active ? "page" : undefined}
-        className={cx(rowClass(active), NO_CALLOUT, !active && menuOpen && "bg-surface/55")}
+        className={cx(rowClass(active), NO_CALLOUT, !active && menuOpen && "bg-row-hover")}
         {...triggers}
       >
         <AvatarPair
           agents={members}
-          size={38}
+          size={30}
           running={group.running}
-          ring={active ? "bg-surface ring-surface" : "bg-canvas ring-canvas"}
+          ring={active ? "bg-row-active ring-row-active" : "bg-canvas ring-canvas"}
           className={group.archived ? "opacity-75 saturate-50" : undefined}
         />
         <RowText
@@ -300,7 +253,7 @@ function GroupRow({ group, byId, active, menu, onNavigate }: { group: GroupChat;
           menuOpen={menuOpen}
         />
       </Link>
-      <MoreButton label={t("groupMenu.open", { title: group.title })} open={menuOpen} onOpen={(anchor) => menu.toggle(group.conversationId, anchor)} className="top-0.5 right-2" />
+      <MoreButton label={t("groupMenu.open", { title: group.title })} open={menuOpen} onOpen={(anchor) => menu.toggle(group.conversationId, anchor)} className="inset-y-0 right-1.5 my-auto" />
     </div>
   );
 }
@@ -308,8 +261,8 @@ function GroupRow({ group, byId, active, menu, onNavigate }: { group: GroupChat;
 /** "Add agent", "New group", "New channel": quiet, at the end of the list; it opens the chat that makes the thing. */
 export function AddRow({ label, icon, onClick }: { label: string; icon: React.ReactNode; onClick: () => void }) {
   return (
-    <button type="button" onClick={onClick} className="press group flex w-full items-center gap-3 rounded-2xl px-2.5 py-2 text-left text-[13.5px] font-medium text-muted hover:bg-surface/55 hover:text-fg">
-      <span className="flex size-[38px] shrink-0 items-center justify-center rounded-full border border-dashed border-muted/40 transition-colors group-hover:border-accent group-hover:bg-accent-soft group-hover:text-accent-text">
+    <button type="button" onClick={onClick} className="press group flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left text-[13px] text-muted hover:bg-row-hover hover:text-fg">
+      <span className="flex size-[30px] shrink-0 items-center justify-center rounded-lg border border-dashed border-muted/40 transition-colors group-hover:border-muted">
         {icon}
       </span>
       {label}
@@ -325,11 +278,11 @@ function Tabs({ value, unread }: { value: SidebarTab; unread: Record<SidebarTab,
     { id: "channels", label: t("team.tab.channels") },
   ];
   return (
-    <div className="mx-3 mb-2">
+    <div className="mx-2.5 mb-2">
       <Segmented<SidebarTab>
         value={value}
         onChange={setSidebarTab}
-        className="flex w-full bg-surface-3/60 dark:bg-surface"
+        className="flex w-full bg-row-active"
         compact
         options={tabs.map((tab) => ({
           value: tab.id,
@@ -441,11 +394,11 @@ export function TeamList({
               </div>
             )}
             {lead && (
-              <DefaultAgentCard agent={lead.agent} member={lead.member} active={lead.agent.id === activeAgentId} menu={menu} onNavigate={onNavigate}>
+              <MemberRow agent={lead.agent} member={lead.member} href="/" active={lead.agent.id === activeAgentId} menu={menu} onNavigate={onNavigate} lead>
                 {companion && (
                   <CompanionFace agent={companion.agent} member={companion.member} active={companion.agent.id === activeAgentId} onSurface={lead.agent.id === activeAgentId} menu={menu} onNavigate={onNavigate} />
                 )}
-              </DefaultAgentCard>
+              </MemberRow>
             )}
             {lead && !companion && (s?.waitingPlugins ?? []).map((p) => (
               <WaitingPluginRow key={p.id} name={p.name} onAsk={() => void ask(p.name)} />

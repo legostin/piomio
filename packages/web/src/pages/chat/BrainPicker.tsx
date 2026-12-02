@@ -38,7 +38,7 @@ export function BrainPicker({ agent }: { agent: AgentDef }) {
         aria-expanded={open}
         title={`${t("thinking.label", { agent: agent.name })}: ${active ? [active.label, chat?.preset ? t(`thinking.preset.${chat.preset}`) : undefined, how].filter(Boolean).join(" · ") : none}`}
         className={cx(
-          "press flex max-w-[12rem] items-center gap-1 rounded-full px-2 py-1 text-xs font-medium transition",
+          "press flex max-w-[12rem] items-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition",
           ready ? "text-muted hover:bg-surface-2 hover:text-fg" : "border border-warning/40 bg-warning-soft/60 text-warning",
         )}
       >
