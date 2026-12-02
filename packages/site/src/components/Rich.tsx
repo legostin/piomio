@@ -24,7 +24,7 @@ export function Rich({ text }: { text: string }) {
       );
     else
       out.push(
-        <a key={key} href={m[4]} className="font-semibold text-accent-text underline-offset-4 hover:underline">
+        <a key={key} href={m[4]} className="link">
           {m[3]}
         </a>,
       );

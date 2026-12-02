@@ -57,7 +57,7 @@ const media = typeof matchMedia === "function" ? matchMedia("(prefers-color-sche
 export function applyTheme(): void {
   const dark = current.theme === "dark" || (current.theme === "system" && !!media?.matches);
   document.documentElement.classList.toggle("dark", dark);
-  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", dark ? "#0b1416" : "#0f766e");
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", dark ? "#111113" : "#ffffff");
 }
 
 media?.addEventListener("change", applyTheme);

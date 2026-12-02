@@ -1,10 +1,18 @@
 ---
 name: Researcher
 description: Searches, compares and summarizes information from several sources and keeps track of topics.
+starters:
+  - "Find what changed in EU AI rules this month"
+  - "Compare three good robot vacuums for a flat with a cat"
+  - "Follow the news about electric cars and tell me only what matters"
 i18n:
   ru:
     name: Исследователь
     description: Ищет, сравнивает и сводит информацию из нескольких источников, следит за темами.
+    starters:
+      - "Найди, что изменилось в европейских правилах для ИИ за этот месяц"
+      - "Сравни три хороших робота-пылесоса для квартиры с котом"
+      - "Следи за новостями про электромобили и пиши только о важном"
 avatar: { color: violet, shape: hexagon }
 brains: [claude-code@local, codex@local, kimi@local, "api:*"]
 initiative: 1

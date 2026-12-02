@@ -1,11 +1,13 @@
-// App shell, kept minimal: the team on the left, right on the canvas (each agent with its dialog, then group chats,
-// then the machines and what runs there; a drawer on phones), and the current view as a sheet of paper floating on the
-// canvas, with the settings panel as a second sheet beside it. Views put their own slim top bar (TopBar): the view's
+// App shell, kept minimal: on the canvas, a top strip level with the view's top bar (the mark and the search; in the
+// Mac window its buttons take the mark's place and the window is dragged from here), under it a slim rail (the Inbox,
+// tasks, the live views, the settings) and the team beside it (each agent with its dialog, then group chats, then the
+// machines and what runs there); all of it in a drawer on phones. The current view is a sheet on the canvas, with the
+// settings panel as a second sheet beside it. Views put their own slim top bar (TopBar): the view's
 // own content and only the status that needs the person right now.
 
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { Link, useLocation } from "wouter";
-import { Inbox, ListChecks, Menu, PanelRight, Settings, X } from "lucide-react";
+import { Inbox, ListChecks, Menu, PanelRight, Search, Settings, X } from "lucide-react";
 import { useStore } from "../lib/store";
 import { ACTIVE_STATUSES } from "../lib/format";
 import { agentForPath, chatForPath } from "../lib/team";
@@ -17,7 +19,8 @@ import { liveWindow, liveWindowActions } from "../plugins/liveview";
 import { cx, IconButton } from "./ui";
 import { dragRegion } from "../lib/desktop";
 import { ApprovalsBadge, ConnectionBadge, VaultBadge } from "./StatusBadges";
-import { CommandPalette } from "./CommandPalette";
+import { CommandPalette, openPalette, paletteOpen } from "./CommandPalette";
+import { MOD, useShortcuts } from "./shortcuts";
 import { Icon } from "./icon";
 import { LiveViewWindow } from "./LiveViewWindow";
 import { SettingsPanel } from "./SettingsPanel";
@@ -34,39 +37,140 @@ interface Shell {
 }
 const ShellContext = createContext<Shell>({ openDrawer: () => {}, pane: false, togglePane: () => {} });
 
-/** The owl in the corner: its eyes say whether the hub answers. */
+/** The mark: its eye says whether the hub answers. */
 function Brand() {
   const c = useStore(connection);
   const s = useStore(session);
   const mood: OwlMood = c === "open" ? "awake" : c === "offline" ? "asleep" : "sleepy";
   return (
-    <div {...dragRegion()} className="flex px-4 pt-4 pb-3 titlebar:pt-[18px] titlebar:pl-[100px]">
-      <Link href="/" className="flex items-center gap-2.5" title={s?.version ? `Piomio ${s.version}` : "Piomio"}>
-        <OwlMark size={28} mood={mood} />
-        <span className="font-display text-[16px] font-semibold">Piomio</span>
-      </Link>
-    </div>
+    <Link href="/" className="press flex size-8 shrink-0 items-center justify-center" title={s?.version ? `Piomio ${s.version}` : "Piomio"} aria-label="Piomio">
+      <OwlMark size={24} mood={mood} />
+    </Link>
   );
 }
 
-function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
-  const [loc] = useLocation();
+/** Find anything: opens the command palette (agents, sections, actions). */
+function SearchRow() {
+  return (
+    <button
+      type="button"
+      onClick={openPalette}
+      title={t("palette.title")}
+      className="press flex h-8 min-w-0 flex-1 items-center gap-2 rounded-lg border border-border bg-surface px-2.5 text-left text-[13px] text-muted shadow-card hover:border-muted/50 hover:text-fg"
+    >
+      <Search className="size-[15px] shrink-0" />
+      <span className="min-w-0 flex-1 truncate">{t("common.search")}</span>
+      <kbd className="shrink-0 font-mono text-[10.5px] text-muted/80 max-md:hidden">{MOD}K</kbd>
+    </button>
+  );
+}
+
+/**
+ * The slim rail left of the sidebar: the Inbox and tasks on top, then the plugins' live views (the agents' browser),
+ * the settings at the bottom; their names on hover. In the Mac window the mark leads it: the window's buttons sit
+ * where the strip shows it elsewhere.
+ */
+function Rail({ onNavigate }: { onNavigate?: () => void }) {
   const s = useStore(session);
   const p = useStore(panel);
   const taskList = useStore(tasks);
   useEffect(() => ensureTasks(), []);
   const activeTasks = (taskList ?? []).filter((x) => x.kind !== "errand" && ACTIVE_STATUSES.includes(x.status)).length;
   const tasksOpen = p.open && p.section === "tasks";
-  // The plugins' live views (the agents' browser): opened from here at any time, not only when an agent works there.
+  const inboxOpen = p.open && p.section === "notifications";
+  const settingsOpen = p.open && !tasksOpen && !inboxOpen;
+  // The live views are opened from here at any time, not only when an agent works there.
   const { liveViews } = usePluginRegistry();
   const live = useStore(liveWindow);
-  const inboxOpen = p.open && p.section === "notifications";
-  // One row of icons: the live views (the agents' browser), the Inbox, tasks and the settings; their names on hover.
   const item = (on: boolean) =>
-    cx("press relative flex size-10 items-center justify-center rounded-xl", on ? "bg-surface text-fg shadow-card" : "text-muted hover:bg-surface/60 hover:text-fg");
-  const count = (n: number) => (
-    <span className="absolute top-0.5 right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 text-[10px] leading-none font-semibold text-white tabular-nums">{n}</span>
+    cx("press relative flex size-8 shrink-0 items-center justify-center rounded-lg", on ? "bg-row-active text-fg" : "text-muted hover:bg-row-hover hover:text-fg");
+  const open = (on: boolean, section: Parameters<typeof openPanel>[0]) => {
+    if (on) togglePanel();
+    else openPanel(section);
+    onNavigate?.();
+  };
+  return (
+    <nav {...dragRegion(true)} className="flex w-[48px] shrink-0 flex-col items-center gap-1 pb-2.5">
+      <div className="mb-1.5 hidden titlebar:block">
+        <Brand />
+      </div>
+      <button type="button" onClick={() => open(inboxOpen, "notifications")} aria-pressed={inboxOpen} aria-label={t("nav.notifications")} title={t("nav.notifications")} className={item(inboxOpen)}>
+        <Inbox className="size-[18px]" />
+        {!!s?.inboxUnread && (
+          <span className="absolute -top-0.5 -right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-live px-1 text-[10px] leading-none font-semibold text-live-fg tabular-nums">
+            {s.inboxUnread}
+          </span>
+        )}
+      </button>
+      <button
+        type="button"
+        onClick={() => open(tasksOpen, "tasks")}
+        aria-pressed={tasksOpen}
+        aria-label={t("nav.tasks")}
+        title={activeTasks > 0 ? `${t("nav.tasks")} · ${t("team.activeTasks", { n: activeTasks })}` : t("nav.tasks")}
+        className={item(tasksOpen)}
+      >
+        <ListChecks className="size-[18px]" />
+        {activeTasks > 0 && <span className="live-dot absolute top-1.5 right-1.5 size-1.5 rounded-full" aria-hidden />}
+      </button>
+      {liveViews.length > 0 && <span className="my-1 h-px w-4 shrink-0 bg-border" aria-hidden />}
+      {liveViews.map((v) => (
+        <button
+          key={v.key}
+          type="button"
+          onClick={() => {
+            if (live.expanded === v.key) liveWindowActions.collapse();
+            else liveWindowActions.expand(v.key);
+            onNavigate?.();
+          }}
+          aria-pressed={live.expanded === v.key}
+          aria-label={v.title}
+          title={v.title}
+          className={item(live.expanded === v.key)}
+        >
+          <Icon name={v.icon} className="size-[18px]" />
+        </button>
+      ))}
+      <span className="min-h-0 flex-1" />
+      <button type="button" onClick={() => open(settingsOpen, "home")} aria-pressed={settingsOpen} aria-label={t("nav.settings")} title={t("nav.settings")} className={item(settingsOpen)}>
+        <Settings className="size-[18px]" />
+      </button>
+    </nav>
   );
+}
+
+/**
+ * The left column: the strip (the mark and the search on the top bar's centre line; the Mac window's buttons instead
+ * of the mark), then the rail and the team. `onClose`: it is the phones' drawer.
+ */
+function SideColumn({ className, onNavigate, onClose }: { className?: string; onNavigate?: () => void; onClose?: () => void }) {
+  return (
+    <div className={cx("flex-col", className)}>
+      <div {...dragRegion(true)} className="flex h-[55px] shrink-0 items-center gap-1 pr-2.5 titlebar:pl-[84px]">
+        <div className="flex w-[48px] shrink-0 justify-center titlebar:hidden">
+          <Brand />
+        </div>
+        <SearchRow />
+        {onClose && (
+          <IconButton label={t("layout.closeMenu")} onClick={onClose} className="size-8">
+            <X className="size-5" />
+          </IconButton>
+        )}
+      </div>
+      <div className="flex min-h-0 flex-1">
+        <Rail onNavigate={onNavigate} />
+        <aside className="flex min-w-0 flex-1 flex-col">
+          <Sidebar onNavigate={onNavigate} />
+        </aside>
+      </div>
+    </div>
+  );
+}
+
+/** The team (agents, groups, channels), then the machines and what the plugins add. */
+function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
+  const [loc] = useLocation();
+  const s = useStore(session);
   return (
     <>
       <div className="min-h-0 flex-1">
@@ -79,69 +183,7 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
         <SidebarPanels />
       </div>
       <AppUpdateButton />
-      <nav className="flex items-center justify-between gap-1 px-3 pt-1 pb-3">
-        {liveViews.map((v) => (
-          <button
-            key={v.key}
-            type="button"
-            onClick={() => {
-              if (live.expanded === v.key) liveWindowActions.collapse();
-              else liveWindowActions.expand(v.key);
-              onNavigate?.();
-            }}
-            aria-pressed={live.expanded === v.key}
-            aria-label={v.title}
-            title={v.title}
-            className={item(live.expanded === v.key)}
-          >
-            <Icon name={v.icon} className="size-[18px]" />
-          </button>
-        ))}
-        <button
-          type="button"
-          onClick={() => {
-            if (inboxOpen) togglePanel();
-            else openPanel("notifications");
-            onNavigate?.();
-          }}
-          aria-pressed={inboxOpen}
-          aria-label={t("nav.notifications")}
-          title={t("nav.notifications")}
-          className={item(inboxOpen)}
-        >
-          <Inbox className="size-[18px]" />
-          {!!s?.inboxUnread && count(s.inboxUnread)}
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            if (tasksOpen) togglePanel();
-            else openPanel("tasks");
-            onNavigate?.();
-          }}
-          aria-pressed={tasksOpen}
-          aria-label={t("nav.tasks")}
-          title={activeTasks > 0 ? `${t("nav.tasks")} · ${t("team.activeTasks", { n: activeTasks })}` : t("nav.tasks")}
-          className={item(tasksOpen)}
-        >
-          <ListChecks className="size-[18px]" />
-          {activeTasks > 0 && <span className="live-dot absolute top-1.5 right-1.5 size-1.5 rounded-full" aria-hidden />}
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            if (p.open && !tasksOpen && !inboxOpen) togglePanel();
-            else openPanel("home");
-            onNavigate?.();
-          }}
-          aria-pressed={p.open && !tasksOpen && !inboxOpen}
-          aria-label={t("nav.settings")}
-          title={t("nav.settings")}
-          className={item(p.open && !tasksOpen && !inboxOpen)}
-        >
-          <Settings className="size-[18px]" />
-        </button>
-      </nav>
+      <div className="h-1.5 shrink-0" />
     </>
   );
 }
@@ -165,7 +207,7 @@ export function HeaderActions() {
       <ApprovalsBadge />
       {panes.length > 0 && (
         <IconButton label={t("layout.sidePanel")} onClick={shell.togglePane} active={shell.pane} className="size-8">
-          <PanelRight className="size-[17px]" />
+          <PanelRight className="size-[18px]" />
         </IconButton>
       )}
     </div>
@@ -176,7 +218,7 @@ export function HeaderActions() {
 export function TopBar({ children }: { children?: ReactNode }) {
   const shell = useContext(ShellContext);
   return (
-    <header {...dragRegion(true)} className="glass @container/top relative z-20 flex h-12 shrink-0 items-center gap-1.5 px-2 sm:px-3 titlebar:max-md:h-14 titlebar:max-md:pt-2 titlebar:max-md:pl-24">
+    <header {...dragRegion(true)} className="glass @container/top relative z-20 flex h-12 shrink-0 items-center gap-1.5 border-b border-hairline px-2 sm:px-3 titlebar:max-md:h-[55px] titlebar:max-md:pl-[88px]">
       <IconButton label={t("layout.menu")} onClick={shell.openDrawer} className="size-8 md:hidden">
         <Menu className="size-[18px]" />
       </IconButton>
@@ -205,32 +247,41 @@ export function Layout({ children }: { children: ReactNode }) {
     }
   }, [pane]);
   useEffect(() => setDrawer(false), [loc]);
+  useShortcuts();
+  // Escape closes the plugins' side pane when nothing above it takes the key (a menu, a dialog, the settings panel, a
+  // live view, the search): those close first, one per press.
+  const paneOpen = pane && panes.length > 0;
+  useEffect(() => {
+    if (!paneOpen) return;
+    let taken = false;
+    const before = (e: KeyboardEvent) => {
+      if (e.key === "Escape") taken = panel.get().open || !!liveWindow.get().expanded || paletteOpen() || !!document.querySelector("[role=dialog],[role=menu],[role=listbox]");
+    };
+    const after = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !taken && !e.defaultPrevented) setPane(false);
+    };
+    window.addEventListener("keydown", before, true);
+    window.addEventListener("keydown", after);
+    return () => {
+      window.removeEventListener("keydown", before, true);
+      window.removeEventListener("keydown", after);
+    };
+  }, [paneOpen]);
 
   return (
     <ShellContext.Provider value={{ openDrawer: () => setDrawer(true), pane, togglePane: () => setPane((v) => !v) }}>
       {/* The shell never scrolls as a whole: it holds what escapes its panels (relative) and cannot be scrolled (clip). */}
       <div {...dragRegion()} className="relative flex h-dvh overflow-clip bg-canvas">
-        <aside className="hidden w-[272px] shrink-0 flex-col md:flex">
-          <Brand />
-          <Sidebar />
-        </aside>
+        <SideColumn className="hidden w-[296px] shrink-0 md:flex" />
 
         {drawer && (
           <div className="fixed inset-0 z-40 md:hidden">
-            <div className="animate-fade absolute inset-0 bg-[rgb(20_14_6/0.32)] backdrop-blur-[3px]" onClick={() => setDrawer(false)} />
-            <aside className="animate-in absolute inset-y-0 left-0 flex w-[86%] max-w-80 flex-col bg-canvas shadow-pop">
-              <div className="flex items-center justify-between pr-2">
-                <Brand />
-                <IconButton label={t("layout.closeMenu")} onClick={() => setDrawer(false)}>
-                  <X className="size-5" />
-                </IconButton>
-              </div>
-              <Sidebar onNavigate={() => setDrawer(false)} />
-            </aside>
+            <div className="animate-fade absolute inset-0 bg-scrim" onClick={() => setDrawer(false)} />
+            <SideColumn className="animate-in absolute inset-y-0 left-0 flex w-[88%] max-w-[340px] bg-canvas shadow-pop" onNavigate={() => setDrawer(false)} onClose={() => setDrawer(false)} />
           </div>
         )}
 
-        <main className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-bg md:my-2 md:mr-2 md:rounded-[22px] md:shadow-sheet">{children}</main>
+        <main className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-bg md:my-1.5 md:mr-1.5 md:rounded-xl md:shadow-sheet">{children}</main>
         <SettingsPanel />
         <RightPane open={pane && panes.length > 0} onClose={() => setPane(false)} />
         <LiveViewWindow />

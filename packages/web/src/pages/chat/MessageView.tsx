@@ -219,7 +219,7 @@ function Attachment({ part, message, index }: { part: Extract<MessagePart, { typ
             <Play className="size-5 translate-x-px fill-current" />
           </span>
         </span>
-        {part.durationSec !== undefined && <span className="absolute right-2 bottom-2 rounded-full bg-black/55 px-1.5 py-0.5 text-[11px] font-medium text-white tabular-nums">{formatDuration(part.durationSec)}</span>}
+        {part.durationSec !== undefined && <span className="absolute right-2 bottom-2 rounded-md bg-black/55 px-1.5 py-0.5 text-[11px] font-medium text-white tabular-nums">{formatDuration(part.durationSec)}</span>}
       </button>
     );
   }
@@ -230,9 +230,9 @@ function Attachment({ part, message, index }: { part: Extract<MessagePart, { typ
         type="button"
         title={part.name || part.path}
         onClick={() => openFile({ src: href, download: fileHref(part.path, true), name: part.name || part.path.split("/").pop() || part.path, mimeType: part.mimeType, size: part.size })}
-        className="press inline-flex max-w-full items-center gap-2 rounded-full border border-hairline bg-surface py-1.5 pr-3.5 pl-2 text-sm text-fg shadow-[0_1px_2px_rgb(70_45_10/0.06)] hover:bg-surface-2"
+        className="press inline-flex max-w-full items-center gap-2 rounded-lg border border-hairline bg-surface py-1.5 pr-3.5 pl-2 text-sm text-fg hover:bg-surface-2"
       >
-        <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-accent-soft text-accent-text">
+        <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-accent-soft text-accent-text">
           {voice ? <Mic className="size-3.5" /> : <FileText className="size-3.5" />}
         </span>
         <span className="min-w-0 truncate font-medium">{voice ? t("message.voice") : part.name || part.path}</span>
@@ -256,7 +256,7 @@ function ReplyQuote({ part, conversationId }: { part: Extract<MessagePart, { typ
   };
   return (
     <button type="button" disabled={loading} onClick={() => void jump()} title={t("message.replyTo")}
-      className="press flex max-w-full items-center gap-1.5 self-start rounded-xl border-l-[3px] border-accent bg-surface-2/80 py-1 pr-3 pl-2 text-left text-[13px] text-muted hover:text-fg disabled:opacity-50">
+      className="press flex max-w-full items-center gap-1.5 self-start rounded-md border-l-2 border-muted/50 bg-surface-2/80 py-1 pr-3 pl-2 text-left text-[13px] text-muted hover:text-fg disabled:opacity-50">
       <CornerUpLeft className="size-3.5 shrink-0" />
       <span className="min-w-0 truncate">{part.author && <span className="block font-semibold">{part.author === "User" ? t("message.you") : part.author}</span>}{part.text}</span>
     </button>
@@ -266,7 +266,7 @@ function ReplyQuote({ part, conversationId }: { part: Extract<MessagePart, { typ
 function ReplyButton({ message, author }: { message: Message; author: string }) {
   if (message.role === "system" || message.status === "streaming" || message.quiet) return null;
   return <button type="button" onClick={() => selectReply(message, author)} aria-label={t("message.reply")} title={t("message.reply")}
-    className="inline-flex min-h-8 items-center gap-1 rounded-full px-2 text-xs text-muted hover:bg-surface-2 hover:text-fg focus-visible:outline-accent">
+    className="msg-reply -ml-1.5 inline-flex min-h-6 items-center gap-1 rounded-md px-1.5 text-xs text-muted hover:bg-row-hover hover:text-fg focus-visible:outline-accent mobile:min-h-8">
     <CornerUpLeft className="size-3.5" /><span>{t("message.reply")}</span>
   </button>;
 }
@@ -413,8 +413,8 @@ function channelLabel(channel: string | undefined): string {
 }
 
 /**
- * Core rendering of a message (also passed to chat.message overrides as `Default`). Yours is an amber bubble on the
- * right; an agent's words are paper bubbles beside its face, its cards bare under them. `grouped`: the same author
+ * Core rendering of a message (also passed to chat.message overrides as `Default`). Yours is a flat grey bubble on the
+ * right; an agent's words are plain text beside its face, its cards under them. `grouped`: the same author
  * wrote just before, so no face or name again. `fresh`: it arrived while the chat was open, so it comes in with motion.
  */
 export const DefaultMessage = memo(function DefaultMessage({
@@ -441,7 +441,7 @@ export const DefaultMessage = memo(function DefaultMessage({
       <div className={cx("flex justify-end", grouped && "-mt-3.5")} data-message-id={message.id}>
         <div
           className={cx(
-            "bubble-user flex max-w-[86%] flex-wrap items-end gap-x-2.5 px-3.5 py-2 text-[15px] leading-relaxed sm:max-w-[72%]",
+            "bubble-user relative flex max-w-[86%] flex-wrap items-end gap-x-2.5 px-3 py-1.5 text-[14px] leading-relaxed mobile:px-3.5 mobile:py-2 mobile:text-[15px] sm:max-w-[72%]",
             grouped && "is-grouped",
             fresh && "animate-send",
           )}
@@ -450,7 +450,7 @@ export const DefaultMessage = memo(function DefaultMessage({
           <div className="min-w-0">
             <Parts message={message} />
           </div>
-          <div className="ml-auto translate-y-[2px] text-[10.5px] leading-5 font-medium whitespace-nowrap tabular-nums opacity-55">
+          <div className="ml-auto translate-y-[2px] font-mono text-[10.5px] leading-5 whitespace-nowrap tabular-nums opacity-55">
             <ReplyButton message={message} author={t("message.you")} />
             {channelLabel(message.channel)}
             {formatTime(message.createdAt)}
@@ -468,19 +468,19 @@ export const DefaultMessage = memo(function DefaultMessage({
   }
   const streaming = message.status === "streaming";
   return (
-    <div className={cx("flex gap-2.5", grouped && "-mt-3.5", fresh && "animate-in")} data-message-id={message.id}>
-      <div className="w-8 shrink-0">{!grouped && <AgentAvatar avatar={agent?.avatar} id={message.agentId} name={name} size={32} running={streaming} />}</div>
+    <div className={cx("flex gap-2.5", grouped && "-mt-2.5", fresh && "animate-in")} data-message-id={message.id}>
+      <div className="w-6 shrink-0">{!grouped && <AgentAvatar avatar={agent?.avatar} id={message.agentId} name={name} size={24} running={streaming} />}</div>
       <div className={cx("min-w-0 flex-1", grouped && "is-grouped")}>
         {!grouped && (
-          <div className="mb-1 flex flex-wrap items-baseline gap-x-2 pl-0.5 text-[12.5px] text-muted">
+          <div className="mb-0.5 flex min-h-6 flex-wrap items-center gap-x-2 text-[13px] text-muted">
             <span className="font-semibold text-fg">{name}</span>
             {details && message.brainRef && <span className="font-mono text-[11px]">{message.brainRef}</span>}
-            <span className="tabular-nums">{formatTime(message.createdAt)}</span>
+            <span className="font-mono text-[11px] tabular-nums">{formatTime(message.createdAt)}</span>
             {/* Which brain, model and effort answered: said when tapped. */}
             {!streaming && <ModelBadge message={message} className="self-center" />}
           </div>
         )}
-        <div className={cx("msg-parts text-[15px] leading-relaxed", grouped && "group/msg relative")}>
+        <div className={cx("msg-parts text-[14px] leading-relaxed mobile:text-[15px]", grouped && "group/msg relative")}>
           <Parts message={message} />
           <ReplyButton message={message} author={name} />
           {/* A reply after another of the agent's: its mark shows on hover (the first one's is in the header). */}

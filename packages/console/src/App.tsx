@@ -143,13 +143,13 @@ function Shell() {
   const badge = (page: Page, compact = false) => {
     if (page === "approvals" && count > 0) {
       return (
-        <span className={cx("inline-flex min-w-5 items-center justify-center rounded-full bg-amber-500 px-1.5 text-[11px] font-semibold leading-5 text-amber-950", compact && "absolute -top-1 left-1/2 ml-1.5")}>
+        <span className={cx("inline-flex min-w-5 items-center justify-center rounded-full bg-live px-1.5 text-[11px] font-semibold leading-5 text-live-fg", compact && "absolute -top-1 left-1/2 ml-1.5")}>
           {count > 99 ? "99+" : count}
         </span>
       );
     }
     if (page === "vault" && vaultState && vaultState !== "unlocked") {
-      return <span className={cx("size-2 rounded-full bg-amber-500", compact && "absolute top-0 left-1/2 ml-2.5")} title={vaultState === "sealed" ? t("shell.vaultSealed") : t("shell.vaultMissing")} />;
+      return <span className={cx("size-2 rounded-full bg-warn", compact && "absolute top-0 left-1/2 ml-2.5")} title={vaultState === "sealed" ? t("shell.vaultSealed") : t("shell.vaultMissing")} />;
     }
     return null;
   };
@@ -159,7 +159,7 @@ function Shell() {
       <AccentStrip />
 
       {/* Desktop sidebar */}
-      <aside className="fixed inset-y-0 left-0 z-30 hidden w-60 flex-col border-r border-line bg-surface pt-[3px] md:flex">
+      <aside className="fixed inset-y-0 left-0 z-30 hidden w-60 flex-col border-r border-line bg-canvas pt-[3px] md:flex">
         <div className="flex items-center gap-2.5 px-4 py-4">
           <Logo />
           <div className="min-w-0 leading-tight">
@@ -177,10 +177,10 @@ function Shell() {
                 aria-current={active ? "page" : undefined}
                 className={cx(
                   "flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors",
-                  active ? "bg-brand-soft text-brand-fg ring-1 ring-brand-line" : "text-muted hover:bg-inset hover:text-fg",
+                  active ? "bg-row-active text-fg" : "text-muted hover:bg-row-hover hover:text-fg",
                 )}
               >
-                <span className={active ? "text-brand-fg" : "text-faint"}>{n.icon}</span>
+                <span className={active ? "text-fg" : "text-muted"}>{n.icon}</span>
                 <span className="flex-1">{navLabel(n.page)}</span>
                 {badge(n.page)}
               </a>
@@ -195,7 +195,7 @@ function Shell() {
             </div>
             <LocaleSwitch />
           </div>
-          <Button variant="ghost" size="sm" className="w-full justify-start" icon={<LogOut className="size-4" />} onClick={() => void logout()}>
+          <Button variant="ghost" size="sm" className="w-full justify-start hover:bg-row-hover!" icon={<LogOut className="size-4" />} onClick={() => void logout()}>
             {t("shell.logout")}
           </Button>
         </div>
@@ -255,7 +255,7 @@ function LiveIndicator({ status, compact }: { status: "connecting" | "open" | "c
   const label = status === "open" ? t("live.open") : status === "connecting" ? t("live.connecting") : t("live.closed");
   return (
     <div className={cx("flex items-center gap-2 text-xs text-muted", !compact && "px-1")} title={t("live.hint")}>
-      <span className={cx("size-2 shrink-0 rounded-full", status === "open" ? "bg-emerald-500" : status === "connecting" ? "bg-amber-400 animate-pulse" : "bg-red-500")} />
+      <span className={cx("size-2 shrink-0 rounded-full", status === "open" ? "bg-ok" : status === "connecting" ? "bg-live animate-pulse" : "bg-danger")} />
       <span className="truncate">{label}</span>
     </div>
   );

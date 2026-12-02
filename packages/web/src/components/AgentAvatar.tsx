@@ -1,13 +1,13 @@
-// Agent avatar: a little candy with eyes. The shape and colour are picked when the agent is created; the face comes from
-// its id (@piomio/shared/avatar), so every agent, old ones too, has one and keeps it. The phone app draws the same
-// (AgentAvatarView.swift). An agent at work looks around, blinks and glows in its colour; pointed at, it blinks.
+// Agent avatar: a flat shape in the agent's colour with two eyes. The shape and colour are picked when the agent is
+// created; the face comes from its id (@piomio/shared/avatar), so every agent, old ones too, has one and keeps it. The
+// phone app draws its own (AgentAvatarView.swift). An agent at work looks around and blinks; pointed at, it blinks.
+// The face in a dialog's header also looks at what the person types (`look`) and blinks when its reply lands (`blink`).
 
-import { useId, type CSSProperties } from "react";
 import type { AgentAvatar as Avatar, AvatarColor, AvatarShape } from "@piomio/shared";
 import { AVATAR_EYES, AVATAR_PALETTE, avatarFace, defaultAvatar, type AvatarFace } from "@piomio/shared/avatar";
 import { cx } from "./ui";
 
-/** Each colour's body (the bottom of the gradient): for places that need one flat colour. */
+/** Each colour as one flat colour. */
 export const AVATAR_HEX: Record<AvatarColor, string> = Object.fromEntries(Object.entries(AVATAR_PALETTE).map(([k, v]) => [k, v.bottom])) as Record<AvatarColor, string>;
 
 function starPoints(points: number, outer: number, inner: number): string {
@@ -33,7 +33,7 @@ export function AvatarShapeSvg({ shape, fill }: { shape: AvatarShape; fill: stri
     case "circle":
       return <circle cx="20" cy="20" r="19" fill={fill} />;
     case "square":
-      return <rect x="1.5" y="1.5" width="37" height="37" rx="11" fill={fill} />;
+      return <rect x="1.5" y="1.5" width="37" height="37" rx="10" fill={fill} />;
     case "hexagon":
       return <polygon points="20,2.5 35.5,11.25 35.5,28.75 20,37.5 4.5,28.75 4.5,11.25" fill={fill} {...round} />;
     case "diamond":
@@ -56,50 +56,48 @@ export function AvatarShapeSvg({ shape, fill }: { shape: AvatarShape; fill: stri
   }
 }
 
-/** Where each face's pupils look, as a share of the eye's radius. */
+/** Where each face looks: how far the eyes sit from their place, as a share of the eye's radius. */
 const LOOK: Record<AvatarFace, { x: number; y: number }> = {
-  look: { x: 0, y: 0.14 },
-  glance: { x: 0.34, y: 0.06 },
-  up: { x: 0.18, y: -0.3 },
-  wide: { x: 0, y: 0.04 },
+  look: { x: 0, y: 0 },
+  glance: { x: 0.42, y: 0 },
+  up: { x: 0.2, y: -0.34 },
+  wide: { x: 0, y: 0 },
   happy: { x: 0, y: 0 },
-  wink: { x: 0, y: 0.14 },
+  wink: { x: 0, y: 0 },
 };
 
-const INK = "#1c130b";
-
-/** The eyes: white with an ink pupil (and a glint when big enough); "happy" and the wink are closed, smiling arcs. */
+/**
+ * The eyes: two white capsules, no pupils ("wide" is two round ones; "happy" and the wink are closed, smiling arcs).
+ * They sit in one group, which is what looks around while the agent works.
+ */
 function Eyes({ shape, face, size }: { shape: AvatarShape; face: AvatarFace; size: number }) {
   const tiny = size <= 20;
   const e = AVATAR_EYES[shape];
-  const r = e.r * (tiny ? 1.16 : 1) * (face === "wide" ? 1.14 : 1);
-  const pr = r * (face === "wide" ? 0.44 : tiny ? 0.62 : 0.56);
+  const r = e.r * (tiny ? 1.12 : 1);
+  const w = face === "wide" ? r * 1.7 : r * 1.12;
+  const h = face === "wide" ? r * 1.7 : r * 2.05;
   const look = LOOK[face];
+  const y = e.y + look.y * r;
   const arc = (cx: number) => (
     <path
       key={cx}
       className="owl-smile"
-      d={`M${cx - r * 0.78} ${e.y + r * 0.3} Q${cx} ${e.y - r * 0.95} ${cx + r * 0.78} ${e.y + r * 0.3}`}
+      d={`M${cx - r * 0.78} ${e.y + r * 0.34} Q${cx} ${e.y - r * 0.9} ${cx + r * 0.78} ${e.y + r * 0.34}`}
       fill="none"
       stroke="#fff"
-      strokeWidth={r * (tiny ? 0.62 : 0.5)}
+      strokeWidth={r * (tiny ? 0.66 : 0.56)}
       strokeLinecap="round"
     />
   );
-  const eye = (cx: number) => (
-    <g key={cx} className="owl-eye">
-      <circle cx={cx} cy={e.y} r={r} fill="#fff" stroke="rgb(0 0 0 / 0.07)" strokeWidth={0.5} />
-      <g className="owl-pupil">
-        <circle cx={cx + look.x * r} cy={e.y + look.y * r} r={pr} fill={INK} />
-        {size >= 28 && <circle cx={cx + look.x * r + pr * 0.38} cy={e.y + look.y * r - pr * 0.42} r={pr * 0.3} fill="#fff" />}
-      </g>
-    </g>
-  );
+  const eye = (cx: number) => <rect key={cx} className="owl-eye" x={cx + look.x * r - w / 2} y={y - h / 2} width={w} height={h} rx={w / 2} fill="#fff" />;
   const left = 20 - e.dx;
   const right = 20 + e.dx;
-  if (face === "happy") return <g className="owl-face">{[arc(left), arc(right)]}</g>;
-  if (face === "wink") return <g className="owl-face">{[eye(left), arc(right)]}</g>;
-  return <g className="owl-face">{[eye(left), eye(right)]}</g>;
+  const pair = face === "happy" ? [arc(left), arc(right)] : face === "wink" ? [eye(left), arc(right)] : [eye(left), eye(right)];
+  return (
+    <g className="owl-face">
+      <g className="owl-pupil">{pair}</g>
+    </g>
+  );
 }
 
 /** No letter on a face any more; kept so callers that pass it still compile. */
@@ -115,6 +113,8 @@ export function AgentAvatar({
   size = 28,
   className,
   running = false,
+  look,
+  blink = false,
 }: {
   avatar?: Avatar;
   /** The agent's id: its face, and a stable avatar when it has none. */
@@ -124,61 +124,23 @@ export function AgentAvatar({
   className?: string;
   /** Faces have no letter; ignored (kept for callers). */
   initial?: boolean;
-  /** At work: it looks around, blinks and glows. */
+  /** At work: it looks around and blinks. */
   running?: boolean;
+  /** Where the eyes turn, in the face's own 40-unit box (state/typing.ts: lookToward). */
+  look?: { x: number; y: number };
+  /** It blinks twice, once (the reply has come). */
+  blink?: boolean;
 }) {
   const key = id ?? name ?? "agent";
   const a = avatar ?? defaultAvatar(key);
   const face = avatarFace(key);
   const pal = AVATAR_PALETTE[a.color] ?? AVATAR_PALETTE.slate;
-  const uid = useId().replace(/[^a-zA-Z0-9_-]/g, "");
-  const fill = `url(#b${uid})`;
-  const rich = size >= 22;
-  const style = { "--glow": `${pal.bottom}aa`, ...(size >= 44 && !running ? { filter: `drop-shadow(0 ${size / 16}px ${size / 9}px ${pal.bottom}55)` } : {}) } as CSSProperties;
   return (
-    <svg
-      viewBox="0 0 40 40"
-      width={size}
-      height={size}
-      className={cx("owl-avatar shrink-0 overflow-visible", running && "owl-alive", className)}
-      style={style}
-      role="img"
-      aria-label={name}
-    >
-      {/* In the 40×40 box itself (userSpaceOnUse): a flower's petals share one light, not one each. */}
-      <defs>
-        <linearGradient id={`b${uid}`} gradientUnits="userSpaceOnUse" x1="10" y1="1" x2="30" y2="39">
-          <stop offset="0" stopColor={pal.top} />
-          <stop offset="1" stopColor={pal.bottom} />
-        </linearGradient>
-        {rich && (
-          <radialGradient id={`g${uid}`} gradientUnits="userSpaceOnUse" cx="13" cy="7" r="24">
-            <stop offset="0" stopColor="#fff" stopOpacity="0.62" />
-            <stop offset="0.45" stopColor="#fff" stopOpacity="0.14" />
-            <stop offset="1" stopColor="#fff" stopOpacity="0" />
-          </radialGradient>
-        )}
-        {rich && (
-          <linearGradient id={`s${uid}`} gradientUnits="userSpaceOnUse" x1="0" y1="1" x2="0" y2="39">
-            <stop offset="0.55" stopColor="#000" stopOpacity="0" />
-            <stop offset="1" stopColor="#000" stopOpacity="0.16" />
-          </linearGradient>
-        )}
-        {/* The light and the shade go through the shape as one mask: overlapping petals do not add up. */}
-        {rich && (
-          <mask id={`m${uid}`} maskUnits="userSpaceOnUse" x="0" y="0" width="40" height="40">
-            <AvatarShapeSvg shape={a.shape} fill="#fff" />
-          </mask>
-        )}
-      </defs>
-      <AvatarShapeSvg shape={a.shape} fill={fill} />
-      {rich && (
-        <g mask={`url(#m${uid})`}>
-          <rect width="40" height="40" fill={`url(#s${uid})`} />
-          <rect width="40" height="40" fill={`url(#g${uid})`} />
-        </g>
-      )}
-      <Eyes shape={a.shape} face={face} size={size} />
+    <svg viewBox="0 0 40 40" width={size} height={size} className={cx("owl-avatar shrink-0 overflow-visible", running && "owl-alive", blink && "owl-blinks", className)} role="img" aria-label={name}>
+      <AvatarShapeSvg shape={a.shape} fill={pal.bottom} />
+      <g className="owl-gaze" style={look && (look.x || look.y) ? { transform: `translate(${look.x}px, ${look.y}px)` } : undefined}>
+        <Eyes shape={a.shape} face={face} size={size} />
+      </g>
     </svg>
   );
 }

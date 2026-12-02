@@ -37,15 +37,16 @@ describe("the demo contract", () => {
   });
 });
 
-// README language badges describe the product; translated documentation is linked separately.
+// README language badges describe the product; translated documentation is linked separately. The badge's colour is
+// the README's business: any six-digit hex passes.
 describe("README product language claims", () => {
   it("advertises the supported app locales even in the translated README", () => {
     for (const file of ["README.md", "README.ru.md", "README.zh-CN.md"]) {
       const source = readFileSync(resolve(import.meta.dirname, "../../../..", file), "utf8");
-      const badge = source.match(/src="https:\/\/img\.shields\.io\/badge\/([^" ]+)-1c1814\?style=flat-square"/g)
+      const badge = source.match(/src="https:\/\/img\.shields\.io\/badge\/([^" ]+)-[0-9a-f]{6}\?style=flat-square"/g)
         ?.find((b) => /(?:EN|RU)%20/.test(b));
       expect(badge, file).toBeTruthy();
-      const codes = decodeURIComponent(badge!).match(/badge\/([^"?]+)-1c1814/)![1].split(" · ").map((l) => l.toLowerCase()).sort();
+      const codes = decodeURIComponent(badge!).match(/badge\/([^"?]+)-[0-9a-f]{6}\?/)![1].split(" · ").map((l) => l.toLowerCase()).sort();
       expect(codes, file).toEqual([...LOCALES].sort());
     }
   });

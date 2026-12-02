@@ -28,17 +28,21 @@ export function installerUrl(repo: string, version: string, os: "windows" | "mac
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
+/** The mark (the same drawing as packages/web/src/components/OwlMark.tsx), in the page's own colours. */
+const MARK =
+  '<svg class="mark" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="15"/><g><rect x="12.5" y="19" width="9" height="26" rx="4.5"/><path fill-rule="evenodd" d="M38.5 19a13 13 0 1 1 0 26 13 13 0 0 1 0-26zm0 8.5a4.5 4.5 0 1 0 0 9 4.5 4.5 0 0 0 0-9z"/></g></svg>';
+
 const STYLE = `
-:root{--bg:#fbfaf7;--fg:#17140f;--muted:#6b665d;--line:#e4e0d7;--card:#fff;--accent:#17140f;--on-accent:#fbfaf7;--code:#f2efe8}
-@media (prefers-color-scheme:dark){:root{--bg:#141310;--fg:#f2efe8;--muted:#a39d91;--line:#2d2a24;--card:#1c1a16;--accent:#f2efe8;--on-accent:#141310;--code:#24221d}}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif}
-main{max-width:34rem;margin:0 auto;padding:12vh 16px 4rem}.owl{font:600 1.1rem ui-monospace,monospace;color:var(--muted)}
-h1{font-size:1.6rem;line-height:1.25;margin:.4rem 0 .6rem}p{margin:.5rem 0}.muted{color:var(--muted);font-size:.92rem}
-section{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px;margin:18px 0}
+:root{--bg:#fff;--fg:#18181b;--muted:#71717a;--line:#e4e4e7;--card:#fff;--accent:#18181b;--on-accent:#fff;--code:#f4f4f5}
+@media (prefers-color-scheme:dark){:root{--bg:#111113;--fg:#ededef;--muted:#8e8e97;--line:#27272b;--card:#18181a;--accent:#ededef;--on-accent:#111113;--code:#1e1e21}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif;letter-spacing:-.006em}
+main{max-width:34rem;margin:0 auto;padding:12vh 16px 4rem}.mark{display:block;width:36px;height:36px;margin-bottom:1rem}.mark rect:first-child{fill:var(--fg)}.mark g{fill:var(--bg)}
+h1{font-size:1.5rem;line-height:1.25;letter-spacing:-.02em;margin:.4rem 0 .6rem}p{margin:.5rem 0}.muted{color:var(--muted);font-size:.92rem}
+section{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px;margin:18px 0}
 h2{font-size:1rem;margin:0 0 .4rem}
-.button{display:inline-block;background:var(--accent);color:var(--on-accent);text-decoration:none;font-weight:600;padding:.7rem 1.2rem;border-radius:12px;margin:.4rem 0}
+.button{display:inline-block;background:var(--accent);color:var(--on-accent);text-decoration:none;font-weight:550;padding:.6rem 1.1rem;border-radius:8px;margin:.4rem 0}
 .secondary{display:inline-block;color:var(--fg);font-weight:600;margin:.2rem 1rem .2rem 0}
-code{display:block;background:var(--code);border-radius:10px;padding:.6rem .75rem;font:13px/1.5 ui-monospace,monospace;overflow-wrap:anywhere;user-select:all}
+code{display:block;background:var(--code);border-radius:8px;padding:.6rem .75rem;font:13px/1.5 ui-monospace,monospace;overflow-wrap:anywhere;user-select:all}
 details{margin-top:18px}summary{cursor:pointer;color:var(--muted)}`;
 
 /** Registers `GET /join/:code` and `GET /download/desktop/:os` on the web app (local and the link's gateway). */
@@ -101,7 +105,7 @@ function phoneSection(t: (k: string, p?: Record<string, string | number>) => str
 }
 
 function page(reply: FastifyReply, status: number, title: string, body: string, t: (k: string) => string): FastifyReply {
-  const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>${esc(title)}</title><style>${STYLE}</style></head><body><main><div class="owl" aria-hidden="true">0_0</div><h1>${esc(title)}</h1>${body}<p class="muted">${esc(t("join.footer"))}</p></main></body></html>`;
+  const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>${esc(title)}</title><style>${STYLE}</style></head><body><main>${MARK}<h1>${esc(title)}</h1>${body}<p class="muted">${esc(t("join.footer"))}</p></main></body></html>`;
   return reply
     .code(status)
     .header("content-type", "text/html; charset=utf-8")

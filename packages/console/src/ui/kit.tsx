@@ -10,14 +10,16 @@ export function cx(...parts: Array<string | false | null | undefined>): string {
 
 // ---------- buttons ----------
 
+// Small rounded rectangles. The primary one is solid ink.
+
 type Variant = "primary" | "secondary" | "danger" | "danger-solid" | "ghost";
 type Size = "sm" | "md" | "lg";
 
 const VARIANTS: Record<Variant, string> = {
-  primary: "bg-brand text-white hover:bg-accent-800 dark:hover:bg-accent-700 border border-transparent shadow-sm",
+  primary: "bg-brand text-on-brand hover:bg-brand-hover border border-transparent",
   secondary: "bg-surface text-fg border border-line-strong hover:bg-inset",
   danger: "bg-surface text-danger border border-danger-line hover:bg-danger-soft",
-  "danger-solid": "bg-red-700 text-white border border-transparent hover:bg-red-800 shadow-sm",
+  "danger-solid": "bg-danger-solid text-white border border-transparent hover:brightness-95",
   ghost: "text-muted hover:text-fg hover:bg-inset border border-transparent",
 };
 
@@ -75,7 +77,7 @@ export function Spinner({ className }: { className?: string }) {
 
 export function Card({ className, children, ...rest }: ComponentProps<"div">) {
   return (
-    <div className={cx("rounded-xl border border-line bg-surface shadow-[0_1px_2px_rgb(0_0_0/0.04)]", className)} {...rest}>
+    <div className={cx("rounded-xl border border-line bg-surface shadow-card", className)} {...rest}>
       {children}
     </div>
   );
@@ -171,7 +173,7 @@ export function Field({ label, hint, error, children, htmlFor, className }: { la
 }
 
 const control =
-  "w-full rounded-lg border border-line-strong bg-surface px-3 text-[15px] sm:text-sm text-fg placeholder:text-faint shadow-[inset_0_1px_1px_rgb(0_0_0/0.03)] focus:border-accent-600 focus:outline-none focus:ring-2 focus:ring-accent-500/25 disabled:opacity-60 disabled:bg-inset";
+  "w-full rounded-lg border border-line-strong bg-surface px-3 text-[15px] sm:text-sm text-fg placeholder:text-faint focus:border-info focus:outline-none focus:ring-[3px] focus:ring-info/20 disabled:opacity-60 disabled:bg-inset";
 
 export function Input({ className, mono, ...rest }: InputHTMLAttributes<HTMLInputElement> & { mono?: boolean }) {
   return <input className={cx(control, "h-10", mono && "font-mono", className)} {...rest} />;
@@ -221,10 +223,10 @@ export function Switch({ checked, onChange, label, description, disabled }: { ch
         onClick={() => onChange(!checked)}
         className={cx(
           "relative mt-0.5 inline-flex h-6 w-10 shrink-0 items-center rounded-full border transition-colors disabled:opacity-50",
-          checked ? "border-transparent bg-brand" : "border-line-strong bg-inset",
+          checked ? "border-transparent bg-brand" : "border-line-strong bg-line",
         )}
       >
-        <span className={cx("inline-block size-4.5 rounded-full bg-white shadow transition-transform", checked ? "translate-x-[18px]" : "translate-x-[2px]")} />
+        <span className={cx("inline-block size-4.5 rounded-full shadow-[0_1px_2px_rgb(0_0_0/0.25)] transition-transform", checked ? "translate-x-[18px] bg-on-brand" : "translate-x-[2px] bg-white")} />
       </button>
       <label htmlFor={id} className="min-w-0 cursor-pointer text-sm">
         <span className="font-medium text-fg">{label}</span>
@@ -248,7 +250,7 @@ export function Segmented<T extends string>({ value, onChange, options, classNam
           className={cx(
             "rounded-md font-medium transition-colors disabled:opacity-50",
             size === "sm" ? "px-2.5 py-1 text-xs" : "px-3 py-1.5 text-sm",
-            value === o.value ? "bg-surface text-fg shadow-sm ring-1 ring-line" : "text-muted hover:text-fg",
+            value === o.value ? "bg-surface text-fg shadow-card ring-1 ring-line dark:bg-line-strong" : "text-muted hover:text-fg",
           )}
         >
           {o.label}
@@ -274,7 +276,7 @@ export function ChipsInput({ value, onChange, placeholder, suggestions, mono = t
     setText("");
   };
   return (
-    <div className="flex min-h-10 flex-wrap items-center gap-1.5 rounded-lg border border-line-strong bg-surface px-2 py-1.5 focus-within:border-accent-600 focus-within:ring-2 focus-within:ring-accent-500/25">
+    <div className="flex min-h-10 flex-wrap items-center gap-1.5 rounded-lg border border-line-strong bg-surface px-2 py-1.5 focus-within:border-info focus-within:ring-[3px] focus-within:ring-info/20">
       {value.map((v) => (
         <span key={v} className={cx("inline-flex max-w-full items-center gap-1 rounded-md bg-inset py-0.5 pr-1 pl-2 text-[13px] text-fg ring-1 ring-line", mono && "font-mono")}>
           <span className="truncate">{v}</span>

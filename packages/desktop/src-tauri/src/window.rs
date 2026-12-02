@@ -138,8 +138,9 @@ pub fn open_main(app: &AppHandle, url: Url) -> tauri::Result<()> {
       }
       _ => true,
     });
-  // The buttons' centre lines up with the logo and the conversation's top bar, 32 points down (Layout.tsx). The first
-  // click on an inactive window reaches the page, so the window drags from its top row without being clicked first.
+  // The buttons' centre lines up with the search row and the conversation's top bar, 27.5 points down, and their left
+  // edge with the mark under them, 12 points in (Layout.tsx). The first click on an inactive window reaches the page,
+  // so the window drags from its top row without being clicked first.
   #[cfg(target_os = "macos")]
   let builder = {
     // This is the main hub window; only Pio's separate companion windows are transparent.
@@ -148,7 +149,7 @@ pub fn open_main(app: &AppHandle, url: Url) -> tauri::Result<()> {
       builder
         .title_bar_style(tauri::TitleBarStyle::Overlay)
         .hidden_title(true)
-        .traffic_light_position(tauri::LogicalPosition::new(20.0, 34.0))
+        .traffic_light_position(tauri::LogicalPosition::new(12.0, 29.5))
         .accept_first_mouse(true)
     } else {
       builder

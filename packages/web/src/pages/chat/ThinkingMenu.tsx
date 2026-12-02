@@ -75,7 +75,7 @@ type Menu = ReturnType<typeof useThinkingMenu>;
 
 const chip = (selected: boolean) =>
   cx(
-    "inline-flex h-7 items-center gap-1 rounded-full border px-2.5 text-xs font-medium transition disabled:opacity-50",
+    "inline-flex h-7 items-center gap-1 rounded-md border px-2.5 text-xs font-medium transition disabled:opacity-50",
     selected ? "border-accent bg-accent text-accent-fg" : "border-border text-muted hover:border-fg/30 hover:text-fg",
   );
 

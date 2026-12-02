@@ -30,6 +30,6 @@ await build({
 });
 copyFileSync(require.resolve("@tailwindcss/browser"), join(out, "tailwind.js"));
 copyFileSync(join(here, "src", "theme.css"), join(out, "theme.css"));
-// Onest, the app's face (kit.css refers to these next to it).
+// Geist and Geist Mono, the app's faces (kit.css refers to these next to it; "geist-" covers "geist-mono-" too).
 const fonts = join(here, "..", "web", "src", "assets", "fonts");
-for (const f of readdirSync(fonts)) if (f.startsWith("onest-") && f.endsWith(".woff2")) copyFileSync(join(fonts, f), join(out, f));
+for (const f of readdirSync(fonts)) if (f.startsWith("geist-") && f.endsWith(".woff2")) copyFileSync(join(fonts, f), join(out, f));

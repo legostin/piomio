@@ -10,6 +10,39 @@ export function parseFrontmatter(text: string): { data: Record<string, any>; bod
   return { data, body: m[2] };
 }
 
+/** How many starters an agent has at most, and how long one may be (AgentDef.starters). */
+export const STARTERS_MAX = 3;
+export const STARTER_MAX_LENGTH = 80;
+
+/**
+ * An agent's starters from untrusted input (frontmatter, API, tool calls): the first STARTERS_MAX items that are a
+ * single non-empty line of at most STARTER_MAX_LENGTH characters, trimmed, each once. Anything else is dropped;
+ * undefined when nothing is left.
+ */
+export function parseStarters(v: unknown): string[] | undefined {
+  if (!Array.isArray(v)) return undefined;
+  const out: string[] = [];
+  for (const x of v) {
+    if (typeof x !== "string") continue;
+    const s = x.trim();
+    if (!s || /[\r\n]/.test(s) || [...s].length > STARTER_MAX_LENGTH || out.includes(s)) continue;
+    out.push(s);
+    if (out.length === STARTERS_MAX) break;
+  }
+  return out.length ? out : undefined;
+}
+
+/**
+ * Starters as a tool call or an API body gave them, when every one of them fits ([] or null: none); undefined when
+ * some do not, so the caller says what is wrong instead of dropping a button silently.
+ */
+export function exactStarters(v: unknown): string[] | undefined {
+  if (v === null) return [];
+  if (!Array.isArray(v)) return undefined;
+  const fit = parseStarters(v) ?? [];
+  return fit.length === v.length ? fit : undefined;
+}
+
 /** "claude-code@laptop", "api:anthropic", "api:openai@local" → BrainRef. */
 export function parseBrainRef(ref: string): BrainRef {
   const [left, machine] = ref.split("@");

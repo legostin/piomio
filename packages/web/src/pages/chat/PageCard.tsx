@@ -39,7 +39,7 @@ export function PageCard({ pageId, conversationId }: { pageId: string; conversat
         {cover && !noCover ? (
           <QuietImg src={cover} alt="" loading="lazy" onFail={() => setNoCover(true)} className="aspect-[16/9] w-full object-cover transition duration-500 group-hover:scale-[1.02]" />
         ) : (
-          <span className="flex aspect-[16/7] w-full items-center justify-center bg-gradient-to-br from-accent-soft via-surface-2 to-surface text-accent-text">
+          <span className="flex aspect-[16/7] w-full items-center justify-center bg-surface-2 text-muted">
             <LayoutTemplate className="size-8" strokeWidth={1.5} />
           </span>
         )}

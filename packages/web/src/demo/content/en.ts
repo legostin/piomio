@@ -7,10 +7,26 @@ export const en: Content = {
   cast: {
     person: "Alex",
     team: {
-      pio: { name: "Pio", description: "Your main assistant: answers at once and hands the rest to the team." },
-      ada: { name: "Ada", description: "Mail and calendar: sorts letters, drafts replies, books meetings." },
-      leo: { name: "Leo", description: "Research and the browser: finds, compares, keeps your channels." },
-      bit: { name: "Bit", description: "Developer: works in your code on the MacBook." },
+      pio: {
+        name: "Pio",
+        description: "Your main assistant: answers at once and hands the rest to the team.",
+        starters: ["Remind me on Monday to book the dentist", "What’s on my plate today?", "Add an agent for my finances"],
+      },
+      ada: {
+        name: "Ada",
+        description: "Mail and calendar: sorts letters, drafts replies, books meetings.",
+        starters: ["Sort today’s mail and tell me what’s urgent", "Find a free hour for a call with Marta this week", "Draft a polite no to the last invitation"],
+      },
+      leo: {
+        name: "Leo",
+        description: "Research and the browser: finds, compares, keeps your channels.",
+        starters: ["Find what changed in EU AI rules this month", "Compare three flights to Lisbon in May", "Start a channel with news about electric cars"],
+      },
+      bit: {
+        name: "Bit",
+        description: "Developer: works in your code on the MacBook.",
+        starters: ["Why does the upload test fail every other run?", "Run the tests on the release branch", "Show what changed in the repo this week"],
+      },
     },
     machines: { home: "Mac mini at home", laptop: "Alex’s MacBook Pro" },
   },

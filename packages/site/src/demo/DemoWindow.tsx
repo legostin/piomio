@@ -133,17 +133,15 @@ export function DemoWindow({ chapter, className = "", idle = false, passive = fa
   const covered = idle || status === "loading" || status === "noworker" || status === "failed";
 
   return (
-    <div className={`flex flex-col overflow-hidden rounded-[18px] bg-canvas shadow-[var(--shadow-window)] ${className}`}>
+    <div className={`flex flex-col overflow-hidden rounded-2xl bg-canvas shadow-[var(--shadow-window)] ${className}`}>
       {!bare && (
         <div className="flex h-10 shrink-0 items-center gap-2 border-b border-hairline px-4">
-          <span className="size-3 rounded-full bg-[#ff5f57]" />
-          <span className="size-3 rounded-full bg-[#febc2e]" />
-          <span className="size-3 rounded-full bg-[#28c840]" />
-          <span className="ml-3 truncate text-[13px] font-medium text-muted">{t("demo.windowTitle")}</span>
-          <span
-            className="ml-auto inline-flex items-center gap-2 rounded-full bg-accent-soft px-2.5 py-1 text-[11.5px] font-semibold text-accent-text"
-            title={t("demo.liveHint")}
-          >
+          {/* The window's buttons, in grey: colour on this page says status only. */}
+          <span className="size-2.5 rounded-full bg-surface-3" />
+          <span className="size-2.5 rounded-full bg-surface-3" />
+          <span className="size-2.5 rounded-full bg-surface-3" />
+          <span className="ml-3 truncate text-[13px] text-muted">{t("demo.windowTitle")}</span>
+          <span className="ml-auto inline-flex items-center gap-2 font-mono text-[11.5px] font-medium text-fg-2" title={t("demo.liveHint")}>
             <span className="live-dot size-1.5 rounded-full" />
             {t("demo.live")}
           </span>
@@ -168,11 +166,11 @@ export function DemoWindow({ chapter, className = "", idle = false, passive = fa
           {idle || first || status === "noworker" || status === "failed" ? <Poster /> : <div className="absolute inset-0 bg-bg" />}
           {!idle && status === "loading" && (
             <div className="absolute inset-x-0 bottom-6 flex justify-center">
-              <span className="rounded-full bg-surface px-3.5 py-1.5 text-[13px] font-medium text-muted shadow-[var(--shadow)]">{t("demo.loading")}</span>
+              <span className="rounded-md bg-surface px-3 py-1.5 text-[13px] text-muted edge">{t("demo.loading")}</span>
             </div>
           )}
           {status === "noworker" && (
-            <div className="absolute inset-x-4 bottom-4 rounded-2xl bg-surface/95 px-4 py-3 text-[14px] text-fg-2 shadow-[var(--shadow)]">
+            <div className="absolute inset-x-4 bottom-4 rounded-lg bg-surface px-4 py-3 text-[14px] text-fg-2 edge">
               {t("demo.noWorker")}
             </div>
           )}
@@ -184,7 +182,7 @@ export function DemoWindow({ chapter, className = "", idle = false, passive = fa
               setStatus("loading");
               setNonce((n) => n + 1);
             }}
-            className="candy absolute bottom-[88px] left-1/2 inline-flex -translate-x-1/2 items-center gap-2 rounded-full px-4 py-2 text-[14px] font-semibold whitespace-nowrap"
+            className="candy absolute bottom-[88px] left-1/2 inline-flex h-9 -translate-x-1/2 items-center gap-2 rounded-lg px-3.5 text-[14px] font-medium whitespace-nowrap"
           >
             <Replay size={16} />
             {t("demo.replay")}

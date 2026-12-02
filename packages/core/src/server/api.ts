@@ -9,7 +9,7 @@ import { join } from "node:path";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { WebSocket } from "ws";
 import type { AgentDef, LibraryKind, SpendPeriod, TaskStatus } from "@piomio/shared";
-import { formatBrainRef, GROUP_MAX_MEMBERS, GROUP_MIN_MEMBERS, isWorkKind, LOCALES, parseBrainRef, SPEND_PERIODS, type Locale, type ThinkingPatch } from "@piomio/shared";
+import { exactStarters, formatBrainRef, GROUP_MAX_MEMBERS, GROUP_MIN_MEMBERS, isWorkKind, LOCALES, parseBrainRef, SPEND_PERIODS, STARTER_MAX_LENGTH, STARTERS_MAX, type Locale, type ThinkingPatch } from "@piomio/shared";
 import { hubLocale, localizePluginValue, requestLocale, tFor } from "../i18n.ts";
 import type { Hub } from "../app.ts";
 import { toUiEvent } from "../bus.ts";
@@ -395,6 +395,12 @@ export async function registerApi(api: FastifyInstance, hub: Hub, opts: ApiOptio
     // Code mode as the form sends it: "off" (or anything else) clears it; the kept tools are name globs.
     if ("codeMode" in b) b.codeMode = b.codeMode === "beside" || b.codeMode === "first" ? b.codeMode : undefined;
     if ("codeKeep" in b) b.codeKeep = Array.isArray(b.codeKeep) ? [...new Set(b.codeKeep.map(String).filter((g) => /^[a-zA-Z0-9_*-]{1,64}$/.test(g)))] : undefined;
+    // Starters as the form sends them, in the reader's language like the name: all of them fit, or nothing is saved ([] or null: none).
+    if ("starters" in b) {
+      const starters = exactStarters(b.starters);
+      if (!starters) throw new HttpError(400, "agent.badStarters", { max: STARTERS_MAX, length: STARTER_MAX_LENGTH });
+      b.starters = starters;
+    }
     const agent: AgentDef = b.markdown ? agentFromMarkdown(id, b.markdown, "user") : { ...patchAgent(base, b, requestLocale(req)), id, source: "user" };
     return hub.saveAgent(agent, "user");
   });

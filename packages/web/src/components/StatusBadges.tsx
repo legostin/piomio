@@ -16,7 +16,7 @@ export function ConnectionBadge() {
     offline: { label: t("status.connection.offline"), dot: "bg-danger", text: "text-danger" },
   }[c];
   return (
-    <span className={cx("animate-in inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium", map.text)} title={t("status.connection.title", { state: map.label })} role="status">
+    <span className={cx("animate-in inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium", map.text)} title={t("status.connection.title", { state: map.label })} role="status">
       <span className={cx("size-1.5 rounded-full", map.dot)} />
       <span className="hidden @xl/top:inline">{map.label}</span>
     </span>
@@ -36,7 +36,7 @@ export function VaultBadge() {
       target="_blank"
       rel="noopener noreferrer"
       title={t("status.vault.title", { state: v.label })}
-      className="press inline-flex h-7 items-center gap-1.5 rounded-full bg-warning-soft px-2.5 text-xs font-medium text-warning hover:brightness-95"
+      className="press inline-flex h-7 items-center gap-1.5 rounded-md bg-warning-soft px-2.5 text-xs font-medium text-warning hover:brightness-95"
     >
       <v.icon className="size-3.5" />
       <span className="hidden @xl/top:inline">{v.label}</span>
@@ -53,7 +53,7 @@ export function ApprovalsBadge() {
       target="_blank"
       rel="noopener noreferrer"
       title={t("status.approvals.title")}
-      className="candy press animate-pop inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-xs font-semibold"
+      className="candy press animate-pop inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs font-semibold"
     >
       <ShieldAlert className="size-3.5" />
       {s.pendingApprovals}

@@ -31,7 +31,7 @@ function MemberChips({ list, value, onChange }: { list: AgentDef[]; value: strin
             disabled={!on && full}
             onClick={() => onChange(on ? value.filter((id) => id !== a.id) : [...value, a.id])}
             className={cx(
-              "inline-flex h-9 items-center gap-2 rounded-full border py-1 pr-3 pl-1 text-sm font-medium transition select-none disabled:opacity-40",
+              "inline-flex h-9 items-center gap-2 rounded-lg border py-1 pr-3 pl-1 text-sm font-medium transition select-none disabled:opacity-40",
               on ? "border-accent bg-accent-soft text-fg" : "border-border bg-surface text-muted hover:border-fg/30 hover:text-fg",
             )}
           >

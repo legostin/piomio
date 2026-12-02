@@ -37,7 +37,7 @@ function Photos({ media, title }: { media: MediaItem[]; title: string }) {
   const shot = (m: MediaItem, i: number, frame: string) => (
     <PictureGate src={m.src} className="m-3">
       {(src, failed) => (
-        <button type="button" data-media-key={m.key} onClick={() => open(i)} aria-label={t("message.images.open")} className={cx("group block w-full cursor-zoom-in overflow-hidden rounded-[22px] bg-surface-2 outline-none focus-visible:ring-2 focus-visible:ring-accent", frame)}>
+        <button type="button" data-media-key={m.key} onClick={() => open(i)} aria-label={t("message.images.open")} className={cx("group block w-full cursor-zoom-in overflow-hidden rounded-xl bg-surface-2 outline-none focus-visible:ring-2 focus-visible:ring-accent", frame)}>
           <Picture src={src} alt={m.caption ?? title} fit="cover" failed={failed} className="size-full transition-transform duration-500 ease-out group-hover:scale-[1.015]" />
         </button>
       )}
@@ -46,7 +46,7 @@ function Photos({ media, title }: { media: MediaItem[]; title: string }) {
   if (media.length === 1) return shot(media[0], 0, "aspect-[16/10]");
   return (
     <div role="region" aria-roledescription="carousel" aria-label={t("message.images.carousel", { n: media.length })}>
-      <div ref={strip} onScroll={onScroll} onKeyDown={onKey} tabIndex={0} className="no-scrollbar flex snap-x snap-mandatory gap-2 overflow-x-auto overscroll-x-contain rounded-[22px] outline-none focus-visible:ring-2 focus-visible:ring-accent">
+      <div ref={strip} onScroll={onScroll} onKeyDown={onKey} tabIndex={0} className="no-scrollbar flex snap-x snap-mandatory gap-2 overflow-x-auto overscroll-x-contain rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-accent">
         {media.map((m, i) => (
           <div key={m.key} className="flex aspect-[4/3] w-[86%] shrink-0 snap-start items-center sm:w-[72%]">
             {shot(m, i, "h-full")}
@@ -106,7 +106,7 @@ function Position({ item, media }: { item: CardItem; media: MediaItem[] }) {
       {!!media.length && <Photos media={media} title={item.title} />}
 
       <header className="flex flex-col gap-1.5">
-        {item.badge && <span className="candy self-start rounded-full px-2.5 py-0.5 text-[12px] font-semibold">{item.badge}</span>}
+        {item.badge && <span className="candy self-start rounded-md px-2.5 py-0.5 text-[12px] font-semibold">{item.badge}</span>}
         <h1 className="text-[22px] leading-tight font-semibold text-balance sm:text-2xl">{item.title}</h1>
         {item.subtitle && <p className="text-[15px] text-muted">{item.subtitle}</p>}
         {(item.price || item.rating !== undefined) && (
@@ -118,7 +118,7 @@ function Position({ item, media }: { item: CardItem; media: MediaItem[] }) {
         {!!item.tags?.length && (
           <div className="flex flex-wrap gap-1.5 pt-1">
             {item.tags.map((tag, i) => (
-              <span key={i} className="rounded-full bg-surface-2 px-2.5 py-1 text-[12.5px] text-muted">
+              <span key={i} className="rounded-lg bg-surface-2 px-2.5 py-1 text-[12.5px] text-muted">
                 {tag}
               </span>
             ))}
@@ -167,7 +167,7 @@ function Position({ item, media }: { item: CardItem; media: MediaItem[] }) {
       {!!item.links?.length && (
         <div className="flex flex-wrap gap-2">
           {item.links.map((l, i) => (
-            <a key={i} href={l.url} target="_blank" rel="noopener noreferrer" className="press inline-flex h-10 max-w-full items-center gap-1.5 rounded-full border border-border bg-surface px-4 text-sm font-medium hover:bg-surface-2">
+            <a key={i} href={l.url} target="_blank" rel="noopener noreferrer" className="press inline-flex h-10 max-w-full items-center gap-1.5 rounded-lg border border-border bg-surface px-4 text-sm font-medium hover:bg-surface-2">
               <span className="min-w-0 truncate">{linkLabel(l)}</span>
               <ArrowUpRight className="size-4 shrink-0 text-muted" />
             </a>

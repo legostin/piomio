@@ -29,9 +29,9 @@ function renderBlock(b: Block, i: number, top: boolean): ReactNode {
       const Tag = `h${b.level}` as "h2" | "h3" | "h4";
       const size =
         b.level === 2
-          ? "font-display text-[clamp(1.4rem,2.4vw,1.8rem)] leading-[1.15] font-extrabold tracking-[-0.02em]"
+          ? "text-[clamp(1.3rem,2.1vw,1.6rem)] leading-[1.18] font-semibold tracking-[-0.03em]"
           : b.level === 3
-            ? "font-display text-[18.5px] leading-tight font-bold tracking-[-0.01em]"
+            ? "text-[17.5px] leading-tight font-semibold tracking-[-0.02em]"
             : "text-[16px] font-semibold";
       return (
         <Tag key={i} id={b.id} className={`group scroll-mt-32 text-balance lg:scroll-mt-24 ${size} ${cls}`}>
@@ -54,7 +54,7 @@ function renderBlock(b: Block, i: number, top: boolean): ReactNode {
         <Tag
           key={i}
           start={b.ordered && b.start !== 1 ? b.start : undefined}
-          className={`flex flex-col ${b.tight ? "gap-1.5" : "gap-3"} pl-6 text-[16px] leading-relaxed text-fg-2 ${b.ordered ? "list-decimal marker:font-semibold marker:text-muted" : "list-disc marker:text-accent"} ${cls}`}
+          className={`flex flex-col ${b.tight ? "gap-1.5" : "gap-3"} pl-6 text-[16px] leading-relaxed text-fg-2 ${b.ordered ? "list-decimal marker:font-semibold marker:text-muted" : "list-disc marker:text-muted"} ${cls}`}
         >
           {b.items.map((item, k) => (
             <li key={k} className="pl-1 text-pretty">
@@ -79,12 +79,12 @@ function renderBlock(b: Block, i: number, top: boolean): ReactNode {
       );
     case "table":
       return (
-        <div key={i} className={`overflow-x-auto rounded-[18px] bg-surface shadow-[var(--shadow)] ${cls}`}>
+        <div key={i} className={`overflow-x-auto rounded-xl bg-surface edge ${cls}`}>
           <table className="w-full border-collapse text-left text-[14.5px] leading-snug">
             <thead>
               <tr>
                 {b.head.map((c, k) => (
-                  <th key={k} style={{ textAlign: b.align[k] }} className="px-4 py-3 align-bottom text-[13.5px] font-semibold text-fg">
+                  <th key={k} style={{ textAlign: b.align[k] }} className="bg-surface-2 px-4 py-2.5 align-bottom text-[13px] font-medium text-fg-2">
                     <Inlines c={c} />
                   </th>
                 ))}
@@ -106,7 +106,7 @@ function renderBlock(b: Block, i: number, top: boolean): ReactNode {
       );
     case "note":
       return (
-        <div key={i} className={`rounded-2xl border-l-4 border-accent bg-accent-soft/60 px-5 py-4 [&_p]:text-fg ${cls}`}>
+        <div key={i} className={`rounded-lg bg-surface-2 px-4 py-3 edge [&_p]:text-fg ${cls}`}>
           {b.c.map((inner, j) => renderBlock(inner, j, false))}
         </div>
       );
@@ -143,7 +143,7 @@ function Inlines({ c }: { c: Inline[] }) {
             );
           case "link":
             return (
-              <a key={k} href={link(n.href)} className="font-semibold text-accent-text underline-offset-4 hover:underline">
+              <a key={k} href={link(n.href)} className="link">
                 <Inlines c={n.c} />
               </a>
             );

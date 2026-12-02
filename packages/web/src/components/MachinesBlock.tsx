@@ -42,7 +42,7 @@ function WorkRow({ work, agent, href, onNavigate }: { work: MachineWork; agent?:
       href={href}
       onClick={onNavigate}
       title={work.title ? `${name}: ${work.title}` : name}
-      className="animate-in flex items-center gap-2 rounded-xl py-1 pr-2 pl-[22px] text-xs transition-colors hover:bg-surface/55"
+      className="animate-in flex items-center gap-2 rounded-xl py-1 pr-2 pl-[22px] text-xs transition-colors hover:bg-row-hover"
     >
       <AgentAvatar avatar={agent?.avatar} id={work.agentId} name={name} size={18} running={!still} />
       <span className="min-w-0 flex-1 truncate text-fg">{work.title ?? name}</span>
@@ -68,7 +68,7 @@ export function UpdateButton({ machine }: { machine: Pick<MachineActivity, "id" 
     });
   };
   return (
-    <button type="button" onClick={update} title={t("machines.updateTo", { version: machine.update })} className="shrink-0 text-[12px] font-medium text-accent-text hover:underline">
+    <button type="button" onClick={update} title={t("machines.updateTo", { version: machine.update })} className="shrink-0 text-[12px] font-medium text-link hover:underline">
       {t("machines.update")}
     </button>
   );
@@ -148,7 +148,7 @@ export function MachinesBlock({ onNavigate }: { onNavigate?: () => void }) {
         type="button"
         onClick={() => setMachinesOpen(!open)}
         aria-expanded={open}
-        className="press flex w-full items-center gap-2 rounded-xl py-1 pr-2.5 pl-3 text-left text-[12px] font-medium text-muted hover:bg-surface/55 hover:text-fg"
+        className="press flex w-full items-center gap-2 rounded-xl py-1 pr-2.5 pl-3 text-left text-[12px] font-medium text-muted hover:bg-row-hover hover:text-fg"
       >
         <span>{t("nav.machines")}</span>
         {!open && (
@@ -159,7 +159,7 @@ export function MachinesBlock({ onNavigate }: { onNavigate?: () => void }) {
           </span>
         )}
         <span className="min-w-0 flex-1 truncate text-right">{!open && working > 0 ? t("machines.working", { n: working }) : ""}</span>
-        {!open && update && <span className="size-1.5 shrink-0 rounded-full bg-accent" title={t("machines.update")} />}
+        {!open && update && <span className="size-1.5 shrink-0 rounded-full bg-info" title={t("machines.update")} />}
         <ChevronRight className={cx("size-3.5 shrink-0 transition-transform", open && "rotate-90")} />
       </button>
       {open && (

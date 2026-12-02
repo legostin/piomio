@@ -1,6 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 44 44">
-  <!-- The 0_0 glyph alone for the macOS menu bar: a template image, so the system tints it for light and dark. -->
-  <rect x="5" y="9" width="13" height="21" rx="6.5" fill="none" stroke="#000" stroke-width="4"/>
-  <rect x="26" y="9" width="13" height="21" rx="6.5" fill="none" stroke="#000" stroke-width="4"/>
-  <rect x="17" y="31.5" width="10" height="4" rx="1.3" fill="#000"/>
+  <!-- The "io" glyph alone for the macOS menu bar: a template image, so the system tints it for light and dark. -->
+  <g transform="translate(-5.9 -5.9) scale(0.872)" fill="#000">
+    <rect x="12.5" y="19" width="9" height="26" rx="4.5"/>
+    <path fill-rule="evenodd" d="M38.5 19a13 13 0 1 1 0 26 13 13 0 0 1 0-26zm0 8.5a4.5 4.5 0 1 0 0 9 4.5 4.5 0 0 0 0-9z"/>
+  </g>
 </svg>

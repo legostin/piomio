@@ -1,4 +1,4 @@
-// Renders the 0_0 mark into the desktop icons. Run by hand when the logo changes; the outputs are committed so builds
+// Renders the "io" mark into the desktop icons. Run by hand when the logo changes; the outputs are committed so builds
 // need no browser:
 //   packages/web/public/favicon.svg (the mark)  -> packaging/assets/piomio.ico (Windows, PNG entries), png/ (Tauri)
 //   packaging/assets/app-icon.svg (Apple grid)  -> packaging/assets/piomio.icns (macOS)

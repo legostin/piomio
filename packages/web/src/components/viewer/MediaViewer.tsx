@@ -521,7 +521,7 @@ function Viewer({ state }: { state: ViewerState }) {
                   <div className="flex items-center gap-2">
                     {zoomable && !touch && n && <ZoomPill store={zoom} stage={stage} fitted={box.w} natural={n.w} />}
                     {item.fileId && item.kind === "image" && (
-                      <button type="button" onClick={() => startEdit(item)} className="pointer-events-auto inline-flex h-10 items-center gap-2 rounded-full bg-accent px-4 text-sm font-semibold text-accent-fg shadow-lg transition hover:brightness-105 active:scale-95">
+                      <button type="button" onClick={() => startEdit(item)} className="pointer-events-auto inline-flex h-10 items-center gap-2 rounded-lg bg-white px-4 text-sm font-semibold text-black shadow-lg transition hover:brightness-105 active:scale-95">
                         <PenLine className="size-4" />
                         {t("viewer.markup")}
                       </button>
@@ -734,7 +734,7 @@ function Slide({
           <ImageOff className="size-8 text-white/50" />
           {t("viewer.failed")}
           {item.kind === "image" && (
-            <button type="button" onClick={image.retry} className="inline-flex h-9 items-center gap-1.5 rounded-full bg-white/15 px-4 font-medium text-white transition hover:bg-white/25">
+            <button type="button" onClick={image.retry} className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-white/15 px-4 font-medium text-white transition hover:bg-white/25">
               <RotateCcw className="size-4" />
               {t("viewer.retry")}
             </button>
