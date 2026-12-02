@@ -98,7 +98,7 @@ Replies are Markdown: headings, lists, tables, links and code blocks with a Copy
 
 Rest the pointer on a link (in the web UI and the desktop app) and a card of the site appears: its icon and name, the page's title, description and picture. Click the card to open the link.
 
-The hub reads the page for the card, so the link's address reaches its site before you click. The rule is the one for pictures below: after the agent has read outside content, a link whose address it put together itself could carry data from the chat, so its card shows only the site and the full address, with **Preview not loaded** and **Show**. Tap **Show** and the card loads, from then on everywhere. Links from what the agent read and from your own messages show their cards as usual.
+The hub reads the page for the card, so the link's address reaches its site before you click. A plain address tells the site only that someone looked, so most cards load on their own. An address that could carry data from the chat (a long or encoded value in its path, query or sub-domain, a user name, another address inside it) is different: when the agent put it together itself after reading outside content, or nobody decided about it, its card shows only the site and the full address, with **Preview not loaded** and **Show**. Tap **Show** and the card loads, from then on everywhere. Links from what the agent read and from your own messages always show their cards.
 
 ### Pictures and carousels
 
