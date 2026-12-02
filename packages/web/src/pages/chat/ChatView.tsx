@@ -10,7 +10,7 @@ import { useStore } from "../../lib/store";
 import { stickAfterScroll } from "../../lib/stick";
 import { errorText } from "../../lib/api";
 import { agents, conversations, ensureAgents, groups, loadMessages, loadOlder, showingDialog, team, updateConversation, useConversationMessages } from "../../state/app";
-import { newSince, unreadStart } from "../../lib/unread-line";
+import { newSince, unreadOf, unreadStart } from "../../lib/unread-line";
 import { showDetails } from "../../state/prefs";
 import { messageJumps } from "../../state/reply-navigation";
 import { toast } from "../../state/toast";
@@ -136,14 +136,17 @@ export function ChatView({
   const fresh = freshIn.id === conversationId ? freshIn.n : 0;
   const setFresh = (n: number) => setFreshIn((f) => (f.id === conversationId && f.n === n ? f : { id: conversationId, n }));
   const lineEl = useRef<HTMLDivElement>(null);
-  // How much was unread when the dialog opened: read while rendering, before the read mark clears it.
-  const unreadAtOpen = useRef<{ id: string; n: number } | undefined>(undefined);
+  // How much was unread when the dialog opened: read while rendering, before the read mark clears it. On a first
+  // start without the device's copy the lists that carry the count come after the dialog: then it is taken once,
+  // when they arrive, and the line waits for it.
+  const unreadNow = unreadOf(conversationId, useStore(team), useStore(groups));
+  const unreadAtOpen = useRef<{ id: string; n: number | undefined } | undefined>(undefined);
   if (unreadAtOpen.current?.id !== conversationId) {
-    const n = team.get()?.find((m) => m.conversationId === conversationId)?.unread ?? groups.get()?.find((g) => g.conversationId === conversationId)?.unread ?? 0;
-    unreadAtOpen.current = { id: conversationId, n };
+    unreadAtOpen.current = { id: conversationId, n: unreadNow };
     seen.current = undefined;
     lineSeen.current = true;
-  }
+  } else if (unreadAtOpen.current.n === undefined) unreadAtOpen.current.n = unreadNow;
+  const unreadKnown = unreadAtOpen.current.n !== undefined;
   const openedAtLine = useRef<string | undefined>(undefined);
   const send = useSend(conversationId);
   const composerArea = useComposerInsetRef();
@@ -255,8 +258,10 @@ export function ChatView({
     const marks = rows.map((r) => ({ id: r.m.id, own: r.m.role === "user" && !r.m.agentId, shown: r.shown, counted: r.m.role !== "user" && r.m.status !== "streaming" && !r.m.quiet }));
     const last = marks[marks.length - 1];
     if (openedAtLine.current !== conversationId) {
+      const unread = unreadAtOpen.current?.n;
+      if (unread === undefined) return;
       openedAtLine.current = conversationId;
-      const start = unreadStart(marks, unreadAtOpen.current?.n ?? 0);
+      const start = unreadStart(marks, unread);
       seen.current = start ? start.seen : last?.id;
       lineSeen.current = !start;
       setLine(start?.first);
@@ -276,7 +281,7 @@ export function ChatView({
       lineSeen.current = false;
       setLine(news[0].id);
     }
-  }, [rows, conv.loaded, conv.loading, conversationId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [rows, conv.loaded, conv.loading, conversationId, unreadKnown]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Opened with unread messages that do not fit on the screen: the view starts at the line, not at the very end.
   useLayoutEffect(() => {

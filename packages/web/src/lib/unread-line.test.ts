@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { newSince, unreadStart, type Row } from "./unread-line.ts";
+import { newSince, unreadOf, unreadStart, type Row } from "./unread-line.ts";
 
 const row = (id: string, own = false, shown = true, counted = !own): Row => ({ id, own, shown, counted });
 
@@ -39,5 +39,19 @@ describe("the New line of a dialog", () => {
   it("more unread than is loaded: the line stands above everything loaded", () => {
     expect(unreadStart([row("a1"), row("a2")], 9)).toEqual({ seen: "", first: "a1" });
     expect(newSince([row("a1"), row("a2")], "")).toHaveLength(2);
+  });
+
+  it("how much is unread: not known until the lists have loaded", () => {
+    const team = [{ conversationId: "c1", unread: 3 }, { unread: 0 }];
+    const groups = [{ conversationId: "g1", unread: 2 }];
+    expect(unreadOf("c1", team, groups)).toBe(3);
+    expect(unreadOf("g1", team, groups)).toBe(2);
+    // Known as soon as the list that carries it is there.
+    expect(unreadOf("c1", team, null)).toBe(3);
+    // Not found while a list is still on its way: not known, which is not "nothing unread".
+    expect(unreadOf("c1", null, null)).toBeUndefined();
+    expect(unreadOf("g1", team, null)).toBeUndefined();
+    // A chat neither list carries: nothing unread.
+    expect(unreadOf("other", team, groups)).toBe(0);
   });
 });

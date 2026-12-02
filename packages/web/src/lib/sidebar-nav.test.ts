@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AgentDef, Feed, GroupChat, TeamMember } from "@piomio/shared";
-import { neighbour, sidebarPaths, type SidebarLists } from "./sidebar-nav.ts";
+import { neighbour, shortcutTarget, sidebarPaths, type SidebarLists } from "./sidebar-nav.ts";
 
 const agent = (id: string, extra: Partial<AgentDef> = {}) => ({ id, name: id, ...extra }) as AgentDef;
 const member = (agentId: string, at: string, extra: Partial<TeamMember> = {}) =>
@@ -39,5 +39,23 @@ describe("the chats the shortcuts walk through", () => {
     expect(neighbour(paths, "/tasks", 1)).toBe("/");
     expect(neighbour(paths, "/tasks", -1)).toBe("/agent/dev");
     expect(neighbour([], "/", 1)).toBeUndefined();
+  });
+
+  it("the number keys are the desktop app's; in a browser they stay its own", () => {
+    const paths = ["/", "/agent/research", "/agent/dev"];
+    expect(shortcutTarget("2", paths, "/", true)).toBe("/agent/research");
+    expect(shortcutTarget("1", paths, "/", true)).toBe("/");
+    expect(shortcutTarget("2", paths, "/", false)).toBeUndefined();
+    // No such chat: nothing to open, the key is not taken.
+    expect(shortcutTarget("7", paths, "/", true)).toBeUndefined();
+    expect(shortcutTarget("0", paths, "/", true)).toBeUndefined();
+  });
+
+  it("the arrows work everywhere", () => {
+    const paths = ["/", "/agent/research", "/agent/dev"];
+    expect(shortcutTarget("ArrowDown", paths, "/", false)).toBe("/agent/research");
+    expect(shortcutTarget("ArrowUp", paths, "/agent/dev", true)).toBe("/agent/research");
+    expect(shortcutTarget("ArrowUp", paths, "/", false)).toBeUndefined();
+    expect(shortcutTarget("k", paths, "/", true)).toBeUndefined();
   });
 });

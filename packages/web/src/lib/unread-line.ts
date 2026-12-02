@@ -41,3 +41,18 @@ export function unreadStart<R extends Row>(rows: R[], unread: number): { seen: s
   if (at < 0) return undefined;
   return { seen: at > 0 ? rows[at - 1].id : "", first: rows[at].id };
 }
+
+interface Counted {
+  conversationId?: string;
+  unread: number;
+}
+
+/**
+ * How many messages wait unread in a dialog, by the lists that carry the count (the team's dialogs, the groups).
+ * Undefined while a list that could know it has not loaded: "not known yet" is not "nothing unread".
+ */
+export function unreadOf(conversationId: string, team: Counted[] | null, groups: Counted[] | null): number | undefined {
+  const n = team?.find((m) => m.conversationId === conversationId)?.unread ?? groups?.find((g) => g.conversationId === conversationId)?.unread;
+  if (n !== undefined) return n;
+  return team && groups ? 0 : undefined;
+}

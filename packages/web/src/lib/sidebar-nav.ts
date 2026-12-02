@@ -38,3 +38,14 @@ export function neighbour(paths: string[], current: string, step: 1 | -1): strin
   if (at === -1) return step === 1 ? paths[0] : paths[paths.length - 1];
   return paths[at + step];
 }
+
+/**
+ * Where a shortcut's key leads: a digit to that chat of the list, an arrow to the neighbour. Undefined when the key is
+ * not a shortcut here or nothing is there, and then the key stays the browser's. The digits work only where `numbers`
+ * says so (the desktop app: a browser switches its own tabs with them).
+ */
+export function shortcutTarget(key: string, paths: string[], current: string, numbers: boolean): string | undefined {
+  if (/^[1-9]$/.test(key)) return numbers ? paths[Number(key) - 1] : undefined;
+  if (key === "ArrowUp" || key === "ArrowDown") return neighbour(paths, current, key === "ArrowDown" ? 1 : -1);
+  return undefined;
+}
