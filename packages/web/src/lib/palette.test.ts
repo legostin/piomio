@@ -38,4 +38,15 @@ describe("the search palette", () => {
     expect(agentMessage("settings memory", team)).toBeUndefined();
     expect(agentMessage("", team)).toBeUndefined();
   });
+
+  it("a longer agent's name, whole or half typed, is not a message for the one with the shorter name", () => {
+    const two = [
+      { id: "research", name: "Research" },
+      { id: "lead", name: "Research lead" },
+    ];
+    expect(agentMessage("Research lead", two)).toBeUndefined();
+    expect(agentMessage("research le", two)).toBeUndefined();
+    expect(agentMessage("Research lead plan the week", two)).toEqual({ agent: two[1], text: "plan the week" });
+    expect(agentMessage("Research look into it", two)).toEqual({ agent: two[0], text: "look into it" });
+  });
 });
