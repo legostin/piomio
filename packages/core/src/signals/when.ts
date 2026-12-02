@@ -2,7 +2,7 @@
 // the plain cron instead (schedule.ts describeSchedule).
 
 import type { ErrorParams } from "./errors.ts";
-import type { Trigger } from "./types.ts";
+import type { Subscription, Trigger } from "./types.ts";
 
 type Translate = (key: string, params?: ErrorParams) => string;
 
@@ -53,8 +53,42 @@ export function cronText(cron: string, tr: Translate, locale: string): string {
   return tr("when.cron", { cron });
 }
 
-/** When `t` runs, for a person reading in `locale`. */
+const lowerFirst = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
+const upperFirst = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
+/** A source's title from the catalog ("When a task fails"); undefined when it has none (a translator answers a missing key with the key). */
+function sourceTitle(type: string, tr: Translate): string | undefined {
+  const key = `source.${type}`;
+  const title = tr(key);
+  return title === key || title.endsWith(`.${key}`) ? undefined : title;
+}
+
+/** Minutes of idle time in the largest whole unit: 1440 is a day, 90 stays minutes. */
+function idleText(minutes: number, tr: Translate): string {
+  if (minutes % 1440 === 0) return tr("when.idleDays", { n: minutes / 1440 });
+  if (minutes % 60 === 0) return tr("when.idleHours", { n: minutes / 60 });
+  return tr("when.idleMinutes", { n: minutes });
+}
+
+/** One subscription as a condition, lower case: its source's title, or its type, and its idle time when it asks for one. */
+function subText(s: Subscription, tr: Translate): string {
+  const what = lowerFirst(sourceTitle(s.type, tr) ?? tr("when.signals", { types: s.type }));
+  return s.idleMinutes ? tr("when.idle", { what, time: idleText(s.idleMinutes, tr) }) : what;
+}
+
+/** When `t` runs, for a person reading in `locale`: its kind's own condition, then each other subscription, joined with "or". */
 export function whenText(t: Trigger, tr: Translate, locale: string, tz: string): string {
+  const subs = t.on ?? [];
+  if (t.kind === "signal") {
+    // Types only, none asking for idle time: one line as before.
+    if (!subs.some((s) => s.idleMinutes || sourceTitle(s.type, tr))) return kindText(t, tr, locale, tz);
+    return upperFirst(subs.map((s) => subText(s, tr)).reduce((a, b) => tr("when.or", { a, b })));
+  }
+  return subs.reduce((a, s) => tr("when.or", { a, b: subText(s, tr) }), kindText(t, tr, locale, tz));
+}
+
+/** The condition a trigger's kind stands for. */
+function kindText(t: Trigger, tr: Translate, locale: string, tz: string): string {
   switch (t.kind) {
     case "schedule":
       return cronText(t.cron ?? "", tr, locale);

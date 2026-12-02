@@ -72,7 +72,7 @@ describe("the hub's own sources", () => {
   it("lists every hub source as a broadcast, not external, with a title, description, schema and sample", () => {
     const f = setup([]);
     const en = tFor("en");
-    const types = ["hub.task.finished", "hub.task.failed", "hub.machine.online", "hub.machine.offline", "hub.feed.post", "hub.approval.waiting"];
+    const types = ["hub.task.finished", "hub.task.failed", "hub.machine.online", "hub.machine.offline", "hub.feed.post", "hub.approval.waiting", "hub.started"];
     const list = f.s.list("en");
     for (const type of types) {
       const info = list.find((x) => x.type === type);
@@ -174,6 +174,45 @@ describe("the hub's own sources", () => {
     f.deliveries.length = 0;
     f.bus.emit("task.updated", task({ id: "task_2", status: "failed", error: "x", triggerId: "t1" }));
     expect(f.deliveries).toEqual([]);
+  });
+
+  it("hub.started brings one signal for a launch or a wake, named by the computer", () => {
+    const f = setup([trigger("t1", ["hub.started"])]);
+    f.bus.emit("hub.started", { machineId: "local", name: "Studio Mac", reason: "wake", at: "2026-11-08T10:00:12.000Z", awaySec: 30_000 });
+    expect(f.deliveries).toHaveLength(1);
+    expect(f.deliveries[0].signal).toMatchObject({
+      type: "hub.started",
+      source: "hub",
+      external: false,
+      key: "local:wake:2026-11-08T10:00",
+      subject: "Studio Mac",
+      data: { machineId: "local", name: "Studio Mac", reason: "wake", awaySec: 30_000 },
+    });
+    // A launch whose time away is not known says none.
+    f.bus.emit("hub.started", { machineId: "local", name: "Studio Mac", reason: "launch", at: "2026-11-08T10:05:00.000Z" });
+    expect(f.deliveries[1].signal).toMatchObject({ key: "local:launch:2026-11-08T10:05", data: { machineId: "local", name: "Studio Mac", reason: "launch" } });
+    expect(f.deliveries[1].signal.data).not.toHaveProperty("awaySec");
+  });
+
+  it("hub.started brings nothing for a payload that is not a launch or a wake of a named computer", () => {
+    const f = setup([trigger("t1", ["hub.started"])]);
+    f.bus.emit("hub.started", { machineId: "local", name: "Mac", reason: "lead", at: "2026-11-08T10:00:12.000Z" } as never);
+    f.bus.emit("hub.started", { name: "Mac", reason: "wake", at: "2026-11-08T10:00:12.000Z" } as never);
+    f.bus.emit("hub.started", { machineId: "local", name: "Mac", reason: "wake", at: "not a time" });
+    f.bus.emit("hub.started", undefined as never);
+    expect(f.deliveries).toEqual([]);
+  });
+
+  it("hub.started says which computers bring it, and where the others are heard", () => {
+    const info = setup([]).s.list("en").find((x) => x.type === "hub.started")!;
+    // Only computers the hub itself runs on; one paired as a machine is heard as hub.machine.online.
+    expect(info.description).toContain("the hub itself runs on");
+    expect(info.description).toContain("hub.machine.online");
+  });
+
+  it("hub.started has a title in Russian too", () => {
+    expect(tFor("ru")("triggers.source.hub.started")).not.toBe(tFor("en")("triggers.source.hub.started"));
+    expect(tFor("en")("triggers.source.hub.started")).not.toBe("triggers.source.hub.started");
   });
 
   it("machine.updated brings hub.machine.online / offline on a change of status only", () => {

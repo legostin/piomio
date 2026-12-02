@@ -7,7 +7,8 @@ import type { TriggerHost } from "./host.ts";
 import { handleHttp } from "./http.ts";
 import { registerTools } from "./tools.ts";
 
-export async function startTriggers(host: TriggerHost): Promise<TriggerEngine> {
+/** `onBooted`: the engine's boot ended (its catch-ups ran, its timers are armed) and it still runs. */
+export async function startTriggers(host: TriggerHost, o: { onBooted?: (e: TriggerEngine) => void } = {}): Promise<TriggerEngine> {
   const e = new TriggerEngine(host);
   registerTools(host, e);
   host.http.handle((req) => handleHttp(e, req));
@@ -20,7 +21,15 @@ export async function startTriggers(host: TriggerHost): Promise<TriggerEngine> {
   host.onSettingsChange((s) => e.updateSettings(s));
   await e.start();
   // Catch-up runs and timers start after this returns, so the hub is not kept waiting.
-  setImmediate(() => void e.boot().catch((err) => host.log.error(`boot failed: ${err?.message ?? err}`)));
+  setImmediate(
+    () =>
+      void e
+        .boot()
+        .then(() => {
+          if (e.ready()) o.onBooted?.(e);
+        })
+        .catch((err) => host.log.error(`boot failed: ${err?.message ?? err}`)),
+  );
   return e;
 }
 

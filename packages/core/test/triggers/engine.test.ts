@@ -553,6 +553,49 @@ describe("a replica that slept through a planned run", () => {
     e.stop();
   });
 
+  it("does not take a start signal for a trigger whose slot came while it slept: the slot is its run", async () => {
+    vi.useFakeTimers(clocks);
+    vi.setSystemTime(new Date("2026-10-31T02:58:00Z"));
+    // Daily at 08:00, or at a start after a day without a run; it last ran yesterday at 08:00.
+    const daily = { ...brief(), on: [{ type: "hub.started", idleMinutes: 1440 }] };
+    daily.state = { ...daily.state, lastRunAt: "2026-10-30T03:00:00.000Z" } as never;
+    const f = fakeCtx(new Map<string, unknown>([["initialized", true], ["trigger:t_brief", daily]]), "Asia/Almaty");
+    const e = new TriggerEngine(f.ctx);
+    await e.start();
+    await e.boot();
+    const started = () => ({ id: "sig_1", type: "hub.started", source: "hub", at: new Date().toISOString(), data: { machineId: "local", name: "Mac", reason: "wake" }, external: false });
+    vi.setSystemTime(new Date("2026-10-31T03:02:53Z")); // wakes after the slot: it waits for what another replica wrote
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(f.created()).toHaveLength(0);
+    // The person touches the keyboard: the wake is told while the slot still waits.
+    expect(await e.pipeline.deliver(e.get("t_brief")!, [started()], "signal", { via: {} })).toBeUndefined();
+    expect(f.created()).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(f.created()).toHaveLength(1);
+    expect((await e.runs("t_brief")).map((r) => r.reason)).toEqual(["schedule"]);
+    e.stop();
+  });
+
+  it("does not take a start signal for a trigger whose slot is due this moment", async () => {
+    vi.useFakeTimers(clocks);
+    vi.setSystemTime(new Date("2026-10-31T02:58:00Z"));
+    const daily = { ...brief(), on: [{ type: "hub.started", idleMinutes: 1440 }] };
+    daily.state = { ...daily.state, lastRunAt: "2026-10-30T03:00:00.000Z" } as never;
+    const f = fakeCtx(new Map<string, unknown>([["initialized", true], ["trigger:t_brief", daily]]), "Asia/Almaty");
+    const e = new TriggerEngine(f.ctx);
+    await e.start();
+    await e.boot();
+    // The slot's moment, before its timer had its turn (a launch within the catch-up's grace leaves it to the timer).
+    vi.setSystemTime(new Date("2026-10-31T03:00:00Z"));
+    const sig = { id: "sig_1", type: "hub.started", source: "hub", at: new Date().toISOString(), data: { machineId: "local", name: "Mac", reason: "launch" }, external: false };
+    expect(await e.pipeline.deliver(e.get("t_brief")!, [sig], "signal", { via: {} })).toBeUndefined();
+    // (The fake clock's jump reads as a sleep, so the slot also waits for another replica before it runs.)
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(f.created()).toHaveLength(1);
+    expect((await e.runs("t_brief")).map((r) => r.reason)).toEqual(["schedule"]);
+    e.stop();
+  });
+
   it("never runs a slot twice, even when it is planned again (the clock set back, then an edit)", async () => {
     vi.useFakeTimers(clocks);
     vi.setSystemTime(new Date("2026-10-31T02:59:30Z"));

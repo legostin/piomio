@@ -9,6 +9,7 @@ import {
   describeMatch,
   errorMessage,
   formatMs,
+  idleLine,
   lastErrorLine,
   loadNote,
   parseTimes,
@@ -212,5 +213,19 @@ describe("triggers in the web UI", () => {
     expect(skillPatch(set, "digest", true)).toEqual({ skill: "digest" });
     // No skill, no script to run.
     expect(skillPatch(set, "", true)).toEqual({ skill: null, scriptRun: null });
+  });
+});
+
+describe("an entry's idle time on the trigger's page", () => {
+  it("says it in the largest whole unit, and nothing without one", () => {
+    expect(idleLine(undefined)).toBe("");
+    expect(idleLine(0)).toBe("");
+    expect(idleLine(1440)).toBe("Only if the trigger has not run for 1 day");
+    expect(idleLine(120)).toBe("Only if the trigger has not run for 2 hours");
+    expect(idleLine(90)).toBe("Only if the trigger has not run for 90 minutes");
+  });
+
+  it("has a name for the start source", () => {
+    expect(sourceLabel("hub.started")).toBe("When Piomio starts or the computer wakes");
   });
 });
