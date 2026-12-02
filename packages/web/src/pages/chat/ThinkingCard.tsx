@@ -39,7 +39,7 @@ export function ThinkingCard({ agentId }: { agentId: string }) {
   const brainLabel = (ref?: string) => view.brains.find((b) => b.ref === ref)?.label;
   const chip = (selected: boolean) =>
     cx(
-      "inline-flex h-7 items-center gap-1 rounded-full border px-2.5 text-xs font-medium transition disabled:opacity-60",
+      "inline-flex h-7 items-center gap-1 rounded-md border px-2.5 text-xs font-medium transition disabled:opacity-60",
       selected ? "border-accent bg-accent text-accent-fg" : "border-border text-muted hover:border-fg/30 hover:text-fg",
     );
 

@@ -15,10 +15,10 @@ export function cx(...parts: Array<string | false | null | undefined>): string {
 
 // ---------- Button ----------
 
-// Pills, like the quick replies in messages. The primary one is amber candy: one per screen.
+// Small rounded rectangles. The primary one is solid ink: one per screen.
 const BTN_VARIANTS = {
-  primary: "candy font-semibold",
-  secondary: "bg-surface text-fg border border-hairline shadow-[0_1px_2px_rgb(70_45_10/0.06)] hover:bg-surface-2",
+  primary: "candy",
+  secondary: "bg-surface text-fg border border-border hover:bg-surface-2",
   ghost: "text-fg hover:bg-surface-2",
   danger: "bg-danger-soft text-danger hover:brightness-95 border border-transparent",
 } as const;
@@ -36,9 +36,9 @@ export function Button(
       disabled={disabled || loading}
       onClick={onClick}
       className={cx(
-        "press inline-flex items-center justify-center gap-1.5 rounded-full font-medium select-none whitespace-nowrap",
+        "press inline-flex items-center justify-center gap-1.5 rounded-lg font-medium select-none whitespace-nowrap",
         "disabled:opacity-45 disabled:pointer-events-none",
-        size === "sm" ? "h-8 px-3 text-[13px]" : "h-10 px-[18px] text-sm",
+        size === "sm" ? "h-7 px-2.5 text-[12.5px]" : "h-9 px-3.5 text-[13.5px]",
         BTN_VARIANTS[variant],
         className,
       )}
@@ -58,7 +58,7 @@ export function IconButton(props: { label: string; onClick?: () => void; childre
       disabled={props.disabled}
       onClick={props.onClick}
       className={cx(
-        "press inline-flex size-9 items-center justify-center rounded-full text-muted hover:bg-surface-2 hover:text-fg disabled:opacity-40",
+        "press inline-flex size-8 items-center justify-center rounded-lg text-muted hover:bg-surface-2 hover:text-fg disabled:opacity-40",
         props.active && "bg-accent-soft text-accent-text hover:bg-accent-soft hover:text-accent-text",
         props.className,
       )}
@@ -72,10 +72,10 @@ export function IconButton(props: { label: string; onClick?: () => void; childre
 
 export function Card({ title, actions, children, className }: CardProps) {
   return (
-    <section className={cx("rounded-2xl border border-hairline bg-surface shadow-card", className)}>
+    <section className={cx("rounded-xl border border-border bg-surface", className)}>
       {(title || actions) && (
         <header className="flex flex-wrap items-center justify-between gap-2 px-4 pt-3.5 pb-0.5">
-          <div className="min-w-0 font-semibold">{title}</div>
+          <div className="min-w-0 text-[13.5px] font-semibold">{title}</div>
           {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
         </header>
       )}
@@ -96,7 +96,7 @@ const TONES = {
 
 export function Badge({ children, tone = "neutral", className, dot }: BadgeProps & { className?: string; dot?: boolean }) {
   return (
-    <span className={cx("inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-xs font-medium whitespace-nowrap", TONES[tone], className)}>
+    <span className={cx("inline-flex items-center gap-1.5 rounded-md px-1.5 py-0.5 text-[11.5px] font-medium whitespace-nowrap", TONES[tone], className)}>
       {dot && <span className="size-1.5 animate-pulse rounded-full bg-current" />}
       {children}
     </span>
@@ -105,19 +105,19 @@ export function Badge({ children, tone = "neutral", className, dot }: BadgeProps
 
 // ---------- EmptyState / Spinner ----------
 
-/** Nothing here yet: a glyph on a paper tile in a soft amber glow (or `art`), a title in the display face, a hint. */
+/** Nothing here yet: a glyph on a tile (or `art`), a title, a hint. */
 export function EmptyState({ title, hint, icon, art }: EmptyStateProps & { art?: ReactNode }) {
   return (
     <div className="animate-in flex flex-col items-center justify-center gap-2 px-6 py-14 text-center">
       <div className="hero-halo mb-3">
         {art ?? (
-          <div className="flex size-14 items-center justify-center rounded-[18px] border border-hairline bg-surface text-accent-text shadow-card">
-            <Icon name={icon ?? "sparkles"} className="size-6" />
+          <div className="flex size-11 items-center justify-center rounded-xl border border-border bg-surface-2 text-muted">
+            <Icon name={icon ?? "sparkles"} className="size-5" />
           </div>
         )}
       </div>
-      <div className="font-display text-[17px] font-semibold text-balance">{title}</div>
-      {hint && <div className="max-w-sm text-sm leading-relaxed text-balance text-muted">{hint}</div>}
+      <div className="text-[15px] font-semibold tracking-[-0.01em] text-balance">{title}</div>
+      {hint && <div className="max-w-sm text-[13px] leading-relaxed text-balance text-muted">{hint}</div>}
     </div>
   );
 }
@@ -136,7 +136,7 @@ export function Loading({ text }: { text?: string }) {
 
 export function ErrorNote({ children, onRetry }: { children: ReactNode; onRetry?: () => void }) {
   return (
-    <div className="flex flex-wrap items-center gap-3 rounded-2xl bg-danger-soft px-3.5 py-2.5 text-sm text-danger">
+    <div className="flex flex-wrap items-center gap-3 rounded-lg bg-danger-soft px-3 py-2 text-[13px] text-danger">
       <span className="min-w-0 flex-1">{children}</span>
       {onRetry && (
         <Button size="sm" variant="ghost" onClick={onRetry}>
@@ -149,10 +149,10 @@ export function ErrorNote({ children, onRetry }: { children: ReactNode; onRetry?
 
 // ---------- form controls ----------
 
-const CONTROL = "w-full rounded-xl border border-border bg-surface px-3.5 text-sm text-fg placeholder:text-muted/70 transition focus:border-accent focus:outline-none focus:ring-4 focus:ring-accent/20 disabled:opacity-60";
+const CONTROL = "w-full rounded-lg border border-border bg-surface px-3 text-[13.5px] text-fg placeholder:text-muted/70 transition focus:border-muted focus:outline-none focus:ring-[3px] focus:ring-fg/10 disabled:opacity-60";
 
 export function Input(props: InputHTMLAttributes<HTMLInputElement>) {
-  return <input {...props} className={mergeClasses(`${CONTROL} h-10`, props.className)} />;
+  return <input {...props} className={mergeClasses(`${CONTROL} h-9`, props.className)} />;
 }
 
 export function Textarea(props: TextareaHTMLAttributes<HTMLTextAreaElement>) {
@@ -160,7 +160,7 @@ export function Textarea(props: TextareaHTMLAttributes<HTMLTextAreaElement>) {
 }
 
 export function Select(props: SelectHTMLAttributes<HTMLSelectElement>) {
-  return <select {...props} className={mergeClasses(`${CONTROL} h-10 pr-8`, props.className)} />;
+  return <select {...props} className={mergeClasses(`${CONTROL} h-9 pr-8`, props.className)} />;
 }
 
 export function Toggle({ checked, onChange, label, disabled }: { checked: boolean; onChange: (v: boolean) => void; label?: ReactNode; disabled?: boolean }) {
@@ -174,12 +174,12 @@ export function Toggle({ checked, onChange, label, disabled }: { checked: boolea
         aria-labelledby={label ? labelId : undefined}
         disabled={disabled}
         onClick={() => onChange(!checked)}
-        className={cx("relative inline-flex h-6 w-10 shrink-0 items-center rounded-full transition-colors duration-200", checked ? "candy" : "bg-surface-3")}
+        className={cx("relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors duration-150", checked ? "bg-accent" : "bg-surface-3")}
       >
         <span
           className={cx(
-            "inline-block size-5 rounded-full bg-white shadow-[0_1px_3px_rgb(0_0_0/0.25)] transition-transform duration-300 ease-[cubic-bezier(0.34,1.4,0.64,1)]",
-            checked ? "translate-x-[18px]" : "translate-x-0.5",
+            "inline-block size-4 rounded-full shadow-[0_1px_2px_rgb(0_0_0/0.25)] transition-transform duration-150 ease-out",
+            checked ? "translate-x-[18px] bg-accent-fg" : "translate-x-0.5 bg-white",
           )}
         />
       </button>
@@ -193,7 +193,7 @@ export function Field({ label, hint, error, children, className, group }: { labe
   const Tag = group ? "div" : "label";
   return (
     <Tag className={cx("flex flex-col gap-1.5", className)} role={group ? "group" : undefined}>
-      <span className="text-sm font-medium">{label}</span>
+      <span className="text-[13px] font-medium">{label}</span>
       {children}
       {error ? <span className="text-xs text-danger">{error}</span> : hint ? <span className="text-xs leading-relaxed text-muted">{hint}</span> : null}
     </Tag>
@@ -212,9 +212,9 @@ export function TagInput({ value, onChange, placeholder, inputType = "text" }: {
     setDraft("");
   };
   return (
-    <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-border bg-surface p-1.5 focus-within:border-accent focus-within:ring-4 focus-within:ring-accent/20">
+    <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-border bg-surface p-1.5 focus-within:border-muted focus-within:ring-[3px] focus-within:ring-fg/10">
       {value.map((v, i) => (
-        <span key={v + i} className="inline-flex items-center gap-1 rounded-lg bg-surface-2 py-0.5 pr-1 pl-2 font-mono text-xs">
+        <span key={v + i} className="inline-flex items-center gap-1 rounded-md bg-surface-2 py-0.5 pr-1 pl-2 font-mono text-xs">
           {v}
           <button type="button" aria-label={t("common.removeItem", { value: v })} className="rounded p-0.5 text-muted hover:bg-surface-3 hover:text-fg" onClick={() => onChange(value.filter((_, j) => j !== i))}>
             <X className="size-3" />
@@ -278,7 +278,7 @@ export function Modal({
   if (!open) return null;
   return createPortal(
     <div className="window-modal fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-4">
-      <div className="animate-fade absolute inset-0 bg-[rgb(20_14_6/0.32)] backdrop-blur-[6px]" onClick={onClose} />
+      <div className="animate-fade absolute inset-0 bg-scrim" onClick={onClose} />
       <WindowTitlebar className="absolute inset-x-0 top-0 z-10" />
       <div
         ref={panel}
@@ -384,7 +384,7 @@ export function Page({
       <div className={cx("mx-auto w-full max-w-5xl px-4 py-5 sm:px-8 sm:py-10", className)}>
         <div className="mb-6 flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
-            <h1 className="font-display text-xl font-semibold sm:text-2xl">{title}</h1>
+            <h1 className="text-lg font-semibold tracking-[-0.02em] sm:text-xl">{title}</h1>
             {subtitle && <p className="mt-1 text-sm text-muted">{subtitle}</p>}
           </div>
           {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
@@ -425,11 +425,11 @@ export function Segmented<T extends string>({
     return () => ro.disconnect();
   }, [index, options.length]);
   return (
-    <div ref={box} role="tablist" className={cx("no-scrollbar relative inline-flex max-w-full overflow-x-auto rounded-full bg-surface-2 p-[3px]", className)}>
+    <div ref={box} role="tablist" className={cx("no-scrollbar relative inline-flex max-w-full overflow-x-auto rounded-lg bg-surface-2 p-[2px]", className)}>
       {thumb && (
         <span
           aria-hidden
-          className="absolute top-[3px] bottom-[3px] rounded-full bg-surface shadow-[0_1px_2px_rgb(70_45_10/0.1),0_3px_10px_-3px_rgb(70_45_10/0.16)] transition-[left,width] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] dark:bg-surface-3"
+          className="absolute top-[2px] bottom-[2px] rounded-md bg-surface shadow-[0_0_0_1px_var(--hairline),0_1px_2px_rgb(0_0_0/0.06)] transition-[left,width] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] dark:bg-surface-3"
           style={{ left: thumb.left, width: thumb.width }}
         />
       )}
@@ -443,13 +443,13 @@ export function Segmented<T extends string>({
           aria-selected={value === o.value}
           onClick={() => onChange(o.value)}
           className={cx(
-            "relative z-[1] flex items-center justify-center gap-1.5 rounded-full py-1.5 text-[13px] font-medium whitespace-nowrap transition-colors",
-            compact ? "min-w-0 flex-1 px-2" : "shrink-0 px-3.5",
+            "relative z-[1] flex items-center justify-center gap-1.5 rounded-md py-1 text-[12.5px] font-medium whitespace-nowrap transition-colors",
+            compact ? "min-w-0 flex-1 px-2" : "shrink-0 px-3",
             value === o.value ? "text-fg" : "text-muted hover:text-fg",
           )}
         >
           <span className="truncate">{o.label}</span>
-          {o.dot && <span className="size-1.5 shrink-0 rounded-full bg-accent" />}
+          {o.dot && <span className="size-1.5 shrink-0 rounded-full bg-live" />}
         </button>
       ))}
     </div>

@@ -1,46 +1,53 @@
-// Ctrl/Cmd+K command palette: the team and group chats, settings sections, quick actions and plugin commands.
+// Ctrl/Cmd+K search: the team and group chats first, then quick actions, the settings' sections and plugin commands.
+// Empty, it lists them by kind; typing ranks everything in one list. It also writes to an agent without opening its
+// chat: Tab on an agent (or its name and the words in one line) turns the field into a message for it, Enter sends.
 
 import { WindowTitlebar } from "./WindowTitlebar";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useLocation } from "wouter";
-import { CornerDownLeft, Search } from "lucide-react";
+import { ArrowUp, CornerDownLeft, Search } from "lucide-react";
+import type { AgentDef, GroupChat, TeamMember } from "@piomio/shared";
 import { createStore, useStore } from "../lib/store";
-import { agentPath, groupPath } from "../lib/team";
-import { agents, clearCacheNow, ensureAgents, ensureGroups, groups, logout, session } from "../state/app";
+import { errorText } from "../lib/api";
+import { agentMessage, filterItems } from "../lib/palette";
+import { agentPath, companionOf, groupOrder, groupPath, teamOrder } from "../lib/team";
+import { desktopApp } from "../lib/desktop";
+import { agents, clearCacheNow, ensureAgents, ensureGroups, ensureTeam, groups, logout, refreshTeam, sendMessage, session, team } from "../state/app";
+import { sidebarTab } from "../state/prefs";
 import { toast } from "../state/toast";
 import { usePluginRegistry } from "../plugins/slots";
 import { liveWindowActions } from "../plugins/liveview";
+import { AgentAvatar, AvatarPair } from "./AgentAvatar";
 import { Icon } from "./icon";
 import { cx } from "./ui";
 import { SECTIONS, takenBySection } from "./nav";
+import { MOD } from "./shortcuts";
 import { addAgent, openPanel } from "../state/panel";
 import { t } from "../i18n";
 
 const open = createStore(false);
 export const openPalette = () => open.set(true);
+export const paletteOpen = () => open.get();
 
 interface Item {
   id: string;
   title: string;
   group: string;
   icon?: string;
+  /** An agent's row: its face, "working", and Tab writes to it. */
+  agent?: AgentDef;
+  member?: TeamMember;
+  chat?: GroupChat;
+  /** The keys that open it from anywhere ("⌘1"). */
+  keys?: string;
+  /** Only found by typing, not listed in the empty palette (archived agents). */
+  hidden?: boolean;
   run: () => void | Promise<void>;
 }
 
-export function filterItems<T extends { title: string; group: string }>(items: T[], q: string): T[] {
-  const query = q.trim().toLowerCase();
-  if (!query) return items;
-  const words = query.split(/\s+/);
-  return items
-    .map((it) => {
-      const hay = `${it.title} ${it.group}`.toLowerCase();
-      if (!words.every((w) => hay.includes(w))) return null;
-      return { it, score: it.title.toLowerCase().startsWith(query) ? 0 : 1 };
-    })
-    .filter((x): x is { it: T; score: number } => !!x)
-    .sort((a, b) => a.score - b.score)
-    .map((x) => x.it);
+function Key({ children }: { children: React.ReactNode }) {
+  return <kbd className="rounded border border-border bg-surface px-1 py-px font-mono text-[10px] leading-4 text-muted">{children}</kbd>;
 }
 
 export function CommandPalette() {
@@ -49,9 +56,13 @@ export function CommandPalette() {
   const { routes, commands, liveViews } = usePluginRegistry();
   const s = useStore(session);
   const agentList = useStore(agents);
+  const members = useStore(team);
   const groupList = useStore(groups);
+  const tab = useStore(sidebarTab);
   const [q, setQ] = useState("");
   const [sel, setSel] = useState(0);
+  /** The agent the field writes to (after Tab on its row). */
+  const [to, setTo] = useState<AgentDef | undefined>(undefined);
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
 
@@ -69,42 +80,84 @@ export function CommandPalette() {
   useEffect(() => {
     if (isOpen) {
       ensureAgents();
+      ensureTeam();
       ensureGroups();
       setQ("");
       setSel(0);
+      setTo(undefined);
       setTimeout(() => input.current?.focus(), 0);
     }
+  }, [isOpen]);
+
+  // Escape closes it wherever the focus went (the field handles its own keys first).
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented || e.target === input.current) return;
+      e.preventDefault();
+      open.set(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
   }, [isOpen]);
 
   const items: Item[] = useMemo(() => {
     const actions = t("palette.group.actions");
     const goTo = t("palette.group.goTo");
-    const out: Item[] = [
-      { id: "add-agent", title: t("team.add"), group: actions, icon: "plus", run: addAgent },
-      { id: "new-task", title: t("tasks.new"), group: actions, icon: "list-todo", run: () => navigate("/tasks?new=1") },
-    ];
+    const teamGroup = t("palette.group.team");
+    // ⌘1–9 open the chats of the sidebar's tab; they work in the app's own window (a browser keeps them for its tabs).
+    const keyed = !!desktopApp();
+    const keys = (kind: "agents" | "groups", i: number) => (keyed && tab === kind && i < 9 ? `${MOD}${i + 1}` : undefined);
+    const out: Item[] = [];
+    const byAgent = new Map((members ?? []).map((m) => [m.agentId, m]));
+    const entries = (agentList ?? []).map((agent) => ({ agent, member: byAgent.get(agent.id) }));
+    const companion = companionOf(entries);
+    const agentItem = (e: { agent: AgentDef; member?: TeamMember }, i: number, hidden = false): Item => ({
+      id: `agent:${e.agent.id}`,
+      title: e.agent.name,
+      group: teamGroup,
+      agent: e.agent,
+      member: e.member,
+      keys: hidden ? undefined : keys("agents", i),
+      hidden,
+      run: () => navigate(agentPath(e.agent.id, s?.defaultAgent)),
+    });
+    teamOrder(entries, s?.defaultAgent).forEach((e, i) => out.push(agentItem(e, i)));
+    if (companion) out.push(agentItem(companion, 99));
+    for (const e of entries) if (e.agent.archived) out.push(agentItem(e, 99, true));
+    groupOrder((groupList ?? []).filter((g) => !g.archived)).forEach((g, i) =>
+      out.push({ id: `group:${g.conversationId}`, title: g.title, group: t("team.groups"), chat: g, keys: keys("groups", i), run: () => navigate(groupPath(g.conversationId)) }),
+    );
+    out.push({ id: "add-agent", title: t("team.add"), group: actions, icon: "plus", run: addAgent });
+    out.push({ id: "new-task", title: t("tasks.new"), group: actions, icon: "list-todo", run: () => navigate("/tasks?new=1") });
     for (const v of liveViews) out.push({ id: `live:${v.key}`, title: t("liveView.command", { title: v.title }), group: actions, icon: v.icon, run: () => liveWindowActions.expand(v.key) });
-    for (const a of agentList ?? []) out.push({ id: `agent:${a.id}`, title: a.name, group: t("palette.group.team"), icon: "bot", run: () => navigate(agentPath(a.id, s?.defaultAgent)) });
-    for (const g of groupList ?? []) out.push({ id: `group:${g.conversationId}`, title: g.title, group: t("team.groups"), icon: "users", run: () => navigate(groupPath(g.conversationId)) });
+    out.push({ id: "clear-cache", title: t("common.clearCache"), group: actions, icon: "eraser", run: () => void clearCacheNow() });
+    out.push({ id: "logout", title: t("common.logout"), group: actions, icon: "power", run: () => logout() });
     out.push({ id: "settings", title: t("nav.settings"), group: goTo, icon: "settings", run: () => openPanel("home") });
     for (const n of SECTIONS) out.push({ id: `section:${n.id}`, title: t(n.label), group: goTo, run: () => openPanel(n.id), icon: undefined });
-    for (const r of routes)
-      if (!r.path.includes(":") && !takenBySection(r.path)) out.push({ id: `route:${r.key}`, title: r.title, group: t("palette.group.plugins"), icon: r.icon, run: () => navigate(r.path.replace(/\/\*$/, "")) });
-    for (const c of commands) out.push({ id: `cmd:${c.key}`, title: c.title, group: t("palette.group.command", { plugin: c.pluginId }), icon: "zap", run: c.run });
     if (s) {
       out.push({ id: "console", title: t("common.securityConsole"), group: goTo, icon: "shield-check", run: () => void window.open(s.consoleUrl, "_blank", "noopener") });
       out.push({ id: "approvals", title: t("palette.approvals"), group: goTo, icon: "shield", run: () => void window.open(`${s.consoleUrl}/#/approvals`, "_blank", "noopener") });
     }
-    out.push({ id: "clear-cache", title: t("common.clearCache"), group: actions, icon: "eraser", run: () => void clearCacheNow() });
-    out.push({ id: "logout", title: t("common.logout"), group: actions, icon: "power", run: () => logout() });
+    for (const r of routes)
+      if (!r.path.includes(":") && !takenBySection(r.path)) out.push({ id: `route:${r.key}`, title: r.title, group: t("palette.group.plugins"), icon: r.icon, run: () => navigate(r.path.replace(/\/\*$/, "")) });
+    for (const c of commands) out.push({ id: `cmd:${c.key}`, title: c.title, group: t("palette.group.command", { plugin: c.pluginId }), icon: "zap", run: c.run });
     return out;
-  }, [routes, commands, liveViews, s, agentList, groupList, navigate]);
+  }, [routes, commands, liveViews, s, agentList, members, groupList, tab, navigate]);
 
-  const filtered = useMemo(() => filterItems(items, q), [items, q]);
+  const query = q.trim();
+  // A message in the making: after Tab on an agent, or "name words" typed in one go.
+  const typed = useMemo(() => (to ? undefined : agentMessage(q, (agentList ?? []).filter((a) => !a.archived))), [to, q, agentList]);
+  const message = to ? (query ? { agent: to, text: query } : undefined) : typed;
+  const filtered = useMemo(() => (to ? [] : query ? filterItems(items, q) : items.filter((it) => !it.hidden)), [items, q, query, to]);
+  // The rows Enter and the arrows walk: the message first, when there is one.
+  const count = filtered.length + (message ? 1 : 0);
+  const active = Math.min(sel, Math.max(0, count - 1));
+  const picked = message ? (active === 0 ? undefined : filtered[active - 1]) : filtered[active];
 
   useEffect(() => {
-    list.current?.querySelector(`[data-idx="${sel}"]`)?.scrollIntoView({ block: "nearest" });
-  }, [sel]);
+    list.current?.querySelector(`[data-idx="${active}"]`)?.scrollIntoView({ block: "nearest" });
+  }, [active]);
 
   if (!isOpen) return null;
 
@@ -114,17 +167,85 @@ export function CommandPalette() {
     try {
       await it.run();
     } catch (e) {
-      toast(e instanceof Error ? e.message : String(e), "error");
+      toast(errorText(e), "error");
     }
   };
 
+  /** The message goes to the agent's dialog; the person stays where they are. */
+  const write = async (m: { agent: Pick<AgentDef, "id" | "name">; text: string }) => {
+    open.set(false);
+    try {
+      const member = (team.get() ?? (await refreshTeam()) ?? []).find((x) => x.agentId === m.agent.id);
+      if (!member) throw new Error(t("palette.noDialog", { name: m.agent.name }));
+      await sendMessage(member.conversationId, m.text);
+      toast(t("palette.sent", { name: m.agent.name }), "success");
+    } catch (e) {
+      toast(errorText(e), "error");
+    }
+  };
+
+  const lock = (a: AgentDef | undefined) => {
+    setTo(a);
+    setQ("");
+    setSel(0);
+    input.current?.focus();
+  };
+
+  const row = (it: Item, i: number) => {
+    const on = i === active;
+    const running = !!it.member?.running;
+    return (
+      <button
+        key={it.id}
+        type="button"
+        data-idx={i}
+        onMouseMove={() => setSel(i)}
+        onClick={() => void run(it)}
+        className={cx("flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[13.5px]", on ? "bg-row-active" : "")}
+      >
+        <span className="flex w-6 shrink-0 justify-center">
+          {it.agent ? (
+            <AgentAvatar avatar={it.agent.avatar} id={it.agent.id} name={it.agent.name} size={22} running={running} className={it.agent.archived ? "opacity-75 saturate-50" : undefined} />
+          ) : it.chat ? (
+            <AvatarPair agents={it.chat.members.map((id) => agentList?.find((a) => a.id === id) ?? { id, name: id, avatar: undefined })} size={22} ring={on ? "bg-row-active ring-row-active" : "bg-surface ring-surface"} />
+          ) : (
+            <Icon name={it.icon ?? "compass"} className="size-4 text-muted" />
+          )}
+        </span>
+        <span className="min-w-0 flex-1 truncate">
+          {it.title}
+          {running && <span className="ml-2 text-[12px] text-working">{t("team.working")}</span>}
+          {it.agent?.archived && <span className="ml-2 text-[12px] text-muted">{t("team.archive")}</span>}
+        </span>
+        {query && <span className="shrink-0 text-[12px] text-muted">{it.group}</span>}
+        {on && it.agent && !it.agent.archived ? (
+          <span className="flex shrink-0 items-center gap-1 text-[11.5px] text-muted">
+            <Key>Tab</Key>
+            {t("palette.write")}
+          </span>
+        ) : (
+          it.keys && <span className="shrink-0 font-mono text-[11px] text-muted/80">{it.keys}</span>
+        )}
+      </button>
+    );
+  };
+
+  const offset = message ? 1 : 0;
+
   return createPortal(
-    <div className="window-modal fixed inset-0 z-50 flex items-start justify-center p-3 pt-[max(10vh,var(--owl-titlebar-height))]">
-      <div className="animate-fade absolute inset-0 bg-[rgb(20_14_6/0.32)] backdrop-blur-[6px]" onClick={() => open.set(false)} />
-      <WindowTitlebar className="absolute inset-x-0 top-0 z-10" />
-      <div className="animate-zoom relative w-full max-w-lg overflow-hidden rounded-3xl border border-hairline bg-surface shadow-pop" role="dialog" aria-label={t("palette.title")}>
-        <div className="flex items-center gap-2 border-b border-hairline px-4">
-          <Search className="size-4 text-muted" />
+    <div className="window-modal fixed inset-0 z-50 flex items-start justify-center p-3 pt-[max(14vh,var(--owl-titlebar-height))]">
+      <div className="animate-fade absolute inset-0 bg-scrim" onClick={() => open.set(false)} />
+      <WindowTitlebar className="is-clear absolute inset-x-0 top-0 z-10" />
+      <div className="animate-zoom relative flex w-full max-w-[560px] flex-col overflow-hidden rounded-xl border border-border bg-surface shadow-pop" role="dialog" aria-label={t("palette.title")}>
+        <div className="flex h-12 shrink-0 items-center gap-2.5 border-b border-hairline px-3.5">
+          {to ? (
+            <span className="flex shrink-0 items-center gap-1.5 rounded-md bg-row-active py-1 pr-2 pl-1 text-[13px] font-medium">
+              <AgentAvatar avatar={to.avatar} id={to.id} name={to.name} size={18} />
+              {to.name}
+            </span>
+          ) : (
+            <Search className="size-4 shrink-0 text-muted" />
+          )}
           <input
             ref={input}
             value={q}
@@ -133,40 +254,94 @@ export function CommandPalette() {
               setSel(0);
             }}
             onKeyDown={(e) => {
-              if (e.key === "Escape") open.set(false);
-              else if (e.key === "ArrowDown") {
+              if (e.nativeEvent.isComposing) return;
+              if (e.key === "Escape") {
+                // Handled here: the panels beside the chat stay open.
                 e.preventDefault();
-                setSel((i) => Math.min(filtered.length - 1, i + 1));
+                if (to) return lock(undefined);
+                open.set(false);
+              } else if (e.key === "ArrowDown") {
+                e.preventDefault();
+                setSel(Math.min(count - 1, active + 1));
               } else if (e.key === "ArrowUp") {
                 e.preventDefault();
-                setSel((i) => Math.max(0, i - 1));
+                setSel(Math.max(0, active - 1));
+              } else if (e.key === "Tab" && !e.shiftKey) {
+                e.preventDefault();
+                if (!to && picked?.agent && !picked.agent.archived) lock(picked.agent);
+              } else if (e.key === "Backspace" && to && !q) {
+                e.preventDefault();
+                lock(undefined);
               } else if (e.key === "Enter") {
                 e.preventDefault();
-                void run(filtered[sel]);
+                if (message && active === 0) void write(message);
+                else if (!to) void run(picked);
               }
             }}
-            placeholder={t("palette.placeholder")}
-            className="h-12 flex-1 bg-transparent text-[15px] outline-none placeholder:text-muted"
+            placeholder={to ? t("palette.messageFor", { name: to.name }) : t("palette.placeholder")}
+            aria-label={t("palette.title")}
+            className="h-full min-w-0 flex-1 bg-transparent text-[14.5px] outline-none placeholder:text-muted"
           />
-          <kbd className="rounded border border-border px-1.5 py-0.5 text-[10px] text-muted">Esc</kbd>
         </div>
-        <div ref={list} className="max-h-[50vh] overflow-y-auto p-1.5">
-          {filtered.length === 0 && <div className="px-3 py-6 text-center text-sm text-muted">{t("common.nothingFound")}</div>}
-          {filtered.map((it, i) => (
+        <div ref={list} onMouseDown={(e) => e.preventDefault()} className="max-h-[min(52vh,420px)] overflow-y-auto p-1.5">
+          {message && (
             <button
-              key={it.id}
               type="button"
-              data-idx={i}
-              onMouseMove={() => setSel(i)}
-              onClick={() => void run(it)}
-              className={cx("flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left text-sm", i === sel ? "bg-accent-soft text-accent-text" : "text-fg")}
+              data-idx={0}
+              onMouseMove={() => setSel(0)}
+              onClick={() => void write(message)}
+              className={cx("flex min-h-9 w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[13.5px]", active === 0 ? "bg-row-active" : "")}
             >
-              <Icon name={it.icon ?? "compass"} className="size-4 shrink-0 opacity-80" />
-              <span className="min-w-0 flex-1 truncate">{it.title}</span>
-              <span className="shrink-0 text-xs text-muted">{it.group}</span>
-              {i === sel && <CornerDownLeft className="size-3.5 shrink-0" />}
+              <span className="flex w-6 shrink-0 justify-center">
+                <AgentAvatar avatar={message.agent.avatar} id={message.agent.id} name={message.agent.name} size={22} />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block text-[12px] text-muted">{t("palette.writeTo", { name: message.agent.name })}</span>
+                <span className="block truncate">{message.text}</span>
+              </span>
+              <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-fg text-bg">
+                <ArrowUp className="size-3.5" strokeWidth={2.4} />
+              </span>
             </button>
+          )}
+          {to && !message && <div className="px-3 py-6 text-center text-[13px] text-muted">{t("palette.messageHint")}</div>}
+          {!to && count === 0 && <div className="px-3 py-6 text-center text-[13px] text-muted">{t("common.nothingFound")}</div>}
+          {filtered.map((it, i) => (
+            <Fragment key={it.id}>
+              {/* Empty: by kind, each under its name. Typing: one ranked list, the kind at the row's end. */}
+              {!query && (i === 0 || filtered[i - 1].group !== it.group) && (
+                <div className={cx("px-2.5 pb-1 text-[11px] font-medium text-muted", i === 0 ? "pt-1" : "pt-3")}>{it.group}</div>
+              )}
+              {row(it, i + offset)}
+            </Fragment>
           ))}
+        </div>
+        <div className="flex h-9 shrink-0 items-center gap-3.5 border-t border-hairline px-3.5 text-[11.5px] text-muted max-sm:hidden">
+          {!to && (
+            <span className="flex items-center gap-1">
+              <Key>↑</Key>
+              <Key>↓</Key>
+              {t("palette.hint.move")}
+            </span>
+          )}
+          {(!to || message) && (
+            <span className="flex items-center gap-1">
+              <Key>
+                <CornerDownLeft className="inline size-2.5" />
+              </Key>
+              {message && active === 0 ? t("palette.hint.send") : t("palette.hint.open")}
+            </span>
+          )}
+          {!to && !message && (
+            <span className="flex items-center gap-1">
+              <Key>Tab</Key>
+              {t("palette.hint.write")}
+            </span>
+          )}
+          <span className="ml-auto flex items-center gap-1">
+            <Key>Esc</Key>
+            {to ? t("palette.hint.back") : t("palette.hint.close")}
+          </span>
         </div>
       </div>
     </div>,

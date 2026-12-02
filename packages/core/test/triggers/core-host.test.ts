@@ -24,7 +24,7 @@ function setup(
   hub: HubSide = {},
   fetch?: () => any,
   before?: (method: string) => Promise<void> | undefined,
-  pipeline: Pick<CoreTriggersDeps, "gateway" | "quick" | "egress"> = {},
+  pipeline: Pick<CoreTriggersDeps, "gateway" | "quick" | "egress" | "onBooted"> = {},
   db = openDb(":memory:"),
 ) {
   const bus = new EventBus();
@@ -462,6 +462,40 @@ describe("the trigger engine's host in core", () => {
     const atStop = kv.list();
     await new Promise((r) => setTimeout(r, 50));
     expect(kv.list()).toEqual(atStop);
+  });
+
+  it("says when its boot is over: after the catch-ups ran, once for each start", async () => {
+    const seen: Array<{ caughtUp: boolean; booted: boolean }> = [];
+    const s: ReturnType<typeof setup> = setup({}, undefined, undefined, {
+      onBooted: () => seen.push({ caughtUp: s.calls.some((c) => c.method === "tasks.create"), booted: s.ct.booted() }),
+    });
+    const kv = pluginKv(s.db, "triggers");
+    kv.set("initialized", true);
+    // Its slot passed long ago: the boot runs it once (a catch-up).
+    kv.set("trigger:t_s", {
+      id: "t_s", kind: "schedule", name: "Brief", prompt: "Brief me.", agentId: "assistant", enabled: true, maxRunsPerDay: 24, cron: "0 9 * * *",
+      createdAt: "2026-10-01T00:00:00Z", updatedAt: "2026-10-01T00:00:00Z", createdBy: "user", report: true, state: { nextRunAt: "2026-10-02T06:00:00.000Z" },
+    });
+    expect(s.ct.booted()).toBe(false);
+    await s.ct.start();
+    await until(() => seen.length === 1, "the boot's end");
+    expect(seen).toEqual([{ caughtUp: true, booted: true }]);
+    s.ct.stop();
+    expect(s.ct.booted()).toBe(false);
+    await s.ct.start();
+    await until(() => seen.length === 2, "the second boot's end");
+    expect(seen[1].booted).toBe(true);
+    s.ct.stop();
+  });
+
+  it("a stop right after a start: its boot is not said to be over", async () => {
+    const onBooted = vi.fn();
+    const s = setup({}, undefined, undefined, { onBooted });
+    await s.ct.start();
+    s.ct.stop();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(onBooted).not.toHaveBeenCalled();
+    expect(s.ct.booted()).toBe(false);
   });
 
   it("a stop during a watch's page load: the check that finishes later starts no task and writes nothing", async () => {

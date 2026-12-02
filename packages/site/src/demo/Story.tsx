@@ -61,25 +61,25 @@ export function Story({ start, onClose }: { start: ChapterId; onClose: () => voi
         </div>
         <div className="flex items-center gap-3 pt-1 pb-2.5">
           <div className="min-w-0 flex-1">
-            <p className="font-display text-[12px] font-bold tracking-wide text-accent-text">
+            <p className="font-mono text-[11.5px] font-medium text-muted">
               {t(`chapter.${id}.time`)} · {t(`chapter.${id}.chip`)}
             </p>
-            <p className="truncate font-display text-[16.5px] leading-tight font-bold">{t(`chapter.${id}.title`)}</p>
+            <p className="truncate text-[16px] leading-tight font-semibold tracking-[-0.015em]">{t(`chapter.${id}.title`)}</p>
           </div>
-          <button type="button" onClick={onClose} aria-label={t("demo.close")} className="grid size-10 shrink-0 place-items-center rounded-full bg-surface shadow-[var(--shadow)]">
+          <button type="button" onClick={onClose} aria-label={t("demo.close")} className="grid size-10 shrink-0 place-items-center rounded-lg bg-surface edge">
             <Close size={18} />
           </button>
         </div>
       </div>
       <div className="relative min-h-0 flex-1 px-2">
-        <DemoWindow key={id} chapter={id} bare className="h-full rounded-[22px]" onEnded={() => setEnded({ n: at, at: Date.now() })} />
+        <DemoWindow key={id} chapter={id} bare className="h-full" onEnded={() => setEnded({ n: at, at: Date.now() })} />
       </div>
       <div className="flex items-center gap-2 px-3 pt-2.5 pb-[max(12px,env(safe-area-inset-bottom))]">
-        <button type="button" onClick={() => go(at - 1)} disabled={at === 0} aria-label={t("demo.prev")} className="grid size-11 place-items-center rounded-full bg-surface shadow-[var(--shadow)] disabled:opacity-35">
+        <button type="button" onClick={() => go(at - 1)} disabled={at === 0} aria-label={t("demo.prev")} className="grid size-11 place-items-center rounded-lg bg-surface edge disabled:opacity-35">
           <ChevronLeft size={20} />
         </button>
         <p className="flex-1 text-center text-[12.5px] leading-snug text-muted">{t("demo.touchHint")}</p>
-        <button type="button" onClick={() => go(at + 1)} disabled={at === last} aria-label={t("demo.next")} className="candy grid size-11 place-items-center rounded-full disabled:opacity-35">
+        <button type="button" onClick={() => go(at + 1)} disabled={at === last} aria-label={t("demo.next")} className="candy grid size-11 place-items-center rounded-lg disabled:opacity-35">
           <ChevronRight size={20} />
         </button>
       </div>

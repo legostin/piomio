@@ -55,7 +55,7 @@ export function TaskDetailPage({ id }: { id: string }) {
       <div className="p-6">
         <EmptyState icon="list-todo" title={t("task.notFound")} hint={error} />
         <div className="flex justify-center">
-          <Link href="/tasks" className="text-sm text-accent-text underline">
+          <Link href="/tasks" className="text-sm text-link underline">
             {t("task.toList")}
           </Link>
         </div>
@@ -89,7 +89,7 @@ export function TaskDetailPage({ id }: { id: string }) {
 
   const running = current.status === "running";
   const summary = (
-    <div className="rounded-[22px] border border-hairline bg-surface p-4 shadow-card">
+    <div className="rounded-xl border border-hairline bg-surface p-4 shadow-card">
       <div className="flex items-center gap-2.5">
         <AgentAvatar avatar={to?.avatar} id={current.agentId} name={agentName} size={26} running={running} />
         <span className="min-w-0 flex-1 truncate text-xs text-muted">
@@ -99,7 +99,7 @@ export function TaskDetailPage({ id }: { id: string }) {
         </span>
         {current.background && <Badge>{t("tasks.background")}</Badge>}
         {running ? (
-          <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-accent-soft px-2 py-0.5 text-xs font-medium text-accent-text">
+          <span className="inline-flex shrink-0 items-center gap-1.5 rounded-md bg-accent-soft px-2 py-0.5 text-xs font-medium text-accent-text">
             <span className="live-dot size-1.5 rounded-full" />
             {st.label}
           </span>
@@ -154,7 +154,7 @@ export function TaskDetailPage({ id }: { id: string }) {
         <div className="mt-2 text-xs text-muted">
           {tRich("task.subtaskOf", {
             parent: (
-              <Link href={`/tasks/${current.parentTaskId}`} className="text-accent-text underline">
+              <Link href={`/tasks/${current.parentTaskId}`} className="text-link underline">
                 {t("task.parent")}
               </Link>
             ),

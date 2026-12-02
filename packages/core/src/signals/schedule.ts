@@ -170,8 +170,16 @@ export function computeNextRun(t: Trigger, tz: string, now: Date): Date | null {
   }
 }
 
+/** A trigger's other subscriptions for the model: their types, each with the idle time it asks for. */
+const describeOn = (t: Trigger): string => (t.on ?? []).map((s) => `${s.type}${s.idleMinutes ? ` (idle ${s.idleMinutes} min)` : ""}`).join(", ");
+
 /** English description of when a trigger fires (tool output; the UI builds a localized one from the fields). */
 export function describeSchedule(t: Trigger): string {
+  const own = describeKind(t);
+  return t.kind !== "signal" && t.on?.length ? `${own}; or on ${describeOn(t)}` : own;
+}
+
+function describeKind(t: Trigger): string {
   switch (t.kind) {
     case "schedule":
       return `cron ${t.cron}`;
@@ -182,7 +190,7 @@ export function describeSchedule(t: Trigger): string {
     case "event":
       return "webhook";
     case "signal":
-      return `on ${(t.on ?? []).map((s) => s.type).join(", ")}`;
+      return `on ${describeOn(t)}`;
     case "heartbeat": {
       const wd = t.weekdays?.length === 5 && [1, 2, 3, 4, 5].every((d) => t.weekdays!.includes(d)) ? "weekdays" : (t.weekdays ?? []).map((d) => WEEKDAYS[d]).join(",");
       return `${wd} at ${(t.times ?? []).join(", ")}`;

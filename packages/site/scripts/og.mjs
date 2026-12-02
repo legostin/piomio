@@ -11,41 +11,39 @@ function card(t) {
   const font = (name) => pathToFileURL(join(FONTS, name)).href;
   const cjk = (name) => pathToFileURL(join(CJK, name)).href;
   return `<!doctype html><html><head><meta charset="utf-8"><style>
-@font-face { font-family: Onest; src: url(${font("onest-latin-wght-normal.woff2")}); unicode-range: U+0000-00FF, U+2000-206F; font-weight: 100 900; }
-@font-face { font-family: Onest; src: url(${font("onest-cyrillic-wght-normal.woff2")}); unicode-range: U+0400-045F; font-weight: 100 900; }
-@font-face { font-family: Unbounded; src: url(${font("unbounded-latin-wght-normal.woff2")}); unicode-range: U+0000-00FF, U+2000-206F; font-weight: 200 900; }
-@font-face { font-family: Unbounded; src: url(${font("unbounded-cyrillic-wght-normal.woff2")}); unicode-range: U+0400-045F; font-weight: 200 900; }
+@font-face { font-family: Geist; src: url(${font("geist-latin-wght-normal.woff2")}); unicode-range: U+0000-00FF, U+2000-206F; font-weight: 100 900; }
+@font-face { font-family: Geist; src: url(${font("geist-cyrillic-wght-normal.woff2")}); unicode-range: U+0400-045F; font-weight: 100 900; }
 @font-face { font-family: "Noto Sans SC"; src: url(${cjk("noto-sans-sc-400.woff2")}); font-weight: 400; font-display: swap; }
 @font-face { font-family: "Noto Sans SC"; src: url(${cjk("noto-sans-sc-700.woff2")}); font-weight: 700; font-display: swap; }
 * { box-sizing: border-box; }
-body { margin: 0; width: 1200px; height: 630px; background: #f7f4ef; color: #1c1814; font-family: Onest, "Noto Sans SC", "WenQuanYi Micro Hei", sans-serif; overflow: hidden; position: relative; }
-.glow { position: absolute; right: -120px; top: -80px; width: 760px; height: 760px; border-radius: 50%; background: radial-gradient(closest-side, rgba(255,190,60,.35), transparent); }
-.left { position: absolute; left: 72px; top: 70px; width: 600px; }
-.brand { display: flex; align-items: center; gap: 14px; font: 700 30px Unbounded; }
-h1 { font: 800 60px/1.06 Unbounded, "Noto Sans SC", "WenQuanYi Micro Hei", sans-serif; letter-spacing: -0.02em; margin: 52px 0 0; }
-mark { background: linear-gradient(transparent 58%, #ffd56b 58%, #ffc43d 92%, transparent 92%); color: inherit; padding: 0 6px; }
-p { font-size: 24px; line-height: 1.45; color: #5d564d; margin: 26px 0 0; width: 540px; }
-.win { position: absolute; right: 56px; top: 92px; width: 440px; height: 450px; border-radius: 22px; background: #ece7e0; box-shadow: 0 0 0 1px rgba(70,50,20,.08), 0 40px 80px -30px rgba(70,45,10,.35); overflow: hidden; }
-.bar { height: 36px; display: flex; gap: 8px; align-items: center; padding: 0 16px; }
-.bar i { width: 12px; height: 12px; border-radius: 50%; display: block; }
-.sheet { position: absolute; inset: 36px 0 0 0; background: #f7f4ef; padding: 22px; display: flex; flex-direction: column; gap: 14px; }
-.u { align-self: flex-end; background: #ffc43d; color: #2b1a03; border-radius: 18px 18px 6px 18px; padding: 12px 16px; font-size: 18px; font-weight: 500; }
-.a { display: flex; gap: 10px; }
-.av { width: 32px; height: 32px; border-radius: 10px; background: linear-gradient(#ff8fc8,#db2777); flex: none; position: relative; }
-.av::before, .av::after { content: ""; position: absolute; top: 12px; width: 7px; height: 7px; border-radius: 50%; background: #fff; }
-.av::before { left: 8px; } .av::after { right: 8px; }
-.b { background: #fff; border-radius: 6px 18px 18px 18px; padding: 12px 16px; font-size: 16px; line-height: 1.45; box-shadow: 0 1px 2px rgba(70,45,10,.08); }
-.card { margin-left: 42px; background: #fff; border-radius: 16px; padding: 14px 16px; font-size: 15px; font-weight: 600; box-shadow: 0 1px 2px rgba(70,45,10,.08); }
-.btn { display: inline-block; margin-top: 10px; padding: 7px 16px; border-radius: 999px; background: linear-gradient(#ffd56b,#ffad29); font-size: 14px; }
+body { margin: 0; width: 1200px; height: 630px; background: #ffffff; color: #18181b; font-family: Geist, "Noto Sans SC", "WenQuanYi Micro Hei", sans-serif; overflow: hidden; position: relative; -webkit-font-smoothing: antialiased; }
+.left { position: absolute; left: 72px; top: 72px; width: 600px; }
+.brand { display: flex; align-items: center; gap: 14px; font-size: 30px; font-weight: 600; letter-spacing: -0.02em; }
+h1 { font-size: 66px; line-height: 1.04; font-weight: 600; letter-spacing: -0.035em; margin: 56px 0 0; }
+/* The second half of the headline steps back to grey, as on the page. */
+mark { background: none; color: #71717a; }
+p { font-size: 24px; line-height: 1.45; color: #52525b; margin: 28px 0 0; width: 540px; }
+.win { position: absolute; right: 56px; top: 124px; width: 440px; height: 382px; border-radius: 14px; background: #f4f4f5; box-shadow: 0 0 0 1px rgba(0,0,0,.08), 0 16px 40px -16px rgba(0,0,0,.16); overflow: hidden; }
+.bar { height: 36px; display: flex; gap: 8px; align-items: center; padding: 0 16px; border-bottom: 1px solid rgba(0,0,0,.08); }
+.bar i { width: 11px; height: 11px; border-radius: 50%; display: block; background: #d4d4d8; }
+.sheet { position: absolute; inset: 37px 0 0 0; background: #ffffff; padding: 22px; display: flex; flex-direction: column; gap: 16px; }
+.u { align-self: flex-end; background: #f0f0f2; border-radius: 14px; padding: 11px 15px; font-size: 18px; }
+.a { display: flex; gap: 12px; }
+/* An agent's face as the app draws it: a flat circle and two white capsule eyes. */
+.av { width: 32px; height: 32px; border-radius: 50%; background: #d6409f; flex: none; position: relative; }
+.av::before, .av::after { content: ""; position: absolute; top: 12px; width: 4px; height: 7px; border-radius: 2px; background: #fff; }
+.av::before { left: 9.5px; } .av::after { right: 9.5px; }
+.b { padding-top: 4px; font-size: 16.5px; line-height: 1.45; }
+.card { margin-left: 44px; background: #fff; border: 1px solid #e4e4e7; border-radius: 10px; padding: 14px 16px; font-size: 15px; font-weight: 500; }
+.btn { display: inline-block; margin-top: 12px; padding: 7px 14px; border-radius: 8px; background: #18181b; color: #fff; font-size: 14px; font-weight: 500; }
 </style></head><body>
-<div class="glow"></div>
 <div class="left">
-  <div class="brand">${readFileSync(resolve(import.meta.dirname, "../public/favicon.svg"), "utf8").replace("<svg ", '<svg width="54" height="54" ')} Piomio</div>
+  <div class="brand">${readFileSync(resolve(import.meta.dirname, "../public/favicon.svg"), "utf8").replace("<svg ", '<svg width="48" height="48" ')} Piomio</div>
   <h1>${t.lead} <mark>${t.marker}</mark></h1>
   <p>${t.sub}</p>
 </div>
 <div class="win">
-  <div class="bar"><i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i style="background:#28c840"></i></div>
+  <div class="bar"><i></i><i></i><i></i></div>
   <div class="sheet">
     <div class="u">${t.ask}</div>
     <div class="a"><div class="av"></div><div class="b">${t.answer}</div></div>

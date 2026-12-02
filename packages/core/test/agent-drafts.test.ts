@@ -108,9 +108,22 @@ describe("new agents through the conversation", () => {
     expect((await messages()).filter((m) => cards(m).length).length).toBe(2);
   });
 
+  it("takes three starters for the new agent's empty dialog, whole or not at all", async () => {
+    // Without them the card is shown all the same, and the model is told to write them.
+    await call({ draft: draftId }, /tool said: [\s\S]*Starters: \(none yet\)[\s\S]*call again with draft and starters/);
+    const starters = ["Проверь позиции сайта в поиске", "Найди ключевые слова для статьи про кофе", "Что не так с заголовками на главной?"];
+    const reply = await call({ draft: draftId, starters: [` ${starters[0]} `, starters[1], starters[2]] }, /tool said: [\s\S]*Starters: “Проверь позиции сайта в поиске”, /);
+    expect(JSON.stringify(reply.parts)).not.toContain("call again with draft and starters");
+    expect((await ok("GET", `/api/agent-drafts/${draftId}`)).starters).toEqual(starters);
+    await call({ draft: draftId, starters: ["ok", "x".repeat(81)] }, /tool said: starters: at most 3 different requests/);
+    await call({ draft: draftId, starters: ["a", "b", "c", "d"] }, /tool said: starters: at most 3 different requests/);
+    expect((await ok("GET", `/api/agent-drafts/${draftId}`)).starters).toEqual(starters);
+  });
+
   it("lets the card change only the look and the proactivity", async () => {
-    const d = await ok("PATCH", `/api/agent-drafts/${draftId}`, { avatar: { color: "blue", shape: "star" }, initiative: 2, name: "Ignored", prompt: "Ignored" });
+    const d = await ok("PATCH", `/api/agent-drafts/${draftId}`, { avatar: { color: "blue", shape: "star" }, initiative: 2, name: "Ignored", prompt: "Ignored", starters: ["Ignored"] });
     expect(d).toMatchObject({ name: "SEO-оптимизатор", prompt: "You do search engine optimisation.", avatar: { color: "blue", shape: "star" }, initiative: 2 });
+    expect(d.starters).toHaveLength(3);
     expect((await req("PATCH", `/api/agent-drafts/${draftId}`, { avatar: { color: "plaid", shape: "star" } })).status).toBe(400);
     expect((await req("PATCH", `/api/agent-drafts/${draftId}`, { initiative: 5 })).status).toBe(400);
     expect((await req("GET", "/api/agent-drafts/ad_nope")).status).toBe(404);
@@ -123,6 +136,9 @@ describe("new agents through the conversation", () => {
     expect(r.agent).toMatchObject({ id: "seo-optimizator", name: "SEO-оптимизатор", source: "user", initiative: 2, avatar: { color: "blue", shape: "star" }, brains: ["fake@local", "fake2@local"] });
     expect(r.draft).toMatchObject({ status: "created", agentId: "seo-optimizator" });
     expect(hub.agents.get("seo-optimizator")?.prompt).toBe("You do search engine optimisation.");
+    // The starters come along, and the agent list the UI reads carries them.
+    expect(r.agent.starters).toEqual(["Проверь позиции сайта в поиске", "Найди ключевые слова для статьи про кофе", "Что не так с заголовками на главной?"]);
+    expect(((await ok("GET", "/api/agents")) as any[]).find((a) => a.id === "seo-optimizator").starters).toEqual(r.agent.starters);
     await until(async () => (await messages()).some((m) => m.role === "assistant" && JSON.stringify(m.parts).includes("pressed Create in the card")), "the agent's follow-up");
     // The new member has its own dialog.
     await until(async () => ((await ok("GET", "/api/team")) as any[]).some((m) => m.agentId === "seo-optimizator"), "team entry");
@@ -139,6 +155,7 @@ describe("new agents through the conversation", () => {
     await call({ draft: id, create: true }, /tool said: Agent assistant-2 “Assistant” created/);
     expect(hub.agents.get("assistant")!.prompt).toBe(before);
     expect(hub.agents.get("assistant-2")).toMatchObject({ name: "Assistant", initiative: 1 });
+    expect(hub.agents.get("assistant-2")?.starters).toBeUndefined();
   });
 
   it("only shows the card after outside content was read: creating then takes the user's button", async () => {

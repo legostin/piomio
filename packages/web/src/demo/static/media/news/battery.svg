@@ -18,5 +18,5 @@
   <rect x="614" y="247" width="110" height="186" rx="22" fill="url(#cell)"/>
   <rect x="740" y="247" width="78" height="186" rx="22" fill="url(#cell)" opacity=".55"/>
   <path d="M600 150l-62 116h52l-26 108 98-142h-58l38-82z" fill="#ffd56b" stroke="#2b1a03" stroke-width="6" stroke-linejoin="round"/>
-  <text x="600" y="560" text-anchor="middle" font-family="Unbounded, Onest, system-ui, sans-serif" font-size="58" font-weight="800" fill="#f4eee6">1000×  ·  91%</text>
+  <text x="600" y="560" text-anchor="middle" font-family="Geist Variable, system-ui, sans-serif" font-size="58" font-weight="800" fill="#f4eee6">1000×  ·  91%</text>
 </svg>

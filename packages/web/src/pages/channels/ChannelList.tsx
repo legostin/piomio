@@ -32,18 +32,18 @@ function ChannelRow({ feed, active, menu, onNavigate }: { feed: Feed; active: bo
         href={feedPath(feed.id)}
         onClick={onNavigate}
         aria-current={active ? "page" : undefined}
-        className={cx("press flex items-center gap-3 rounded-2xl px-2.5 py-2", NO_CALLOUT, active ? "bg-surface shadow-card" : menuOpen ? "bg-surface/55" : "hover:bg-surface/55")}
+        className={cx("press flex items-center gap-2.5 rounded-lg px-2 py-1.5", NO_CALLOUT, active ? "bg-row-active" : menuOpen ? "bg-row-hover" : "hover:bg-row-hover")}
         {...triggers}
       >
-        <ChannelTile feedId={feed.id} size={38} running={running} paused={!feed.enabled} className={feed.archived ? "opacity-75 saturate-50" : undefined} />
+        <ChannelTile feedId={feed.id} size={30} running={running} paused={!feed.enabled} className={feed.archived ? "opacity-75 saturate-50" : undefined} />
         <span className="min-w-0 flex-1">
           <span className="flex items-baseline gap-2">
-            <span className={cx("min-w-0 flex-1 truncate text-[14px]", feed.unread ? "font-semibold" : "font-medium")}>{feed.title}</span>
+            <span className={cx("min-w-0 flex-1 truncate text-[13.5px]", feed.unread ? "font-semibold" : "font-medium")}>{feed.title}</span>
             {feed.lastPost && (
               <span
                 className={cx(
-                  "shrink-0 text-[11px] tabular-nums transition-opacity",
-                  feed.unread ? "font-medium text-accent-text" : "text-muted",
+                  "shrink-0 font-mono text-[10.5px] tabular-nums transition-opacity",
+                  feed.unread ? "text-fg" : "text-muted",
                   menuOpen ? "opacity-0" : "group-hover/agent:opacity-0 group-has-[:focus-visible]/agent:opacity-0",
                 )}
               >
@@ -51,13 +51,13 @@ function ChannelRow({ feed, active, menu, onNavigate }: { feed: Feed; active: bo
               </span>
             )}
           </span>
-          <span className="mt-0.5 flex items-center gap-2">
-            <span className={cx("min-w-0 flex-1 truncate text-[12.5px]", running && !feed.lastPost ? "font-medium text-accent-text" : feed.unread ? "text-fg" : "text-muted")}>{preview}</span>
+          <span className="flex items-center gap-2">
+            <span className={cx("min-w-0 flex-1 truncate text-[12px]", running && !feed.lastPost ? "text-working" : feed.unread ? "text-fg" : "text-muted")}>{preview}</span>
             {feed.unread > 0 && <UnreadBadge n={feed.unread} />}
           </span>
         </span>
       </Link>
-      <MoreButton label={t("channelMenu.open", { title: feed.title })} open={menuOpen} onOpen={(anchor) => menu.toggle(feed.id, anchor)} className="top-0.5 right-2" />
+      <MoreButton label={t("channelMenu.open", { title: feed.title })} open={menuOpen} onOpen={(anchor) => menu.toggle(feed.id, anchor)} className="inset-y-0 right-1.5 my-auto" />
     </div>
   );
 }

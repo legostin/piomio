@@ -63,6 +63,7 @@ import { AuthService } from "./auth.ts";
 import { DesktopTickets } from "./desktop-login.ts";
 import { MachineHub } from "./machines.ts";
 import { MachineSetups } from "./machine-setup.ts";
+import { ArrivalWatch, type Arrival } from "./arrival.ts";
 import { Cluster } from "./cluster.ts";
 import { OwnNode } from "./own-node.ts";
 import { AppLink } from "@piomio/node";
@@ -170,6 +171,8 @@ export class Hub {
   plugins: PluginHost;
   /** The trigger engine (signals/): part of the hub, it runs while this hub leads (unless PIOMIO_PLUGINS is "none"). */
   triggers: CoreTriggers;
+  /** This computer's launch and wakes, for the triggers on hub.started (arrival.ts). */
+  arrivals: ArrivalWatch;
   /** Where triggers' signals come from beyond core's own (signals/sources.ts): plugins' sources; started with the engine. */
   sources: SignalSources;
   /** This computer's graphics cards, once read (start()). */
@@ -565,6 +568,7 @@ export class Hub {
       task: (id) => this.store.getTask(id),
       redact: (v) => this.vault.redactor.value(v),
     });
+    this.arrivals = new ArrivalWatch({ aliveFile: join(config.dataDir, "alive"), deliver: (a) => this.deliverArrival(a) });
     this.triggers = new CoreTriggers({
       db: this.db,
       bus: this.bus,
@@ -573,6 +577,8 @@ export class Hub {
       // Part of the hub: it runs on the leader. A plugin list names plugins to start, which triggers no longer are; "none"
       // is the bare hub, without them too.
       wanted: () => this.leading && !this.stopping && config.plugins !== "none",
+      // What was missed has had its catch-up: the launch (or a wake) noted meanwhile goes to the triggers now.
+      onBooted: () => void this.arrivals.flush(),
       settings: {
         get: () => this.settings.get(),
         update: (patch) => void this.updateSettings(patch, "core"),
@@ -1196,6 +1202,35 @@ export class Hub {
     });
   }
 
+  /** This computer's launch or wake (arrival.ts): to this hub's own triggers when it leads, else to the hub that does. */
+  private async deliverArrival(a: Arrival): Promise<boolean> {
+    const body = { reason: a.reason, at: new Date(a.at).toISOString(), ...(a.awaySec !== undefined ? { awaySec: a.awaySec } : {}) };
+    return this.leading ? this.arrived(undefined, body) : this.cluster.tellLeader("/api/replica/arrived", body);
+  }
+
+  /**
+   * A hub's launch or wake, for the triggers that listen to hub.started. `from`: the replica that noted it (a standby
+   * tells the leader, cluster.ts), unset for this hub's own; the computer is named by that, never by the body. False
+   * when this hub does not lead, its trigger engine has not booted yet, its lead may be stale after a sleep (another
+   * replica may have run the triggers meanwhile, and what it wrote is still on the way), or `a` is not an arrival:
+   * the caller keeps it and tries again.
+   */
+  arrived(from: string | undefined, a: unknown): boolean {
+    if (!this.leading || !this.triggers.booted() || this.cluster.staleLead()) return false;
+    const b = a && typeof a === "object" ? (a as Record<string, unknown>) : {};
+    if (b.reason !== "launch" && b.reason !== "wake") return false;
+    if (typeof b.at !== "string" || Number.isNaN(Date.parse(b.at))) return false;
+    if (b.awaySec !== undefined && (typeof b.awaySec !== "number" || !Number.isFinite(b.awaySec) || b.awaySec < 0)) return false;
+    this.bus.emit("hub.started", {
+      machineId: from ?? this.here(),
+      name: from ? (this.replicaName(from) ?? from) : this.machines.localName(),
+      reason: b.reason,
+      at: new Date(Date.parse(b.at)).toISOString(),
+      ...(b.awaySec !== undefined ? { awaySec: Math.round(b.awaySec) } : {}),
+    });
+    return true;
+  }
+
   /** The id an agent's binding (AgentDef.machines) names this hub's computer by: its replica id in a cluster, else "local". */
   here(): string {
     return this.cluster.identity?.id ?? "local";
@@ -1311,6 +1346,7 @@ export class Hub {
         avatar: d.avatar,
         brains: d.brains,
         ...(d.initiative !== undefined ? { initiative: d.initiative } : {}),
+        ...(d.starters ? { starters: d.starters } : {}),
         source: "user",
       },
       actor,
@@ -1680,6 +1716,8 @@ export class Hub {
 
     // Desktop installs run from launchd or a tray app; a terminal's `npm start` already has the user's PATH.
     if (cfg.installClis) await this.userPath.refresh();
+    // Before it leads: the launch is noted now and handed on once the trigger engine's boot is over.
+    this.arrivals.start();
     await this.cluster.start();
     if (this.cluster.leads()) await this.lead();
     if (cfg.installRoot) this.settleUpdate(cfg.installRoot);
@@ -1734,6 +1772,7 @@ export class Hub {
     this.stopping = true;
     for (const t of this.timers) clearInterval(t);
     this.updates.stop();
+    this.arrivals.stop();
     await this.cluster.stop();
     await this.ownNode.stop();
     this.appLink?.close();

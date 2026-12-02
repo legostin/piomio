@@ -108,16 +108,23 @@ function unload(id: string): void {
 async function load(entry: UiPluginEntry): Promise<void> {
   const reload = everLoaded.has(entry.id);
   everLoaded.add(entry.id);
-  loaded.set(entry.id, { url: entry.url });
+  const mine: { url: string; cleanup?: () => void } = { url: entry.url };
+  loaded.set(entry.id, mine);
   setLoad(entry.id, { name: entry.name, status: "loading" });
   try {
     const url = reload ? `${entry.url}${entry.url.includes("?") ? "&" : "?"}v=${Date.now()}` : entry.url;
     const mod = await import(/* @vite-ignore */ url);
+    // Unloaded (or loaded anew) while its module was on the way: this load adds nothing, or the plugin's things would
+    // show twice.
+    if (loaded.get(entry.id) !== mine) return;
     const activate = resolveActivate(mod);
     if (!activate) throw new Error(t("plugins.noActivate"));
     const ret = await activate(createPiomioUI(entry.id, entry.messages));
-    const cur = loaded.get(entry.id);
-    if (cur) cur.cleanup = typeof ret === "function" ? ret : undefined;
+    if (loaded.get(entry.id) !== mine) {
+      if (typeof ret === "function") ret();
+      return;
+    }
+    mine.cleanup = typeof ret === "function" ? ret : undefined;
     setLoad(entry.id, { name: entry.name, status: "active" });
   } catch (e) {
     if (!ours(entry)) return;

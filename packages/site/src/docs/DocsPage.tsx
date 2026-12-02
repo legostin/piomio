@@ -23,15 +23,15 @@ export function DocsPage({ data }: { data: DocPageData }) {
     <div className="mx-auto max-w-[1320px] px-4 sm:px-6 lg:px-10">
       <div className="lg:grid lg:grid-cols-[15.5rem_minmax(0,1fr)] lg:gap-12 xl:grid-cols-[15.5rem_minmax(0,1fr)_13.5rem]">
         <aside className="hidden lg:block">
-          <div className="sticky top-16 max-h-[calc(100vh-4rem)] overflow-y-auto pt-10 pb-12 pr-1">
+          <div className="sticky top-14 max-h-[calc(100vh-3.5rem)] overflow-y-auto pt-10 pb-12 pr-1">
             <Versions data={data} />
             <Nav data={data} href={href} />
           </div>
         </aside>
 
         <div className="min-w-0">
-          <details className="group/menu sticky top-16 z-30 -mx-4 border-b border-hairline bg-[var(--glass)] backdrop-blur-xl sm:-mx-6 lg:hidden">
-            <summary className="flex cursor-pointer list-none items-center gap-2 px-4 py-3 text-[14.5px] font-semibold sm:px-6 [&::-webkit-details-marker]:hidden">
+          <details className="group/menu sticky top-14 z-30 -mx-4 border-b border-hairline bg-[var(--glass)] backdrop-blur-xl sm:-mx-6 lg:hidden">
+            <summary className="flex cursor-pointer list-none items-center gap-2 px-4 py-3 text-[14px] font-medium sm:px-6 [&::-webkit-details-marker]:hidden">
               <span className="text-muted">{t("docs.menu")}</span>
               <ChevronRight size={14} className="text-muted" />
               <span className="truncate">{pages[at]?.title}</span>
@@ -44,23 +44,23 @@ export function DocsPage({ data }: { data: DocPageData }) {
           </details>
 
           {data.sourceLang && data.sourceLang !== data.lang && (
-            <p className="mt-8 rounded-2xl border-l-4 border-accent bg-accent-soft/60 px-5 py-4 text-[15px] leading-relaxed">
+            <p className="mt-8 rounded-lg bg-surface-2 px-4 py-3 text-[14.5px] leading-relaxed edge">
               {t("docs.untranslated")}
             </p>
           )}
           <article lang={data.sourceLang ?? data.lang} className="max-w-[46rem] pt-8 pb-20 sm:pt-10 lg:pt-12">
             {!data.version.current && latest && (
-              <p className="mb-8 rounded-2xl border-l-4 border-accent bg-accent-soft/60 px-5 py-4 text-[15px] leading-relaxed text-fg">
+              <p className="mb-8 rounded-lg bg-surface-2 px-4 py-3 text-[14.5px] leading-relaxed text-fg edge">
                 {t("docs.older", { version: data.version.release })}{" "}
-                <a href={docHref(site.base, data.lang, "", data.slug)} className="font-semibold text-accent-text underline-offset-4 hover:underline">
+                <a href={docHref(site.base, data.lang, "", data.slug)} className="link">
                   {t("docs.toLatest")}
                 </a>
               </p>
             )}
             <header>
-              {pages[at] && data.slug !== "index" && <p className="text-[13px] font-bold tracking-[0.14em] text-accent-text uppercase">{pages[at].group}</p>}
-              <h1 className="mt-3 font-display text-[clamp(2rem,4.2vw,3rem)] leading-[1.05] font-extrabold tracking-[-0.025em] text-balance">{doc.meta.title}</h1>
-              <p className="mt-4 flex flex-wrap gap-x-4 gap-y-1 text-[13.5px] text-muted">
+              {pages[at] && data.slug !== "index" && <p className="eyebrow">{pages[at].group}</p>}
+              <h1 className="mt-3 text-[clamp(1.8rem,3.4vw,2.5rem)] leading-[1.08] font-semibold tracking-[-0.035em] text-balance">{doc.meta.title}</h1>
+              <p className="mt-3.5 flex flex-wrap gap-x-4 gap-y-1 font-mono text-[12px] text-muted">
                 <span>{t("docs.describes", { version: data.version.release })}</span>
                 {data.editUrl && (
                   <a href={data.editUrl} className="hover:text-fg">
@@ -83,9 +83,9 @@ export function DocsPage({ data }: { data: DocPageData }) {
 
         {toc.length > 1 && (
           <aside className="hidden xl:block">
-            <nav className="sticky top-16 max-h-[calc(100vh-4rem)] overflow-y-auto pt-12 pb-12" aria-label={t("docs.onThisPage")}>
-              <p className="text-[12.5px] font-bold tracking-[0.12em] text-muted uppercase">{t("docs.onThisPage")}</p>
-              <ul className="mt-3 flex flex-col gap-2 border-l border-hairline text-[14px] leading-snug">
+            <nav className="sticky top-14 max-h-[calc(100vh-3.5rem)] overflow-y-auto pt-12 pb-12" aria-label={t("docs.onThisPage")}>
+              <p className="eyebrow">{t("docs.onThisPage")}</p>
+              <ul className="mt-3 flex flex-col gap-2 border-l border-hairline text-[13.5px] leading-snug">
                 {toc.map((h) => (
                   <li key={h.id} className={h.level === 3 ? "pl-7" : "pl-4"}>
                     <a href={`#${h.id}`} className={`block ${h.level === 3 ? "text-muted" : "text-fg-2"} hover:text-fg`}>
@@ -107,32 +107,32 @@ function Versions({ data }: { data: DocPageData }) {
   const { t } = useI18n();
   return (
     <details className="group/v relative mt-4 lg:mt-0">
-      <summary className="flex cursor-pointer list-none items-center gap-2 rounded-xl bg-surface px-3.5 py-2.5 text-[14px] font-semibold shadow-[var(--shadow)] [&::-webkit-details-marker]:hidden">
+      <summary className="flex cursor-pointer list-none items-center gap-2 rounded-lg bg-surface px-3 py-2 text-[13.5px] font-medium edge [&::-webkit-details-marker]:hidden">
         <span className="text-muted">{t("docs.version")}</span>
-        <span>{data.version.id}</span>
-        {data.version.current && <span className="rounded-full bg-accent-soft px-2 py-0.5 text-[11.5px] font-bold text-accent-text">{t("docs.latest")}</span>}
+        <span className="font-mono text-[12.5px]">{data.version.id}</span>
+        {data.version.current && <span className="rounded-md bg-surface-2 px-1.5 py-0.5 font-mono text-[11px] font-medium text-fg-2">{t("docs.latest")}</span>}
         <ChevronDown size={15} className="ml-auto text-muted transition-transform group-open/v:rotate-180" />
       </summary>
-      <div className="mt-2 flex flex-col rounded-xl bg-surface p-1.5 text-[14px] shadow-[var(--shadow)]">
+      <div className="mt-2 flex flex-col rounded-lg bg-surface p-1 text-[13.5px] edge">
         {data.versions.map((v) => (
           <a
             key={v.id}
             href={docHref(site.base, data.lang, v.current ? "" : `${v.id}/`, data.slug)}
             aria-current={v.id === data.version.id ? "page" : undefined}
-            className={`flex items-baseline gap-2 rounded-lg px-2.5 py-2 hover:bg-surface-2 ${v.id === data.version.id ? "font-semibold text-fg" : "text-fg-2"}`}
+            className={`flex items-baseline gap-2 rounded-md px-2.5 py-1.5 hover:bg-surface-2 ${v.id === data.version.id ? "font-medium text-fg" : "text-fg-2"}`}
           >
-            <span>{v.id}</span>
-            <span className="text-[12.5px] text-muted">{v.release}</span>
-            {v.current && <span className="ml-auto rounded-full bg-accent-soft px-2 py-0.5 text-[11px] font-bold text-accent-text">{t("docs.latest")}</span>}
+            <span className="font-mono text-[12.5px]">{v.id}</span>
+            <span className="font-mono text-[12px] text-muted">{v.release}</span>
+            {v.current && <span className="ml-auto rounded-md bg-surface-2 px-1.5 py-0.5 font-mono text-[11px] font-medium text-fg-2">{t("docs.latest")}</span>}
           </a>
         ))}
         <div className="mt-1 border-t border-hairline pt-1">
           {data.sourceUrl && (
-            <a href={data.sourceUrl} className="block rounded-lg px-2.5 py-2 text-[13px] text-fg-2 hover:bg-surface-2">
+            <a href={data.sourceUrl} className="block rounded-md px-2.5 py-1.5 text-[13px] text-fg-2 hover:bg-surface-2">
               {t("docs.atRelease", { version: data.version.release })}
             </a>
           )}
-          <a href={`https://github.com/${site.repo}/releases`} data-ga="download" className="block rounded-lg px-2.5 py-2 text-[13px] text-fg-2 hover:bg-surface-2">
+          <a href={`https://github.com/${site.repo}/releases`} data-ga="download" className="block rounded-md px-2.5 py-1.5 text-[13px] text-fg-2 hover:bg-surface-2">
             {t("docs.releases")}
           </a>
         </div>
@@ -146,14 +146,14 @@ function Nav({ data, href }: { data: DocPageData; href: (slug: string) => string
     <nav className="mt-6 flex flex-col gap-6">
       {data.nav.map((g) => (
         <div key={g.title}>
-          <p className="px-3 text-[12px] font-bold tracking-[0.12em] text-muted uppercase">{g.title}</p>
+          <p className="eyebrow px-2.5">{g.title}</p>
           <ul className="mt-2 flex flex-col gap-0.5">
             {g.pages.map((p) => (
               <li key={p.slug}>
                 <a
                   href={href(p.slug)}
                   aria-current={p.slug === data.slug ? "page" : undefined}
-                  className={`block rounded-lg px-3 py-1.5 text-[14.5px] leading-snug transition-colors ${p.slug === data.slug ? "bg-accent-soft font-semibold text-accent-text" : "text-fg-2 hover:bg-surface-2 hover:text-fg"}`}
+                  className={`block rounded-md px-2.5 py-1.5 text-[14px] leading-snug transition-colors ${p.slug === data.slug ? "bg-surface-2 font-medium text-fg" : "text-fg-2 hover:bg-surface-2 hover:text-fg"}`}
                 >
                   {p.title}
                 </a>
@@ -168,12 +168,12 @@ function Nav({ data, href }: { data: DocPageData; href: (slug: string) => string
 
 function Step({ href, label, title, icon, end }: { href: string; label: string; title: string; icon: ReactNode; end?: boolean }) {
   return (
-    <a href={href} className={`group flex flex-col gap-1 rounded-[18px] bg-surface px-5 py-4 shadow-[var(--shadow)] transition-transform hover:-translate-y-0.5 ${end ? "sm:items-end sm:text-right" : ""}`}>
-      <span className={`flex items-center gap-1.5 text-[12.5px] font-semibold text-muted ${end ? "flex-row-reverse" : ""}`}>
+    <a href={href} className={`group flex flex-col gap-1 rounded-xl bg-surface px-4 py-3.5 edge transition-colors hover:bg-surface-2 ${end ? "sm:items-end sm:text-right" : ""}`}>
+      <span className={`flex items-center gap-1.5 text-[12.5px] text-muted ${end ? "flex-row-reverse" : ""}`}>
         {icon}
         {label}
       </span>
-      <span className="font-display text-[16.5px] font-bold tracking-[-0.01em]">{title}</span>
+      <span className="text-[15.5px] font-semibold tracking-[-0.015em]">{title}</span>
     </a>
   );
 }

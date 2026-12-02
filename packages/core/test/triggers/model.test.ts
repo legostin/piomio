@@ -141,6 +141,20 @@ describe("validation", () => {
     bad("configTooBig", () => buildTrigger({ kind: "signal", name: "n", prompt: "p", on: [{ ...mail, config: { x: "a".repeat(9000) } }] }, opts));
   });
 
+  it("keeps idleMinutes on a subscription and refuses what is not a whole number of minutes up to a year", () => {
+    const t = buildTrigger({ kind: "signal", name: "n", prompt: "p", on: [{ ...mail, idleMinutes: 1440 }] }, opts);
+    expect(t.on).toEqual([{ ...mail, idleMinutes: 1440 }]);
+    expect(buildTrigger({ kind: "signal", name: "n", prompt: "p", on: [{ ...mail, idleMinutes: 525_600 }] }, opts).on![0].idleMinutes).toBe(525_600);
+    for (const v of [0, 1.5, 525_601, "60", -5])
+      bad("idleMinutes", () => buildTrigger({ kind: "signal", name: "n", prompt: "p", on: [{ ...mail, idleMinutes: v as never }] }, opts));
+    // Unset and null both mean none.
+    expect(buildTrigger({ kind: "signal", name: "n", prompt: "p", on: [{ ...mail, idleMinutes: null as never }] }, opts).on).toEqual([mail]);
+  });
+
+  it("refuses idleMinutes on a built-in source, which its kind could not keep", () => {
+    bad("onIdleBuiltin", () => normalizeOn({ name: "n", prompt: "p", on: [{ type: "time.cron", config: { cron: "0 9 * * *" }, idleMinutes: 60 }] }));
+  });
+
   it("rejects bad batch, script, triage", () => {
     bad("batchWindow", sig({ batch: { windowSec: 4 } }));
     bad("batchWindow", sig({ batch: { windowSec: 3601 } }));

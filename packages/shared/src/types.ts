@@ -264,6 +264,8 @@ export interface AgentDraft {
   /** Unset until the user has said how proactive the agent should be (the agent then gets the default). */
   initiative?: 0 | 1 | 2;
   brains: string[];
+  /** The new agent's starters (AgentDef.starters), in the user's language. */
+  starters?: string[];
   status: "draft" | "created";
   /** The agent made from the draft. */
   agentId?: string;
@@ -795,8 +797,14 @@ export interface AgentDef {
    * dialog, memory and settings stay. Set by the hub when it lists agents (agents-state.ts), not stored in the file.
    */
   archived?: boolean;
-  /** Translated name / description shown in the UI ("i18n: { ru: { name: … } }" in the frontmatter). */
-  i18n?: Partial<Record<Locale, { name?: string; description?: string }>>;
+  /**
+   * Up to 3 short requests typical for this agent, in the person's own words ("Find what changed in EU AI rules this
+   * month"), shown as buttons in the agent's empty dialog; written by whoever makes or edits the agent
+   * (util.ts parseStarters: one line each, at most 80 characters). The agent list the UI gets carries them in its language.
+   */
+  starters?: string[];
+  /** Translated name / description / starters shown in the UI ("i18n: { ru: { name: … } }" in the frontmatter). */
+  i18n?: Partial<Record<Locale, { name?: string; description?: string; starters?: string[] }>>;
   /**
    * The always-on companion (Pio, plugins/pio): its own small dialog pinned above the team; never the default agent.
    * `companion: true` in the frontmatter.

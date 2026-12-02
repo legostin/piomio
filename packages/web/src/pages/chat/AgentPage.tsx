@@ -82,7 +82,7 @@ export function AgentPage({ agentId }: { agentId?: string }) {
         <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 p-6">
           <EmptyState icon="bot" title={t("agent.notFound")} hint={t("agent.notFoundHint")} />
           {fallback && (
-            <Link href="/" className="text-sm text-accent-text underline">
+            <Link href="/" className="text-sm text-link underline">
               {t("agent.openDefault", { name: fallback.name })}
             </Link>
           )}

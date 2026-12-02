@@ -22,7 +22,7 @@ export function ThemeSwitch() {
           title={o.label}
           aria-label={o.label}
           onClick={() => setPrefs({ theme: o.v })}
-          className={cx("flex flex-1 items-center justify-center rounded-md py-1.5", prefs.theme === o.v ? "bg-surface text-fg shadow-sm ring-1 ring-line" : "text-faint hover:text-fg")}
+          className={cx("flex flex-1 items-center justify-center rounded-md py-1.5", prefs.theme === o.v ? "bg-surface text-fg shadow-card ring-1 ring-line dark:bg-line-strong" : "text-faint hover:text-fg")}
         >
           {o.icon}
         </button>

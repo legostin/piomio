@@ -60,7 +60,7 @@ export function ArchiveCard({ agentId }: { agentId: string }) {
                   disabled={busy}
                   onClick={() => setSuccessor(a.id)}
                   className={cx(
-                    "inline-flex h-8 items-center gap-1.5 rounded-full border pr-3 pl-1 text-xs font-medium transition disabled:opacity-60",
+                    "inline-flex h-8 items-center gap-1.5 rounded-md border pr-3 pl-1 text-xs font-medium transition disabled:opacity-60",
                     successor === a.id ? "border-accent bg-accent text-accent-fg" : "border-border text-muted hover:border-fg/30 hover:text-fg",
                   )}
                 >

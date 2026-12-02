@@ -1,10 +1,10 @@
 import { t } from "../i18n";
 
-/** The small count of unread messages (or posts) on a row or a tab: an amber candy. */
+/** The small count of unread messages (or posts) on a row or a tab: a small amber count. */
 export function UnreadBadge({ n }: { n: number }) {
   return (
     <span
-      className="candy animate-pop flex h-[19px] min-w-[19px] shrink-0 items-center justify-center rounded-full px-1.5 text-[10.5px] font-bold tabular-nums"
+      className="animate-pop flex h-[17px] min-w-[17px] shrink-0 items-center justify-center rounded-full bg-live px-1 text-[10px] font-semibold text-live-fg tabular-nums"
       title={t("team.unread", { n })}
       aria-label={t("team.unread", { n })}
     >

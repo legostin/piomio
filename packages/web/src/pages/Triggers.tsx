@@ -207,7 +207,7 @@ function TriggerDetail({ tr, list, reload, note }: { tr: TriggerView; list: Trig
         <KindMark kind={tr.kind} size="lg" />
         <div className="min-w-0 flex-1 pt-0.5">
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <h3 className="font-display max-w-full min-w-0 text-lg leading-tight font-semibold break-words">{tr.name}</h3>
+            <h3 className="max-w-full min-w-0 text-lg leading-tight font-semibold break-words">{tr.name}</h3>
             <Badge tone={badge.tone}>{badge.label}</Badge>
           </div>
           <p className="mt-0.5 text-xs break-words text-muted">

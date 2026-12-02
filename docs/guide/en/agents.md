@@ -57,6 +57,7 @@ You plan meals for the family. Ask about allergies once, remember them, and keep
 | Field | What it is |
 |---|---|
 | `name`, `description` | The name, and a line on what the agent is for. Teammates see it when they choose who does a task |
+| `starters` | Up to three typical requests for it, in your own words, one line each (at most 80 characters): its empty dialog offers them as buttons |
 | `avatar` | The face: a colour (teal, blue, indigo, violet, pink, red, orange, amber, green, slate) and a shape (circle, square, hexagon, diamond, triangle, star, flower, drop). The eyes are drawn from the agent's id |
 | `brains` | The brains it may use, in order. `api:*` means every API provider you set up |
 | `machines` | The computers it may work on. Empty means any |
@@ -66,11 +67,11 @@ You plan meals for the family. Ask about allergies once, remember them, and keep
 | `tools`, `skills` | Which tools and skills it may use, as name patterns. `*` is all |
 | `budget.backgroundRunsPerDay` | How many times a day it may work on its own. Default 30 |
 | `codeMode`, `codeKeep` | Code mode: `beside` or `first`, and the tool name patterns that stay on its list at `first` (see [Code mode](#code-mode)). Absent: off |
-| `i18n` | Its name and description in other languages |
+| `i18n` | Its name, description and starters in other languages |
 
 ## Making a new agent
 
-Tell the assistant: "make an agent for recipes". Or press **Add agent** at the end of the team list (also **New agent** on the Agents page and in the command palette, Ctrl+K or Cmd+K). A short setup chat opens with the first question already there: "What should the new agent do? Describe its job in a sentence or two, and I'll put it together."
+Tell the assistant: "make an agent for recipes". Or press **Add agent** at the end of the team list (also **New agent** on the Agents page and in the command palette: **Search** above the team list, Ctrl+K or Cmd+K). A short setup chat opens with the first question already there: "What should the new agent do? Describe its job in a sentence or two, and I'll put it together."
 
 1. Answer in your own words. The assistant asks only what is missing, one short message at a time, starting with a name.
 2. A **New agent** card appears: face, name and description. Pick **Colour** and **Shape** on the card, or leave them.
@@ -78,11 +79,15 @@ Tell the assistant: "make an agent for recipes". Or press **Add agent** at the e
 4. It asks how proactive the agent should be; answer in words or pick on the card under **How proactive**.
 5. Say yes or press **Create agent**. The card says the agent is on the team, with **Open dialog**, and the setup chat becomes the new agent's dialog.
 
+The assistant also writes three typical requests for the new agent, the way you would say them. The agent's empty dialog offers them as buttons: tap one to send it.
+
 The new agent's id is made from its name. An existing agent is never replaced. A setup chat that made nothing is cleared away when the hub next starts, once it is a day old.
 
 ## Changing an agent
 
 Talk to the agent itself: "call yourself Ada", "answer shorter", "show me how you look". It changes its own name, description, face, initiative and instructions, and shows a **How I look** card with the face pickers and **How proactive**. After it has read outside content (a web page, an email), it asks you on a card first. The assistant can change any agent the same way.
+
+The three requests an empty dialog offers change the same way: tell the agent, or the assistant, "offer other requests at the start" or name your own.
 
 The same is on the **Agents** page: **Settings** → **Agents**. Each card shows the face, name, description and badges: the initiative, **built-in** or **yours**, the brain in use (for an agent bound to a computer, the computer and its brain: **LEGOSTIN-PC → Claude Code**), and the agent's own skills. **Edit** opens **Name**, the face, **Description**, **Prompt**, **Initiative** and **Where it thinks**; **More settings** adds **ID**, **Model**, **Policy profile**, **Tools**, **Skills**, **Background runs per day** and **Code mode**.
 

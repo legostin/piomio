@@ -155,7 +155,7 @@ export function McpPage() {
             format: <code className="font-mono">.mcp.json</code>,
             ref: <code className="font-mono">vault://id</code>,
             console: (
-              <a href={s ? `${s.consoleUrl}/#/vault` : "#"} target="_blank" rel="noopener noreferrer" className="text-accent-text underline">
+              <a href={s ? `${s.consoleUrl}/#/vault` : "#"} target="_blank" rel="noopener noreferrer" className="text-link underline">
                 {t("mcp.configConsole")}
               </a>
             ),
@@ -187,7 +187,7 @@ export function McpPage() {
         <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs">
           {parsed.error ? <span className="text-danger">{parsed.error}</span> : <span className="text-success">{t("mcp.configOk", { n: Object.keys(parsed.servers ?? {}).length })}</span>}
           {text.trim() === "{}" || !text.trim() ? (
-            <button type="button" className="text-accent-text underline" onClick={() => setText(MCP_EXAMPLE)}>
+            <button type="button" className="text-link underline" onClick={() => setText(MCP_EXAMPLE)}>
               {t("mcp.insertExample")}
             </button>
           ) : null}

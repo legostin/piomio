@@ -178,7 +178,7 @@ function Library({ agentId }: { agentId: string }) {
     return shelves(lib.items).map((s) => (
       <section key={s.kind} className="mb-7">
         <div className="mb-2.5 flex items-baseline gap-2">
-          <h2 className="font-display text-[15px] font-semibold">{t(KIND_LABEL[s.kind])}</h2>
+          <h2 className="text-[15px] font-semibold">{t(KIND_LABEL[s.kind])}</h2>
           {(s.items.length > SHELF_PREVIEW[s.kind] || lib.more) && (
             <button type="button" onClick={() => pick(s.kind)} className="ml-auto inline-flex items-center text-[13px] font-medium text-muted transition hover:text-fg">
               {t("library.showAll")}
@@ -205,7 +205,7 @@ function Library({ agentId }: { agentId: string }) {
           {lib.loading && lib.items.length > 0 && <Spinner size={14} className="mr-3" />}
         </div>
         <div className="mx-auto w-full max-w-3xl px-4 pb-2.5">
-          <label className="flex h-10 items-center gap-2 rounded-full border border-hairline bg-surface px-3.5 text-muted focus-within:border-fg/25">
+          <label className="flex h-10 items-center gap-2 rounded-lg border border-hairline bg-surface px-3.5 text-muted focus-within:border-fg/25">
             <Search className="size-4 shrink-0" />
             <input
               value={q}
@@ -230,7 +230,7 @@ function Library({ agentId }: { agentId: string }) {
                   onClick={() => pick(k)}
                   aria-pressed={kind === k}
                   className={cx(
-                    "press shrink-0 rounded-full border px-3 py-1 text-[13px] font-medium transition",
+                    "press shrink-0 rounded-lg border px-3 py-1 text-[13px] font-medium transition",
                     kind === k ? "border-transparent bg-fg text-bg" : "border-hairline bg-surface text-muted hover:text-fg",
                   )}
                 >
@@ -260,7 +260,7 @@ function Library({ agentId }: { agentId: string }) {
 }
 
 function Tile({ children }: { children: ReactNode }) {
-  return <div className="flex size-14 items-center justify-center rounded-[18px] border border-hairline bg-surface text-accent-text shadow-card">{children}</div>;
+  return <div className="flex size-14 items-center justify-center rounded-xl border border-hairline bg-surface text-accent-text shadow-card">{children}</div>;
 }
 
 function MediaGrid({ items, onOpen }: { items: LibraryItem[]; onOpen: (it: LibraryItem) => void }) {
@@ -303,7 +303,7 @@ function MediaTile({ item, onOpen }: { item: LibraryItem; onOpen: () => void }) 
         </span>
       )}
       {video && item.durationSec !== undefined && (
-        <span className="absolute right-1.5 bottom-1.5 rounded-full bg-black/55 px-1.5 py-0.5 text-[10.5px] font-medium text-white tabular-nums">{formatDuration(item.durationSec)}</span>
+        <span className="absolute right-1.5 bottom-1.5 rounded-md bg-black/55 px-1.5 py-0.5 text-[10.5px] font-medium text-white tabular-nums">{formatDuration(item.durationSec)}</span>
       )}
     </button>
   );
@@ -327,7 +327,7 @@ function PageTile({ item, onOpen }: { item: LibraryItem; onOpen: () => void }) {
       {cover && !noCover ? (
         <QuietImg src={cover} alt="" loading="lazy" onFail={() => setNoCover(true)} className="aspect-[16/10] w-full object-cover" />
       ) : (
-        <span className="flex aspect-[16/10] w-full items-center justify-center bg-gradient-to-br from-accent-soft via-surface-2 to-surface text-accent-text">
+        <span className="flex aspect-[16/10] w-full items-center justify-center bg-surface-2 text-muted">
           <LayoutTemplate className="size-6" strokeWidth={1.5} />
         </span>
       )}

@@ -55,7 +55,7 @@ export function Place({ name, index, image, description, why, address, hours, pr
   return (
     <Card
       onClick={onClick}
-      className={cn("gap-0 overflow-hidden py-0 transition", onClick && "cursor-pointer hover:shadow-md", active && "ring-2 ring-primary", className)}
+      className={cn("gap-0 overflow-hidden py-0 transition", onClick && "cursor-pointer hover:border-foreground/25", active && "ring-2 ring-primary", className)}
     >
       {image && (
         <div className="relative aspect-[16/9] bg-muted">
@@ -91,8 +91,8 @@ export function Place({ name, index, image, description, why, address, hours, pr
         </div>
         {description && <div className="text-sm leading-relaxed">{description}</div>}
         {why && (
-          <div className="flex gap-2 rounded-lg bg-amber-50 p-3 text-sm text-amber-950 dark:bg-amber-400/10 dark:text-amber-100">
-            <Sparkles className="mt-0.5 size-4 shrink-0 text-amber-500" />
+          <div className="flex gap-2 rounded-lg bg-muted p-3 text-sm">
+            <Sparkles className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
             <div>{why}</div>
           </div>
         )}

@@ -57,7 +57,7 @@ export function Login({ state, reason, onLoggedIn, onRecheck }: { state: AuthSta
             <p className="mt-1 text-sm text-muted">{t("login.subtitle")}</p>
           </div>
 
-          <div className="rounded-2xl border border-line bg-surface p-5 shadow-sm sm:p-6">
+          <div className="rounded-xl border border-line bg-surface p-5 shadow-card sm:p-6">
             {reason && <Callout tone="brand" className="mb-4" title={reason} />}
 
             {!state.hasPassword ? (
@@ -70,7 +70,7 @@ export function Login({ state, reason, onLoggedIn, onRecheck }: { state: AuthSta
                     href={state.publicUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-brand px-4 text-sm font-medium text-white hover:bg-accent-800"
+                    className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-brand px-4 text-sm font-medium text-on-brand hover:bg-brand-hover"
                   >
                     {t("login.openMainApp")} <ExternalLink className="size-4" />
                   </a>

@@ -118,7 +118,7 @@ export function AuditPage() {
                 setAction(p.action);
               }}
               className={cx(
-                "shrink-0 rounded-full border px-3 py-1 text-xs font-medium transition-colors",
+                "shrink-0 rounded-md border px-2.5 py-1 text-xs font-medium transition-colors",
                 action === p.action ? "border-brand-line bg-brand-soft text-brand-fg" : "border-line bg-surface text-muted hover:text-fg",
               )}
             >

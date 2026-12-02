@@ -154,7 +154,7 @@ function LinkCard({ url, anchor, onEnter, onLeave, onClose }: { url: string; anc
           <span className="min-w-0" title={t("link.preview.heldHint", { host })}>
             {t("link.preview.held")}
           </span>
-          <button type="button" onClick={() => void show()} className="shrink-0 font-medium text-accent-text hover:underline">
+          <button type="button" onClick={() => void show()} className="shrink-0 font-medium text-link hover:underline">
             {t("link.preview.show")}
           </button>
         </div>

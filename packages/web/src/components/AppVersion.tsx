@@ -17,7 +17,7 @@ export function AppVersionView({ version, hubName, desktop, update }: { version?
   return (
     <span tabIndex={0} title={details} aria-label={details} className="inline-flex items-center gap-1.5 rounded text-[11px] leading-5 text-muted outline-offset-2 focus-visible:outline-2 focus-visible:outline-accent">
       <span>v{version}</span>
-      {(different || update) && <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-accent" />}
+      {(different || update) && <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-info" />}
     </span>
   );
 }

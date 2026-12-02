@@ -19,7 +19,7 @@ import { PageViewer } from "./PageCard";
 function Tile({ item, chosen, onOpen }: { item: CardItem; chosen: boolean; onOpen: () => void }) {
   const cover = item.images?.[0] ? mediaSrc(item.images[0].src) : undefined;
   return (
-    <article className={cx("group relative flex h-full flex-col overflow-hidden rounded-[20px] border bg-surface shadow-card transition", chosen ? "border-accent" : "border-hairline hover:border-fg/20")}>
+    <article className={cx("group relative flex h-full flex-col overflow-hidden rounded-xl border bg-surface shadow-card transition", chosen ? "border-accent" : "border-hairline hover:border-fg/20")}>
       <div className="relative flex aspect-[4/3] w-full items-center justify-center overflow-hidden bg-surface-2">
         {cover ? (
           // Above the card's own button, so a held picture's "Show" can be pressed.
@@ -27,11 +27,11 @@ function Tile({ item, chosen, onOpen }: { item: CardItem; chosen: boolean; onOpe
             {(src, failed) => <Picture src={src} alt="" fit="cover" failed={failed} className="size-full transition-transform duration-500 ease-out group-hover:scale-[1.03]" />}
           </PictureGate>
         ) : (
-          <span className="flex size-full items-center justify-center bg-gradient-to-br from-accent-soft via-surface-2 to-surface text-accent-text">
+          <span className="flex size-full items-center justify-center bg-surface-2 text-muted">
             <LayoutGrid className="size-7" strokeWidth={1.5} />
           </span>
         )}
-        {item.badge && <span className="glass absolute top-2 left-2 max-w-[80%] truncate rounded-full border border-hairline px-2.5 py-1 text-[11.5px] font-semibold text-fg shadow-card">{item.badge}</span>}
+        {item.badge && <span className="glass absolute top-2 left-2 max-w-[80%] truncate rounded-md border border-hairline px-2.5 py-1 text-[11.5px] font-semibold text-fg shadow-card">{item.badge}</span>}
         {chosen && (
           <span className="candy absolute top-2 right-2 flex size-7 items-center justify-center rounded-full" title={t("cards.chosen")}>
             <Check className="animate-pop size-4" strokeWidth={2.6} />
@@ -50,14 +50,14 @@ function Tile({ item, chosen, onOpen }: { item: CardItem; chosen: boolean; onOpe
         {!!item.tags?.length && (
           <div className="flex flex-wrap gap-1 pt-1">
             {item.tags.slice(0, 3).map((tag, i) => (
-              <span key={i} className="max-w-full truncate rounded-full bg-surface-2 px-2 py-0.5 text-[11.5px] text-muted">
+              <span key={i} className="max-w-full truncate rounded-md bg-surface-2 px-2 py-0.5 text-[11.5px] text-muted">
                 {tag}
               </span>
             ))}
           </div>
         )}
       </div>
-      <button type="button" onClick={onOpen} aria-label={t("cards.open", { title: item.title })} className="absolute inset-0 z-[1] cursor-pointer rounded-[20px] outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-inset" />
+      <button type="button" onClick={onOpen} aria-label={t("cards.open", { title: item.title })} className="absolute inset-0 z-[1] cursor-pointer rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-inset" />
     </article>
   );
 }
@@ -74,7 +74,7 @@ function Slider({ part, onOpen }: { part: CardsPart; onOpen: (i: number) => void
           onScroll={onScroll}
           onKeyDown={onKey}
           tabIndex={0}
-          className="no-scrollbar relative flex snap-x snap-mandatory gap-2.5 overflow-x-auto overscroll-x-contain rounded-[20px] pb-1.5 outline-none focus-visible:ring-2 focus-visible:ring-accent"
+          className="no-scrollbar relative flex snap-x snap-mandatory gap-2.5 overflow-x-auto overscroll-x-contain rounded-xl pb-1.5 outline-none focus-visible:ring-2 focus-visible:ring-accent"
         >
           {part.items.map((item, i) => (
             <div key={i} className="w-[72%] shrink-0 snap-start sm:w-[44%]" aria-roledescription="slide" aria-label={t("cards.slide", { n: i + 1, total })}>

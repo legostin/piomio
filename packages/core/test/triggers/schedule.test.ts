@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { computeNextRun, cronError, cronNext, formatLocal, heartbeatNext, localDate, parseDateTime } from "../../src/signals/schedule.ts";
+import { computeNextRun, cronError, describeSchedule, cronNext, formatLocal, heartbeatNext, localDate, parseDateTime } from "../../src/signals/schedule.ts";
 import { dropSlot } from "../../src/signals/engine.ts";
 import { buildTrigger } from "../../src/signals/validate.ts";
 import type { Trigger } from "../../src/signals/types.ts";
@@ -91,5 +91,16 @@ describe("local dates and ISO parsing", () => {
     expect(() => buildTrigger({ kind: "heartbeat", name: "h", prompt: "p", times: ["25:00"] }, opts)).toThrow(/HH:MM/);
     expect(() => buildTrigger({ kind: "nope", name: "x", prompt: "p" }, opts)).toThrow(/Unknown trigger kind/);
     expect(() => buildTrigger({ kind: "schedule", name: "x", prompt: "" }, opts)).toThrow(/prompt/);
+  });
+});
+
+describe("a trigger's conditions for the model", () => {
+  const t = (over: Record<string, unknown>) => ({ id: "t", name: "n", prompt: "p", agentId: "a", enabled: true, maxRunsPerDay: 24, createdAt: "", updatedAt: "", createdBy: "user", state: {}, ...over }) as never;
+
+  it("names the other subscriptions after the kind's own, with their idle time", () => {
+    expect(describeSchedule(t({ kind: "schedule", cron: "0 9 * * *", on: [{ type: "hub.started", idleMinutes: 1440 }] }))).toBe("cron 0 9 * * *; or on hub.started (idle 1440 min)");
+    expect(describeSchedule(t({ kind: "schedule", cron: "0 9 * * *", on: [] }))).toBe("cron 0 9 * * *");
+    expect(describeSchedule(t({ kind: "event", on: [{ type: "hub.started" }, { type: "demo.item" }] }))).toBe("webhook; or on hub.started, demo.item");
+    expect(describeSchedule(t({ kind: "signal", on: [{ type: "hub.started", idleMinutes: 60 }, { type: "demo.item" }] }))).toBe("on hub.started (idle 60 min), demo.item");
   });
 });

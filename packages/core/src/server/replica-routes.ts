@@ -79,6 +79,14 @@ export async function registerReplicaRoutes(app: FastifyInstance, hub: Hub): Pro
       return reply.code(a.status).send(a.body);
     });
 
+    // A standby tells the leader of its launch or wake, for the triggers on hub.started (app.ts arrived).
+    r.post("/api/replica/arrived", async (req, reply) => {
+      const s = signed(req, reply);
+      if (!s) return reply;
+      const a = hub.cluster.serveArrived(s.from, s.body);
+      return reply.code(a.status).send(a.body);
+    });
+
     // Wrong invites for a replica: 10 per address in 15 minutes, as for a computer or a phone.
     const joinBudget = new FailureBudget(10, 15 * 60_000);
     r.post("/api/replica/join", async (req, reply) => {
