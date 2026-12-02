@@ -1,6 +1,7 @@
 // Message composer: Enter = send, Shift+Enter = newline (on the phone Return is a newline, the button sends), /command
 // autocomplete, @member autocomplete (group members; teammates in an agent's dialog), files from the paperclip, the clipboard or a drop on the chat
-// (uploaded at once, sent with the message), Stop while streaming (in a group: while members answer).
+// (uploaded at once, sent with the message; a long pasted text becomes a file too), Up in an empty field brings the
+// last message back, Stop while streaming (in a group: while members answer).
 // Inside the iOS app an empty field shows a hold-to-talk mic (the app's on-device dictation).
 // Plugins may wrap/replace it (chat.composer) and add buttons (chat.composerActions).
 
@@ -13,12 +14,15 @@ import { native, nativeErrorText, type NativeBridge } from "../../lib/native";
 import { applyCommand, filterCommands, sendsAtOnce, slashQuery, type CommandInfo } from "../../lib/commands";
 import { applyMention, filterMentions, mentionQuery, type MentionOption } from "../../lib/mentions";
 import { canSend, readyPaths } from "../../lib/attachments";
+import { caretShare, isLongPaste, lastOwnText } from "../../lib/composer";
 import { isStreaming } from "../../lib/messages";
 import { useStore } from "../../lib/store";
 import { agents, conversations, ensureAgents, groups, interrupt, sendMessage, useConversationMessages, useSelector, warmConversation } from "../../state/app";
 import { replies, clearReply } from "../../state/replies";
 import { toast } from "../../state/toast";
 import { addFiles, removeFiles, usePendingFiles } from "../../state/attachments";
+import { draftOf, keepDraft } from "../../state/drafts";
+import { noteTyping, stopTyping } from "../../state/typing";
 import { AttachmentChips } from "./AttachmentChips";
 import { AgentAvatar } from "../../components/AgentAvatar";
 import { cx } from "../../components/ui";
@@ -26,28 +30,6 @@ import { t } from "../../i18n";
 import { PluginBoundary } from "../../plugins/boundary";
 import { pickOverride } from "../../plugins/registry";
 import { ComposerActions, usePluginRegistry } from "../../plugins/slots";
-
-// Unsent text per conversation. Kept in sessionStorage too, so it survives the page reloading in the same tab
-// (the phone app reloads its chat page when it signs it in again, e.g. after the hub restarted).
-const DRAFTS_KEY = "ob.drafts";
-const drafts = new Map<string, string>();
-try {
-  for (const [id, text] of Object.entries(JSON.parse(sessionStorage.getItem(DRAFTS_KEY) ?? "{}") as Record<string, unknown>)) {
-    if (typeof text === "string") drafts.set(id, text);
-  }
-} catch {
-  /* no storage: drafts last until reload */
-}
-
-function keepDraft(conversationId: string, text: string): void {
-  if (text) drafts.set(conversationId, text);
-  else drafts.delete(conversationId);
-  try {
-    sessionStorage.setItem(DRAFTS_KEY, JSON.stringify(Object.fromEntries(drafts)));
-  } catch {
-    /* private mode or full: in memory only */
-  }
-}
 
 let commandsCache: { at: number; list: Promise<CommandInfo[]> } | undefined;
 function loadCommands(): Promise<CommandInfo[]> {
@@ -199,7 +181,7 @@ export function DefaultComposer({ conversationId, placeholder }: { conversationI
   const groupRunning = useSelector(groups, (list) => !!list?.find((g) => g.conversationId === conversationId)?.running);
   const streaming = isStreaming(conv.messages) || groupRunning;
   const send = useSend(conversationId);
-  const [text, setText] = useState(() => drafts.get(conversationId) ?? "");
+  const [text, setText] = useState(() => draftOf(conversationId));
   const [busy, setBusy] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [commands, setCommands] = useState<CommandInfo[]>([]);
@@ -217,7 +199,7 @@ export function DefaultComposer({ conversationId, placeholder }: { conversationI
   const sendable = canSend(text, files);
 
   useEffect(() => {
-    setText(drafts.get(conversationId) ?? "");
+    setText(draftOf(conversationId));
   }, [conversationId]);
   useEffect(() => {
     keepDraft(conversationId, text);
@@ -230,6 +212,15 @@ export function DefaultComposer({ conversationId, placeholder }: { conversationI
   useEffect(() => {
     if (!streaming) setStopping(false);
   }, [streaming]);
+  useEffect(() => () => stopTyping(conversationId), [conversationId]);
+
+  /** The face in the header looks at where the words appear. */
+  const watched = (value: string, at: number) => {
+    const el = ta.current;
+    if (!el || mobileMode || !value) return;
+    const box = el.getBoundingClientRect();
+    noteTyping({ conversationId, x: box.left + caretShare(value, at, box.width) * box.width, y: box.top });
+  };
 
   // Auto-grow up to ~40% of the viewport.
   useLayoutEffect(() => {
@@ -316,18 +307,28 @@ export function DefaultComposer({ conversationId, placeholder }: { conversationI
     });
   };
 
-  // A screenshot or a copied file: attached; text that came with it is pasted as usual.
+  // A screenshot or a copied file: attached; text that came with it is pasted as usual. A long text (a log, a whole
+  // document) is attached as a file too, so the field keeps the person's own words.
   const onPaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
     const pasted = [...e.clipboardData.files];
-    if (!pasted.length) return;
-    if (!e.clipboardData.getData("text/plain")) e.preventDefault();
+    const words = e.clipboardData.getData("text/plain");
+    if (!pasted.length) {
+      if (!isLongPaste(words)) return;
+      e.preventDefault();
+      return addFiles(conversationId, [new File([words], t("composer.pastedText"), { type: "text/plain" })]);
+    }
+    if (!words) e.preventDefault();
     addFiles(conversationId, pasted);
   };
 
   const pick = (i: number) => (suggestions.length ? choose(suggestions[i]) : chooseMention(mentions[i]));
 
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === "Escape" && reply && !options) clearReply(conversationId);
+    // Handled here (preventDefault): the panels beside the chat stay open.
+    if (e.key === "Escape" && reply && !options) {
+      e.preventDefault();
+      clearReply(conversationId);
+    }
     if (e.nativeEvent.isComposing || e.keyCode === 229) return;
     if (options) {
       if (e.key === "ArrowDown") {
@@ -346,6 +347,17 @@ export function DefaultComposer({ conversationId, placeholder }: { conversationI
         e.preventDefault();
         return setDismissed(true);
       }
+    }
+    // Up in an empty field: the last message comes back, to correct and send again.
+    if (e.key === "ArrowUp" && !text && !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey) {
+      const again = lastOwnText(conv.messages);
+      if (again) {
+        e.preventDefault();
+        setText(again);
+        setCaret(again.length);
+        requestAnimationFrame(() => ta.current?.setSelectionRange(again.length, again.length));
+      }
+      return;
     }
     if (e.key === "Enter" && !e.shiftKey && (!mobileMode || e.metaKey)) {
       e.preventDefault();
@@ -451,9 +463,11 @@ export function DefaultComposer({ conversationId, placeholder }: { conversationI
             rows={1}
             value={text}
             onChange={(e) => {
+              const at = e.target.selectionStart ?? e.target.value.length;
               setText(e.target.value);
-              setCaret(e.target.selectionStart ?? e.target.value.length);
+              setCaret(at);
               setMicNote(null);
+              watched(e.target.value, at);
             }}
             onSelect={(e) => setCaret(e.currentTarget.selectionStart ?? 0)}
             onKeyDown={onKeyDown}

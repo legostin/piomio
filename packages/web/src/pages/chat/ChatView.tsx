@@ -1,18 +1,21 @@
 // A conversation: top bar (agent and title, or a group's members), scrolling message list with history loading, composer.
-// Files dropped anywhere on it go to the composer.
+// Files dropped anywhere on it go to the composer. What came while the person was reading above starts under a "New"
+// line, and the button that leads to the latest message counts it; a dialog opened with unread messages opens at that
+// line. An agent's empty dialog offers its typical requests as buttons.
 
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
-import { ArrowDown, Check, Paperclip, Pencil, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Check, Paperclip, Pencil, X } from "lucide-react";
 import type { Message } from "@piomio/shared";
 import { useStore } from "../../lib/store";
 import { stickAfterScroll } from "../../lib/stick";
 import { errorText } from "../../lib/api";
-import { agents, conversations, ensureAgents, loadMessages, loadOlder, showingDialog, updateConversation, useConversationMessages } from "../../state/app";
+import { agents, conversations, ensureAgents, groups, loadMessages, loadOlder, showingDialog, team, updateConversation, useConversationMessages } from "../../state/app";
+import { newSince, unreadStart } from "../../lib/unread-line";
 import { showDetails } from "../../state/prefs";
 import { messageJumps } from "../../state/reply-navigation";
 import { toast } from "../../state/toast";
 import { addFiles } from "../../state/attachments";
-import { Button, EmptyState, ErrorNote, IconButton, Input, Spinner } from "../../components/ui";
+import { Button, cx, EmptyState, ErrorNote, IconButton, Input, Spinner } from "../../components/ui";
 import { AgentAvatar } from "../../components/AgentAvatar";
 import { TopBar } from "../../components/Layout";
 import { useComposerInsetRef } from "../../components/LiveViewWindow";
@@ -25,7 +28,7 @@ import { BrainWaitLine } from "./LiveStep";
 import { pickToolRenderer } from "../../plugins/registry";
 import { usePluginRegistry } from "../../plugins/slots";
 import { LatestDraftCards } from "./AgentDraftCard";
-import { Composer } from "./Composer";
+import { Composer, useSend } from "./Composer";
 
 /** Messages closer than this by one author read as one run. */
 const GROUP_MS = 5 * 60_000;
@@ -124,6 +127,25 @@ export function ChatView({
   const lastId = useRef<string | undefined>(undefined);
   const lastTop = useRef(0);
   const [showDown, setShowDown] = useState(false);
+  // What the person has not seen yet: `seen` is the last message that was on screen at the bottom ("" before all of
+  // them), `line` the message the "New" line stands above, `fresh` how many came since.
+  const seen = useRef<string | undefined>(undefined);
+  const [line, setLine] = useState<string | undefined>(undefined);
+  const lineSeen = useRef(true);
+  const [freshIn, setFreshIn] = useState({ id: "", n: 0 });
+  const fresh = freshIn.id === conversationId ? freshIn.n : 0;
+  const setFresh = (n: number) => setFreshIn((f) => (f.id === conversationId && f.n === n ? f : { id: conversationId, n }));
+  const lineEl = useRef<HTMLDivElement>(null);
+  // How much was unread when the dialog opened: read while rendering, before the read mark clears it.
+  const unreadAtOpen = useRef<{ id: string; n: number } | undefined>(undefined);
+  if (unreadAtOpen.current?.id !== conversationId) {
+    const n = team.get()?.find((m) => m.conversationId === conversationId)?.unread ?? groups.get()?.find((g) => g.conversationId === conversationId)?.unread ?? 0;
+    unreadAtOpen.current = { id: conversationId, n };
+    seen.current = undefined;
+    lineSeen.current = true;
+  }
+  const openedAtLine = useRef<string | undefined>(undefined);
+  const send = useSend(conversationId);
   const composerArea = useComposerInsetRef();
   const [dropping, setDropping] = useState(false);
   // dragenter/dragleave fire for every child the pointer crosses: count them.
@@ -182,6 +204,13 @@ export function ChatView({
     });
   };
 
+  /** The person is at the latest message: nothing is new any more; the line stays where it was until more comes. */
+  const caughtUp = () => {
+    seen.current = conv.messages[conv.messages.length - 1]?.id;
+    lineSeen.current = true;
+    setFresh(0);
+  };
+
   const onScroll = () => {
     const el = scroller.current;
     if (!el) return;
@@ -189,6 +218,7 @@ export function ChatView({
     if (!jumping.current) stick.current = stickAfterScroll(stick.current, lastTop.current, el);
     lastTop.current = el.scrollTop;
     setShowDown(fromBottom > 400);
+    if (stick.current && fromBottom < 8) caughtUp();
     if (!jumping.current && el.scrollTop < 60 && conv.hasMore && !conv.loadingOlder && prevHeight.current === null) older();
   };
 
@@ -207,15 +237,60 @@ export function ChatView({
   const rows = useMemo(() => {
     let prev: Message | undefined;
     return conv.messages.map((m) => {
-      if (!messageShown(m, details, (tool) => !!pickToolRenderer(contributions, tool)?.inline)) return { m, grouped: false, day: undefined };
+      if (!messageShown(m, details, (tool) => !!pickToolRenderer(contributions, tool)?.inline)) return { m, grouped: false, day: undefined, shown: false };
       const day = dayOf(m.createdAt);
       const newDay = !prev || dayOf(prev.createdAt) !== day;
       const author = authorOf(m);
       const grouped = !newDay && !!prev && !!author && author === authorOf(prev) && Date.parse(m.createdAt) - Date.parse(prev.createdAt) < GROUP_MS;
       prev = m;
-      return { m, grouped, day: newDay ? dayLabel(m.createdAt) : undefined };
+      return { m, grouped, day: newDay ? dayLabel(m.createdAt) : undefined, shown: true };
     });
   }, [conv.messages, details, contributions]);
+
+  // The "New" line and the count. A dialog opened with unread messages gets its line above the first of them; later
+  // the line moves to what comes while the person reads above. Their own message takes the line away.
+  useLayoutEffect(() => {
+    // The device's own copy shows first; what is unread comes with the hub's answer.
+    if (!conv.loaded || conv.loading) return;
+    const marks = rows.map((r) => ({ id: r.m.id, own: r.m.role === "user" && !r.m.agentId, shown: r.shown }));
+    const last = marks[marks.length - 1];
+    if (openedAtLine.current !== conversationId) {
+      openedAtLine.current = conversationId;
+      const start = unreadStart(marks, unreadAtOpen.current?.n ?? 0);
+      seen.current = start ? start.seen : last?.id;
+      lineSeen.current = !start;
+      setLine(start?.first);
+      setFresh(start ? newSince(marks, start.seen).length : 0);
+      return;
+    }
+    if (stick.current && !jumping.current && (lineSeen.current || last?.own)) {
+      if (last?.own) setLine(undefined);
+      lineSeen.current = true;
+      seen.current = last?.id;
+      setFresh(0);
+      return;
+    }
+    const news = newSince(marks, seen.current);
+    setFresh(news.length);
+    if (news.length && lineSeen.current) {
+      lineSeen.current = false;
+      setLine(news[0].id);
+    }
+  }, [rows, conv.loaded, conv.loading, conversationId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Opened with unread messages that do not fit on the screen: the view starts at the line, not at the very end.
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    const at = lineEl.current;
+    if (!el || !at || lineSeen.current || !stick.current) return;
+    const top = at.getBoundingClientRect().top - el.getBoundingClientRect().top;
+    if (top < 12) {
+      stick.current = false;
+      el.scrollTop += top - 12;
+      lastTop.current = el.scrollTop;
+    } else caughtUp();
+    // Only when the line appears: later growth must not pull the view back to it.
+  }, [line]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     <div
@@ -294,7 +369,23 @@ export function ChatView({
                     </>
                   }
                 />
-              ) : (
+              ) : null}
+              {host && !dock && !!host.starters?.length ? (
+                <div className="animate-in mx-auto -mt-8 flex w-full max-w-md flex-col gap-1.5 px-6 pb-6" aria-label={t("chat.starters")}>
+                  {host.starters.slice(0, 3).map((s) => (
+                    <button
+                      key={s}
+                      type="button"
+                      onClick={() => send(s).catch((e) => toast(errorText(e), "error"))}
+                      className="press group flex items-center gap-2 rounded-lg border border-border bg-surface px-3 py-2 text-left text-[13px] text-fg shadow-card hover:border-muted/60 hover:bg-row-hover"
+                    >
+                      <span className="min-w-0 flex-1">{s}</span>
+                      <ArrowUp className="size-3.5 shrink-0 text-muted opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100" />
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+              {host ? null : (
                 <EmptyState icon={isGroup ? "users" : "sparkles"} title={isGroup ? t("group.emptyTitle") : t("chat.empty")} hint={emptyHint ?? groupHint ?? t("chat.emptyHint")} />
               )}
             </div>
@@ -307,6 +398,11 @@ export function ChatView({
                     <span className="day-chip">{day}</span>
                   </div>
                 )}
+                {line === m.id && (
+                  <div ref={lineEl} className="new-sep" role="separator" aria-label={t("chat.newLine")}>
+                    <span>{t("chat.newLine")}</span>
+                  </div>
+                )}
                 <MessageView message={m} agent={m.agentId ? agentById.get(m.agentId) : undefined} grouped={grouped} fresh={!!opened.current && !opened.current.has(m.id)} />
               </Fragment>
             ))}
@@ -315,16 +411,21 @@ export function ChatView({
           {isGroup && <GroupFloor conversationId={conversationId} />}
           {bottom}
         </div>
-        {showDown && (
+        {(showDown || fresh > 0) && (
           <button
             type="button"
             onClick={() => {
               stick.current = true;
               scroller.current?.scrollTo({ top: scroller.current.scrollHeight, behavior: "smooth" });
             }}
-            aria-label={t("chat.scrollDown")}
-            className="glass press animate-pop sticky bottom-3 left-full mr-4 ml-auto flex size-9 items-center justify-center rounded-full border border-hairline text-muted shadow-pop hover:text-fg"
+            aria-label={fresh > 0 ? t("chat.toLatestNew", { n: fresh }) : t("chat.scrollDown")}
+            title={fresh > 0 ? t("chat.toLatestNew", { n: fresh }) : t("chat.scrollDown")}
+            className={cx(
+              "glass press animate-pop sticky bottom-3 left-full mr-4 ml-auto flex h-9 min-w-9 items-center justify-center gap-1.5 rounded-full border border-hairline shadow-pop hover:text-fg",
+              fresh > 0 ? "px-3 text-fg" : "text-muted",
+            )}
           >
+            {fresh > 0 && <span className="text-[12px] font-semibold tabular-nums">{fresh > 99 ? "99+" : fresh}</span>}
             <ArrowDown className="size-4" />
           </button>
         )}

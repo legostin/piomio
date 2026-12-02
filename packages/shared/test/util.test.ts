@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isPublicHttpUrl, renderTemplate } from "../src/util.ts";
+import { exactStarters, isPublicHttpUrl, parseStarters, renderTemplate } from "../src/util.ts";
 
 describe("renderTemplate", () => {
   it("fills fields, nested fields and the host of URL fields", () => {
@@ -10,6 +10,30 @@ describe("renderTemplate", () => {
     expect(renderTemplate("{label|host}", input)).toBe("Pay");
     expect(renderTemplate("[{missing|host}]", input)).toBe("[]");
     expect(renderTemplate("{label|upper}", input)).toBe("{label|upper}");
+  });
+});
+
+describe("an agent's starters", () => {
+  const long = "x".repeat(81);
+
+  it("keeps up to three single lines of at most 80 characters, trimmed, each once", () => {
+    expect(parseStarters(["  Find flights to Lisbon  ", "Сравни три пылесоса", "x".repeat(80)])).toEqual(["Find flights to Lisbon", "Сравни три пылесоса", "x".repeat(80)]);
+    // What does not fit a button is dropped, the rest stays; a fourth one is left out.
+    expect(parseStarters(["", "   ", long, "two\nlines", 7, null, "One", "One", "Two"])).toEqual(["One", "Two"]);
+    expect(parseStarters(["a", "b", "c", "d"])).toEqual(["a", "b", "c"]);
+    // Characters, not UTF-16 units.
+    expect(parseStarters(["🙂".repeat(80)])).toEqual(["🙂".repeat(80)]);
+  });
+
+  it("is nothing when nothing is left", () => {
+    for (const v of [undefined, null, "Find flights", {}, [], ["", long]]) expect(parseStarters(v)).toBeUndefined();
+  });
+
+  it("takes a tool call's or a form's list only whole", () => {
+    expect(exactStarters([" a ", "b"])).toEqual(["a", "b"]);
+    expect(exactStarters([])).toEqual([]);
+    expect(exactStarters(null)).toEqual([]);
+    for (const v of ["a", ["a", long], ["a", "a"], ["a", "b", "c", "d"], ["a\nb"], [1]]) expect(exactStarters(v)).toBeUndefined();
   });
 });
 

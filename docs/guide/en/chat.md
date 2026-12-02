@@ -19,13 +19,39 @@ The sidebar has three tabs: **Agents**, **Groups** and **Channels**. A dot on a 
 - **Groups**: chats with several agents at once (see [Group chats](#group-chats) below). Each group has a menu too, and **Archive · N** at the end holds the groups you put away.
 - **Channels**: news feeds an agent edits for you, see [Channels](channels.md).
 
-Below the tabs are **Inbox**, **Tasks** (with a live count of active tasks) and **Settings**. Tasks and the Inbox are covered in [Tasks, schedules and the Inbox](tasks.md).
+A row whose chat holds text you have not sent shows it as **Draft:** in place of the last message. Drop a file on a row and it is attached in that chat, which opens so you can add what to do with it.
+
+The strip of icons along the left edge holds **Inbox**, **Tasks** (with a dot while tasks are active), the live views and **Settings**. Tasks and the Inbox are covered in [Tasks, schedules and the Inbox](tasks.md).
+
+### Search and keys
+
+**Search** above the team list (⌘K on a Mac, Ctrl+K elsewhere) finds agents, groups, settings sections and actions. It also writes to an agent without opening its chat:
+
+- press Tab on an agent's row, type the request and press Enter;
+- or type the agent's name and the request in one line, "Researcher find last week's papers", and press Enter. The start of the name is enough when only one agent is called so.
+
+The message goes to that agent's dialog, you stay where you are, and the reply waits there as unread.
+
+| Keys | What they do |
+| --- | --- |
+| ⌘1–⌘9 | Open that chat of the sidebar's open tab, counting from the top |
+| ⌘↑ and ⌘↓ | The chat above and below the open one |
+| Esc | Closes the panel on the right: the settings, a live view, a plugin's pane |
+| ↑ in an empty field | Brings your last message back to correct and send again |
+
+On Windows and Linux hold Ctrl instead of ⌘. The number keys work in the desktop app; a browser keeps them for its own tabs. While the field has text, ⌘↑ and ⌘↓ move the caret as usual.
 
 ## Talking to an agent
 
 Type in the field at the bottom and press Enter. Shift+Enter starts a new line. On the phone Return is a new line and the arrow button sends. What you typed but did not send stays in the field when you switch chats.
 
-Opening a chat and starting to type gets the agent's brain ready, so the first reply comes sooner.
+Opening a chat and starting to type gets the agent's brain ready, so the first reply comes sooner. The agent's face in the header looks at what you type and blinks when its reply lands.
+
+An agent's empty dialog offers three requests typical for it as buttons; a tap sends one. They are written when the agent is made, see [Agents and the team](agents.md).
+
+### New messages
+
+Scroll up to read, and the chat stays where you are while replies arrive. A button at the bottom right leads to the latest message and counts what came meanwhile; a **New** line marks where it starts. A dialog you open with unread messages opens at that line.
 
 ### Several messages in a row
 
@@ -132,7 +158,9 @@ There are three ways to send a file:
 
 - the paperclip (**Attach files**) next to the field;
 - paste: a screenshot or a copied file goes in as an attachment;
-- drop files anywhere on the chat (**Drop files here to send them**).
+- drop files anywhere on the chat (**Drop files here to send them**), or on an agent's or a group's row in the sidebar.
+
+A long pasted text (from about 4000 characters or 60 lines: a log, a whole document) is attached as a text file instead of filling the field, so the field keeps your own words.
 
 Files upload at once, with a progress bar on each chip. A failed one gets a retry button; any of them can be removed before you send. You can send up to 10 files per message, each up to 25 MB, with or without text.
 

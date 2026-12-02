@@ -7,7 +7,7 @@
    lib/desktop.ts. `titlebar:` utilities make room for them. */
 @custom-variant titlebar (&:where(.owl-titlebar, .owl-titlebar *));
 
-/* window.rs positions the traffic lights 34pt down. Reserve their full height plus clearance.
+/* window.rs centres the traffic lights 27.5pt down. Reserve their full height plus clearance.
    Panels cover this strip themselves; moving a fixed overlay's top would expose the chat behind it.
    applyDesktopDocument removes owl-titlebar in native fullscreen. iOS keeps its own safe-area insets. */
 :root {
@@ -27,6 +27,10 @@ html.owl-titlebar #root {
   height: var(--owl-titlebar-height);
   flex: 0 0 auto;
   background: var(--bg);
+}
+/* Over a dimmed window (the command palette): only the place the window is dragged from, nothing painted. */
+.window-titlebar.is-clear {
+  background: transparent;
 }
 /* A translating/scaling/fading panel briefly exposes underlying content at the window's top edge. */
 .owl-titlebar .window-overlay {
@@ -598,6 +602,23 @@ html.owl-titlebar #root {
     color: var(--muted);
   }
 
+  /* Where the unread begins in a dialog: a line in the colour of what is live, its word at the right end. */
+  .new-sep {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    margin-block: -0.35rem;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--live);
+  }
+  .new-sep::before {
+    content: "";
+    flex: 1;
+    height: 1px;
+    background: color-mix(in srgb, var(--live) 55%, transparent);
+  }
+
   /* Icons: a little lighter than the set's default line, so they sit with the text. */
   .lucide[stroke-width="2"] {
     stroke-width: 1.75;
@@ -781,6 +802,13 @@ html.owl-titlebar #root {
   .owl-avatar:hover .owl-eye {
     animation: owl-blink-once 0.36s ease-in-out;
   }
+  /* The face in a dialog's header: its eyes follow what the person types, and it blinks twice when its reply lands. */
+  .owl-gaze {
+    transition: transform 0.22s var(--ease-out);
+  }
+  .owl-blinks .owl-eye {
+    animation: owl-blink-once 0.36s ease-in-out 2;
+  }
   /* At work: it looks around and blinks, and glows in its own colour. */
   @keyframes owl-look {
     0%,
@@ -899,12 +927,16 @@ html.owl-titlebar #root {
     .owl-alive .owl-eye,
     .owl-alive .owl-smile,
     .owl-mark .owl-eye,
+    .owl-blinks .owl-eye,
     .typing-dot,
     .live-dot {
       animation: none;
     }
     .press:active {
       transform: none;
+    }
+    .owl-gaze {
+      transform: none !important;
     }
   }
 }

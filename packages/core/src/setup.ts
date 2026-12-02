@@ -323,7 +323,7 @@ export class SetupGuide {
         'Then call `hub_setup_update` with step "identity" and status "done".',
       team:
         'team: ask who else should join their team right away, with quick replies (`show_choices`): 3–4 roles that would help them (a secretary, a researcher, a programmer, a finance helper…; leave out roles the team already has, see `hub_agents_list`) and "nobody for now". ' +
-        "Put each one they pick together with `hub_agent_draft`, one at a time, and create it on their yes. " +
+        "Put each one they pick together with `hub_agent_draft` (three starters for each), one at a time, and create it on their yes. " +
         'When nobody more is wanted, call `hub_setup_update` with step "team" and status "done" ("skipped" if they wanted nobody).',
       telegram:
         'telegram: Telegram for messages and approvals on the phone. The user creates a bot with @BotFather (https://t.me/BotFather, /newbot) and gets its token; then call `hub_plugin_setup` with id "telegram": its card takes the token (and creates the vault first if there is none). Afterwards ask them to message the bot.',

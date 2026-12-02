@@ -3,16 +3,19 @@
 // new-agent form, "New group" the form for a chat with several agents, "New channel" the form for a channel.
 // The default agent sits large on top, the pinned under it; every agent and group chat has a menu (right click, a long
 // press, "⋯"), and the archived ones wait behind "Archive · N" at the end of their tab. The always-on companion (Pio)
-// flies beside the default agent.
+// flies beside the default agent. A row whose chat holds unsent text shows it ("Draft: …"); a file dropped on a row is
+// attached in that chat, which opens for the words to go with it.
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { Link, useLocation } from "wouter";
 import { Archive, ArrowLeft, ChevronRight, Pin, Plus, Sparkles, Star, UsersRound } from "lucide-react";
 import type { AgentDef, GroupChat, TeamMember } from "@piomio/shared";
 import { useStore } from "../../lib/store";
 import { shortTime } from "../../lib/format";
 import { agentPath, companionOf, groupOrder, groupPath, teamOrder } from "../../lib/team";
-import { agents, ensureAgents, ensureGroups, ensureTeam, groups, session, team } from "../../state/app";
+import { agents, ensureAgents, ensureGroups, ensureTeam, groups, session, team, useSelector } from "../../state/app";
+import { addFiles } from "../../state/attachments";
+import { draftLine, drafts } from "../../state/drafts";
 import { ensureFeeds, feeds, unreadPosts } from "../../state/feeds";
 import { addAgent } from "../../state/panel";
 import { askInChat } from "../../state/ask";
@@ -36,6 +39,51 @@ function useMenuTriggers(id: string, menu: Pick<AgentMenuApi | GroupMenuApi, "op
     onContextMenu: (e: React.MouseEvent<HTMLElement>) => {
       e.preventDefault();
       menu.open(id, menuAnchorFor(e));
+    },
+  };
+}
+
+/** The unsent text of a chat that is not the open one, as one line; "" without any. */
+function useDraft(conversationId: string | undefined, active: boolean): string {
+  return useSelector(drafts, (all) => (active || !conversationId ? "" : draftLine(all[conversationId])));
+}
+
+/**
+ * Files dragged onto a row: the row lights up, and dropped they are attached in its chat (uploading at once), which
+ * opens so the person adds what to do with them. Nothing without a chat (an archived agent's row).
+ */
+function useFileDrop(conversationId: string | undefined, href: string, onNavigate?: () => void) {
+  const [over, setOver] = useState(false);
+  const depth = useRef(0);
+  const [, navigate] = useLocation();
+  const carries = (e: DragEvent) => !!conversationId && [...e.dataTransfer.types].includes("Files");
+  return {
+    over,
+    handlers: {
+      onDragEnter: (e: DragEvent) => {
+        if (!carries(e)) return;
+        e.preventDefault();
+        depth.current++;
+        setOver(true);
+      },
+      onDragOver: (e: DragEvent) => {
+        if (!carries(e)) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = "copy";
+      },
+      onDragLeave: () => {
+        depth.current = Math.max(0, depth.current - 1);
+        if (!depth.current) setOver(false);
+      },
+      onDrop: (e: DragEvent) => {
+        if (!carries(e) || !conversationId) return;
+        e.preventDefault();
+        depth.current = 0;
+        setOver(false);
+        addFiles(conversationId, [...e.dataTransfer.files]);
+        navigate(href);
+        onNavigate?.();
+      },
     },
   };
 }
@@ -69,9 +117,17 @@ function MemberRow({
   const last = member?.lastMessage;
   const preview = last ? (last.role === "user" ? t("team.you", { text: last.text }) : last.text) : agent.description || t("team.noMessages");
   const triggers = useMenuTriggers(agent.id, menu);
+  const draft = useDraft(member?.conversationId, active);
+  const drop = useFileDrop(agent.archived ? undefined : member?.conversationId, href, onNavigate);
   return (
-    <div className="group/agent relative">
-      <Link href={href} onClick={onNavigate} aria-current={active ? "page" : undefined} className={cx(rowClass(active), NO_CALLOUT, !active && menu.openFor === agent.id && "bg-row-hover")} {...triggers}>
+    <div className="group/agent relative" {...drop.handlers}>
+      <Link
+        href={href}
+        onClick={onNavigate}
+        aria-current={active ? "page" : undefined}
+        className={cx(rowClass(active), NO_CALLOUT, !active && menu.openFor === agent.id && "bg-row-hover", drop.over && "bg-row-hover ring-1 ring-fg/25 ring-inset")}
+        {...triggers}
+      >
         <AgentAvatar avatar={agent.avatar} id={agent.id} name={agent.name} size={30} running={running} className={agent.archived ? "opacity-75 saturate-50" : undefined} />
         <RowText
           title={agent.name}
@@ -79,7 +135,8 @@ function MemberRow({
           time={last ? shortTime(last.createdAt) : undefined}
           unread={unread}
           running={running ? t("team.working") : undefined}
-          preview={preview}
+          preview={drop.over ? t("team.dropFile") : preview}
+          draft={drop.over ? undefined : draft}
           pinned={member?.pinned !== undefined && !agent.archived}
           menuOpen={menu.openFor === agent.id}
         />
@@ -180,7 +237,28 @@ function rowClass(active: boolean): string {
  * Name and time, then the last line (or what is happening now) and what is unread. In a row with a menu the time gives
  * way to the menu's button on hover (`menuOpen`: while the menu is open too).
  */
-function RowText({ title, mark, time, unread, running, preview, pinned, menuOpen }: { title: string; mark?: React.ReactNode; time?: string; unread: number; running?: string; preview: string; pinned?: boolean; menuOpen?: boolean }) {
+function RowText({
+  title,
+  mark,
+  time,
+  unread,
+  running,
+  preview,
+  draft,
+  pinned,
+  menuOpen,
+}: {
+  title: string;
+  mark?: React.ReactNode;
+  time?: string;
+  unread: number;
+  running?: string;
+  preview: string;
+  /** Unsent text waiting in the chat: shown in place of the last line. */
+  draft?: string;
+  pinned?: boolean;
+  menuOpen?: boolean;
+}) {
   return (
     <span className="min-w-0 flex-1">
       <span className="flex items-baseline gap-2">
@@ -205,6 +283,10 @@ function RowText({ title, mark, time, unread, running, preview, pinned, menuOpen
           <span className="min-w-0 flex-1 truncate text-[12px]">
             <span className="text-working">{running}</span>
           </span>
+        ) : draft ? (
+          <span className="min-w-0 flex-1 truncate text-[12px] text-muted">
+            <span className="font-medium text-fg">{t("team.draft")}</span> {draft}
+          </span>
         ) : (
           <span className={cx("min-w-0 flex-1 truncate text-[12px]", unread ? "text-fg" : "text-muted")}>{preview}</span>
         )}
@@ -228,13 +310,15 @@ function GroupRow({ group, byId, active, menu, onNavigate }: { group: GroupChat;
     : members.map((m) => m.name).join(", ");
   const triggers = useMenuTriggers(group.conversationId, menu);
   const menuOpen = menu.openFor === group.conversationId;
+  const draft = useDraft(group.conversationId, active);
+  const drop = useFileDrop(group.archived ? undefined : group.conversationId, groupPath(group.conversationId), onNavigate);
   return (
-    <div className="group/agent relative">
+    <div className="group/agent relative" {...drop.handlers}>
       <Link
         href={groupPath(group.conversationId)}
         onClick={onNavigate}
         aria-current={active ? "page" : undefined}
-        className={cx(rowClass(active), NO_CALLOUT, !active && menuOpen && "bg-row-hover")}
+        className={cx(rowClass(active), NO_CALLOUT, !active && menuOpen && "bg-row-hover", drop.over && "bg-row-hover ring-1 ring-fg/25 ring-inset")}
         {...triggers}
       >
         <AvatarPair
@@ -249,7 +333,8 @@ function GroupRow({ group, byId, active, menu, onNavigate }: { group: GroupChat;
           time={last ? shortTime(last.createdAt) : undefined}
           unread={group.unread}
           running={group.running ? (speaker ? t("group.speaking", { name: name(speaker) }) : t("team.working")) : undefined}
-          preview={preview}
+          preview={drop.over ? t("team.dropFile") : preview}
+          draft={drop.over ? undefined : draft}
           menuOpen={menuOpen}
         />
       </Link>

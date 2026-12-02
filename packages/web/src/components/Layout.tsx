@@ -1,7 +1,8 @@
-// App shell, kept minimal: a slim rail at the left edge (the mark, the Inbox, tasks, the live views, the settings), the
-// team beside it under a search row, right on the canvas (each agent with its dialog, then group chats, then the machines and what runs
-// there; both in a drawer on phones), and the current view as a sheet on the canvas, with the settings panel as a
-// second sheet beside it. Views put their own slim top bar (TopBar): the view's
+// App shell, kept minimal: on the canvas, a top strip level with the view's top bar (the mark and the search; in the
+// Mac window its buttons take the mark's place and the window is dragged from here), under it a slim rail (the Inbox,
+// tasks, the live views, the settings) and the team beside it (each agent with its dialog, then group chats, then the
+// machines and what runs there); all of it in a drawer on phones. The current view is a sheet on the canvas, with the
+// settings panel as a second sheet beside it. Views put their own slim top bar (TopBar): the view's
 // own content and only the status that needs the person right now.
 
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
@@ -18,7 +19,8 @@ import { liveWindow, liveWindowActions } from "../plugins/liveview";
 import { cx, IconButton } from "./ui";
 import { dragRegion } from "../lib/desktop";
 import { ApprovalsBadge, ConnectionBadge, VaultBadge } from "./StatusBadges";
-import { CommandPalette, openPalette } from "./CommandPalette";
+import { CommandPalette, openPalette, paletteOpen } from "./CommandPalette";
+import { MOD, useShortcuts } from "./shortcuts";
 import { Icon } from "./icon";
 import { LiveViewWindow } from "./LiveViewWindow";
 import { SettingsPanel } from "./SettingsPanel";
@@ -35,13 +37,13 @@ interface Shell {
 }
 const ShellContext = createContext<Shell>({ openDrawer: () => {}, pane: false, togglePane: () => {} });
 
-/** The mark at the top of the rail: its eye says whether the hub answers. */
+/** The mark: its eye says whether the hub answers. */
 function Brand() {
   const c = useStore(connection);
   const s = useStore(session);
   const mood: OwlMood = c === "open" ? "awake" : c === "offline" ? "asleep" : "sleepy";
   return (
-    <Link href="/" className="press mb-2 flex size-8 shrink-0 items-center justify-center" title={s?.version ? `Piomio ${s.version}` : "Piomio"} aria-label="Piomio">
+    <Link href="/" className="press flex size-8 shrink-0 items-center justify-center" title={s?.version ? `Piomio ${s.version}` : "Piomio"} aria-label="Piomio">
       <OwlMark size={24} mood={mood} />
     </Link>
   );
@@ -49,7 +51,6 @@ function Brand() {
 
 /** Find anything: opens the command palette (agents, sections, actions). */
 function SearchRow() {
-  const mac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
   return (
     <button
       type="button"
@@ -59,14 +60,15 @@ function SearchRow() {
     >
       <Search className="size-[15px] shrink-0" />
       <span className="min-w-0 flex-1 truncate">{t("common.search")}</span>
-      <kbd className="shrink-0 font-mono text-[10.5px] text-muted/80 max-md:hidden">{mac ? "⌘K" : "Ctrl K"}</kbd>
+      <kbd className="shrink-0 font-mono text-[10.5px] text-muted/80 max-md:hidden">{MOD}K</kbd>
     </button>
   );
 }
 
 /**
  * The slim rail left of the sidebar: the Inbox and tasks on top, then the plugins' live views (the agents' browser),
- * the settings at the bottom; their names on hover.
+ * the settings at the bottom; their names on hover. In the Mac window the mark leads it: the window's buttons sit
+ * where the strip shows it elsewhere.
  */
 function Rail({ onNavigate }: { onNavigate?: () => void }) {
   const s = useStore(session);
@@ -88,8 +90,10 @@ function Rail({ onNavigate }: { onNavigate?: () => void }) {
     onNavigate?.();
   };
   return (
-    <nav className="flex w-[48px] shrink-0 flex-col items-center gap-1 pt-2.5 pb-2.5 titlebar:pt-[42px]">
-      <Brand />
+    <nav {...dragRegion(true)} className="flex w-[48px] shrink-0 flex-col items-center gap-1 pb-2.5">
+      <div className="mb-1.5 hidden titlebar:block">
+        <Brand />
+      </div>
       <button type="button" onClick={() => open(inboxOpen, "notifications")} aria-pressed={inboxOpen} aria-label={t("nav.notifications")} title={t("nav.notifications")} className={item(inboxOpen)}>
         <Inbox className="size-[18px]" />
         {!!s?.inboxUnread && (
@@ -132,6 +136,34 @@ function Rail({ onNavigate }: { onNavigate?: () => void }) {
         <Settings className="size-[18px]" />
       </button>
     </nav>
+  );
+}
+
+/**
+ * The left column: the strip (the mark and the search on the top bar's centre line; the Mac window's buttons instead
+ * of the mark), then the rail and the team. `onClose`: it is the phones' drawer.
+ */
+function SideColumn({ className, onNavigate, onClose }: { className?: string; onNavigate?: () => void; onClose?: () => void }) {
+  return (
+    <div className={cx("flex-col", className)}>
+      <div {...dragRegion(true)} className="flex h-[55px] shrink-0 items-center gap-1 pr-2.5 titlebar:pl-[84px]">
+        <div className="flex w-[48px] shrink-0 justify-center titlebar:hidden">
+          <Brand />
+        </div>
+        <SearchRow />
+        {onClose && (
+          <IconButton label={t("layout.closeMenu")} onClick={onClose} className="size-8">
+            <X className="size-5" />
+          </IconButton>
+        )}
+      </div>
+      <div className="flex min-h-0 flex-1">
+        <Rail onNavigate={onNavigate} />
+        <aside className="flex min-w-0 flex-1 flex-col">
+          <Sidebar onNavigate={onNavigate} />
+        </aside>
+      </div>
+    </div>
   );
 }
 
@@ -186,7 +218,7 @@ export function HeaderActions() {
 export function TopBar({ children }: { children?: ReactNode }) {
   const shell = useContext(ShellContext);
   return (
-    <header {...dragRegion(true)} className="glass @container/top relative z-20 flex h-12 shrink-0 items-center gap-1.5 border-b border-hairline px-2 sm:px-3 titlebar:max-md:h-14 titlebar:max-md:pt-2 titlebar:max-md:pl-24">
+    <header {...dragRegion(true)} className="glass @container/top relative z-20 flex h-12 shrink-0 items-center gap-1.5 border-b border-hairline px-2 sm:px-3 titlebar:max-md:h-[55px] titlebar:max-md:pl-[88px]">
       <IconButton label={t("layout.menu")} onClick={shell.openDrawer} className="size-8 md:hidden">
         <Menu className="size-[18px]" />
       </IconButton>
@@ -215,36 +247,37 @@ export function Layout({ children }: { children: ReactNode }) {
     }
   }, [pane]);
   useEffect(() => setDrawer(false), [loc]);
+  useShortcuts();
+  // Escape closes the plugins' side pane when nothing above it takes the key (a menu, a dialog, the settings panel, a
+  // live view, the search): those close first, one per press.
+  const paneOpen = pane && panes.length > 0;
+  useEffect(() => {
+    if (!paneOpen) return;
+    let taken = false;
+    const before = (e: KeyboardEvent) => {
+      if (e.key === "Escape") taken = panel.get().open || !!liveWindow.get().expanded || paletteOpen() || !!document.querySelector("[role=dialog],[role=menu],[role=listbox]");
+    };
+    const after = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !taken && !e.defaultPrevented) setPane(false);
+    };
+    window.addEventListener("keydown", before, true);
+    window.addEventListener("keydown", after);
+    return () => {
+      window.removeEventListener("keydown", before, true);
+      window.removeEventListener("keydown", after);
+    };
+  }, [paneOpen]);
 
   return (
     <ShellContext.Provider value={{ openDrawer: () => setDrawer(true), pane, togglePane: () => setPane((v) => !v) }}>
       {/* The shell never scrolls as a whole: it holds what escapes its panels (relative) and cannot be scrolled (clip). */}
       <div {...dragRegion()} className="relative flex h-dvh overflow-clip bg-canvas">
-        <div className="hidden shrink-0 md:flex">
-          <Rail />
-          <aside className="flex w-[248px] flex-col">
-            <div className="flex px-2.5 pt-2.5 pb-2 titlebar:pt-[42px]">
-              <SearchRow />
-            </div>
-            <Sidebar />
-          </aside>
-        </div>
+        <SideColumn className="hidden w-[296px] shrink-0 md:flex" />
 
         {drawer && (
           <div className="fixed inset-0 z-40 md:hidden">
             <div className="animate-fade absolute inset-0 bg-scrim" onClick={() => setDrawer(false)} />
-            <div className="animate-in absolute inset-y-0 left-0 flex w-[88%] max-w-[340px] bg-canvas shadow-pop">
-              <Rail onNavigate={() => setDrawer(false)} />
-              <aside className="flex min-w-0 flex-1 flex-col">
-                <div className="flex items-center gap-1 px-2.5 pt-2.5 pb-2 titlebar:pt-[42px]">
-                  <SearchRow />
-                  <IconButton label={t("layout.closeMenu")} onClick={() => setDrawer(false)} className="size-8">
-                    <X className="size-5" />
-                  </IconButton>
-                </div>
-                <Sidebar onNavigate={() => setDrawer(false)} />
-              </aside>
-            </div>
+            <SideColumn className="animate-in absolute inset-y-0 left-0 flex w-[88%] max-w-[340px] bg-canvas shadow-pop" onNavigate={() => setDrawer(false)} onClose={() => setDrawer(false)} />
           </div>
         )}
 

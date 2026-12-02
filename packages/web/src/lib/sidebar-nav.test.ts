@@ -1,0 +1,43 @@
+import { describe, expect, it } from "vitest";
+import type { AgentDef, Feed, GroupChat, TeamMember } from "@piomio/shared";
+import { neighbour, sidebarPaths, type SidebarLists } from "./sidebar-nav.ts";
+
+const agent = (id: string, extra: Partial<AgentDef> = {}) => ({ id, name: id, ...extra }) as AgentDef;
+const member = (agentId: string, at: string, extra: Partial<TeamMember> = {}) =>
+  ({ agentId, conversationId: `c-${agentId}`, lastActivityAt: at, lastMessage: { role: "assistant", text: "x", createdAt: at }, running: false, unread: 0, ...extra }) as TeamMember;
+
+const lists: SidebarLists = {
+  tab: "agents",
+  agents: [agent("dev"), agent("main"), agent("old", { archived: true }), agent("pio", { companion: true }), agent("research")],
+  members: [member("dev", "2026-12-01"), member("main", "2026-11-01"), member("research", "2026-12-02")],
+  groups: [
+    { conversationId: "g1", title: "A", members: [], lastActivityAt: "2026-11-01", unread: 0, running: false, speaking: [] } as unknown as GroupChat,
+    { conversationId: "g2", title: "B", members: [], lastActivityAt: "2026-12-01", unread: 0, running: false, speaking: [] } as unknown as GroupChat,
+    { conversationId: "g3", title: "C", members: [], lastActivityAt: "2026-12-02", unread: 0, running: false, speaking: [], archived: true } as unknown as GroupChat,
+  ],
+  feeds: [{ id: "news" } as Feed],
+  defaultAgent: "main",
+};
+
+describe("the chats the shortcuts walk through", () => {
+  it("the agents' tab: the default agent first, then by the latest message; nobody archived, no companion", () => {
+    expect(sidebarPaths(lists)).toEqual(["/", "/agent/research", "/agent/dev"]);
+  });
+
+  it("the groups' and the channels' tabs", () => {
+    expect(sidebarPaths({ ...lists, tab: "groups" })).toEqual(["/chat/g2", "/chat/g1"]);
+    expect(sidebarPaths({ ...lists, tab: "channels" })).toEqual(["/channels/news"]);
+  });
+
+  it("the chat above and below the open one, stopping at the ends", () => {
+    const paths = ["/", "/agent/research", "/agent/dev"];
+    expect(neighbour(paths, "/", 1)).toBe("/agent/research");
+    expect(neighbour(paths, "/agent/research?x=1", -1)).toBe("/");
+    expect(neighbour(paths, "/", -1)).toBeUndefined();
+    expect(neighbour(paths, "/agent/dev", 1)).toBeUndefined();
+    // From a page outside the list: the first one going down, the last going up.
+    expect(neighbour(paths, "/tasks", 1)).toBe("/");
+    expect(neighbour(paths, "/tasks", -1)).toBe("/agent/dev");
+    expect(neighbour([], "/", 1)).toBeUndefined();
+  });
+});

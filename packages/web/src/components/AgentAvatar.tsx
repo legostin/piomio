@@ -1,6 +1,7 @@
 // Agent avatar: a flat shape in the agent's colour with two eyes. The shape and colour are picked when the agent is
 // created; the face comes from its id (@piomio/shared/avatar), so every agent, old ones too, has one and keeps it. The
 // phone app draws its own (AgentAvatarView.swift). An agent at work looks around and blinks; pointed at, it blinks.
+// The face in a dialog's header also looks at what the person types (`look`) and blinks when its reply lands (`blink`).
 
 import type { AgentAvatar as Avatar, AvatarColor, AvatarShape } from "@piomio/shared";
 import { AVATAR_EYES, AVATAR_PALETTE, avatarFace, defaultAvatar, type AvatarFace } from "@piomio/shared/avatar";
@@ -112,6 +113,8 @@ export function AgentAvatar({
   size = 28,
   className,
   running = false,
+  look,
+  blink = false,
 }: {
   avatar?: Avatar;
   /** The agent's id: its face, and a stable avatar when it has none. */
@@ -123,15 +126,21 @@ export function AgentAvatar({
   initial?: boolean;
   /** At work: it looks around and blinks. */
   running?: boolean;
+  /** Where the eyes turn, in the face's own 40-unit box (state/typing.ts: lookToward). */
+  look?: { x: number; y: number };
+  /** It blinks twice, once (the reply has come). */
+  blink?: boolean;
 }) {
   const key = id ?? name ?? "agent";
   const a = avatar ?? defaultAvatar(key);
   const face = avatarFace(key);
   const pal = AVATAR_PALETTE[a.color] ?? AVATAR_PALETTE.slate;
   return (
-    <svg viewBox="0 0 40 40" width={size} height={size} className={cx("owl-avatar shrink-0 overflow-visible", running && "owl-alive", className)} role="img" aria-label={name}>
+    <svg viewBox="0 0 40 40" width={size} height={size} className={cx("owl-avatar shrink-0 overflow-visible", running && "owl-alive", blink && "owl-blinks", className)} role="img" aria-label={name}>
       <AvatarShapeSvg shape={a.shape} fill={pal.bottom} />
-      <Eyes shape={a.shape} face={face} size={size} />
+      <g className="owl-gaze" style={look && (look.x || look.y) ? { transform: `translate(${look.x}px, ${look.y}px)` } : undefined}>
+        <Eyes shape={a.shape} face={face} size={size} />
+      </g>
     </svg>
   );
 }
