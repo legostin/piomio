@@ -524,9 +524,9 @@ describe("the saved library", () => {
     const storage = new Map<string, unknown>();
     const { h } = await open({ storage });
     const saved = await h.invokeText("save", { kind: "request", name: "List items", folder: "Shop", request: { url: "{{base}}/echo", query: { page: "1" }, headers: { Accept: "application/json" } } });
-    expect(saved).toMatch(/Saved "List items":\nGET \{\{base\}\}\/echo\n  \?page=1\n  Accept: application\/json\nRun it with http_get and saved: "List items"\./);
+    expect(saved).toMatch(/Saved "List items":\nGET \{\{base\}\}\/echo\n  \?page=1\n  Accept: application\/json\nParameters:\n  base \(required\)\nRun it with http_get, saved: "List items" and vars: \{"base": …\}\./);
     await h.invoke("save", { kind: "request", name: "Create item", request: { method: "POST", url: `${a.base}/echo`, body: { name: "{{name}}" } } });
-    expect(await h.invokeText("saved", {})).toBe(["Saved requests:", `- Create item: POST ${a.base}/echo`, "- Shop / List items: GET {{base}}/echo", "No environments."].join("\n"));
+    expect(await h.invokeText("saved", {})).toBe(["Saved requests:", `- Create item: POST ${a.base}/echo; params: name (required)`, "- Shop / List items: GET {{base}}/echo; params: base (required)", "No environments."].join("\n"));
 
     await h.invoke("get", { saved: "list ITEMS", vars: { base: a.base }, query: { page: "3" }, headers: { accept: "text/plain" } });
     expect(a.seen[0].url).toBe("/echo?page=3");
@@ -537,7 +537,9 @@ describe("the saved library", () => {
 
     // Saving under the same name changes it and keeps what was not named.
     await h.invoke("save", { kind: "request", name: "list items", request: { query: { page: "9" } } });
-    expect(await h.invokeText("saved", { name: "List items" })).toBe('Saved request "list items" in "Shop":\nGET {{base}}/echo\n  ?page=9\n  Accept: application/json');
+    expect(await h.invokeText("saved", { name: "List items" })).toBe(
+      'Saved request "list items" in "Shop":\nGET {{base}}/echo\n  ?page=9\n  Accept: application/json\nParameters:\n  base (required)\nRun it with http_get, saved: "list items" and vars: {"base": …}.',
+    );
     expect(storage.size).toBe(2);
 
     expect(await h.invokeText("save", { kind: "request", name: "Nothing" })).toMatch(/Give `request` or `fromHistory`/);
@@ -568,6 +570,106 @@ describe("the saved library", () => {
     expect(await h.invokeText("save", { kind: "environment", name: "Prod", active: false })).toBe('Environment "Prod": base, region.');
     expect(await h.invokeText("save", { kind: "environment", name: "Prod", remove: true })).toBe('Removed the environment "Prod".');
     expect(await h.invokeText("save", { kind: "environment", name: "Prod", remove: true })).toMatch(/no environment/i);
+  });
+});
+
+describe("parameters", () => {
+  const BODY = '{"photo": {"url": "{{photoUrl}}"}, "caption": "{{caption}}", "count": {{count}}, "tags": {{tags}}}';
+
+  it("says what a saved request needs, and runs it with only that", async () => {
+    const { h, entry, idOf } = await open();
+    await h.invoke("save", { kind: "environment", name: "Local", vars: { base: a.base }, active: true });
+    const made = await h.invokeText("save", {
+      kind: "request",
+      name: "Upload photo",
+      folder: "Photos",
+      request: { method: "POST", url: "{{base}}/echo?size={{size}}", body: BODY, bodyType: "json" },
+      params: { photoUrl: "The photo's public address", caption: { default: "", description: "Text under it" }, size: { default: "m" }, gone: "Not in the request" },
+    });
+    expect(made).toContain('Run it with http_send, saved: "Upload photo" and vars: {"photoUrl": …, "count": …, "tags": …}.');
+    const line = '- Photos / Upload photo: POST {{base}}/echo?size={{size}}; params: size (default "m"), photoUrl (required; The photo\'s public address), caption (default ""; Text under it), count (required), tags (required)';
+    expect((await h.invokeText("saved", {})).split("\n")).toContain(line);
+    const full = await h.invokeText("saved", { name: "upload photo" });
+    expect(full).toContain('Parameters:\n  size (default "m")\n  photoUrl (required): The photo\'s public address\n  caption (default ""): Text under it\n  count (required)\n  tags (required)\n  base: from the environment "Local"');
+
+    // Values that are not strings go in as JSON; a quote in a string stays inside it.
+    const sent = await h.invokeText("send", { saved: "upload photo", vars: { photoUrl: 'https://cdn.example/a "b".jpg', count: 5, tags: ["x", "y"] } });
+    expect(a.seen[0].url).toBe("/echo?size=m");
+    expect(JSON.parse(a.seen[0].body)).toEqual({ photo: { url: 'https://cdn.example/a "b".jpg' }, caption: "", count: 5, tags: ["x", "y"] });
+    const e = await entry(idOf(sent));
+    expect(e.vars).toEqual({ photoUrl: 'https://cdn.example/a "b".jpg', count: "5", tags: '["x","y"]' });
+    expect(await h.invokeText("history", { id: e.id })).toContain('Parameters given: photoUrl=https://cdn.example/a "b".jpg, count=5, tags=["x","y"]');
+
+    // The call before the environment, the environment before a default.
+    await h.invoke("save", { kind: "environment", name: "Local", vars: { size: "l" } });
+    await h.invoke("send", { saved: "Upload photo", vars: { photoUrl: "u", count: 1, tags: [] } });
+    expect(a.seen[1].url).toBe("/echo?size=l");
+    await h.invoke("send", { saved: "Upload photo", vars: { photoUrl: "u", count: 1, tags: [], size: "xl", caption: "Hi" } });
+    expect(a.seen[2].url).toBe("/echo?size=xl");
+    expect(JSON.parse(a.seen[2].body).caption).toBe("Hi");
+
+    // A GET sends no body, so the body's names need no value.
+    await h.invoke("send", { saved: "Upload photo", method: "GET", vars: { size: "s" } });
+    expect(a.seen[3]).toMatchObject({ method: "GET", url: "/echo?size=s", body: "" });
+    a.seen.length = 3;
+
+    const missing = await h.invoke("send", { saved: "Upload photo" });
+    expect((missing.content[0] as any).text).toMatch(/no value.*photoUrl, count, tags/i);
+    expect(a.seen).toHaveLength(3);
+
+    // Saving over it keeps the parameters not named, changes the named, removes a null one.
+    await h.invoke("save", { kind: "request", name: "Upload photo", params: { size: { default: "s" }, caption: null } });
+    const after = await h.invokeText("saved", { name: "Upload photo" });
+    expect(after).toContain('size: from the environment "Local", default "s"');
+    expect(after).toContain("photoUrl (required): The photo's public address");
+    expect(after).toContain("caption (required)");
+  });
+
+  it("turns a request that was sent into one that takes parameters", async () => {
+    const { h, idOf } = await open();
+    const cat = "https://cdn.example/cat.jpg";
+    const text = await h.invokeText("send", {
+      url: `${a.base}/echo?v=1&img=${encodeURIComponent(cat)}`,
+      headers: { "X-Photo": cat },
+      body: '{"photo": "https:\\/\\/cdn.example\\/cat.jpg", "other": "keep"}',
+    });
+    const made = await h.invokeText("save", { kind: "request", name: "Cat", fromHistory: idOf(text), params: { photo: { from: cat, description: "The photo" } } });
+    expect(made).toContain("photo: 3 places became {{photo}}.");
+    // The address's encoded value moves to the query, which is encoded when it leaves; a plain value stays.
+    expect(made).toContain(`POST ${a.base}/echo?v=1\n  ?img={{photo}}\n  X-Photo: {{photo}}\n  body (json): {"photo": "{{photo}}", "other": "keep"}`);
+
+    // A value with "&" and "#" stays one value.
+    const dog = "https://cdn.example/dog.jpg?x=3&y=4#top";
+    await h.invoke("send", { saved: "Cat", vars: { photo: dog } });
+    const seen = a.seen[1];
+    const query = new URL(seen.url, "http://x").searchParams;
+    expect([...query.keys()]).toEqual(["v", "img"]);
+    expect(query.get("img")).toBe(dog);
+    expect(seen.headers["x-photo"]).toBe(dog);
+    expect(JSON.parse(seen.body)).toEqual({ photo: dog, other: "keep" });
+
+    expect(await h.invokeText("save", { kind: "request", name: "Cat", params: { size: { from: "nothing-like-this" } } })).toMatch(/nothing-like-this.{0,3} is not in the request/);
+  });
+
+  it("takes values and defaults from the page, and keeps the parameters it saves", async () => {
+    const { h } = await open();
+    const request = { method: "POST", url: `${a.base}/echo`, body: '{"u": "{{u}}", "n": {{n}}}', bodyType: "json" };
+    const sent = await h.http({ method: "POST", path: "/send", body: { request, vars: { u: "x" }, params: [{ name: "n", default: "7" }, { name: "zzz", description: "Not there" }] } });
+    expect(JSON.parse(a.seen[0].body)).toEqual({ u: "x", n: 7 });
+    expect((sent.body as Entry).vars).toEqual({ u: "x" });
+    // The entry opens again with the defaults it was sent with.
+    const entryId = (sent.body as Entry).id;
+    expect(((await h.http({ path: `/history/${entryId}` })).body as Entry).params).toEqual([{ name: "n", default: "7" }]);
+
+    const made = await h.http({ method: "POST", path: "/requests", body: { name: "Count", request, params: [{ name: "n", default: "7", description: "How many" }, { name: "zzz", description: "Not there" }, { name: "u" }] } });
+    expect((made.body as any).params).toEqual([{ name: "n", description: "How many", default: "7" }]);
+    const id = (made.body as any).id;
+    const renamed = await h.http({ method: "PUT", path: `/requests/${id}`, body: { name: "Count 2" } });
+    expect((renamed.body as any).params).toEqual([{ name: "n", description: "How many", default: "7" }]);
+    expect(((await h.http({ path: "/state" })).body as any).requests[0].params).toHaveLength(1);
+
+    // Saved from the history by an agent, it keeps them too.
+    expect(await h.invokeText("save", { kind: "request", name: "From page", fromHistory: entryId })).toContain('n (default "7")');
   });
 });
 

@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import type { PluginContext } from "@piomio/plugin-sdk";
 import { ClientError } from "./errors.ts";
 import { formEncode } from "./vars.ts";
-import { BODY_TYPES, METHODS, type BodyType, type Environment, type Method, type Pair, type RequestSpec, type SavedRequest } from "./types.ts";
+import { BODY_TYPES, METHODS, templateNames, type BodyType, type Environment, type Method, type Pair, type Param, type RequestSpec, type SavedRequest } from "./types.ts";
 
 type Storage = PluginContext["storage"];
 
@@ -17,6 +17,8 @@ const MAX_VALUE = 16 * 1024;
 /** A request body written by hand or by an agent. */
 export const MAX_BODY = 2 * 1024 * 1024;
 const VAR_NAME = /^[\w.-]{1,64}$/;
+const MAX_PARAMS = 100;
+const MAX_DESCRIPTION = 500;
 
 const same = (a: string, b: string): boolean => a.trim().toLowerCase() === b.trim().toLowerCase();
 
@@ -103,6 +105,32 @@ export function cleanVars(raw: unknown): Record<string, string> {
   return out;
 }
 
+/**
+ * A request's parameters from the page's list (`[{name, description, default}]`) or a model's object (name → a
+ * description, or `{description, default}`; null is skipped). One that says nothing is left out: the name in the
+ * request already makes it a parameter.
+ */
+export function cleanParams(raw: unknown): Param[] {
+  const entries: Array<[string, unknown]> = Array.isArray(raw)
+    ? raw.filter((p) => p && typeof p === "object").map((p) => [String((p as Param).name ?? ""), p])
+    : raw && typeof raw === "object"
+      ? Object.entries(raw)
+      : [];
+  const out = new Map<string, Param>();
+  for (const [rawName, v] of entries) {
+    const name = rawName.trim();
+    if (!name || v === null || v === undefined) continue;
+    if (!VAR_NAME.test(name)) throw new ClientError("badVarName", { name: name.slice(0, 80) });
+    const o = (typeof v === "string" ? { description: v } : typeof v === "object" ? v : {}) as Record<string, unknown>;
+    const description = String(o.description ?? "").replace(/\s+/g, " ").trim().slice(0, MAX_DESCRIPTION);
+    const value = o.default === undefined || o.default === null ? undefined : (typeof o.default === "string" ? o.default : JSON.stringify(o.default)).slice(0, MAX_VALUE);
+    if (!description && value === undefined) continue;
+    out.set(name, { name, ...(description ? { description } : {}), ...(value !== undefined ? { default: value } : {}) });
+  }
+  if (out.size > MAX_PARAMS) throw new ClientError("tooMany", { max: MAX_PARAMS });
+  return [...out.values()];
+}
+
 export class Saved {
   requests = new Map<string, SavedRequest>();
   environments = new Map<string, Environment>();
@@ -160,8 +188,11 @@ export class Saved {
     return this.active ? this.environments.get(this.active) : undefined;
   }
 
-  /** A new request, or with `id` (or the name of one that exists and `replace`) a changed one. */
-  async saveRequest(input: { id?: string; name: unknown; folder?: unknown; request: RequestSpec; replace?: boolean }): Promise<SavedRequest> {
+  /**
+   * A new request, or with `id` (or the name of one that exists and `replace`) a changed one. `params` unset keeps the
+   * ones it had; only those for names the request still holds are kept.
+   */
+  async saveRequest(input: { id?: string; name: unknown; folder?: unknown; request: RequestSpec; params?: Param[]; replace?: boolean }): Promise<SavedRequest> {
     const name = cleanName(input.name);
     const folder = String(input.folder ?? "").replace(/\s+/g, " ").trim().slice(0, MAX_NAME);
     const taken = [...this.requests.values()].find((r) => same(r.name, name));
@@ -169,11 +200,14 @@ export class Saved {
     if (input.id && !current) throw new ClientError("requestNotFound", { name: input.id });
     if (!current && taken && input.replace) current = taken;
     if (taken && taken.id !== current?.id) throw new ClientError("nameTaken", { name });
+    const names = new Set(templateNames(input.request));
+    const params = (input.params ?? current?.params ?? []).filter((p) => names.has(p.name));
     const saved: SavedRequest = {
       id: current?.id ?? `r_${randomUUID().replace(/-/g, "").slice(0, 10)}`,
       name,
       ...(folder ? { folder } : {}),
       request: input.request,
+      ...(params.length ? { params } : {}),
       updatedAt: Date.now(),
     };
     this.requests.set(saved.id, saved);

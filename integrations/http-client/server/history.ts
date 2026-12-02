@@ -37,6 +37,9 @@ export function searchText(e: Entry): string {
   return [
     `${e.method} ${e.url}`,
     e.saved ?? "",
+    Object.entries(e.vars ?? {})
+      .map(([k, v]) => `${k}=${v}`)
+      .join("\n"),
     pairs(e.request.headers),
     (e.request.body ?? "").slice(0, INDEXED_REQUEST),
     e.response ? `${e.response.status} ${e.response.statusText}` : "",
