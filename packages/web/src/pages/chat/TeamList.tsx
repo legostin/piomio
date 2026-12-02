@@ -191,7 +191,7 @@ function RowText({ title, mark, time, unread, running, preview, pinned, menuOpen
         {time && (
           <span
             className={cx(
-              "shrink-0 font-mono text-[10.5px] tabular-nums transition-opacity",
+              "shrink-0 text-[11px] tabular-nums transition-opacity",
               unread ? "text-fg" : "text-muted",
               menuOpen === undefined ? undefined : menuOpen ? "opacity-0" : "group-hover/agent:opacity-0 group-has-[:focus-visible]/agent:opacity-0",
             )}

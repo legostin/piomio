@@ -70,7 +70,7 @@ You plan meals for the family. Ask about allergies once, remember them, and keep
 
 ## Making a new agent
 
-Tell the assistant: "make an agent for recipes". Or press **Add agent** at the end of the team list (also **New agent** on the Agents page and in the command palette, Ctrl+K or Cmd+K). A short setup chat opens with the first question already there: "What should the new agent do? Describe its job in a sentence or two, and I'll put it together."
+Tell the assistant: "make an agent for recipes". Or press **Add agent** at the end of the team list (also **New agent** on the Agents page and in the command palette: **Search** above the team list, Ctrl+K or Cmd+K). A short setup chat opens with the first question already there: "What should the new agent do? Describe its job in a sentence or two, and I'll put it together."
 
 1. Answer in your own words. The assistant asks only what is missing, one short message at a time, starting with a name.
 2. A **New agent** card appears: face, name and description. Pick **Colour** and **Shape** on the card, or leave them.

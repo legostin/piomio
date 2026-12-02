@@ -425,15 +425,16 @@ export function DefaultComposer({ conversationId, placeholder }: { conversationI
           </div>
         )}
         {files.length > 0 && <AttachmentChips conversationId={conversationId} files={files} />}
-        <div className="flex items-end gap-1">
+        {/* A computer: the text on top, the tools in a row under it. A phone keeps one row. */}
+        <div className="flex flex-wrap items-end gap-x-1 mobile:flex-nowrap">
           <button
             type="button"
             onClick={() => picker.current?.click()}
             title={t("composer.attach")}
             aria-label={t("composer.attach")}
-            className="press inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-muted hover:bg-surface-2 hover:text-fg"
+            className="press order-2 inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-muted hover:bg-row-hover hover:text-fg mobile:order-none"
           >
-            <Paperclip className="size-[18px]" />
+            <Paperclip className="size-[17px]" />
           </button>
           <input
             ref={picker}
@@ -460,9 +461,9 @@ export function DefaultComposer({ conversationId, placeholder }: { conversationI
             readOnly={listening}
             placeholder={listening ? t("composer.listening") : placeholder ? placeholder : isGroup ? t(mobileMode ? "composer.groupPlaceholderShort" : "composer.groupPlaceholder") : mobileMode ? t("composer.placeholderShort") : t("composer.placeholder")}
             aria-label={t("composer.message")}
-            className="max-h-[40vh] min-h-9 flex-1 resize-none overflow-hidden bg-transparent py-1.5 text-[14px] leading-relaxed outline-none focus-visible:outline-none placeholder:text-muted/80"
+            className="order-1 max-h-[40vh] min-h-9 flex-1 basis-full resize-none overflow-hidden bg-transparent px-2 pt-1.5 pb-1 text-[14px] leading-relaxed outline-none focus-visible:outline-none placeholder:text-muted/80 mobile:order-none mobile:basis-0 mobile:px-0 mobile:py-1.5"
           />
-          <div className="flex shrink-0 items-center gap-1 pb-0.5">
+          <div className="order-3 ml-auto flex shrink-0 items-center gap-1 mobile:order-none mobile:ml-0 mobile:pb-0.5">
             <ComposerActions conversationId={conversationId} />
             {native && showMic && (
               <MicButton
@@ -483,7 +484,7 @@ export function DefaultComposer({ conversationId, placeholder }: { conversationI
                 disabled={stopping}
                 title={t("composer.stop")}
                 aria-label={t("composer.stop")}
-                className="press animate-pop inline-flex size-8 items-center justify-center rounded-lg bg-fg text-bg hover:opacity-90 disabled:opacity-50"
+                className="press animate-pop inline-flex size-8 items-center justify-center rounded-lg border border-border text-fg hover:bg-row-hover disabled:opacity-50"
               >
                 <Square className="size-3 fill-current" />
               </button>
@@ -497,7 +498,7 @@ export function DefaultComposer({ conversationId, placeholder }: { conversationI
                 aria-label={t("composer.send")}
                 className={cx(
                   "press inline-flex size-8 items-center justify-center rounded-lg transition-[background,color] duration-150",
-                  sendable && !busy ? "candy" : "bg-surface-2 text-muted/70",
+                  sendable && !busy ? "candy" : "bg-surface-2 text-muted/60",
                 )}
               >
                 <ArrowUp className="size-[18px]" strokeWidth={2.4} />

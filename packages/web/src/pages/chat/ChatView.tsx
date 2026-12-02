@@ -303,7 +303,7 @@ export function ChatView({
             {rows.map(({ m, grouped, day }) => (
               <Fragment key={m.id}>
                 {day && (
-                  <div className="flex justify-center">
+                  <div className="day-sep">
                     <span className="day-chip">{day}</span>
                   </div>
                 )}
