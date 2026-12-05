@@ -2,6 +2,8 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import type { AgentDef } from "@piomio/shared";
+import { SkillsBlock } from "./AbilitiesTab";
+import { AccessView } from "./AccessTab";
 import { AgentSettings, AgentSettingsView } from "./AgentSettings";
 import { CharacterView } from "./CharacterTab";
 import { OldModel } from "./ThinkingTab";
@@ -82,5 +84,47 @@ describe("the Thinking tab", () => {
     const html = renderToStaticMarkup(createElement(OldModel, { model: "opus", onRemove() {} }));
     expect(html).toContain("Exact model for everything: opus");
     expect(html).toContain("Remove");
+  });
+});
+
+const skills = [
+  { name: "post", agents: ["smm"] },
+  { name: "digest", agents: ["smm", "leo"] },
+  { name: "pdf", agents: [] },
+  { name: "audit", agents: ["leo"] },
+];
+const block = (agent = { id: "smm", skills: ["*"] }) => renderToStaticMarkup(createElement(SkillsBlock, { agent, skills, names: { leo: "Leo", smm: "SMM" }, onHolders() {}, onOpenSkills() {} }));
+const access = (over: Partial<AgentDef>) => renderToStaticMarkup(createElement(AccessView, { agent: { ...leo, ...over }, onStrict() {}, folders: "FOLDERS" }));
+
+describe("the Abilities tab", () => {
+  it("lists its own skills: one it shares can be taken away, one only it has goes to the team instead", () => {
+    const html = block();
+    expect(html).toContain("digest");
+    expect(html).toContain("also Leo");
+    expect(html.match(/Take away/g)).toHaveLength(1);
+    expect(html.match(/Give to the whole team/g)).toHaveLength(1);
+    expect(html).toContain("1 skill of the whole team");
+    expect(html).toContain("Give a skill");
+    expect(html).not.toContain("pdf");
+    expect(html).not.toContain("left out by its skill patterns");
+  });
+
+  it("says when its own patterns leave a skill it holds out", () => {
+    expect(block({ id: "smm", skills: ["post*"] })).toContain("left out by its skill patterns");
+  });
+
+  it("an agent with no skill of its own says so in a line", () => {
+    expect(block({ id: "nobody", skills: [] })).toContain("No skills of its own yet");
+  });
+});
+
+describe("the Access tab", () => {
+  it("strict mode is a switch; another profile is named and left alone", () => {
+    expect(access({ policyProfile: "strict" })).toMatch(/aria-checked="true"/);
+    expect(access({ policyProfile: "default" })).toMatch(/aria-checked="false"/);
+    expect(access({ policyProfile: "default" })).not.toContain("Policy profile");
+    expect(access({ policyProfile: "kiosk" })).toContain("Policy profile: kiosk");
+    expect(access({ policyProfile: "kiosk" })).toMatch(/aria-checked="false"/);
+    expect(access({})).toContain("FOLDERS");
   });
 });

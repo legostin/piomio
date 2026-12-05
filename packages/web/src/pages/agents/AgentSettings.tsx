@@ -14,6 +14,8 @@ import { t } from "../../i18n";
 import { AgentAvatar } from "../../components/AgentAvatar";
 import { Button, Loading, Segmented } from "../../components/ui";
 import { run } from "../chat/AgentMenu";
+import { AbilitiesTab } from "./AbilitiesTab";
+import { AccessTab } from "./AccessTab";
 import { CharacterTab } from "./CharacterTab";
 import { ProfileTab } from "./ProfileTab";
 import { ThinkingTab } from "./ThinkingTab";
@@ -59,8 +61,10 @@ function Body({ agent, tab }: { agent: AgentDef; tab: AgentTab }) {
       return <CharacterTab agent={agent} />;
     case "thinking":
       return <ThinkingTab agent={agent} />;
-    default:
-      return null;
+    case "abilities":
+      return <AbilitiesTab agent={agent} />;
+    case "access":
+      return <AccessTab agent={agent} />;
   }
 }
 
