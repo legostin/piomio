@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { AgentDef } from "@piomio/shared";
 import { AgentSettings, AgentSettingsView } from "./AgentSettings";
 import { CharacterView } from "./CharacterTab";
+import { OldModel } from "./ThinkingTab";
 
 vi.mock("../../state/app", async () => {
   const { createStore, Emitter } = await import("../../lib/store");
@@ -73,5 +74,13 @@ describe("the Character tab", () => {
     expect(html.match(/role="radio"/g)).toHaveLength(3);
     expect(html).toContain("Triggers");
     expect(html).toContain('value="30"');
+  });
+});
+
+describe("the Thinking tab", () => {
+  it("names the model from before presets, with a way to take it away", () => {
+    const html = renderToStaticMarkup(createElement(OldModel, { model: "opus", onRemove() {} }));
+    expect(html).toContain("Exact model for everything: opus");
+    expect(html).toContain("Remove");
   });
 });

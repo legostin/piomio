@@ -16,6 +16,7 @@ import { Button, Loading, Segmented } from "../../components/ui";
 import { run } from "../chat/AgentMenu";
 import { CharacterTab } from "./CharacterTab";
 import { ProfileTab } from "./ProfileTab";
+import { ThinkingTab } from "./ThinkingTab";
 
 /** The page without its stores: the head, the tabs, and the open tab's body as children. */
 export function AgentSettingsView(p: { agent: AgentDef; tab: AgentTab; onTab: (t: AgentTab) => void; onAsk: () => void; onRestore?: () => void; children: ReactNode }): ReactElement {
@@ -56,6 +57,8 @@ function Body({ agent, tab }: { agent: AgentDef; tab: AgentTab }) {
       return <ProfileTab agent={agent} />;
     case "character":
       return <CharacterTab agent={agent} />;
+    case "thinking":
+      return <ThinkingTab agent={agent} />;
     default:
       return null;
   }

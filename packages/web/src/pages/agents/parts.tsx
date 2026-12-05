@@ -1,12 +1,13 @@
 // The parts an agent's settings are made of, shared by its page (AgentSettings.tsx), the agents list and the chat
 // cards: the look, the initiative, where it thinks.
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, CornerDownRight, Monitor, X } from "lucide-react";
 import type { AgentAvatar as AgentAvatarValue, Computer } from "@piomio/shared";
 import { AVATAR_COLORS, AVATAR_PALETTE, AVATAR_SHAPES } from "@piomio/shared/avatar";
 import { useStore } from "../../lib/store";
 import { api } from "../../lib/api";
+import { anywhereList, type WhereValue } from "../../lib/agent-settings";
 import { brainMachine, brainName, brainReady, brains, brainStatus, ensureBrains, findBrain, normalizeBrainRef } from "../../state/brains";
 import { t, type MessageKey } from "../../i18n";
 import { AgentAvatar } from "../../components/AgentAvatar";
@@ -25,7 +26,7 @@ export function useComputers(): Computer[] | undefined {
     let live = true;
     api
       .get<Computer[]>("/api/computers")
-      .then((l) => live && setList(l))
+      .then((l) => live && setList(Array.isArray(l) ? l : []))
       .catch(() => live && setList([]));
     return () => {
       live = false;
@@ -145,14 +146,23 @@ const chip = (on: boolean) =>
  * Where the agent thinks: anywhere (the first ready brain of an ordered list), or a computer and a brain on it, to
  * which it is then bound (AgentDef.machines): only there, and while that computer is off its chat says so.
  * Another replica of the hub that has no machine serving its computer (nothing runs there now) shows only when chosen.
+ * Every change is the caller's to save at once, so: a computer with no brain there is shown as tapped but not sent on
+ * (an agent bound to it could think with nothing), and "Anywhere" brings back the list the agent had before it was bound.
  */
-export function WhereItThinks({ value, onChange }: { value: { brains: string[]; machines: string[] }; onChange: (v: { brains: string[]; machines: string[] }) => void }) {
+export function WhereItThinks({ value, onChange }: { value: WhereValue; onChange: (v: WhereValue) => void }) {
   const list = useStore(brains);
   useEffect(() => ensureBrains(), []);
   const computers = useComputers();
+  // The "Anywhere" list as it last was while this is on screen: binding to a computer replaces it with one brain.
+  const remembered = useRef<string[]>(undefined);
+  useEffect(() => {
+    if (!value.machines.length) remembered.current = value.brains;
+  }, [value]);
+  // A computer tapped that has no brain: chosen for the eye only, until another choice.
+  const [empty, setEmpty] = useState<string>();
   if (!computers) return <Loading />;
   // The binding may name a computer by a machine that serves it: the chip is the computer's.
-  const chosen = value.machines[0] && (computerOf(value.machines[0], computers)?.id ?? value.machines[0]);
+  const chosen = empty ?? (value.machines[0] && (computerOf(value.machines[0], computers)?.id ?? value.machines[0]));
   const shown: Computer[] = [
     ...computers.filter((c) => !c.standby || c.id === chosen),
     ...value.machines.filter((id) => !computerOf(id, computers)).map((id) => ({ id, name: id, online: false })),
@@ -166,11 +176,17 @@ export function WhereItThinks({ value, onChange }: { value: { brains: string[]; 
     return on.filter((b, i) => on.findIndex((x) => brainKind(x.ref) === brainKind(b.ref)) === i);
   };
   const pick = (id: string | undefined) => {
-    if (!id) return onChange({ brains: value.brains, machines: [] });
+    if (!id) {
+      setEmpty(undefined);
+      if (value.machines.length) onChange({ brains: anywhereList(remembered.current, value.brains), machines: [] });
+      return;
+    }
     const there = brainsOn(id);
     const kept = value.brains.find((r) => there.some((b) => normalizeBrainRef(b.ref) === normalizeBrainRef(r)));
     const first = kept ?? there.find(brainReady)?.ref ?? there[0]?.ref;
-    onChange({ machines: [id], brains: first ? [first] : [] });
+    if (!first) return setEmpty(id);
+    setEmpty(undefined);
+    onChange({ machines: [id], brains: [first] });
   };
   const there = chosen ? brainsOn(chosen) : [];
   return (
