@@ -28,6 +28,7 @@
     "test:e2e": "playwright test",
     "build:node": "node scripts/build-node-bundle.mjs",
     "build:tailnet": "node scripts/build-tailnet.mjs",
+    "build:pty": "node scripts/build-pty.mjs",
     "package:desktop": "node packaging/desktop/build.mjs"
   },
   "devDependencies": {
