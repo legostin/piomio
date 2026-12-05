@@ -89,7 +89,15 @@ Talk to the agent itself: "call yourself Ada", "answer shorter", "show me how yo
 
 The three requests an empty dialog offers change the same way: tell the agent, or the assistant, "offer other requests at the start" or name your own.
 
-The same is on the **Agents** page: **Settings** → **Agents**. Each card shows the face, name, description and badges: the initiative, **built-in** or **yours**, the brain in use (for an agent bound to a computer, the computer and its brain: **LEGOSTIN-PC → Claude Code**), and the agent's own skills. **Edit** opens **Name**, the face, **Description**, **Prompt**, **Initiative** and **Where it thinks**; **More settings** adds **ID**, **Model**, **Policy profile**, **Tools**, **Skills**, **Background runs per day** and **Code mode**.
+The same is on the **Agents** page: **Settings** → **Agents**. Each card shows the face, name, description and badges: the initiative, **built-in** or **yours**, the brain in use (for an agent bound to a computer, the computer and its brain: **LEGOSTIN-PC → Claude Code**), and the agent's own skills. A card (or its **Edit**) opens the agent's own page, right there in the panel; **Agent settings** in the chat's menu opens the same page. It has five tabs:
+
+- **Profile**: **Name**, the face, **Description** and **Starters**, up to three short requests shown as buttons in the agent's empty chat. At the bottom: archive and delete.
+- **Character**: **Prompt**, **Initiative** and, for an agent that works on its own, **Background runs per day**; **Triggers** leads to what starts it.
+- **Thinking**: **Where it thinks** and **How it thinks**, a preset for each kind of work: chats, tasks, channels and schedules.
+- **Abilities**: **Its own skills**, **Tools** (**All tools** or **Only chosen**) and **Code mode**.
+- **Access**: **Folders** and **Strict mode**, where every change the agent makes on the computer asks you first.
+
+There is no Save button: a choice is saved when you make it, a text when you leave its field (Esc puts back what was there). **Change in the chat** at the top opens the agent's dialog instead.
 
 ## Initiative
 
@@ -131,7 +139,7 @@ Archiving or deleting the default agent first asks who takes its place.
 
 ## Agents on particular computers
 
-An agent can be bound to computers: "let the coder work only on my laptop". It then uses only those computers' brains, never others, and its tasks don't go anywhere else. While none of them is online, its dialog waits for one with a passing line in the chat and answers once it is back; after half an hour it says so instead, and you send your message again later. The same is under **Agent settings** → **Where it thinks**: pick a computer, then a brain on it, and the agent thinks only there, with that brain. **Anywhere** keeps the ordered list of brains instead. Computers are covered in [Machines and other computers](machines.md).
+An agent can be bound to computers: "let the coder work only on my laptop". It then uses only those computers' brains, never others, and its tasks don't go anywhere else. While none of them is online, its dialog waits for one with a passing line in the chat and answers once it is back; after half an hour it says so instead, and you send your message again later. The same is on the agent's page, in **Thinking** → **Where it thinks**: pick a computer, then a brain on it, and the agent thinks only there, with that brain. A computer where no brain is signed in can't be chosen: sign one in there first. **Anywhere** keeps the ordered list of brains instead, and brings back the list the agent had before. Choosing another brain here also changes what its chats and tasks think with: an exact model picked for the old brain goes away, the preset stays. Computers are covered in [Machines and other computers](machines.md).
 
 ## Project folders
 
@@ -142,7 +150,7 @@ An agent keeps two lists of folders:
 - **Reads and writes**: a project it works in, like its own folder.
 - **Reads**: a place it only looks at ("read my notes in ~/Documents/Notes", "look at the old project, don't touch it"). It reads there without asking, and a change there still asks you like anywhere else in your home.
 
-You see and change both lists on the agent itself: on its card in the chat (ask it "show your profile") and in its form under **Agents** → **Edit** → **Folders**. In the iPhone app the same two lists are under **Folders**: in the agent's menu (hold its row) and in its chat's **⋯** menu. **Add folder** takes the full path; with several computers you choose which one it is on. A folder you add there opens at once, with no card: it is your own act. The same folder added to the other list moves there.
+You see and change both lists on the agent itself: on its card in the chat (ask it "show your profile") and on its page: **Agents** → the agent → **Access** → **Folders**. In the iPhone app the same two lists are under **Folders**: in the agent's menu (hold its row) and in its chat's **⋯** menu. **Add folder** takes the full path; with several computers you choose which one it is on. A folder you add there opens at once, with no card: it is your own act. The same folder added to the other list moves there.
 
 On the hub's Mac a command that only reads (`cat`, `grep`, `git log`…) and has to run outside the sandbox needs no yes when every path it names lies in a folder on the **Reads** list: `cd ~/Documents/Notes && git log`. The agent cannot write there, so nothing it left can change what such a command does. In a **Reads and writes** folder the same commands run inside the sandbox without asking; outside it they are reviewed, see [Approvals and auto mode](approvals.md#the-brains-own-commands-and-files).
 
@@ -181,13 +189,14 @@ A skill is a set of instructions an agent loads when it needs it. A skill belong
 - A skill you teach an agent by showing it in the browser belongs to that agent (see [The browser and teach mode](browser.md)).
 - Say "give the invoices skill only to Ada" or "give it back to the whole team".
 - **Settings** → **Skills & commands** lists skills, commands and tools. Each skill shows who has it: **Whole team** or the agents' faces. Tap that line to decide in the chat.
+- On an agent's page, **Abilities** → **Its own skills** lists the skills that agent holds: **Take away**, **Give a skill** (one that other agents hold), or **Give to the whole team** for a skill only it has.
 - Your own skills are folders with a `SKILL.md` in `skills/` in the hub's data folder.
 
 ## Code mode
 
 Normally an agent calls its tools one at a time: each call is a step of the model, and each answer goes through it whole. With code mode on, the agent can also write a short script that calls the tools as functions and run it in one step: go through forty emails, look each sender up in the calendar, and bring back three lines. The answers stay in the script; the model reads only what the script returns. That is faster and spends less of the brain's limit when the work is many calls in a row or big answers of which little is needed.
 
-It is off by default and is set per agent. Say to the assistant "turn code mode on for Ada", or pick it in the agent's **More settings** → **Code mode**:
+It is off by default and is set per agent. Say to the assistant "turn code mode on for Ada", or pick it on the agent's page, in **Abilities** → **Code mode**:
 
 | Level | What changes |
 |---|---|
