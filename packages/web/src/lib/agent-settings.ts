@@ -1,7 +1,7 @@
 // The rules of an agent's settings page, as plain functions: what a change saves, what a block shows. No React here.
 import type { AgentDef, AgentThinking, ThinkingChoice, WorkKind } from "@piomio/shared";
 import { sameBrain } from "@piomio/shared/thinking";
-import { matchesAny } from "./glob.ts";
+import { matchesAny } from "./glob";
 
 export type AgentTab = "profile" | "character" | "thinking" | "abilities" | "access";
 export const AGENT_TABS: readonly AgentTab[] = ["profile", "character", "thinking", "abilities", "access"];

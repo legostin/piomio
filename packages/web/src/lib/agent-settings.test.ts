@@ -11,7 +11,7 @@ import {
   skillGroups,
   startersFrom,
   whereChange,
-} from "./agent-settings.ts";
+} from "./agent-settings";
 
 type Where = Pick<AgentDef, "brains" | "machines" | "thinking">;
 const agent = (over: Partial<Where> = {}): Where => ({ brains: ["claude-code@local", "codex@local"], machines: [], thinking: undefined, ...over });
