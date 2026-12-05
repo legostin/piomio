@@ -18,7 +18,9 @@
     "./hardware": "./src/hardware.ts",
     "./host-identity": "./src/host-identity.ts",
     "./agent-workspaces": "./src/agent-workspaces.ts",
-    "./thread-pool": "./src/thread-pool.ts"
+    "./thread-pool": "./src/thread-pool.ts",
+    "./minisign": "./src/minisign.ts",
+    "./pty": "./src/pty.ts"
   },
   "dependencies": {
     "yaml": "^2.9.1",
