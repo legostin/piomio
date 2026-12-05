@@ -1286,6 +1286,23 @@ export interface MachineInfo {
   terminals?: boolean;
 }
 
+/** A terminal kept by piomio-pty on one of the person's computers (core/src/terminals.ts). */
+export interface TerminalInfo {
+  id: string;
+  /** The computer as agents name it (the hub's own id, or a machine id). */
+  machine: string;
+  /** "agent": a project task's CLI session; "shell": a person's shell tab. */
+  kind: "agent" | "shell";
+  taskId?: string;
+  projectId?: string;
+  title: string;
+  /** "unreachable": its computer is offline now; the terminal may still run there. */
+  status: "running" | "exited" | "unreachable";
+  exitCode?: number;
+  createdAt: ISODate;
+  updatedAt: ISODate;
+}
+
 export interface Machine {
   id: string;
   name: string;
@@ -1798,6 +1815,7 @@ export type UiEvent =
   /** A set's items changed: re-read them. */
   | { type: "stream.items"; data: { id: string } }
   | { type: "task.updated"; data: Task }
+  | { type: "terminal.updated"; data: TerminalInfo }
   | { type: "notification.created"; data: Notification }
   | { type: "inbox.changed"; data: { unread: number } }
   | { type: "approval.pending"; data: { count: number } }

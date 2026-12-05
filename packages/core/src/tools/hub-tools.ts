@@ -63,6 +63,12 @@ export const AGENT_SETTABLE = [
 
 const SECRET_KEY = /key|token|secret|password/i;
 
+/** "local", "this", the hub's id or its computer's name: the hub's own computer, not a paired machine. */
+function isHubComputer(hub: Hub, name: string): boolean {
+  const n = name.trim().toLowerCase();
+  return ["local", "this", "here", "localhost"].includes(n) || n === hub.here().toLowerCase() || n === hub.machines.localName().toLowerCase();
+}
+
 /** Tools that only put a card in front of the user, who then decides: fine even after outside content was read. */
 const CARDS = new Set(["network_request", "secret_request", "plugin_setup", "agent_draft", "brain_login", "connect_device", "integration_connect"]);
 /** Tools that ask the person on a card of their own (what it installs, what it allows): no second card in front of it. */
@@ -1153,15 +1159,22 @@ export function registerHubTools(hub: Hub): void {
       effect: "external",
       approvalSummary: "%machines.commandsOnApproval%",
       description:
-        "Turn commands on or off on one of the person's connected computers (its own policy decides; the person says yes on a card). " +
+        "Turn commands on or off on one of the person's connected computers (its own policy decides; the person says yes on a card), or on the hub's own computer (\"local\"), where it lets the person open shell tabs in the Projects tab. " +
         "With commands on, the agents' brains there run commands (Claude Code's Bash, Kimi's, machine_exec) and auto mode checks each one as it does on this hub; " +
         "a task there that cannot run something it needs (Blender, a build) is the usual reason. Turning them off needs the card too.",
       inputSchema: obj({ machine: { type: "string", description: "Machine id or name" }, on: { type: "boolean", description: "true: allow commands; false: forbid them" } }, ["machine", "on"]),
     },
     async (i) => {
-      const m = hub.machines.find(String(i.machine ?? ""));
-      if (!m) return text(`No machine ${i.machine}. See machine_list.`, true);
+      const asked = String(i.machine ?? "").trim();
       const on = i.on !== false;
+      // The hub's own computer: its shell tabs (terminals.ts) follow the hubCommands setting.
+      const found = hub.machines.find(asked);
+      if (isHubComputer(hub, asked) || (found && hub.machines.canonical(found.id) === hub.here())) {
+        hub.updateSettings({ hubCommands: on }, "agent");
+        return text(`Commands on ${hub.machines.localName()} (the hub's own computer) are ${on ? "on: the person may open shell tabs there" : "off"}. Agents there run commands as before, each checked by auto mode.`);
+      }
+      const m = found;
+      if (!m) return text(`No machine ${i.machine}. See machine_list.`, true);
       const r = await hub.machines.setCommands(m.id, on);
       if ("commands" in r) return text(`Commands on ${m.name} are ${r.commands ? "on: tasks there may run them now, each checked by auto mode" : "off"}.`);
       const why = {
@@ -1172,7 +1185,8 @@ export function registerHubTools(hub: Hub): void {
       return text(why, true);
     },
     (i) => {
-      const name = hub.machines.find(String(i.machine ?? ""))?.name ?? String(i.machine ?? "");
+      const asked = String(i.machine ?? "");
+      const name = isHubComputer(hub, asked) ? hub.machines.localName() : (hub.machines.find(asked)?.name ?? asked);
       return tFor(hubLocale())(i.on === false ? "machines.commandsOffApproval" : "machines.commandsOnApproval", { machine: name });
     },
   );

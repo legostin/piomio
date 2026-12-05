@@ -10,7 +10,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { WebSocket } from "ws";
 import type { AgentDef, LibraryKind, SpendPeriod, TaskStatus } from "@piomio/shared";
 import { exactStarters, formatBrainRef, GROUP_MAX_MEMBERS, GROUP_MIN_MEMBERS, isWorkKind, LOCALES, parseBrainRef, SPEND_PERIODS, STARTER_MAX_LENGTH, STARTERS_MAX, type Locale, type ThinkingPatch } from "@piomio/shared";
-import { hubLocale, localizePluginValue, requestLocale, tFor } from "../i18n.ts";
+import { errorText, hubLocale, localizePluginValue, requestLocale, tFor } from "../i18n.ts";
 import type { Hub } from "../app.ts";
 import { toUiEvent } from "../bus.ts";
 import { agentFromMarkdown, localizedAgent, patchAgent } from "../agents.ts";
@@ -1050,6 +1050,60 @@ export async function registerApi(api: FastifyInstance, hub: Hub, opts: ApiOptio
     const file = dir ? safeFile(dir, (req.params as any)["*"]) : undefined;
     if (!file) throw new HttpError(404, "not found");
     return sendFile(reply, file, { compress: true });
+  });
+
+  // ----- terminals: one socket per viewer; output as binary frames, state as JSON; input and size from the viewer -----
+  api.get("/api/terminal/:id", { websocket: true }, (socket, req) => {
+    if (!opts.wsAllowed(req)) {
+      socket.close(4403, "origin");
+      return;
+    }
+    const ws = socket as unknown as WebSocket;
+    // On a standby replica the terminal is the leader's: the socket goes there (binary frames too).
+    if (((req as any).device && pipeToLeader(hub, ws, req)) || opts.relaySocket?.(ws, req)) return keepAlive(ws);
+    keepAlive(ws);
+    const id = String((req.params as { id?: string }).id ?? "");
+    const json = (m: unknown) => {
+      if (socket.readyState === 1) socket.send(JSON.stringify(m));
+    };
+    let off: (() => void) | undefined;
+    let closed = false;
+    hub.terminals
+      .attach(id, {
+        send: (d) => {
+          if (socket.readyState === 1) socket.send(d);
+        },
+        state: (status) => json({ type: "state", status }),
+        reset: () => json({ type: "reset" }),
+      })
+      .then(
+        (f) => {
+          if (closed) f();
+          else off = f;
+        },
+        (e) => {
+          json({ type: "error", message: errorText(e, requestLocale(req)) });
+          socket.close(4404, "terminal");
+        },
+      );
+    socket.on("message", (raw) => {
+      if (isPing(raw)) {
+        if (socket.readyState === 1) socket.send(PONG);
+        return;
+      }
+      let m: { type?: string; data?: unknown; cols?: unknown; rows?: unknown };
+      try {
+        m = JSON.parse(String(raw));
+      } catch {
+        return;
+      }
+      if (m?.type === "input" && typeof m.data === "string" && m.data.length <= 1_000_000) void hub.terminals.write(id, new Uint8Array(Buffer.from(m.data, "base64"))).catch(() => {});
+      else if (m?.type === "resize" && typeof m.cols === "number" && typeof m.rows === "number") void hub.terminals.resize(id, m.cols, m.rows).catch(() => {});
+    });
+    socket.on("close", () => {
+      closed = true;
+      off?.();
+    });
   });
 
   // ----- realtime -----

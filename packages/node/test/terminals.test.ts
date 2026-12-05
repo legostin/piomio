@@ -45,6 +45,7 @@ function fakePty() {
     onClose() {
       return () => {};
     },
+    close() {},
     emit(sid, text) {
       for (const fn of data) fn(sid, new TextEncoder().encode(text), 0);
     },

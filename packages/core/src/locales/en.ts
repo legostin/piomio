@@ -10,6 +10,13 @@ export default {
   "network.badList": "Enter host names or public IPs, optionally with a leading *. wildcard. URLs, ports and private addresses are not allowed.",
   "network.badPrivateList": "Enter host names, *.domain wildcards or IP addresses of your own network. URLs, paths and ports are not allowed.",
 
+  // terminals (project tasks' CLI sessions and shell tabs)
+  "terminals.notFound": "No such terminal",
+  "terminals.commandsOff": "Commands are off on {computer}: a shell tab opens only where they are on. Ask an agent in the chat to turn them on.",
+  "terminals.notSupported": "{computer} cannot keep terminals yet (Windows, or an older Piomio there)",
+  "terminals.offline": "{computer} is offline",
+  "terminals.unavailable": "Terminals are unavailable on this computer: {reason}",
+
   // auth
   "auth.required": "Sign-in required",
   "auth.consoleRequired": "Sign in to the security console",

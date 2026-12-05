@@ -9,6 +9,13 @@ export default {
   "network.badList": "Укажите имена хостов или публичные IP, при необходимости с *. в начале. URL, порты и приватные адреса не допускаются.",
   "network.badPrivateList": "Укажите имена хостов, шаблоны *.домен или IP-адреса своей сети. URL, пути и порты не допускаются.",
 
+  // terminals (project tasks' CLI sessions and shell tabs)
+  "terminals.notFound": "Нет такого терминала",
+  "terminals.commandsOff": "На компьютере {computer} выключены команды: shell-вкладка открывается только там, где они включены. Попросите агента в чате их включить.",
+  "terminals.notSupported": "{computer} пока не умеет держать терминалы (Windows или старая версия Piomio)",
+  "terminals.offline": "{computer} не в сети",
+  "terminals.unavailable": "Терминалы на этом компьютере недоступны: {reason}",
+
   // auth
   "auth.required": "Требуется вход",
   "auth.consoleRequired": "Требуется вход в пульт безопасности",

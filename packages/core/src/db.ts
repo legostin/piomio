@@ -208,6 +208,12 @@ const MIGRATIONS: string[] = [
   // What an invite is for (invites.ts): a device (a computer or a phone) or a replica of the hub, which gets all the
   // hub holds. Invites from before were all for devices.
   `alter table invites add column kind text not null default 'device';`,
+  // Terminals (terminals.ts): PTYs kept by piomio-pty on a computer, an agent's CLI session for a project task or a
+  // person's shell tab. Local to this replica: the hub that opened one relays it.
+  `create table terminals(id text primary key, machine text not null, kind text not null, task_id text,
+    project_id text, title text not null, status text not null, exit_code integer, cli_session text,
+    created_at text not null, updated_at text not null);
+  create index terminals_task on terminals(task_id);`,
 ];
 
 /**

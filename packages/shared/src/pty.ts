@@ -52,7 +52,7 @@ export function joinScrollback(data: Uint8Array, at: number, end: number): Uint8
 }
 
 /** What the hub and the node use of PtyClient (tests fake it). */
-export type PtyLike = Pick<PtyClient, "open" | "write" | "resize" | "kill" | "list" | "attach" | "detach" | "onData" | "onExit" | "onClose" | "isClosed">;
+export type PtyLike = Pick<PtyClient, "open" | "write" | "resize" | "kill" | "list" | "attach" | "detach" | "onData" | "onExit" | "onClose" | "isClosed" | "close">;
 
 type Pending = { resolve(v: unknown): void; reject(e: Error): void };
 

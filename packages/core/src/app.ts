@@ -62,6 +62,8 @@ import { McpClientManager } from "./mcp/client.ts";
 import { AuthService } from "./auth.ts";
 import { DesktopTickets } from "./desktop-login.ts";
 import { MachineHub } from "./machines.ts";
+import { Terminals } from "./terminals.ts";
+import { PtyClient, ptySocketPath } from "@piomio/shared/pty";
 import { MachineSetups } from "./machine-setup.ts";
 import { ArrivalWatch, type Arrival } from "./arrival.ts";
 import { Cluster } from "./cluster.ts";
@@ -185,6 +187,8 @@ export class Hub {
   /** One-time invites: one link connects a computer or a phone (invites.ts). */
   invites: InviteRegistry;
   machines: MachineHub;
+  /** Terminals on the person's computers: project tasks' CLI sessions and shell tabs (terminals.ts). */
+  terminals: Terminals;
   setups: MachineSetups;
   /** This hub's place among its replicas (cluster.ts); a hub of one always leads. */
   cluster: Cluster;
@@ -324,6 +328,33 @@ export class Hub {
     this.machines.version = config.version;
     this.machines.here = () => ({ id: this.here(), name: this.machines.localName() });
     this.machines.boundTo = (id) => this.agents.get(id)?.machines;
+    // Terminals: the hub's own computer's through its piomio-pty, the others' through their nodes.
+    let pty: Promise<PtyClient> | undefined;
+    this.terminals = new Terminals({
+      db: this.db,
+      bus: this.bus,
+      machines: {
+        here: () => this.here(),
+        canonical: (id) => this.machines.canonical(id),
+        info: (id) => this.machines.get(id)?.info,
+        isOnline: (id) => this.machines.isOnline(id),
+        call: (machine, method, params, timeoutMs) => this.machines.call(machine, method, params, timeoutMs),
+        name: (id) => (this.machines.canonical(id) === this.here() ? this.machines.localName() : this.machines.name(id)),
+      },
+      localPty: async () => {
+        const current = pty && (await pty.catch(() => undefined));
+        if (current && !current.isClosed) return current;
+        pty = PtyClient.connect({ bin: config.ptyBin, socket: ptySocketPath(config.dataDir), tokenFile: join(config.dataDir, "pty.token") });
+        return pty;
+      },
+      hubCommands: () => this.settings.get().hubCommands,
+    });
+    this.machines.terminalEvents = {
+      data: (id, p) => this.terminals.nodeData(id, p),
+      exit: (id, p) => this.terminals.nodeExit(id, p),
+      online: (id) => void this.terminals.machineOnline(id).catch(() => {}),
+      offline: (id) => this.terminals.machineOffline(id),
+    };
     this.appLink = config.computer ? new AppLink(config.computer.sock, config.computer.token) : undefined;
     this.computerUse = new Computers({
       link: this.appLink,
@@ -1582,6 +1613,8 @@ export class Hub {
     await this.triggers.start().catch((e) => console.log(`[piomio] triggers did not start: ${e?.message ?? e}`));
     await this.mcpClients.sync(this.pluginMcpFiles());
     this.mcpClients.onChange = () => this.bus.emit("plugins.updated", {});
+    // Terminals the helpers kept through the restart run on: a project task's CLI session is found again, not restarted.
+    await this.terminals.reconcile().catch((e) => console.log(`[piomio] terminals: ${e?.message ?? e}`));
     this.runner.start();
     this.feeds.start();
     this.streams.start();
@@ -1748,6 +1781,7 @@ export class Hub {
     skillSandbox.stop();
     codeSandbox.stop();
     this.machines.closeAll();
+    this.terminals.close();
     this.activity.close();
     await this.plugins.stopAll();
     await this.mcpClients.closeAll();

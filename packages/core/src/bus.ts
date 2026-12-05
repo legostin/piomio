@@ -1,5 +1,6 @@
 // In-process event bus. Web clients and plugin subscribers are attached by the server and plugin host.
 
+import type { TerminalInfo } from "@piomio/shared";
 import type { AgentDraft, BrainLoginState, DeviceNetwork, Feed, FeedPost, GroupChat, InviteUsed, MachineActivity, PageView, RemoteView, ReplicaState, SpeechStatus, Stream, TeamMember, UiEvent } from "@piomio/shared";
 
 /** A hub's launch or wake, as the leading hub tells its triggers. */
@@ -40,6 +41,8 @@ export type BusEvents = {
   "stream.points": { id: string; points: Array<[number, number]> };
   "stream.items": { id: string };
   "task.updated": any;
+  /** A terminal opened, exited, lost or found its computer again (terminals.ts). */
+  "terminal.updated": TerminalInfo;
   "notification.created": any;
   "notification.feedback": any;
   /** The Inbox's unread count changed (something came in, or the person read it). */
@@ -152,6 +155,7 @@ export function toUiEvent(name: string, payload: any): UiEvent | null {
     case "stream.points":
     case "stream.items":
     case "task.updated":
+    case "terminal.updated":
     case "notification.created":
     case "inbox.changed":
     case "plugins.updated":
