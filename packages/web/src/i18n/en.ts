@@ -1160,6 +1160,8 @@ export default {
   "agentPage.archived": "This agent is in the archive",
   "agentPage.starters": "Starters",
   "agentPage.startersHint": "Up to three short requests, shown as buttons in the agent's empty chat",
+  "agentPage.triggers": "Triggers",
+  "agentPage.triggersHint": "When the agent acts on its own",
   "agentProfile.title": "How I look",
   "agentProfile.hint": "Name and character: just tell me in the chat.",
   "agentProfile.missing": "This agent is no longer on the team",

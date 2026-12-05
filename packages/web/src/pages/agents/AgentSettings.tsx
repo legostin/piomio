@@ -14,6 +14,7 @@ import { t } from "../../i18n";
 import { AgentAvatar } from "../../components/AgentAvatar";
 import { Button, Loading, Segmented } from "../../components/ui";
 import { run } from "../chat/AgentMenu";
+import { CharacterTab } from "./CharacterTab";
 import { ProfileTab } from "./ProfileTab";
 
 /** The page without its stores: the head, the tabs, and the open tab's body as children. */
@@ -53,6 +54,8 @@ function Body({ agent, tab }: { agent: AgentDef; tab: AgentTab }) {
   switch (tab) {
     case "profile":
       return <ProfileTab agent={agent} />;
+    case "character":
+      return <CharacterTab agent={agent} />;
     default:
       return null;
   }

@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import type { AgentDef } from "@piomio/shared";
 import { AgentSettings, AgentSettingsView } from "./AgentSettings";
+import { CharacterView } from "./CharacterTab";
 
 vi.mock("../../state/app", async () => {
   const { createStore, Emitter } = await import("../../lib/store");
@@ -55,5 +56,22 @@ describe("an agent's page", () => {
 
   it("an agent that is gone renders nothing and does not throw", () => {
     expect(renderToStaticMarkup(createElement(AgentSettings, { agentId: "ghost" }))).toBe("");
+  });
+});
+
+const character = (over: Partial<AgentDef>) => renderToStaticMarkup(createElement(CharacterView, { agent: { ...leo, ...over }, onSave: async () => true, onTriggers() {} }));
+
+describe("the Character tab", () => {
+  it("an agent that only answers has no runs a day; one that works by itself has", () => {
+    expect(character({ initiative: 0 })).not.toContain("Background runs per day");
+    expect(character({ initiative: 1 })).toContain("Background runs per day");
+  });
+
+  it("has the prompt, the three initiative choices and a way to the triggers", () => {
+    const html = character({ initiative: 2, prompt: "You are careful." });
+    expect(html).toContain("You are careful.");
+    expect(html.match(/role="radio"/g)).toHaveLength(3);
+    expect(html).toContain("Triggers");
+    expect(html).toContain('value="30"');
   });
 });

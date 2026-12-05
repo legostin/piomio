@@ -1159,6 +1159,8 @@ export default {
   "agentPage.archived": "Этот агент в архиве",
   "agentPage.starters": "Кнопки-подсказки",
   "agentPage.startersHint": "До трёх коротких просьб — кнопками в пустом чате агента",
+  "agentPage.triggers": "Триггеры",
+  "agentPage.triggersHint": "Когда агент действует сам",
   "agentProfile.title": "Как я выгляжу",
   "agentProfile.hint": "Имя и характер — просто скажите мне в чате.",
   "agentProfile.missing": "Этого агента больше нет в команде",
