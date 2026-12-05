@@ -360,6 +360,28 @@ export async function registerApi(api: FastifyInstance, hub: Hub, opts: ApiOptio
     return { ok: true };
   });
 
+  // ----- projects (the Projects tab; made and set up in the chat, project_* tools) -----
+  /** Whether the person may open shell tabs on a project's computer: commands on there. */
+  const shellOn = (machine: string) =>
+    hub.machines.canonical(machine) === hub.here() ? hub.settings.get().hubCommands : !!hub.machines.get(machine)?.info?.commands;
+  api.get("/api/projects", async () => hub.projects.list());
+  api.get("/api/projects/:id", async (req) => {
+    const p = hub.projects.get((req.params as any).id);
+    if (!p) throw new HttpError(404, "projects.notFound");
+    return { project: p, tasks: hub.store.projectTasks(p.id), terminals: hub.terminals.list({ projectId: p.id }), shell: shellOn(p.machine) };
+  });
+  // A shell tab in a task's worktree: a plain shell, or one of the project's run commands.
+  api.post("/api/terminals", async (req) => {
+    const b = (req.body ?? {}) as { taskId?: string; command?: string };
+    const task = typeof b.taskId === "string" ? hub.store.getTask(b.taskId) : undefined;
+    const p = task?.projectId ? hub.projects.get(task.projectId) : undefined;
+    if (!task || !p || !task.worktree) throw new HttpError(404, "task.notFound");
+    const run = typeof b.command === "string" && b.command ? p.run[b.command] : undefined;
+    if (b.command && run === undefined) throw new HttpError(400, "projects.bad");
+    const argv = run ? ["/bin/sh", "-lc", run] : ["/bin/sh", "-c", 'exec "${SHELL:-/bin/sh}" -l'];
+    return hub.terminals.open({ machine: p.machine, kind: "shell", argv, cwd: task.worktree, env: {}, title: b.command || task.title, taskId: task.id, projectId: p.id });
+  });
+
   // ----- tasks -----
   api.get("/api/tasks", async (req) => {
     const q = req.query as { status?: string; limit?: string };
