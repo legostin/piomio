@@ -1,0 +1,114 @@
+// Terminals on this computer for the hub (pty.* requests): the PTYs live in piomio-pty, so they outlive this daemon;
+// the hub sees a terminal's output only while it has attached to it. Shell terminals need commands on (the same
+// switch as exec.run); every terminal starts inside the allowed folders or this computer's project worktrees.
+
+import { join } from "node:path";
+import type { RpcPeer } from "@piomio/shared";
+import type { PtyClient } from "@piomio/shared/pty";
+import { resolveAllowedPath, type GuardOptions } from "./guard.ts";
+import type { Policy } from "./policy.ts";
+import type { Logger } from "./info.ts";
+
+export type PtyLike = Pick<PtyClient, "open" | "write" | "resize" | "kill" | "list" | "attach" | "detach" | "onData" | "onExit" | "onClose" | "isClosed">;
+
+type Peer = Pick<RpcPeer, "handle" | "notify" | "closed">;
+
+const b64 = (d: Uint8Array) => Buffer.from(d).toString("base64");
+
+export class NodeTerminals {
+  private readonly o: { policy: () => Policy; guard: GuardOptions; pty: () => Promise<PtyLike>; log: Logger };
+  /** Which hub connections watch which terminal. */
+  private watchers = new Map<string, Set<Peer>>();
+  private peers = new Set<Peer>();
+  private wired: PtyLike | undefined;
+
+  constructor(o: { policy: () => Policy; guard: GuardOptions; pty: () => Promise<PtyLike>; log: Logger }) {
+    this.o = o;
+  }
+
+  /** The helper's connection, wired to fan its events out to the hub connections. */
+  private async pty(): Promise<PtyLike> {
+    const p = await this.o.pty();
+    if (p !== this.wired) {
+      this.wired = p;
+      p.onData((sid, data) => {
+        for (const peer of this.watchers.get(sid) ?? []) if (!peer.closed) peer.notify("pty.data", { sid, data: b64(data) });
+      });
+      p.onExit((sid, code) => {
+        for (const peer of this.peers) if (!peer.closed) peer.notify("pty.exit", { sid, code });
+      });
+    }
+    return p;
+  }
+
+  /** The folder a terminal may start in: an allowed folder, or a project worktree under the workspaces root. */
+  private cwd(cwd: unknown): string {
+    const pol = this.o.policy();
+    return resolveAllowedPath(cwd, [...pol.allowedDirs, join(pol.workspacesRoot, "projects")], this.o.guard);
+  }
+
+  register(peer: Peer): void {
+    this.peers.add(peer);
+    const sidOf = (p: any): string => {
+      if (typeof p?.sid !== "string" || !/^[\w.-]{1,80}$/.test(p.sid)) throw new Error("pty: bad sid");
+      return p.sid;
+    };
+    peer.handle("pty.open", async (p: any) => {
+      const sid = sidOf(p);
+      const kind = p?.kind === "agent" ? "agent" : "shell";
+      if (kind === "shell" && !this.o.policy().exec.enabled) throw new Error("Commands are off on this computer: a shell needs them on.");
+      if (!Array.isArray(p.argv) || !p.argv.length || !p.argv.every((a: unknown) => typeof a === "string")) throw new Error("pty.open: bad argv");
+      const env: Record<string, string> = {};
+      for (const [k, v] of Object.entries(p.env ?? {})) if (typeof v === "string") env[k] = v;
+      const cwd = this.cwd(p.cwd);
+      const r = await (await this.pty()).open({ sid, argv: p.argv, cwd, env, cols: Number(p.cols) || 80, rows: Number(p.rows) || 24 });
+      this.o.log(`pty.open ${kind} ${sid} (in ${cwd})`);
+      return r;
+    });
+    peer.handle("pty.write", async (p: any) => {
+      await (await this.pty()).write(sidOf(p), new Uint8Array(Buffer.from(String(p?.data ?? ""), "base64")));
+      return {};
+    });
+    peer.handle("pty.resize", async (p: any) => {
+      await (await this.pty()).resize(sidOf(p), Number(p?.cols) || 80, Number(p?.rows) || 24);
+      return {};
+    });
+    peer.handle("pty.kill", async (p: any) => {
+      await (await this.pty()).kill(sidOf(p), p?.signal === "INT" || p?.signal === "KILL" ? p.signal : "TERM");
+      return {};
+    });
+    peer.handle("pty.list", async () => (await this.pty()).list());
+    peer.handle("pty.attach", async (p: any) => {
+      const sid = sidOf(p);
+      const pty = await this.pty();
+      const scrollback = await pty.attach(sid);
+      let set = this.watchers.get(sid);
+      if (!set) this.watchers.set(sid, (set = new Set()));
+      set.add(peer);
+      return { scrollback: b64(scrollback) };
+    });
+    peer.handle("pty.detach", async (p: any) => {
+      await this.unwatch(sidOf(p), peer);
+      return {};
+    });
+  }
+
+  private async unwatch(sid: string, peer: Peer): Promise<void> {
+    const set = this.watchers.get(sid);
+    if (!set) return;
+    set.delete(peer);
+    if (set.size) return;
+    this.watchers.delete(sid);
+    try {
+      await (await this.pty()).detach(sid);
+    } catch {
+      // the helper went away; nothing to detach from
+    }
+  }
+
+  /** A hub connection closed: it watches nothing any more; the terminals keep running. */
+  drop(peer: Peer): void {
+    this.peers.delete(peer);
+    for (const sid of [...this.watchers.keys()]) void this.unwatch(sid, peer);
+  }
+}

@@ -1282,6 +1282,8 @@ export interface MachineInfo {
   desktopApp?: boolean;
   /** Its desktop app lets agents work in its apps (computer use; a Mac). */
   computerUse?: ComputerUse;
+  /** It keeps terminals for project tasks and shell tabs (pty.*, piomio-pty); older daemons and Windows don't. */
+  terminals?: boolean;
 }
 
 export interface Machine {

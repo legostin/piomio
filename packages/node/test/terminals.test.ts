@@ -1,0 +1,168 @@
+// Terminals on a paired computer (terminals.ts): what the hub may open there and where its output goes; the helper
+// binary a Linux node downloads (pty-binary.ts).
+import { describe, expect, it } from "vitest";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { NodeTerminals, type PtyLike } from "../src/terminals.ts";
+import { ensurePtyBinary } from "../src/pty-binary.ts";
+import { defaultPolicy, type Policy } from "../src/policy.ts";
+
+function fakePty() {
+  const data = new Set<(sid: string, d: Uint8Array) => void>();
+  const exit = new Set<(sid: string, code: number) => void>();
+  const opened: Array<{ sid: string; argv: string[]; cwd: string }> = [];
+  const attached = new Set<string>();
+  const pty: PtyLike & { emit(sid: string, text: string): void; opened: typeof opened; attached: Set<string> } = {
+    opened,
+    attached,
+    isClosed: false,
+    async open(o) {
+      opened.push(o);
+      return { pid: 42 };
+    },
+    async write() {},
+    async resize() {},
+    async kill() {},
+    async list() {
+      return opened.map((o) => ({ sid: o.sid, pid: 42, running: true }));
+    },
+    async attach(sid) {
+      attached.add(sid);
+      return new TextEncoder().encode("old output");
+    },
+    async detach(sid) {
+      attached.delete(sid);
+    },
+    onData(fn) {
+      data.add(fn);
+      return () => data.delete(fn);
+    },
+    onExit(fn) {
+      exit.add(fn);
+      return () => exit.delete(fn);
+    },
+    onClose() {
+      return () => {};
+    },
+    emit(sid, text) {
+      for (const fn of data) fn(sid, new TextEncoder().encode(text));
+    },
+  };
+  return pty;
+}
+
+function fakePeer() {
+  const handlers = new Map<string, (p: any) => unknown>();
+  const notes: Array<{ method: string; params: any }> = [];
+  return {
+    notes,
+    closed: false,
+    handle(m: string, h: (p: any) => unknown) {
+      handlers.set(m, h);
+    },
+    notify(method: string, params: any) {
+      notes.push({ method, params });
+    },
+    call(m: string, p: unknown) {
+      const h = handlers.get(m);
+      if (!h) throw new Error(`no handler ${m}`);
+      return Promise.resolve(h(p));
+    },
+  };
+}
+
+function setup(commands: boolean) {
+  const root = mkdtempSync(join(tmpdir(), "owl-node-term-"));
+  const ws = join(root, "ws");
+  mkdirSync(join(ws, "projects", "p1", "t1"), { recursive: true });
+  const policy: Policy = { ...defaultPolicy(root), allowedDirs: [join(root, "code")], workspacesRoot: ws, exec: { enabled: commands, allowCommands: [] } };
+  mkdirSync(join(root, "code"), { recursive: true });
+  const pty = fakePty();
+  const terms = new NodeTerminals({ policy: () => policy, guard: {}, pty: async () => pty, log: () => {} });
+  const peer = fakePeer();
+  terms.register(peer as any);
+  return { root, ws, pty, terms, peer };
+}
+
+const open = (cwd: string, kind: "agent" | "shell" = "shell") => ({ sid: "t1", kind, argv: ["/bin/sh"], cwd, env: {}, cols: 80, rows: 24 });
+
+describe("node terminals", () => {
+  it("shell needs commands on", async () => {
+    const off = setup(false);
+    await expect(off.peer.call("pty.open", open(join(off.root, "code")))).rejects.toThrow(/commands/i);
+    expect(off.pty.opened).toHaveLength(0);
+    const on = setup(true);
+    await expect(on.peer.call("pty.open", open(join(on.root, "code")))).resolves.toEqual({ pid: 42 });
+  });
+
+  it("an agent terminal in a project worktree needs no commands switch", async () => {
+    const s = setup(false);
+    await expect(s.peer.call("pty.open", open(join(s.ws, "projects", "p1", "t1"), "agent"))).resolves.toEqual({ pid: 42 });
+  });
+
+  it("cwd outside allowed dirs is refused", async () => {
+    const s = setup(true);
+    await expect(s.peer.call("pty.open", open("/etc"))).rejects.toThrow();
+    await expect(s.peer.call("pty.open", open(join(s.ws, "other-agent")))).rejects.toThrow();
+    expect(s.pty.opened).toHaveLength(0);
+  });
+
+  it("data flows only while attached", async () => {
+    const s = setup(true);
+    await s.peer.call("pty.open", open(join(s.root, "code")));
+    s.pty.emit("t1", "before");
+    expect(s.peer.notes.filter((n) => n.method === "pty.data")).toHaveLength(0);
+    const r = (await s.peer.call("pty.attach", { sid: "t1" })) as { scrollback: string };
+    expect(Buffer.from(r.scrollback, "base64").toString()).toBe("old output");
+    s.pty.emit("t1", "live");
+    const data = s.peer.notes.filter((n) => n.method === "pty.data");
+    expect(data.map((n) => Buffer.from(n.params.data, "base64").toString())).toEqual(["live"]);
+    await s.peer.call("pty.detach", { sid: "t1" });
+    expect(s.pty.attached.has("t1")).toBe(false);
+    s.pty.emit("t1", "after");
+    expect(s.peer.notes.filter((n) => n.method === "pty.data")).toHaveLength(1);
+  });
+
+  it("a dropped hub connection stops getting data", async () => {
+    const s = setup(true);
+    await s.peer.call("pty.open", open(join(s.root, "code")));
+    await s.peer.call("pty.attach", { sid: "t1" });
+    s.terms.drop(s.peer as any);
+    s.pty.emit("t1", "x");
+    expect(s.peer.notes.filter((n) => n.method === "pty.data")).toHaveLength(0);
+  });
+});
+
+describe("piomio-pty download", () => {
+  const fixtures = join(import.meta.dirname, "..", "..", "core", "test", "fixtures", "minisign");
+  const body = readFileSync(join(fixtures, "data.txt"));
+  const sig = readFileSync(join(fixtures, "data.txt.sig"), "utf8");
+  const pub = readFileSync(join(fixtures, "key.pub"), "utf8");
+  const fetchOf = (signature: string) =>
+    (async (url: string | URL) => {
+      const u = String(url);
+      if (u.endsWith(".sig")) return new Response(signature);
+      return new Response(body);
+    }) as typeof fetch;
+
+  it("a good signature is kept, executable", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "owl-ptybin-"));
+    const bin = await ensurePtyBinary({ version: "9.9.9", dir, fetch: fetchOf(sig), publicKey: pub, bundled: "/nonexistent" });
+    expect(bin).toBe(join(dir, "piomio-pty-9.9.9"));
+    expect(statSync(bin).mode & 0o111).not.toBe(0);
+  });
+
+  it("a bad signature is refused and the file removed", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "owl-ptybin-"));
+    const bad = sig.replace(/[A-Za-z]/, (c) => (c === "A" ? "B" : "A"));
+    await expect(ensurePtyBinary({ version: "9.9.9", dir, fetch: fetchOf(bad), publicKey: pub, bundled: "/nonexistent" })).rejects.toThrow(/signature/);
+    expect(existsSync(join(dir, "piomio-pty-9.9.9"))).toBe(false);
+  });
+
+  it("the bundled helper wins when it is there", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "owl-ptybin-"));
+    const bundled = join(fixtures, "data.txt");
+    expect(await ensurePtyBinary({ version: "9.9.9", dir, fetch: fetchOf(sig), publicKey: pub, bundled })).toBe(bundled);
+  });
+});
