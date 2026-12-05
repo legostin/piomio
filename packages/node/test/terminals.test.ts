@@ -80,10 +80,20 @@ function setup(commands: boolean) {
   const policy: Policy = { ...defaultPolicy(root), allowedDirs: [join(root, "code")], workspacesRoot: ws, exec: { enabled: commands, allowCommands: [] } };
   mkdirSync(join(root, "code"), { recursive: true });
   const pty = fakePty();
-  const terms = new NodeTerminals({ policy: () => policy, guard: {}, pty: async () => pty, log: () => {} });
+  const runs: any[] = [];
+  const terms = new NodeTerminals({
+    policy: () => policy,
+    guard: {},
+    pty: async () => pty,
+    log: () => {},
+    sandboxRun: async (spec) => {
+      runs.push(spec);
+      return { code: 0, output: "ok", timedOut: false, violations: [] };
+    },
+  });
   const peer = fakePeer();
   terms.register(peer as any);
-  return { root, ws, pty, terms, peer };
+  return { root, ws, pty, terms, peer, runs };
 }
 
 const open = (cwd: string, kind: "agent" | "shell" = "shell") => ({ sid: "t1", kind, argv: ["/bin/sh"], cwd, env: {}, cols: 80, rows: 24 });
@@ -123,6 +133,16 @@ describe("node terminals", () => {
     expect(s.pty.attached.has("t1")).toBe(false);
     s.pty.emit("t1", "after");
     expect(s.peer.notes.filter((n) => n.method === "pty.data")).toHaveLength(1);
+  });
+
+  it("sandbox.run checks its folders and runs in the worktree", async () => {
+    const s = setup(false);
+    const wt = join(s.ws, "projects", "p1", "t1");
+    await expect(s.peer.call("sandbox.run", { command: "npm ci", cwd: "/etc", allowWrite: ["/etc"], timeoutMs: 5000 })).rejects.toThrow();
+    await expect(s.peer.call("sandbox.run", { command: "npm ci", cwd: wt, allowWrite: ["/etc"], timeoutMs: 5000 })).rejects.toThrow();
+    expect(s.runs).toHaveLength(0);
+    await expect(s.peer.call("sandbox.run", { command: "npm ci", cwd: wt, allowWrite: [wt], timeoutMs: 5000 })).resolves.toMatchObject({ code: 0 });
+    expect(s.runs[0]).toMatchObject({ command: "npm ci", allowWrite: [expect.stringContaining("t1")] });
   });
 
   it("a dropped hub connection stops getting data", async () => {

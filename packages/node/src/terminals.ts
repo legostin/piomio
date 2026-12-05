@@ -5,6 +5,7 @@
 import { join } from "node:path";
 import type { RpcPeer } from "@piomio/shared";
 import type { PtyLike } from "@piomio/shared/pty";
+import type { SandboxRunResult, SandboxRunSpec } from "@piomio/shared/sandbox-run";
 import { resolveAllowedPath, type GuardOptions } from "./guard.ts";
 import type { Policy } from "./policy.ts";
 import type { Logger } from "./info.ts";
@@ -16,13 +17,13 @@ type Peer = Pick<RpcPeer, "handle" | "notify" | "closed">;
 const b64 = (d: Uint8Array) => Buffer.from(d).toString("base64");
 
 export class NodeTerminals {
-  private readonly o: { policy: () => Policy; guard: GuardOptions; pty: () => Promise<PtyLike>; log: Logger };
+  private readonly o: { policy: () => Policy; guard: GuardOptions; pty: () => Promise<PtyLike>; log: Logger; sandboxRun?: (spec: SandboxRunSpec) => Promise<SandboxRunResult> };
   /** Which hub connections watch which terminal. */
   private watchers = new Map<string, Set<Peer>>();
   private peers = new Set<Peer>();
   private wired: PtyLike | undefined;
 
-  constructor(o: { policy: () => Policy; guard: GuardOptions; pty: () => Promise<PtyLike>; log: Logger }) {
+  constructor(o: { policy: () => Policy; guard: GuardOptions; pty: () => Promise<PtyLike>; log: Logger; sandboxRun?: (spec: SandboxRunSpec) => Promise<SandboxRunResult> }) {
     this.o = o;
   }
 
@@ -92,6 +93,19 @@ export class NodeTerminals {
         await this.unwatch(sid, peer);
         throw e;
       }
+    });
+    // A project's command (its setup) after the person's yes on the hub: sandboxed, writes only in its worktree.
+    peer.handle("sandbox.run", async (p: any) => {
+      if (typeof p?.command !== "string" || !p.command.trim() || p.command.length > 20_000) throw new Error("sandbox.run: bad command");
+      const cwd = this.cwd(p.cwd);
+      const allowWrite = (Array.isArray(p.allowWrite) ? p.allowWrite : [cwd]).map((d: unknown) => this.cwd(d));
+      const denyRead = (Array.isArray(p.denyRead) ? p.denyRead : []).filter((d: unknown): d is string => typeof d === "string");
+      const env: Record<string, string> = {};
+      for (const [k, v] of Object.entries(p.env ?? {})) if (typeof v === "string") env[k] = v;
+      const run = this.o.sandboxRun ?? (await import("@piomio/shared/sandbox-run")).sandboxRun;
+      const timeoutMs = Math.min(Math.max(Number(p.timeoutMs) || 600_000, 1_000), 3_600_000);
+      this.o.log(`sandbox.run (in ${cwd}) ${p.command.slice(0, 120)}`);
+      return run({ command: p.command, cwd, allowWrite, denyRead, proxy: typeof p.proxy === "string" ? p.proxy : undefined, timeoutMs, env });
     });
     peer.handle("pty.detach", async (p: any) => {
       await this.unwatch(sidOf(p), peer);

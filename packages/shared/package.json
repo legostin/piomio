@@ -20,9 +20,11 @@
     "./agent-workspaces": "./src/agent-workspaces.ts",
     "./thread-pool": "./src/thread-pool.ts",
     "./minisign": "./src/minisign.ts",
-    "./pty": "./src/pty.ts"
+    "./pty": "./src/pty.ts",
+    "./sandbox-run": "./src/sandbox-run.ts"
   },
   "dependencies": {
+    "@anthropic-ai/sandbox-runtime": "^0.0.83",
     "yaml": "^2.9.1",
     "zod": "^4.6.7"
   }
