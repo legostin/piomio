@@ -101,6 +101,10 @@ const taskFrom = (r: any): Task => ({
   ...(r.script ? { script: json<NonNullable<Task["script"]>>(r.script, { input: {} }) } : {}),
   ...(r.deliver === "report" || r.deliver === "digest" ? { deliver: r.deliver as "report" | "digest" } : {}),
   ...(r.rule ? { rule: r.rule } : {}),
+  ...(r.project_id ? { projectId: r.project_id } : {}),
+  ...(r.branch ? { branch: r.branch } : {}),
+  ...(r.worktree ? { worktree: r.worktree } : {}),
+  ...(r.terminal_id ? { terminalId: r.terminal_id } : {}),
   ...(parseThinkingChoice(json(r.thinking, undefined)) ? { thinking: parseThinkingChoice(json(r.thinking, undefined)) } : {}),
   createdAt: r.created_at,
   updatedAt: r.updated_at,
@@ -461,7 +465,7 @@ export class Store {
     const task: Task = { ...t, id, conversationId: conv.id, status: t.status ?? "queued", createdAt: now, updatedAt: now };
     this.db
       .prepare(
-        "insert into tasks(id, conversation_id, parent_conversation_id, parent_task_id, agent_id, title, goal, status, brain_ref, created_by, trigger_id, background, result, error, resume_at, kind, tainted, from_agent, feed_id, thinking, skill, script, deliver, machine_id, created_at, updated_at) values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        "insert into tasks(id, conversation_id, parent_conversation_id, parent_task_id, agent_id, title, goal, status, brain_ref, created_by, trigger_id, background, result, error, resume_at, kind, tainted, from_agent, feed_id, thinking, skill, script, deliver, machine_id, project_id, branch, worktree, terminal_id, created_at, updated_at) values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
       )
       .run(
         task.id,
@@ -488,6 +492,10 @@ export class Store {
         task.script ? JSON.stringify(task.script) : null,
         task.deliver ?? null,
         task.machineId ?? null,
+        task.projectId ?? null,
+        task.branch ?? null,
+        task.worktree ?? null,
+        task.terminalId ?? null,
         now,
         now,
       );
@@ -509,6 +517,12 @@ export class Store {
     return this.db.prepare("select * from tasks order by created_at desc limit ?").all(limit).map(taskFrom);
   }
 
+  /** A project's tasks (projects/), newest first. */
+  projectTasks(projectId: string, status?: TaskStatus[]): Task[] {
+    const rows = this.db.prepare("select * from tasks where project_id = ? order by created_at desc").all(projectId).map(taskFrom);
+    return status ? rows.filter((t) => status.includes(t.status)) : rows;
+  }
+
   /**
    * An agent's own tasks that ended, the latest to end first: not its replies in threads (kind "message") or a
    * channel's gathering runs. Asked of the table, so other agents' newer tasks do not push them past the limit.
@@ -518,8 +532,8 @@ export class Store {
     return this.db.prepare(q).all(agentId, limit).map(taskFrom);
   }
 
-  updateTask(id: string, patch: Partial<Pick<Task, "status" | "brainRef" | "machineId" | "result" | "error" | "resumeAt" | "title" | "question" | "tainted" | "rounds" | "kind" | "rule" | "thinking" | "progress" | "owesReply">>): Task | undefined {
-    const cols: Record<string, string> = { status: "status", brainRef: "brain_ref", machineId: "machine_id", result: "result", error: "error", resumeAt: "resume_at", title: "title", question: "question", rounds: "rounds", kind: "kind", rule: "rule" };
+  updateTask(id: string, patch: Partial<Pick<Task, "status" | "brainRef" | "machineId" | "result" | "error" | "resumeAt" | "title" | "question" | "tainted" | "rounds" | "kind" | "rule" | "thinking" | "progress" | "owesReply" | "branch" | "worktree" | "terminalId">>): Task | undefined {
+    const cols: Record<string, string> = { status: "status", brainRef: "brain_ref", machineId: "machine_id", result: "result", error: "error", resumeAt: "resume_at", title: "title", question: "question", rounds: "rounds", kind: "kind", rule: "rule", branch: "branch", worktree: "worktree", terminalId: "terminal_id" };
     for (const [k, col] of Object.entries(cols)) {
       if (k in patch) this.db.prepare(`update tasks set ${col} = ? where id = ?`).run((patch as any)[k] ?? null, id);
     }

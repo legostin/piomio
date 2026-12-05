@@ -2,7 +2,7 @@
 
 import { existsSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, relative, resolve, sep } from "node:path";
-import type { BehindEntry, ImageItem, InboxEntry, LibraryItem, LibraryKind, MapIcon, MapMarker, MapRoute, MessagePart, ModelSkill, RouteMode, Rule, ThinkingChoice, ToolDescriptor, ToolResult } from "@piomio/shared";
+import type { BehindEntry, ImageItem, InboxEntry, LibraryItem, LibraryKind, MapIcon, MapMarker, MapRoute, MessagePart, ModelSkill, RouteMode, Rule, ThinkingChoice, ToolCallContext, ToolDescriptor, ToolResult } from "@piomio/shared";
 import { brainsFor, EFFORT_SCALE, isThinkingPreset, MAP_ICONS, sameBrain, truncate } from "@piomio/shared";
 import type { ToolRegistry } from "./registry.ts";
 import type { SkillIndex } from "../skills.ts";
@@ -29,6 +29,8 @@ export interface CoreToolDeps {
   store: Store;
   notifier: Notifier;
   agents: AgentRegistry;
+  /** A project's task (projects/tools.ts startProjectTask). */
+  projectTask?: (i: { project: string; goal: string; title?: string; agent?: string; thinking?: ThinkingChoice }, ctx: ToolCallContext) => { text: string } | { error: string };
   createTask: (t: { agentId: string; goal: string; title: string; parentConversationId?: string; parentTaskId?: string; background: boolean; createdBy: "agent"; machineId?: string; tainted?: boolean; thinking?: ThinkingChoice; kind?: "errand" }) => { id: string; title: string };
   /** The live line between tasks and whoever started them (SessionRunner). */
   tasks: TaskLine;
@@ -395,6 +397,7 @@ export function registerCoreTools(d: CoreToolDeps): void {
           brain: { type: "string", description: "Only to insist on one brain (\"Brains here\" in your instructions); normally leave it to the hub." },
           model: { type: "string", description: "Only when the user named an exact model for this task (\"do it on Opus\"): its id or name. The hub finds the brain that has it; it wins over depth." },
           effort: { type: "string", enum: EFFORT_SCALE, description: "Only when the user said how long to think on this task (\"high effort\"); it wins over depth's effort." },
+          project: { type: "string", description: "A project's name or id (see project_list): the task works on its own branch in its own git worktree of that repository, in parallel with the project's other tasks." },
           quick: {
             type: "boolean",
             description:
@@ -444,6 +447,11 @@ export function registerCoreTools(d: CoreToolDeps): void {
         ...(effort ? { effort } : {}),
         ...(skill ? { skill } : {}),
       };
+      if (typeof i.project === "string" && i.project.trim()) {
+        if (!d.projectTask) return text("Projects are not available here.", true);
+        const r = d.projectTask({ project: i.project, goal, title: typeof i.title === "string" ? i.title : undefined, agent: agentId, ...(Object.keys(thinking).length ? { thinking } : {}) }, ctx);
+        return "error" in r ? text(r.error, true) : text(r.text);
+      }
       const t = d.createTask({
         agentId,
         goal,

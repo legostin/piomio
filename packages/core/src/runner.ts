@@ -59,6 +59,7 @@ import { brainOfModel, NO_RULE, parseRuleAnswer, ruleChoice, ruled, ruleLine, ru
 import type { QuickModel } from "./bare-ask.ts";
 import { heardParts, type HeardPrefix } from "./speech/interruption.ts";
 import { runSkillScript } from "./skill-scripts.ts";
+import type { Projects } from "./projects/index.ts";
 import { readSkillScript } from "./taught-skills.ts";
 import { SCRIPT_BRAIN, SCRIPT_RUN_MARK, scriptHandover, scriptMissing, scriptNoteIn, scriptStarted, scriptValue, scriptWaiting, scriptWords } from "./script-runs.ts";
 
@@ -92,6 +93,8 @@ export interface RunnerDeps {
   connections?: (ref: string) => string[];
   /** The id an agent's binding (AgentDef.machines) names the hub's own computer by: its replica id in a cluster, else "local". */
   here?: () => string;
+  /** Projects (projects/): a project task works on its own branch in its own worktree on the project's computer. */
+  projects?: () => Projects | undefined;
   /** The quick model that says which of the team's work rules a task falls under, before its first run (work-rules.ts). */
   quick?: QuickModel;
   /** The kinds of brain the brain plugins and the computers offer: one of those not connected now may come back. */
@@ -1010,8 +1013,12 @@ export class SessionRunner {
     deliver?: Task["deliver"];
     /** The brain and depth for this job (the digest: fast, writing). */
     thinking?: Task["thinking"];
+    /** A project's task: it runs on the project's computer, on its own branch in its own worktree. */
+    projectId?: string;
   }): Task {
-    const task = this.d.store.createTask({ ...t, ...(t.tainted ? { tainted: true } : {}) });
+    const project = t.projectId ? this.d.projects?.()?.get(t.projectId) : undefined;
+    if (t.projectId && !project) throw new LocalizedError("projects.notFound", undefined, 404);
+    const task = this.d.store.createTask({ ...t, ...(t.tainted ? { tainted: true } : {}), ...(project ? { machineId: project.machine } : {}) });
     this.d.store.addMessage({ conversationId: task.conversationId, role: "user", parts: [{ type: "text", text: t.goal }], status: "complete", ...(t.from ? { agentId: t.from } : {}) });
     this.d.audit.append(t.createdBy === "user" ? "user" : `agent:${t.agentId}`, "task.create", task.id, { title: t.title, background: t.background, triggerId: t.triggerId });
     setImmediate(() => this.scheduleTasks());
@@ -1050,7 +1057,55 @@ export class SessionRunner {
     const t = this.d.store.getTask(id);
     if (!t) return undefined;
     this.interrupt(t.conversationId);
-    return this.d.store.updateTask(id, { status: "cancelled" });
+    const r = this.d.store.updateTask(id, { status: "cancelled" });
+    if (t.projectId && t.worktree) void this.dropWorktree(t);
+    return r;
+  }
+
+  /**
+   * A cancelled project task's worktree goes once its turn has stopped; its branch only if merged (work committed
+   * there stays on the branch).
+   */
+  private async dropWorktree(t: Task): Promise<void> {
+    const projects = this.d.projects?.();
+    if (!projects) return;
+    await this.enqueue(t.conversationId, async () => {});
+    try {
+      await projects.removeWorktree(t, { deleteBranch: true });
+      this.d.store.updateTask(t.id, { worktree: undefined });
+    } catch (e) {
+      this.d.audit.append("core", "project.worktree.keep", t.id, { error: (e as Error).message });
+    }
+  }
+
+  /** The project a task's session works in, when its worktree is on the computer the session's brain runs on. */
+  private projectOf(task: Task | undefined, brainMachine: string) {
+    if (!task?.projectId || !task.worktree) return undefined;
+    const projects = this.d.projects?.();
+    const p = projects?.get(task.projectId);
+    if (!projects || !p) return undefined;
+    const here = brainMachine === "local" ? projects.isLocal(p) : (this.d.canonicalMachine?.(brainMachine) ?? brainMachine) === p.machine;
+    return here ? p : undefined;
+  }
+
+  private projectList(): Array<{ name: string; computer: string; base: string }> {
+    return (this.d.projects?.()?.list() ?? []).map((p) => ({ name: p.name, computer: this.computerName(p.machine), base: p.baseBranch }));
+  }
+
+  /** A project with as many tasks at work as it allows: its next queued task waits (with a line saying why). */
+  private projectFull(task: Task): boolean {
+    if (!task.projectId) return false;
+    const p = this.d.projects?.()?.get(task.projectId);
+    if (!p) return false;
+    const busy = new Set(this.d.store.projectTasks(p.id, ["running"]).map((x) => x.id));
+    for (const id of this.runningTasks) if (this.d.store.getTask(id)?.projectId === p.id) busy.add(id);
+    busy.delete(task.id);
+    const running = busy.size;
+    if (running < p.maxParallel) return false;
+    const text = t("projects.waiting", { running, max: p.maxParallel });
+    if (task.progress?.text !== text) this.d.store.updateTask(task.id, { progress: { text, at: nowIso() } });
+    this.waitingSlot.add(task.id);
+    return true;
   }
 
   retryTask(id: string): Task | undefined {
@@ -1077,6 +1132,8 @@ export class SessionRunner {
   // ---------- tasks ----------
 
   private errandsSweptAt = 0;
+  /** Project tasks whose line says they wait for a free slot: the line goes when they start. */
+  private waitingSlot = new Set<string>();
 
   /**
    * Errands keep to their size: one still going after ERRAND_MINUTES or asking a question becomes an ordinary task;
@@ -1108,6 +1165,7 @@ export class SessionRunner {
     for (const t of candidates) {
       if (this.runningTasks.size >= MAX_TASK_CONCURRENCY) break;
       if (this.runningTasks.has(t.id)) continue;
+      if (this.projectFull(t)) continue;
       this.runningTasks.add(t.id);
       void this.enqueue(t.conversationId, () => this.runTask(t)).finally(() => {
         this.runningTasks.delete(t.id);
@@ -1230,7 +1288,28 @@ export class SessionRunner {
     const choice = taskThinking(agent, workKind(fresh), fresh.thinking);
     const pool = [...this.ownBrains(agent, workKind(fresh), choice), ...this.d.brains.list().map((b) => b.ref)];
     for (const ref of taskBrains(pool, agent, fresh, this.here(), this.d.canonicalMachine)) this.d.brains.invalidate(ref);
-    this.d.store.updateTask(fresh.id, { status: "running", resumeAt: undefined, error: undefined });
+    this.d.store.updateTask(fresh.id, { status: "running", resumeAt: undefined, error: undefined, ...(this.waitingSlot.delete(fresh.id) ? { progress: undefined } : {}) });
+    // A project's task: its branch and worktree on the project's computer before its first turn, then the setup.
+    let setupNote: string | undefined;
+    if (fresh.projectId && !fresh.worktree) {
+      const projects = this.d.projects?.();
+      const project = projects?.get(fresh.projectId);
+      try {
+        if (!projects || !project) throw new LocalizedError("projects.notFound");
+        const w = await projects.prepareWorktree(fresh, project);
+        Object.assign(fresh, { branch: w.branch, worktree: w.worktree });
+        this.d.store.updateTask(fresh.id, { branch: w.branch, worktree: w.worktree });
+        setupNote = w.setupOutput;
+      } catch (e) {
+        this.d.store.updateTask(fresh.id, { status: "failed", error: (e as Error).message });
+        return;
+      }
+      // Cancelled while its worktree was made: that worktree goes too.
+      if (this.d.store.getTask(fresh.id)?.status !== "running") {
+        void this.dropWorktree({ ...fresh });
+        return;
+      }
+    }
 
     const history = this.d.store.listMessages(conv.id, { limit: 50 });
     const resumed = fresh.status === "paused" || history.some((m) => m.role === "assistant");
@@ -1258,6 +1337,7 @@ export class SessionRunner {
             "",
             fresh.goal,
             ...(handover !== undefined ? ["", handover] : []),
+            ...(setupNote ? ["", setupNote] : []),
             ...(notes.length ? ["", "Messages that came after the task was created:", ...notes] : []),
             "",
             taskEnding(fresh),
@@ -2405,18 +2485,26 @@ export class SessionRunner {
     }
 
     const local = ref.machineId === "local";
-    const workspace = local ? this.workspacePath(row) : `${agent.id}/${this.workspaceKey(row)}`;
-    if (local) mkdirSync(workspace, { recursive: true });
+    // A project's task works in its worktree on the project's computer (the node's key for it there); the rest in
+    // their own folders.
+    const project = this.projectOf(task, ref.machineId);
+    const workspace = project
+      ? local ? task!.worktree! : `projects/${project.id}/${task!.id}`
+      : local ? this.workspacePath(row) : `${agent.id}/${this.workspaceKey(row)}`;
+    if (local && !project) mkdirSync(workspace, { recursive: true });
     const skills = this.d.skills.forAgent(agent, task?.skill);
     let skillsDir: string | undefined;
-    if (local && ref.brainId === "claude-code") skillsDir = join(workspace, ".claude", "skills");
+    // Nothing of the hub's lands in a project's worktree: its skills are listed in the prompt instead.
+    if (local && !project && ref.brainId === "claude-code") skillsDir = join(workspace, ".claude", "skills");
     // Codex and Kimi Code both read a project's skills from .agents/skills.
-    if (local && (ref.brainId === "codex" || ref.brainId === "kimi")) skillsDir = join(workspace, ".agents", "skills");
+    if (local && !project && (ref.brainId === "codex" || ref.brainId === "kimi")) skillsDir = join(workspace, ".agents", "skills");
     if (skillsDir) this.d.skills.materialize(skillsDir, skills);
 
     // The agent's project folders on this computer open in its sandbox; the prompt names them and the ones elsewhere.
     const folders = foldersOn(agent.folders, ref.machineId, this.here());
     const folderPaths = local ? localFolders(folders, { dataDir: this.d.config.dataDir }) : { read: [], write: [] };
+    // In a worktree the agent still reads its own folder (attachments, downloads, earlier work).
+    if (local && project) folderPaths.read.push(this.workspacePath(row));
     const elsewhere = (agent.folders ?? []).filter((f) => !folders.includes(f)).map((f) => ({ ...f, computer: this.computerName(f.machine ?? "local") }));
 
     const s = this.d.settings.get();
@@ -2447,6 +2535,8 @@ export class SessionRunner {
       setup: background || task ? undefined : await this.d.setup?.promptBlock(agent.id),
       group: conv.kind === "group" ? { title: conv.title, members: this.groupMembers(conv) } : undefined,
       dispatch,
+      ...(dispatch ? { projects: this.projectList() } : {}),
+      ...(project ? { project: { name: project.name, computer: this.computerName(project.machine), branch: task!.branch ?? "", base: project.baseBranch, worktree: task!.worktree!, ...(project.instructions ? { instructions: project.instructions } : {}) } } : {}),
       thread: task?.kind === "message" ? this.threadSender(task) : undefined,
       making: conv.kind === "setup" && conv.purpose ? { purpose: conv.purpose, ...(conv.entity ? { entity: conv.entity } : {}) } : undefined,
       thinking: { brain: this.d.brains.list().find((b) => b.ref === formatBrainRef(ref))?.label ?? formatBrainRef(ref), kind, ...thinking },

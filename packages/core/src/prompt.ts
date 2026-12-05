@@ -37,6 +37,10 @@ export interface PromptContext {
     /** The user's rules for where work goes, one line each (work-rules.ts `ruleLine`). */
     rules?: string[];
   };
+  /** A project's task (projects/): the repository, its branch and worktree, and what the project tells its tasks. */
+  project?: { name: string; computer: string; branch: string; base: string; worktree: string; instructions?: string };
+  /** The person's projects (the agent's own dialog): by name, for task_delegate's `project`. */
+  projects?: Array<{ name: string; computer: string; base: string }>;
   /** A thread where the agent answers a teammate who wrote to it (team_message): who that is. */
   thread?: { id: string; name: string };
   /** A short setup chat ("New channel", "Add agent"): what it makes, and what it already became. */
@@ -104,7 +108,24 @@ function howYouWork(c: PromptContext & { dispatch: NonNullable<PromptContext["di
     );
   }
   if (c.dispatch.rules?.length) lines.push("", RULES_HEAD, ...c.dispatch.rules);
+  if (c.projects?.length) {
+    lines.push(
+      "",
+      "Projects (git repositories agents work on in parallel, each task on its own branch): work on one goes to a task with `project` in task_delegate (or project_task_create), never to a plain task in the repository's folder.",
+      ...c.projects.map((p) => `- ${p.name}: on ${p.computer}, base branch ${p.base}`),
+    );
+  }
   return lines;
+}
+
+function projectBlock(p: NonNullable<PromptContext["project"]>): string[] {
+  return [
+    `## Project: ${p.name}`,
+    `This task is part of the project "${p.name}" on ${p.computer}. You work in its git worktree ${p.worktree}, on the branch \`${p.branch}\` made from \`${p.base}\`; other tasks of the project work on their own branches at the same time, so stay in this worktree.`,
+    "- Commit your work with `project_commit` (a message, and files when only some should go in); never run `git commit` yourself (it fails in the sandbox). Do not push or merge: the person reviews the branch.",
+    "- Before you report done, run the project's checks you know of (tests, typecheck) in the worktree and say what passed.",
+    ...(p.instructions?.trim() ? ["", "What the project asks of its tasks:", p.instructions.trim()] : []),
+  ];
 }
 
 type Dispatch = NonNullable<PromptContext["dispatch"]>;
@@ -299,6 +320,7 @@ export function buildSystemPrompt(c: PromptContext): string {
   }
   if (c.dispatch && !c.task && !c.group && !c.background) lines.push("", ...howYouWork({ ...c, dispatch: c.dispatch }));
   if (c.setup?.trim()) lines.push("", c.setup.trim());
+  if (c.project) lines.push("", ...projectBlock(c.project));
   if (c.folders) lines.push("", ...projectFolders(c.folders));
   if (c.skills.length) {
     lines.push("", "## Skills", c.nativeSkills ? "Skills are installed for you natively; their names:" : "Load a skill's full instructions with `skill_load` when it is relevant:");

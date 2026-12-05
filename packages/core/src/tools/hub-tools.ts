@@ -33,6 +33,7 @@ import { checkSkillScript } from "../skill-scripts.ts";
 import { checkSkillSave, deleteTaughtSkill, parseSkillSave, readSkillScript, saveTaughtSkill, skillSaveSummary, type SkillSave } from "../taught-skills.ts";
 import { hasSkill } from "../skills.ts";
 import { NATIVE_PERMISSION_TOOL } from "./native-permission.ts";
+import { PROJECT_CARD_TOOLS } from "../projects/tools.ts";
 import { accessView } from "../access/map.ts";
 import { CONTEXT_LIMITS, TRIGGERS_WATCH_TIMEOUT } from "../settings.ts";
 import { spendText } from "../spend.ts";
@@ -78,7 +79,7 @@ const OWN_CARD = new Set(["plugin_install", "permission_always", "skill_save", "
  * group-tools.ts's group_delete and streams/tools.ts's stream_delete too, and what gives another machine all the hub
  * holds: a replica's invite and the vault's key for a replica (their card is the gateway's ordinary one).
  */
-export const OWN_CARD_TOOLS: ReadonlySet<string> = new Set([...[...OWN_CARD].map((n) => HUB_TOOL_PREFIX + n), "group_delete", "stream_delete", HUB_TOOL_PREFIX + "cluster_invite", HUB_TOOL_PREFIX + "replica_unlock"]);
+export const OWN_CARD_TOOLS: ReadonlySet<string> = new Set([...[...OWN_CARD].map((n) => HUB_TOOL_PREFIX + n), "group_delete", "stream_delete", ...PROJECT_CARD_TOOLS, HUB_TOOL_PREFIX + "cluster_invite", HUB_TOOL_PREFIX + "replica_unlock"]);
 /** Hub tools every agent sees (ToolGateway.visible): saving what the person taught is for whoever they showed it to. */
 export const HUB_TOOLS_FOR_EVERY_AGENT = [
   "hub_skill_save",

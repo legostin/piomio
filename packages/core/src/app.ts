@@ -64,6 +64,7 @@ import { DesktopTickets } from "./desktop-login.ts";
 import { MachineHub } from "./machines.ts";
 import { Terminals } from "./terminals.ts";
 import { Projects, SETUP_EGRESS } from "./projects/index.ts";
+import { registerProjectTools, startProjectTask } from "./projects/tools.ts";
 import { PtyClient, ptySocketPath } from "@piomio/shared/pty";
 import { MachineSetups } from "./machine-setup.ts";
 import { ArrivalWatch, type Arrival } from "./arrival.ts";
@@ -498,6 +499,7 @@ export class Hub {
       machineName: (id) => this.machines.name(id) ?? this.replicaName(id),
       machines: () => this.machines.list(),
       canonicalMachine: (id) => this.machines.canonical(id),
+      projects: () => this.projects,
       connections: (ref) => this.brainConnections.enabled(ref),
       groupArchived: (id) => this.groupsState.isArchived(id),
       here: () => this.here(),
@@ -698,6 +700,7 @@ export class Hub {
     });
     registerCoreTools({
       registry: this.tools,
+      projectTask: (i, ctx) => startProjectTask(this, i, ctx),
       skills: this.skills,
       vault: this.vault,
       store: this.store,
@@ -772,6 +775,7 @@ export class Hub {
       pathDirs: () => this.userPath.dirs(),
     });
     registerHubTools(this);
+    registerProjectTools(this);
     wireNetworkApprovals({
       egress: this.egress, approvals: this.approvals, settings: this.settings, store: this.store, audit: this.audit, agents: this.agents,
       note: (r, message) => this.runner.networkDenied(r.sessionId, r.conversationId, message),

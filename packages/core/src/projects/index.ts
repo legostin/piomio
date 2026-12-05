@@ -117,6 +117,13 @@ export class Projects {
     return this.store.list();
   }
 
+  /** A project by its id or its name (any case). */
+  find(idOrName: string): Project | undefined {
+    const key = idOrName.trim().toLowerCase();
+    if (!key) return undefined;
+    return this.store.get(idOrName.trim()) ?? this.list().find((p) => p.name.toLowerCase() === key);
+  }
+
   /** On the hub's own computer (a project made before the hub joined a cluster says "local"). */
   isLocal(p: Pick<Project, "machine">): boolean {
     return p.machine === "local" || p.machine === this.h.here();
@@ -131,12 +138,19 @@ export class Projects {
     return p;
   }
 
-  async create(o: { name: string; machine?: string; path: string }): Promise<Project> {
+  /**
+   * What making this folder a project would make, checked (the card shows it before anything is kept): its computer,
+   * the repository's root there, the base branch and whether it has a remote.
+   */
+  async inspect(o: { name: string; machine?: string; path: string }): Promise<{ name: string; machine: string; root: string; baseBranch: string; remote: boolean }> {
     const name = String(o.name ?? "").trim();
     if (!name) throw new LocalizedError("agents.folder.name", undefined, 400);
     const asked = String(o.machine ?? "").trim() || "local";
     const machine = this.h.resolve(asked);
     if (!machine) throw new LocalizedError("agents.folder.computer", { computer: asked }, 400);
+    // Terminals and worktrees need a PTY and POSIX paths: not on Windows yet.
+    const windows = this.isLocal({ machine }) ? process.platform === "win32" : /windows/i.test(this.h.info(machine)?.os ?? "");
+    if (windows) throw new LocalizedError("projects.windows", { computer: this.computerName(machine) }, 400);
     let found: { root: string; baseBranch: string; remote: boolean };
     if (this.isLocal({ machine })) {
       const folder = this.checkLocal(o.path);
@@ -157,6 +171,13 @@ export class Projects {
     }
     const twin = this.list().find((p) => p.machine === machine && p.path === found.root);
     if (twin) throw new LocalizedError("projects.exists", { name: twin.name }, 409);
+    return { name: name.slice(0, 80), machine, root: found.root, baseBranch: found.baseBranch, remote: found.remote };
+  }
+
+  async create(o: { name: string; machine?: string; path: string }): Promise<Project> {
+    const found = await this.inspect(o);
+    const machine = found.machine;
+    const name = found.name;
     const now = nowIso();
     const p: Project = {
       id: newId("prj_"),
