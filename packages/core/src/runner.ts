@@ -391,14 +391,19 @@ export class SessionRunner {
   start(): void {
     this.stopped = false;
     this.started = true;
-    this.d.store.failStreamingMessages();
+    // A project task's CLI in its terminal outlives the hub: the turn it is in goes on, its next steps in a new message.
+    const live = (t: Task) => {
+      const term = t.terminalId ? this.d.terminals?.()?.get(t.terminalId) : undefined;
+      return !!term && term.status !== "exited";
+    };
+    const goesOn = new Set(this.d.store.listTasks({ status: ["running", "waiting_approval", "interrupted"] }).filter(live).map((t) => t.id));
+    this.d.store.failStreamingMessages((m) => !!m.taskId && goesOn.has(m.taskId));
     // A card that never got into a chat (asked outside a turn by an older hub, or on another replica) gets one now.
     for (const a of this.d.approvals.list(["pending"], 200)) if (!this.hasApprovalPart(a)) this.attachApprovalPart(a);
     for (const t of this.d.store.listTasks({ status: ["running", "waiting_approval", "interrupted"] })) {
       // A project task's CLI in its terminal outlives the hub: it goes on there, and its hooks report here again (a
       // card it waited on was answered "no" when the hub went, so it is working).
-      const term = t.terminalId ? this.d.terminals?.()?.get(t.terminalId) : undefined;
-      if (term && term.status !== "exited") {
+      if (goesOn.has(t.id)) {
         if (t.status !== "running") this.d.store.updateTask(t.id, { status: "running" });
         continue;
       }

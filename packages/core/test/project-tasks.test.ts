@@ -140,6 +140,23 @@ describe("project tasks (integration)", () => {
     const said = hub.store.listMessages(main.id, { limit: 50 }).filter((m) => m.role === "assistant").map(textOf).at(-1)!;
     expect(said).toMatch(/tool said: .*only in a project's task/i);
   });
+  it("project_create shows the repository's base branch on its card; a folder that is no repository gets no card", async () => {
+    hub.settings.update({ approvalMode: "ask" });
+    const session = hub.store.createSession({ conversationId: hub.store.agentConversation("assistant").id, agentId: "assistant", brainRef: "fake@local", background: false }).row.id;
+    const notRepo = mkdtempSync(join(tmpdir(), "owl-pnot-"));
+    const refused = await hub.gateway.call(session, "project_create", { name: "Loose", path: notRepo });
+    expect(refused.isError).toBe(true);
+    expect(hub.approvals.list(["pending"]).filter((a) => a.tool === "project_create")).toEqual([]);
+    const other = repo();
+    git(other, "branch", "-m", "trunk");
+    const made = hub.gateway.call(session, "project_create", { name: "Blog", path: other });
+    const card = await until(() => hub.approvals.list(["pending"]).find((a) => a.tool === "project_create"), "the card");
+    expect(card.summary).toContain("trunk");
+    expect(card.summary).not.toContain("?");
+    hub.approvals.resolve(card.id, "approve", { via: "web" });
+    expect(JSON.stringify(await made)).toContain("tasks branch from trunk");
+    hub.settings.update({ approvalMode: "auto" });
+  });
 });
 
 describe("Projects on Windows", () => {

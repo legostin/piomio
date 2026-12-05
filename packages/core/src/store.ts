@@ -443,10 +443,14 @@ export class Store {
     return r ? msgFrom(r) : undefined;
   }
 
-  /** Mark leftover streaming messages as errored (after a crash). */
-  failStreamingMessages(): void {
+  /** Mark leftover streaming messages as errored (after a crash); those of `goesOn` (a CLI that outlived the hub) just end. */
+  failStreamingMessages(goesOn: (m: Message) => boolean = () => false): void {
     const rows = this.db.prepare("select * from messages where status = 'streaming'").all().map(msgFrom);
     for (const m of rows) {
+      if (goesOn(m)) {
+        this.updateMessage(m.id, { status: "complete" }, false);
+        continue;
+      }
       this.updateMessage(m.id, { status: "error", parts: [...m.parts, { type: "error", message: t("message.interruptedByRestart") }] }, false);
     }
     const inputs = this.db.prepare("select * from messages where role = 'user' and instr(parts, 'input_status') > 0").all().map(msgFrom);
@@ -511,10 +515,10 @@ export class Store {
   listTasks(opts: { status?: TaskStatus[]; limit?: number } = {}): Task[] {
     const limit = opts.limit ?? 200;
     if (opts.status?.length) {
-      const q = `select * from tasks where status in (${opts.status.map(() => "?").join(",")}) order by created_at desc limit ?`;
+      const q = `select * from tasks where status in (${opts.status.map(() => "?").join(",")}) order by created_at desc, rowid desc limit ?`;
       return this.db.prepare(q).all(...opts.status, limit).map(taskFrom);
     }
-    return this.db.prepare("select * from tasks order by created_at desc limit ?").all(limit).map(taskFrom);
+    return this.db.prepare("select * from tasks order by created_at desc, rowid desc limit ?").all(limit).map(taskFrom);
   }
 
   /** A project's tasks (projects/), newest first. */

@@ -54,7 +54,8 @@ export function registerProjectTools(hub: Hub): void {
   reg(
     {
       name: "project_create",
-      effect: "external",
+      // Its own card, shown once the folder is known to be a repository: it names the base branch.
+      effect: "local-write",
       availability: "interactive",
       description:
         "Make a git repository of the person's a project, when they want agents to work on its code (\"take my site in ~/code/site as a project\"): tasks of a project each work on their own branch in their own git worktree, several at once, and the person reviews each branch. " +

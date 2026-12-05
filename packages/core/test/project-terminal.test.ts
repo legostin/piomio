@@ -190,10 +190,19 @@ describe("project tasks in a terminal (integration)", () => {
     const t = get(task.id);
     await hook(t, "UserPromptSubmit", { prompt: "go" });
     expect(get(t.id).status).toBe("running");
+    // The turn has begun in the chat when the hub goes.
+    const said = JSON.stringify({ type: "assistant", uuid: "u-restart", message: { id: "msg_restart", role: "assistant", content: [{ type: "text", text: "Looking at the header" }] } });
+    await hook(t, "PreToolUse", { tool_name: "mcp__piomio__task_progress", tool_input: {} }, [said]);
+    const open = hub.store.listMessages(t.conversationId, { limit: 50 }).find((m) => textOf(m) === "Looking at the header")!;
+    expect(open.status).toBe("streaming");
     const opened = pty.opened.length;
     await hub.stop();
     await boot();
     await sleep(1500);
+    // The CLI goes on with that turn: its message is not "interrupted by the restart".
+    const kept = hub.store.getMessage(open.id)!;
+    expect(kept.status).toBe("complete");
+    expect(kept.parts.some((p) => p.type === "error")).toBe(false);
     const after = get(t.id);
     expect(after.status).toBe("running");
     expect(after.terminalId).toBe(t.terminalId);
