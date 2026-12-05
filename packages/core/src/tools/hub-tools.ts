@@ -1850,9 +1850,7 @@ export function registerHubTools(hub: Hub): void {
       const ids = [...new Set(i.agents.map((x: unknown) => String(x).trim().toLowerCase()).filter(Boolean))] as string[];
       const unknown = ids.filter((id) => !hub.agents.get(id));
       if (unknown.length) return text(`No agent ${unknown.join(", ")}. The team: ${hub.agents.list().map((a) => `${a.id} (${a.name})`).join(", ")}.`, true);
-      hub.skills.holders!.set(name, ids);
-      hub.audit.append(`agent:${ctx.agentId}`, "skill.assign", name, { agents: ids });
-      hub.bus.emit("skills.updated", {});
+      hub.assignSkill(name, ids, `agent:${ctx.agentId}`);
       // An agent whose own skill patterns leave the skill out still does not get it.
       const left = ids.filter((id) => !hasSkill(hub.agents.get(id)!, name, ids));
       const note = left.length ? ` Their skill patterns leave it out for ${left.join(", ")}: the person can change them in that agent's settings.` : "";
