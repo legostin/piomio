@@ -3,6 +3,8 @@
 // (see packages/shared/src/i18n.ts). Keys are grouped by screen.
 
 export default {
+  "terminal.disconnected": "Disconnected — reconnecting…",
+  "terminal.exited": "The session has ended",
   "version.hub": "Hub: v{version}",
   "version.machine": "Hub computer: {name}",
   "version.desktop": "Desktop app: v{version}",

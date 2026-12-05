@@ -3,6 +3,8 @@
 import type en from "./en";
 
 export default {
+  "terminal.disconnected": "Нет связи — переподключаюсь…",
+  "terminal.exited": "Сессия завершилась",
   "version.hub": "Хаб: v{version}",
   "version.machine": "Компьютер хаба: {name}",
   "version.desktop": "Десктоп-приложение: v{version}",
