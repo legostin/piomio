@@ -16,7 +16,8 @@ export interface CliHookDeps {
   context(s: SessionRow, callId: string): ToolCallContext;
   decide(ctx: ToolCallContext, tool: string, input: Record<string, unknown>, toolUseId?: string): Promise<NativeAnswer>;
   setCliSession(terminalId: string, cliSession: string): void;
-  askStarter(taskId: string, question: string): Promise<unknown>;
+  /** The CLI ended its turn and waits: the person hears it (`said`: its last words), no agent takes a turn for it. */
+  turnEnded(taskId: string, question: string, said: string): Promise<unknown>;
   spend(e: SpendEntry): void;
 }
 
@@ -36,6 +37,8 @@ export class CliHooks {
   private seen = new Map<string, Set<string>>();
   /** The assistant message a session's turn is writing into. */
   private open = new Map<string, string>();
+  /** Sessions whose CLI has spoken (any hook) since the hub started. */
+  private heardFrom = new Set<string>();
   /** What the hub typed into a task's terminal (the first prompt, the chat's words), by task: their echoes are skipped. */
   private sent = new Map<string, Array<{ text: string; at: number }>>();
 
@@ -58,6 +61,11 @@ export class CliHooks {
     this.sent.set(taskId, list.slice(-50));
   }
 
+  /** Whether the CLI of this session has called any hook yet: one that has not may be stuck on a question on its screen. */
+  heard(sessionId: string): boolean {
+    return this.heardFrom.has(sessionId);
+  }
+
   private echo(taskId: string | undefined, text: string): boolean {
     const list = taskId ? this.sent.get(taskId) : undefined;
     if (!list) return false;
@@ -72,6 +80,7 @@ export class CliHooks {
   async handle(token: string | undefined, body: { event?: unknown; input?: unknown; transcript?: unknown }): Promise<unknown> {
     const session = token ? this.d.store.sessionByToken(token) : undefined;
     if (!session) throw new LocalizedError("auth.required", undefined, 401);
+    this.heardFrom.add(session.id);
     const event = String(body.event ?? "");
     const input = body.input && typeof body.input === "object" ? (body.input as Record<string, unknown>) : {};
     const lines = Array.isArray(body.transcript) ? body.transcript.filter((l): l is string => typeof l === "string").slice(0, MAX_LINES) : [];
@@ -101,14 +110,17 @@ export class CliHooks {
         if (task && message) this.d.store.updateTask(task.id, { status: "waiting_input", question: message.slice(0, 2000) });
         return {};
       }
-      case "Stop":
+      case "Stop": {
+        const open = this.open.get(session.id);
+        const said = (open ? this.d.store.getMessage(open)?.parts : undefined)?.flatMap((p) => (p.type === "text" ? [p.text] : [])).join("").trim() ?? "";
         this.close(session.id);
         if (task && task.status === "running") {
           const question = t("project.turnEnded");
-          this.d.store.updateTask(task.id, { status: "waiting_input" });
-          await this.d.askStarter(task.id, question);
+          this.d.store.updateTask(task.id, { status: "waiting_input", question });
+          await this.d.turnEnded(task.id, question, said.slice(0, 1000));
         }
         return {};
+      }
       case "SessionEnd":
         this.close(session.id);
         return {};

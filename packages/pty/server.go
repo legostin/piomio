@@ -389,6 +389,10 @@ func (s *server) list() []listItem {
 func mergeEnv(over map[string]string) []string {
 	m := map[string]string{}
 	for _, kv := range os.Environ() {
+		// The hub's settings and secrets never reach a session unless the hub passes them (over).
+		if strings.HasPrefix(kv, "PIOMIO_") {
+			continue
+		}
 		if i := strings.IndexByte(kv, '='); i > 0 {
 			m[kv[:i]] = kv[i+1:]
 		}

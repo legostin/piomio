@@ -157,6 +157,33 @@ describe("project tasks (integration)", () => {
     expect(JSON.stringify(await made)).toContain("tasks branch from trunk");
     hub.settings.update({ approvalMode: "auto" });
   });
+
+  it("project_update puts new run commands on a card with the exact commands, and saves them only after the yes", async () => {
+    const session = hub.store.createSession({ conversationId: hub.store.agentConversation("assistant").id, agentId: "assistant", brainRef: "fake@local", background: false }).row.id;
+    const changed = hub.gateway.call(session, "project_update", { project: "Site", run: { dev: "npm run dev -- --port 4000" } });
+    const card = await until(() => hub.approvals.list(["pending"]).find((a) => a.tool === "project_update"), "the card");
+    expect(card.summary).toContain("npm run dev -- --port 4000");
+    expect(hub.projects.get(project.id)!.run).toEqual({});
+    hub.approvals.resolve(card.id, "approve", { via: "web" });
+    await changed;
+    expect(hub.projects.get(project.id)!.run).toEqual({ dev: "npm run dev -- --port 4000" });
+    // Taking a command away asks nobody.
+    await hub.gateway.call(session, "project_update", { project: "Site", run: {} });
+    expect(hub.projects.get(project.id)!.run).toEqual({});
+  });
+
+  it("a project task on a paired computer decides its CLI's own tools against its worktree there", () => {
+    const remote: Project = { ...project, id: "prj_remote", name: "Remote", machine: "mach_pc", path: "/home/me/code/remote", setup: [], run: {} };
+    hub.store.db
+      .prepare("insert into projects(id, name, machine, path, base_branch, remote, setup, run, max_parallel, created_at, updated_at) values (?,?,?,?,?,0,'[]','{}',3,?,?)")
+      .run(remote.id, remote.name, remote.machine, remote.path, "main", remote.createdAt, remote.updatedAt);
+    const t = hub.store.createTask({ agentId: "assistant", title: "There", goal: "x", background: false, createdBy: "user", projectId: remote.id, status: "paused" });
+    const worktree = "/home/me/.piomio-node/workspaces/projects/prj_remote/" + t.id;
+    hub.store.updateTask(t.id, { worktree });
+    expect(hub.runner.sessionWorkspace({ agentId: "assistant", taskId: t.id, conversationId: t.conversationId, brainRef: "claude-code@mach_pc" })).toBe(worktree);
+    // Another computer's brain is not in that worktree.
+    expect(hub.runner.sessionWorkspace({ agentId: "assistant", taskId: t.id, conversationId: t.conversationId, brainRef: "claude-code@local" })).not.toBe(worktree);
+  });
 });
 
 describe("Projects on Windows", () => {

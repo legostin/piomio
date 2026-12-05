@@ -148,8 +148,29 @@ describe("project tasks in a terminal (integration)", () => {
     const settings = JSON.parse(readFileSync(o.argv[o.argv.indexOf("--settings") + 1], "utf8"));
     expect(settings.hooks.PreToolUse[0].hooks[0].command).toMatch(/hook-bin\.ts' 'PreToolUse'$/);
     expect(o.env.PIOMIO_URL).toBe(`${hub.config.internalUrl}/mcp`);
+    // The CLI finds its login and itself as the brain plugin's headless sessions do.
+    expect(o.env.HOME).toBe(hub.config.brainHome);
+    for (const dir of [...hub.userPath.dirs(), ...hub.cliTools.binDirs()]) expect(o.env.PATH.split(":")).toContain(dir);
     // Nothing ran headless for it.
     expect(hub.store.listMessages(t.conversationId, { limit: 50 }).filter((m) => m.role === "assistant")).toEqual([]);
+  });
+
+  it("a CLI that says nothing after it opens (a question on its screen) puts its task to the person", async () => {
+    (hub.runner as any).cliStartWaitMs = 300;
+    try {
+      const quiet = hub.runner.createTask({ agentId: "dev", title: "Quiet start", goal: "Hello", background: false, createdBy: "user", projectId: project.id });
+      const waiting = await until(() => get(quiet.id).status === "waiting_input" && get(quiet.id), "the task to wait for the person");
+      expect(waiting.question).toMatch(/terminal/i);
+      expect(hub.notifier.list(50).some((n) => n.taskId === quiet.id)).toBe(true);
+      // The person answered it in the terminal: the CLI's first hook puts the task back to work.
+      await hook(waiting, "SessionStart", { session_id: "cli-quiet" });
+      await hook(waiting, "UserPromptSubmit", { prompt: "Hello" });
+      expect(get(quiet.id)).toMatchObject({ status: "running" });
+      expect(get(quiet.id).question).toBeUndefined();
+      hub.runner.cancelTask(quiet.id);
+    } finally {
+      (hub.runner as any).cliStartWaitMs = 20_000;
+    }
   });
 
   it("a non-Claude brain runs headless in the worktree", async () => {
@@ -226,5 +247,21 @@ describe("project tasks in a terminal (integration)", () => {
     expect(o.argv.at(-1)).toContain("Carry on");
     expect(o.cwd).toBe(again.worktree);
     expect(get(t.id).status).toBe("running");
+  });
+
+  it("words for a task whose computer is out of reach wait, and are typed once it is back", async () => {
+    const t = get(task.id);
+    const opened = pty.opened.length;
+    hub.terminals.machineOffline("local");
+    expect(hub.terminals.get(t.terminalId!)?.status).toBe("unreachable");
+    await hub.runner.userMessage(t.conversationId, "Check the links too");
+    await sleep(500);
+    expect(typed(t.terminalId!).some((w) => w.includes("Check the links too"))).toBe(false);
+    // Nothing else started for them meanwhile: no second CLI, no headless turn.
+    expect(pty.opened.length).toBe(opened);
+    // Back: the helper still runs it (what Terminals does when a computer returns).
+    await (hub.terminals as any).reconcileLocal();
+    await until(() => typed(t.terminalId!).some((w) => w.includes("Check the links too")), "the words once it is back");
+    expect(typed(t.terminalId!).filter((w) => w.includes("Check the links too")).length).toBe(1);
   });
 });

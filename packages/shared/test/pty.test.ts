@@ -60,6 +60,19 @@ describe.skipIf(!have)("PtyClient", () => {
     expect(await exited).toBe(0);
   });
 
+  it("a session gets the hub's PIOMIO_* secrets only when they are passed to it", async () => {
+    process.env.PIOMIO_TEST_SECRET = "leaked";
+    try {
+      const c = await connect(place());
+      const seen = output(c, "env", "end]");
+      await c.open({ sid: "env", argv: ["/bin/sh", "-c", 'sleep 0.3; echo "[$PIOMIO_TEST_SECRET|$PIOMIO_URL|end]"; sleep 1'], cwd: tmpdir(), env: { PIOMIO_URL: "given" }, cols: 80, rows: 24 });
+      await c.attach("env");
+      expect(await seen).toContain("[|given|end]");
+    } finally {
+      delete process.env.PIOMIO_TEST_SECRET;
+    }
+  });
+
   it("a second client sees the first client's session", async () => {
     const o = place();
     const a = await connect(o);

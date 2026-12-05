@@ -87,7 +87,10 @@ export class PtyClient {
     chmodSync(o.tokenFile, 0o600);
     const args = ["serve", "--socket", o.socket, "--token-file", o.tokenFile];
     if (o.idleMs) args.push("--idle", `${Math.max(1, Math.round(o.idleMs))}ms`);
-    const child = spawn(o.bin, args, { detached: true, stdio: "ignore" });
+    // The hub's own settings and secrets (PIOMIO_*: the computer-use token, the vault passphrase file…) stay out of the
+    // helper, which lays each session's env over its own: a session gets only what is passed to it.
+    const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("PIOMIO_")));
+    const child = spawn(o.bin, args, { detached: true, stdio: "ignore", env });
     child.on("error", () => {});
     child.unref();
     const deadline = Date.now() + (o.startTimeoutMs ?? 5000);

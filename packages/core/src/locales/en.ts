@@ -12,6 +12,7 @@ export default {
 
   // terminals (project tasks' CLI sessions and shell tabs)
   "project.cliExited": "The agent's CLI exited in its terminal: write here to start it again where it stopped",
+  "project.cliWaits": "Claude Code is waiting in its terminal (a question on its screen, such as trusting the folder or signing in): open the task's terminal to answer it.",
   "project.turnEnded": "The agent finished its turn in the terminal: answer here or type in its terminal to go on",
   "projects.notFound": "No such project",
   "projects.notRepo": "{path} is not a git repository",
@@ -22,6 +23,7 @@ export default {
   "projects.waiting": "Waits: {running, plural, one {# of the project’s tasks is} other {# of the project’s tasks are}} at work (at most {max} at once)",
   "projects.createApproval": "Make “{name}” a project: {path} on {computer}. Agents will work on it on their own branches (from {base}), several at once.",
   "projects.setupApproval": "Run these commands in each new worktree of “{name}” (sandboxed: writes only there, network only to package registries):\n{commands}",
+  "projects.runApproval": "Shell-tab commands for “{name}” (they run as you, not sandboxed, when you open them):\n{commands}",
   "projects.notProjectTask": "This task is not a project’s task",
   "terminals.notFound": "No such terminal",
   "terminals.commandsOff": "Commands are off on {computer}: a shell tab opens only where they are on. Ask an agent in the chat to turn them on.",
@@ -61,6 +63,7 @@ export default {
   "notify.report.emptyTitle": "“{title}” came back empty",
   "notify.report.emptyBody": "The run finished without a reply. The task has the details.",
   "notify.taskDone": "Done: {title}",
+  "notify.turnEnded": "Waiting for you: {title}",
   "notify.digest.morning": "Morning digest · {date}",
   "notify.digest.day": "Afternoon digest · {date}",
   "notify.digest.evening": "Evening digest · {date}",

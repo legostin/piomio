@@ -104,6 +104,8 @@ export interface RunnerDeps {
   cliHooks?: () => CliHooks | undefined;
   /** How the hub's own computer runs Claude Code (the brain plugin's command setting). */
   claudeCommand?: () => string;
+  /** HOME and PATH for a CLI the hub starts itself: the brain plugin's (its login's home, the user's and the hub's CLI folders). */
+  cliEnv?: () => Record<string, string>;
   /** The quick model that says which of the team's work rules a task falls under, before its first run (work-rules.ts). */
   quick?: QuickModel;
   /** The kinds of brain the brain plugins and the computers offer: one of those not connected now may come back. */
@@ -370,6 +372,8 @@ export class SessionRunner {
   readonly rules: WorkRules;
   /** Timers that look at the tasks again when one waiting is due (cleared on stop, like the others). */
   private wakes = new Set<NodeJS.Timeout>();
+  /** How long a CLI just opened in a terminal may stay silent (no hook) before its task goes to the person. */
+  cliStartWaitMs = 20_000;
 
   constructor(deps: RunnerDeps) {
     this.d = deps;
@@ -2312,12 +2316,12 @@ export class SessionRunner {
 
   /**
    * Where a session's brain works, for deciding its own tools (native-permission.ts): a project task's worktree on
-   * the hub's computer, else its own folder.
+   * the project's computer (a paired computer's path is judged as written), else its own folder.
    */
   sessionWorkspace(s: { agentId: string; taskId?: string; conversationId: string; brainRef?: string }): string {
     const task = s.taskId ? this.d.store.getTask(s.taskId) : undefined;
     const ref = s.brainRef ? parseBrainRef(s.brainRef).machineId : "local";
-    if (task?.worktree && ref === "local" && this.projectOf(task, "local")) return task.worktree;
+    if (task?.worktree && this.projectOf(task, ref)) return task.worktree;
     return this.workspacePath(s);
   }
 
@@ -2494,7 +2498,38 @@ export class SessionRunner {
 
   /** `fresh`: the session replaces one that cannot be resumed (another brain, no token): its first turn needs the recap. */
   /** A task's CLI ended in its terminal while the task was open: it waits for the person, whose words start it again. */
+  private async cliSilent(taskId: string, terminalId: string, sessionId: string): Promise<void> {
+    if (this.stopped || this.d.cliHooks?.()?.heard(sessionId)) return;
+    const task = this.d.store.getTask(taskId);
+    if (!task || task.status !== "running" || task.terminalId !== terminalId) return;
+    if (this.d.terminals?.()?.get(terminalId)?.status !== "running") return;
+    const question = t("project.cliWaits");
+    this.d.store.updateTask(task.id, { status: "waiting_input", question });
+    await this.d.notifier.notify({ level: "notify", title: t("notify.turnEnded", { title: task.title }), body: question, agentId: task.agentId, taskId: task.id });
+  }
+
+  /** Words for a CLI whose computer is out of reach: typed once its terminal runs again. */
+  private untyped = new Map<string, Array<{ text: string; ids: string[] }>>();
+
   private terminalChanged(term: TerminalInfo): void {
+    if (term.status === "running" && this.untyped.has(term.id)) {
+      const waiting = this.untyped.get(term.id)!;
+      this.untyped.delete(term.id);
+      const task = term.taskId ? this.d.store.getTask(term.taskId) : undefined;
+      if (task && task.terminalId === term.id && task.status !== "cancelled") {
+        void (async () => {
+          for (const w of waiting) await this.wakeTerminal(this.d.store.getTask(task.id)!, w.text, { inputMessageIds: w.ids });
+        })().catch(() => {});
+      }
+      return;
+    }
+    if (term.status === "exited" && this.untyped.has(term.id)) {
+      // The CLI is gone: its words start it again (with --resume) as words for an exited CLI do.
+      const waiting = this.untyped.get(term.id)!;
+      this.untyped.delete(term.id);
+      const task = term.taskId ? this.d.store.getTask(term.taskId) : undefined;
+      if (task && task.status !== "cancelled") void this.wakeTerminal(task, waiting.map((w) => w.text).join("\n\n"), { inputMessageIds: waiting.flatMap((w) => w.ids) }).catch(() => {});
+    }
     if (!this.started || this.stopped || term.status !== "exited" || !term.taskId) return;
     const task = this.d.store.getTask(term.taskId);
     if (!task || task.terminalId !== term.id || !["running", "waiting_approval", "waiting_input"].includes(task.status)) return;
@@ -2560,6 +2595,7 @@ export class SessionRunner {
     if (ref.machineId === "local") {
       const l = claudeInteractiveLaunch({
         ...launch,
+        env: { ...launch.env, ...(this.d.cliEnv?.() ?? {}) },
         ...(o.confine ? { confine: o.confine } : {}),
         stateDir: join(this.d.config.dataDir, "terminals", "claude-code"),
         claudePath: this.d.claudeCommand?.() || "claude",
@@ -2573,6 +2609,13 @@ export class SessionRunner {
     if (terminal.resume) terms.setCliSession(info.id, terminal.resume);
     this.d.store.updateTask(task.id, { terminalId: info.id });
     const id = info.id;
+    // A CLI that never calls a hook waits on its screen (a folder to trust, a sign-in): the person is the one to answer.
+    const watch = setTimeout(() => {
+      this.wakes.delete(watch);
+      void this.cliSilent(task.id, id, row.id).catch(() => {});
+    }, this.cliStartWaitMs);
+    watch.unref();
+    this.wakes.add(watch);
     return {
       ref: formatBrainRef(ref),
       send: async () => {
@@ -2603,6 +2646,14 @@ export class SessionRunner {
       for (const id of opts.inputMessageIds ?? []) this.inputStatus(id, "steered");
       if (task.status !== "running") this.d.store.updateTask(task.id, { status: "running", question: undefined, resumeAt: undefined, error: undefined });
       return "steered";
+    }
+    if (info && info.status === "unreachable") {
+      // Its computer is out of reach, the CLI may well run on there: the words wait for it (terminalChanged).
+      const list = this.untyped.get(info.id) ?? [];
+      list.push({ text, ids: opts.inputMessageIds ?? [] });
+      this.untyped.set(info.id, list);
+      for (const id of opts.inputMessageIds ?? []) this.inputStatus(id, "queued");
+      return "started";
     }
     const conv = this.d.store.getConversation(task.conversationId);
     const agent = this.d.agents.get(task.agentId);

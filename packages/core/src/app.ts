@@ -89,7 +89,8 @@ import { SecretIntake } from "./secrets.ts";
 import { AgentDrafts } from "./agent-drafts.ts";
 import { BrainLogins } from "./brain-login.ts";
 import { BrainConnections } from "./brain-connections.ts";
-import { CliTools } from "./cli-tools.ts";
+import { CliTools, pathKey, withPath } from "./cli-tools.ts";
+import { linkUserKeychains } from "./plugins/keychains.ts";
 import { graphicsCards } from "@piomio/shared/hardware";
 import { UserPath } from "@piomio/shared/user-path";
 import { SetupGuide } from "./setup.ts";
@@ -511,6 +512,13 @@ export class Hub {
         const rec = this.plugins.list().find((r) => r.enabled && r.layout?.manifest.contributes?.brains?.includes("claude-code"));
         return String(rec?.settings?.command || "claude");
       },
+      cliEnv: () => {
+        const home = this.config.brainHome;
+        mkdirSync(home, { recursive: true });
+        linkUserKeychains(home);
+        const key = pathKey(process.env);
+        return { HOME: home, [key]: withPath(process.env, [], [...this.userPath.dirs(), ...this.cliTools.binDirs()])[key] };
+      },
       connections: (ref) => this.brainConnections.enabled(ref),
       groupArchived: (id) => this.groupsState.isArchived(id),
       here: () => this.here(),
@@ -844,7 +852,11 @@ export class Hub {
       context: (s, callId) => this.gateway.contextFor(s, callId),
       decide: (ctx, tool, input, id) => this.nativeDecide(ctx, tool, input, id),
       setCliSession: (terminalId, cliSession) => this.terminals.setCliSession(terminalId, cliSession),
-      askStarter: (taskId, question) => this.runner.askStarter(taskId, question),
+      turnEnded: async (taskId, question, said) => {
+        const task = this.store.getTask(taskId);
+        if (!task) return;
+        await this.notifier.notify({ level: "notify", title: t("notify.turnEnded", { title: task.title }), body: said || question, agentId: task.agentId, taskId });
+      },
       spend: (e) => recordSpend(this.db, e),
     });
     registerStreamTools({

@@ -22,7 +22,9 @@ The **New task** button on a project's page opens the lead's chat (or your defau
 
 ### Setup commands ask first
 
-A new or changed setup list shows a card with the exact commands, and they run only after your yes. They run sandboxed: they can write only inside the task's worktree and reach only package registries over the network. Running a command that is not on the list needs a new card.
+A new or changed setup list shows a card with the exact commands, and they run only after your yes. They run sandboxed: they can write only inside the task's worktree, can't read your credentials, and reach only package registries over the network. On a connected computer they get no network in this version, and on a connected Linux computer they don't run yet: install the dependencies there yourself once. Running a command that is not on the list needs a new card.
+
+The same goes for run commands: new or changed ones show a card with the exact commands, because a shell tab runs them as you, outside the sandbox. The **+** menu shows each command under its name.
 
 ## Tasks
 
@@ -40,6 +42,8 @@ A task whose agent thinks with Claude Code runs the real Claude Code in a termin
 Write in either one. Words you send in the chat go into the terminal; words you type in the terminal appear in the chat. When Claude Code finishes its turn, the task waits for you, and its question reaches you as usual.
 
 Claude Code's tool use goes through the same checks as everywhere else in Piomio: auto mode or an approval card, as you have set it up. A card that is not answered in time counts as a no.
+
+If Claude Code stops on a question on its own screen before it starts (whether to trust the folder, a sign-in), the task moves to **Needs you** and you get a notification: open its terminal and answer there.
 
 If Claude Code exits (you closed it or it stopped), the task waits for you. Write to it, and Claude Code starts again where it was. After a hub restart, a task whose terminal is still running keeps going.
 

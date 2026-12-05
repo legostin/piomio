@@ -312,3 +312,14 @@ func TestSocketMode(t *testing.T) {
 		t.Fatalf("mode %v", st.Mode().Perm())
 	}
 }
+
+func TestMergeEnvDropsHubSecrets(t *testing.T) {
+	t.Setenv("PIOMIO_TEST_SECRET", "leaked")
+	env := strings.Join(mergeEnv(map[string]string{"PIOMIO_URL": "given"}), "\n")
+	if strings.Contains(env, "PIOMIO_TEST_SECRET") {
+		t.Fatal("a hub secret reached the session")
+	}
+	if !strings.Contains(env, "PIOMIO_URL=given") {
+		t.Fatal("what the hub passed is missing")
+	}
+}

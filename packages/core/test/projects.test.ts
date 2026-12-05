@@ -10,6 +10,7 @@ import type { SandboxRunSpec } from "@piomio/shared/sandbox-run";
 import { openDb } from "../src/db.ts";
 import { EventBus } from "../src/bus.ts";
 import { Projects } from "../src/projects/index.ts";
+import { MAIN_TABLES } from "../src/cluster.ts";
 
 const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
 
@@ -129,5 +130,11 @@ describe("Projects", () => {
     await s.projects.removeWorktree({ ...t, worktree: w.worktree, branch: w.branch }, { deleteBranch: true });
     expect(existsSync(w.worktree)).toBe(false);
     expect(git(s.dir, "branch", "--list", w.branch)).toBe("");
+  });
+});
+
+describe("projects in a cluster", () => {
+  it("every replica has the projects: the table is shared (tasks name their project)", () => {
+    expect(MAIN_TABLES).toContainEqual({ name: "projects", pk: ["id"] });
   });
 });

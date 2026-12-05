@@ -95,9 +95,10 @@ export function ProjectTaskPage({ projectId, taskId }: { projectId: string; task
                   <button type="button" role="menuitem" onClick={() => void shell()} className="press rounded-md px-2.5 py-1.5 text-left text-[13px] hover:bg-row-hover">
                     {t("projects.plainShell")}
                   </button>
-                  {Object.keys(p.run).map((name) => (
-                    <button key={name} type="button" role="menuitem" onClick={() => void shell(name)} className="press rounded-md px-2.5 py-1.5 text-left font-mono text-[12.5px] hover:bg-row-hover">
-                      {name}
+                  {Object.entries(p.run).map(([name, command]) => (
+                    <button key={name} type="button" role="menuitem" title={command} onClick={() => void shell(name)} className="press flex max-w-80 flex-col rounded-md px-2.5 py-1.5 text-left font-mono text-[12.5px] hover:bg-row-hover">
+                      <span>{name}</span>
+                      <span className="truncate text-[11.5px] text-muted">{command}</span>
                     </button>
                   ))}
                   <button type="button" aria-label={t("common.close")} onClick={() => setMenu(false)} className="sr-only">

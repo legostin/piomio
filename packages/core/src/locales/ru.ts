@@ -11,6 +11,7 @@ export default {
 
   // terminals (project tasks' CLI sessions and shell tabs)
   "project.cliExited": "CLI агента завершился в терминале: напишите здесь, чтобы запустить его снова с того же места",
+  "project.cliWaits": "Claude Code ждёт в своём терминале (вопрос на экране — например, доверять ли папке или войти в аккаунт): откройте терминал задачи, чтобы ответить.",
   "project.turnEnded": "Агент закончил ход в терминале: ответьте здесь или напишите в его терминале, чтобы продолжить",
   "projects.notFound": "Нет такого проекта",
   "projects.notRepo": "{path} — не git-репозиторий",
@@ -21,6 +22,7 @@ export default {
   "projects.waiting": "Ждёт: в проекте уже {running, plural, one {работает # задача} few {работают # задачи} many {работают # задач} other {работают # задачи}} (не больше {max} сразу)",
   "projects.createApproval": "Сделать «{name}» проектом: {path} на {computer}. Агенты будут работать в нём в своих ветках (от {base}), по нескольку сразу.",
   "projects.setupApproval": "Запускать эти команды в каждой новой рабочей копии «{name}» (в песочнице: запись только там, сеть только к реестрам пакетов):\n{commands}",
+  "projects.runApproval": "Команды shell-вкладок «{name}» (выполняются от вашего имени, без песочницы, когда вы их откроете):\n{commands}",
   "projects.notProjectTask": "Это задача не из проекта",
   "terminals.notFound": "Нет такого терминала",
   "terminals.commandsOff": "На компьютере {computer} выключены команды: shell-вкладка открывается только там, где они включены. Попросите агента в чате их включить.",
@@ -60,6 +62,7 @@ export default {
   "notify.report.emptyTitle": "«{title}» пришёл пустым",
   "notify.report.emptyBody": "Запуск закончился без ответа. Подробности — в задаче.",
   "notify.taskDone": "Готово: {title}",
+  "notify.turnEnded": "Ждёт вас: {title}",
   "notify.digest.morning": "Утренняя сводка · {date}",
   "notify.digest.day": "Дневная сводка · {date}",
   "notify.digest.evening": "Вечерняя сводка · {date}",

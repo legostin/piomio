@@ -3,7 +3,9 @@
 // switch as exec.run); every terminal starts inside the allowed folders or this computer's project worktrees.
 
 import { mkdirSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
+import { privateDirs } from "@piomio/shared/private-dirs";
 import { repoCommit, repoDetect, repoStatus, worktreeAdd, worktreeRemove } from "@piomio/shared/repo";
 import type { RpcPeer } from "@piomio/shared";
 import type { PtyLike } from "@piomio/shared/pty";
@@ -143,13 +145,14 @@ export class NodeTerminals {
       if (typeof p?.command !== "string" || !p.command.trim() || p.command.length > 20_000) throw new Error("sandbox.run: bad command");
       const cwd = this.cwd(p.cwd);
       const allowWrite = (Array.isArray(p.allowWrite) ? p.allowWrite : [cwd]).map((d: unknown) => this.cwd(d));
-      const denyRead = (Array.isArray(p.denyRead) ? p.denyRead : []).filter((d: unknown): d is string => typeof d === "string");
+      // This computer's credentials stay closed and the command gets no network, whatever the hub sends.
+      const denyRead = [...new Set([...(Array.isArray(p.denyRead) ? p.denyRead : []).filter((d: unknown): d is string => typeof d === "string"), ...privateDirs(), join(homedir(), ".piomio-node")])];
       const env: Record<string, string> = {};
       for (const [k, v] of Object.entries(p.env ?? {})) if (typeof v === "string") env[k] = v;
       const run = this.o.sandboxRun ?? (await import("@piomio/shared/sandbox-run")).sandboxRun;
       const timeoutMs = Math.min(Math.max(Number(p.timeoutMs) || 600_000, 1_000), 3_600_000);
       this.o.log(`sandbox.run (in ${cwd}) ${p.command.slice(0, 120)}`);
-      return run({ command: p.command, cwd, allowWrite, denyRead, proxy: typeof p.proxy === "string" ? p.proxy : undefined, timeoutMs, env });
+      return run({ command: p.command, cwd, allowWrite, denyRead, timeoutMs, env });
     });
     // Git for the hub's projects: a repository in the allowed folders, its worktrees only under <workspacesRoot>/projects.
     peer.handle("repo.detect", async (p: any) => repoDetect(this.repoPath(p?.path)));

@@ -93,8 +93,19 @@ export function registerProjectTools(hub: Hub): void {
     (i) => createCard(i),
   );
 
-  const updateCard = (p: Project | undefined, setup: unknown) =>
-    tFor(hubLocale())("projects.setupApproval", { name: p?.name ?? "?", commands: Array.isArray(setup) ? setup.map(String).join("\n") : "" });
+  /** Run commands the patch adds or changes: they run as the person, unsandboxed, when a shell tab opens them. */
+  const newRun = (p: Project | undefined, run: unknown): Record<string, string> => {
+    if (!run || typeof run !== "object" || Array.isArray(run)) return {};
+    return Object.fromEntries(Object.entries(run as Record<string, unknown>).map(([k, v]) => [k, String(v)]).filter(([k, v]) => p?.run[k] !== v));
+  };
+  const updateCard = (p: Project | undefined, setup: unknown, run: unknown) => {
+    const tr = tFor(hubLocale());
+    const lines: string[] = [];
+    if (Array.isArray(setup) && setup.length) lines.push(tr("projects.setupApproval", { name: p?.name ?? "?", commands: setup.map(String).join("\n") }));
+    const added = newRun(p, run);
+    if (Object.keys(added).length) lines.push(tr("projects.runApproval", { name: p?.name ?? "?", commands: Object.entries(added).map(([k, v]) => `${k}: ${v}`).join("\n") }));
+    return lines.join("\n\n");
+  };
 
   reg(
     {
@@ -103,7 +114,7 @@ export function registerProjectTools(hub: Hub): void {
       availability: "interactive",
       description:
         "Change a project: its name, `setup` (commands run once in each new worktree before work, like [\"npm ci\"]; they run sandboxed: writing only in the worktree, network only to package registries), `run` (named commands like {\"dev\": \"npm run dev\"}), `instructions` every task of it gets, its `lead` agent, the `agents` that take its tasks, `maxParallel` (tasks at work at once, 1–10). " +
-        "A new or changed setup list asks the person on a card showing the exact commands; the rest changes at once. Fields left out stay.",
+        "A new or changed setup list, and new or changed run commands, ask the person on a card showing the exact commands; the rest changes at once. Fields left out stay.",
       inputSchema: {
         type: "object",
         properties: {
@@ -124,13 +135,14 @@ export function registerProjectTools(hub: Hub): void {
       if (!p) return text(`No project “${i.project}”. See project_list.`, true);
       const { project: _, ...patch } = i;
       const newSetup = Array.isArray(patch.setup) && JSON.stringify(patch.setup.map((c: unknown) => String(c).trim())) !== JSON.stringify(p.setup) && patch.setup.length > 0;
+      const runAdded = Object.keys(newRun(p, patch.run)).length > 0;
       const save = () => {
         let now = hub.projects.update(p.id, patch);
         if (newSetup) now = hub.projects.approveSetup(now.id);
         return text(`Project “${now.name}” updated.${newSetup ? " Its setup runs in each new worktree from now on." : ""}\n${projectLine(hub, now)}`);
       };
-      if (!newSetup || ctx.approved) return save();
-      const c = await card(ctx, "project_update", i, updateCard(p, patch.setup));
+      if ((!newSetup && !runAdded) || ctx.approved) return save();
+      const c = await card(ctx, "project_update", i, updateCard(p, newSetup ? patch.setup : undefined, patch.run));
       if (c.outcome === "approved") {
         let r: ToolResult;
         try {
@@ -144,7 +156,7 @@ export function registerProjectTools(hub: Hub): void {
       if (c.outcome === "timeout") return waits(c.id, "the change is saved");
       return text("The person declined: the project stays as it was. Ask what they want instead, if anything.", true);
     },
-    (i) => updateCard(hub.projects.find(String(i.project ?? "")), i.setup),
+    (i) => updateCard(hub.projects.find(String(i.project ?? "")), i.setup, i.run),
   );
 
   reg(

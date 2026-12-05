@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { NodeTerminals, type PtyLike } from "../src/terminals.ts";
 import { ensurePtyBinary } from "../src/pty-binary.ts";
@@ -170,6 +170,14 @@ describe("node terminals", () => {
     expect(s.runs).toHaveLength(0);
     await expect(s.peer.call("sandbox.run", { command: "npm ci", cwd: wt, allowWrite: [wt], timeoutMs: 5000 })).resolves.toMatchObject({ code: 0 });
     expect(s.runs[0]).toMatchObject({ command: "npm ci", allowWrite: [expect.stringContaining("t1")] });
+  });
+
+  it("sandbox.run keeps this computer's credentials closed and its network shut, whatever the hub sends", async () => {
+    const s = setup(false);
+    const wt = join(s.ws, "projects", "p1", "t1");
+    await s.peer.call("sandbox.run", { command: "npm ci", cwd: wt, allowWrite: [wt], denyRead: [], proxy: "http://203.0.113.5:8080", timeoutMs: 5000 });
+    expect(s.runs[0].denyRead).toContain(join(homedir(), ".ssh"));
+    expect(s.runs[0].proxy).toBeUndefined();
   });
 
   it("repo.* work on a repo in the allowed folders, worktrees only under projects", async () => {

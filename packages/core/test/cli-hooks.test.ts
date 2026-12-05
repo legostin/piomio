@@ -87,8 +87,12 @@ describe("Claude Code's hooks (integration)", () => {
     const t = hub.store.getTask(taskId)!;
     expect(t.status).toBe("waiting_input");
     expect(t.question).toMatch(/turn/i);
+    // The person hears it (a notification with what the CLI said last); no agent takes a model turn for it.
     const starter = hub.store.listMessages(t.parentConversationId!, { limit: 50 }).map(textOf).join("\n");
-    expect(starter).toContain(`Task ${taskId}`);
+    expect(starter).not.toContain(`Task ${taskId}`);
+    expect(hub.runner.isRunning(t.parentConversationId!)).toBe(false);
+    const n = hub.notifier.list(50).find((x) => x.taskId === taskId)!;
+    expect(n.title).toContain(t.title);
     await hook("UserPromptSubmit", { prompt: "more" });
     expect(hub.store.getTask(taskId)!).toMatchObject({ status: "running" });
     expect(hub.store.getTask(taskId)!.question).toBeUndefined();
