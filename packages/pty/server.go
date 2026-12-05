@@ -331,7 +331,7 @@ func (s *server) handle(k *conn, req request) {
 		// the new viewer gets the ring as scrollback and only later output.
 		s.flushLocked(ss)
 		ss.attached[k] = struct{}{}
-		k.reply(req.ID, map[string]any{"scrollback": base64.StdEncoding.EncodeToString(ss.ring.Bytes())}, nil)
+		k.reply(req.ID, map[string]any{"scrollback": base64.StdEncoding.EncodeToString(ss.ring.Bytes()), "end": ss.written}, nil)
 		if !ss.running {
 			k.send(map[string]any{"event": "exit", "sid": ss.sid, "code": ss.exitCode})
 		}
@@ -444,6 +444,7 @@ func (s *server) pump(ss *session) {
 		if n > 0 {
 			s.mu.Lock()
 			ss.ring.Write(buf[:n])
+			ss.written += int64(n)
 			ss.pending = append(ss.pending, buf[:n]...)
 			if ss.timer == nil {
 				ss.timer = time.AfterFunc(coalesceDelay, func() {
@@ -479,7 +480,7 @@ func (s *server) flushLocked(ss *session) {
 	if len(ss.pending) == 0 {
 		return
 	}
-	ev := map[string]any{"event": "data", "sid": ss.sid, "data": base64.StdEncoding.EncodeToString(ss.pending)}
+	ev := map[string]any{"event": "data", "sid": ss.sid, "at": ss.written - int64(len(ss.pending)), "data": base64.StdEncoding.EncodeToString(ss.pending)}
 	ss.pending = nil
 	for k := range ss.attached {
 		k.send(ev)

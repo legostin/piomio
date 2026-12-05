@@ -21,13 +21,14 @@ from the token file; anything else, or a wrong token, closes the connection.
 | `resize` | `{sid, cols, rows}` | `{}` |
 | `kill` | `{sid, signal}` (`INT`, `TERM`, `KILL`; whole process group) | `{}` |
 | `list` | `{}` | `[{sid, pid, running, exitCode?}]` |
-| `attach` | `{sid}` | `{scrollback}` (base64, the last 2 MiB) |
+| `attach` | `{sid}` | `{scrollback, end}` (base64, the last 2 MiB; `end` = bytes the terminal wrote so far) |
 | `detach` | `{sid}` | `{}` |
 
 `env` is laid over the helper's own environment; `TERM` defaults to
 `xterm-256color`. After `attach` the connection gets
-`{"event":"data","sid","data"}` (base64, coalesced every 16 ms) for that
-session; `{"event":"exit","sid","code"}` goes to every connection (signals
+`{"event":"data","sid","at","data"}` (base64, coalesced every 16 ms; `at` is the
+offset of its first byte, so a viewer drops what its scrollback already had) for
+that session; `{"event":"exit","sid","code"}` goes to every connection (signals
 report 128+n). Exited sessions stay listed with their exit code and scrollback.
 
 The helper exits by itself after `--idle` with no running session and no

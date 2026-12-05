@@ -9,7 +9,7 @@ import { ensurePtyBinary } from "../src/pty-binary.ts";
 import { defaultPolicy, type Policy } from "../src/policy.ts";
 
 function fakePty() {
-  const data = new Set<(sid: string, d: Uint8Array) => void>();
+  const data = new Set<(sid: string, d: Uint8Array, at: number) => void>();
   const exit = new Set<(sid: string, code: number) => void>();
   const opened: Array<{ sid: string; argv: string[]; cwd: string }> = [];
   const attached = new Set<string>();
@@ -29,7 +29,7 @@ function fakePty() {
     },
     async attach(sid) {
       attached.add(sid);
-      return new TextEncoder().encode("old output");
+      return { scrollback: new TextEncoder().encode("old output"), end: 10 };
     },
     async detach(sid) {
       attached.delete(sid);
@@ -46,7 +46,7 @@ function fakePty() {
       return () => {};
     },
     emit(sid, text) {
-      for (const fn of data) fn(sid, new TextEncoder().encode(text));
+      for (const fn of data) fn(sid, new TextEncoder().encode(text), 0);
     },
   };
   return pty;

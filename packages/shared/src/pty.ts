@@ -40,13 +40,27 @@ export function ptySocketPath(dir: string): string {
   return join("/tmp", `piomio-pty-${createHash("sha256").update(dir).digest("hex").slice(0, 16)}.sock`);
 }
 
+export interface PtyAttached {
+  scrollback: Uint8Array;
+  end: number;
+}
+
+/** The part of a data event a viewer that joined with scrollback up to `end` has not seen; undefined: none of it. */
+export function joinScrollback(data: Uint8Array, at: number, end: number): Uint8Array | undefined {
+  if (at + data.length <= end) return undefined;
+  return at >= end ? data : data.subarray(end - at);
+}
+
+/** What the hub and the node use of PtyClient (tests fake it). */
+export type PtyLike = Pick<PtyClient, "open" | "write" | "resize" | "kill" | "list" | "attach" | "detach" | "onData" | "onExit" | "onClose" | "isClosed">;
+
 type Pending = { resolve(v: unknown): void; reject(e: Error): void };
 
 export class PtyClient {
   private sock: Socket;
   private nextId = 0;
   private pending = new Map<number, Pending>();
-  private dataFns = new Set<(sid: string, data: Uint8Array) => void>();
+  private dataFns = new Set<(sid: string, data: Uint8Array, at: number) => void>();
   private exitFns = new Set<(sid: string, code: number) => void>();
   private closeFns = new Set<() => void>();
   private buf = "";
@@ -114,7 +128,7 @@ export class PtyClient {
       const line = this.buf.slice(0, nl);
       this.buf = this.buf.slice(nl + 1);
       if (!line.trim()) continue;
-      let m: { id?: number; result?: unknown; error?: string; event?: string; sid?: string; data?: string; code?: number };
+      let m: { id?: number; result?: unknown; error?: string; event?: string; sid?: string; data?: string; at?: number; code?: number };
       try {
         m = JSON.parse(line);
       } catch {
@@ -128,7 +142,7 @@ export class PtyClient {
         else p.resolve(m.result);
       } else if (m.event === "data" && m.sid && m.data) {
         const bytes = new Uint8Array(Buffer.from(m.data, "base64"));
-        for (const fn of this.dataFns) fn(m.sid, bytes);
+        for (const fn of this.dataFns) fn(m.sid, bytes, m.at ?? 0);
       } else if (m.event === "exit" && m.sid) {
         for (const fn of this.exitFns) fn(m.sid, m.code ?? -1);
       }
@@ -176,16 +190,20 @@ export class PtyClient {
     return this.call("list");
   }
 
-  async attach(sid: string): Promise<Uint8Array> {
-    const r = await this.call<{ scrollback: string }>("attach", { sid });
-    return new Uint8Array(Buffer.from(r.scrollback ?? "", "base64"));
+  /** The terminal's recent output, and from now on its data events here. `end`: the offset just past the scrollback;
+   *  a data event whose bytes start before it repeats what the scrollback holds (see joinScrollback). */
+  async attach(sid: string): Promise<PtyAttached> {
+    const r = await this.call<{ scrollback: string; end?: number }>("attach", { sid });
+    const scrollback = new Uint8Array(Buffer.from(r.scrollback ?? "", "base64"));
+    return { scrollback, end: r.end ?? scrollback.length };
   }
 
   async detach(sid: string): Promise<void> {
     await this.call("detach", { sid });
   }
 
-  onData(fn: (sid: string, data: Uint8Array) => void): () => void {
+  /** `at`: the offset of the first byte in the terminal's whole output. */
+  onData(fn: (sid: string, data: Uint8Array, at: number) => void): () => void {
     this.dataFns.add(fn);
     return () => this.dataFns.delete(fn);
   }

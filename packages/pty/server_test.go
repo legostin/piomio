@@ -203,7 +203,42 @@ func TestScrollbackOnReattach(t *testing.T) {
 	if !strings.Contains(string(sb), "before-attach") {
 		t.Fatalf("scrollback %q", sb)
 	}
+	if int(res["end"].(float64)) != len(sb) {
+		t.Fatalf("end %v for %d bytes of scrollback", res["end"], len(sb))
+	}
 	c.call("kill", map[string]any{"sid": "s2", "signal": "KILL"})
+}
+
+// Data events carry the offset of their first byte, so a viewer can join the scrollback without a gap or a repeat.
+func TestDataOffsetsJoinScrollback(t *testing.T) {
+	sock, _ := startServer(t)
+	c := dial(t, sock)
+	c.hello()
+	openSh(c, "s5", "echo one; read x; echo two-$x")
+	time.Sleep(300 * time.Millisecond)
+	r := c.call("attach", map[string]any{"sid": "s5"})
+	end := int(r["result"].(map[string]any)["end"].(float64))
+	c.call("write", map[string]any{"sid": "s5", "data": b64("z\n")})
+	deadline := time.After(5 * time.Second)
+	for {
+		select {
+		case ev := <-c.events:
+			if ev["event"] != "data" {
+				continue
+			}
+			at := int(ev["at"].(float64))
+			if at < end {
+				t.Fatalf("live data at %d starts before the scrollback's end %d", at, end)
+			}
+			b, _ := base64.StdEncoding.DecodeString(ev["data"].(string))
+			end = at + len(b)
+			if strings.Contains(string(b), "two-z") {
+				return
+			}
+		case <-deadline:
+			t.Fatal("no output after attach")
+		}
+	}
 }
 
 func TestSurvivesClientClose(t *testing.T) {

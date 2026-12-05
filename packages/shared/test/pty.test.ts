@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { existsSync, mkdtempSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PtyClient, ptySocketPath } from "../src/pty.ts";
+import { PtyClient, joinScrollback, ptySocketPath } from "../src/pty.ts";
 
 const BIN = join(import.meta.dirname, "..", "..", "pty", "bin", `${process.platform}-${process.arch}`, process.platform === "win32" ? "piomio-pty.exe" : "piomio-pty");
 const have = existsSync(BIN) && process.platform !== "win32";
@@ -52,7 +52,7 @@ describe.skipIf(!have)("PtyClient", () => {
     const c = await connect(o);
     expect(statSync(o.tokenFile).mode & 0o777).toBe(0o600);
     await c.open({ sid: "a", argv: ["/bin/sh", "-c", "read x; echo got:$x"], cwd: tmpdir(), env: {}, cols: 80, rows: 24 });
-    expect(await c.attach("a")).toBeInstanceOf(Uint8Array);
+    expect((await c.attach("a")).scrollback).toBeInstanceOf(Uint8Array);
     const seen = output(c, "a", "got:hi");
     const exited = new Promise<number>((r) => c.onExit((sid, code) => sid === "a" && r(code)));
     await c.write("a", new TextEncoder().encode("hi\n"));
@@ -67,7 +67,9 @@ describe.skipIf(!have)("PtyClient", () => {
     const b = await connect(o);
     expect((await b.list()).map((s) => s.sid)).toContain("shared");
     await new Promise((r) => setTimeout(r, 300));
-    expect(Buffer.from(await b.attach("shared")).toString()).toContain("hello-from-a");
+    const r = await b.attach("shared");
+    expect(Buffer.from(r.scrollback).toString()).toContain("hello-from-a");
+    expect(r.end).toBe(r.scrollback.length);
   });
 
   it("close() leaves sessions running", async () => {
@@ -77,6 +79,13 @@ describe.skipIf(!have)("PtyClient", () => {
     a.close();
     const b = await connect(o);
     expect((await b.list()).find((s) => s.sid === "stay")?.running).toBe(true);
+  });
+
+  it("joins live data to the scrollback without a gap or a repeat", () => {
+    const d = new TextEncoder().encode("abcdef");
+    expect(joinScrollback(d, 0, 6)).toBeUndefined();
+    expect(Buffer.from(joinScrollback(d, 0, 4)!).toString()).toBe("ef");
+    expect(Buffer.from(joinScrollback(d, 10, 4)!).toString()).toBe("abcdef");
   });
 
   it("a short socket path for a long folder", () => {

@@ -13,6 +13,7 @@ type session struct {
 	ptmx     *os.File
 	ring     *ring
 	pending  []byte
+	written  int64 // bytes read from the terminal so far; data events carry their first byte's offset
 	timer    *time.Timer
 	attached map[*conn]struct{}
 	running  bool

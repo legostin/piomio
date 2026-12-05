@@ -4,12 +4,12 @@
 
 import { join } from "node:path";
 import type { RpcPeer } from "@piomio/shared";
-import type { PtyClient } from "@piomio/shared/pty";
+import type { PtyLike } from "@piomio/shared/pty";
 import { resolveAllowedPath, type GuardOptions } from "./guard.ts";
 import type { Policy } from "./policy.ts";
 import type { Logger } from "./info.ts";
 
-export type PtyLike = Pick<PtyClient, "open" | "write" | "resize" | "kill" | "list" | "attach" | "detach" | "onData" | "onExit" | "onClose" | "isClosed">;
+export type { PtyLike };
 
 type Peer = Pick<RpcPeer, "handle" | "notify" | "closed">;
 
@@ -31,8 +31,8 @@ export class NodeTerminals {
     const p = await this.o.pty();
     if (p !== this.wired) {
       this.wired = p;
-      p.onData((sid, data) => {
-        for (const peer of this.watchers.get(sid) ?? []) if (!peer.closed) peer.notify("pty.data", { sid, data: b64(data) });
+      p.onData((sid, data, at) => {
+        for (const peer of this.watchers.get(sid) ?? []) if (!peer.closed) peer.notify("pty.data", { sid, at, data: b64(data) });
       });
       p.onExit((sid, code) => {
         for (const peer of this.peers) if (!peer.closed) peer.notify("pty.exit", { sid, code });
@@ -81,11 +81,17 @@ export class NodeTerminals {
     peer.handle("pty.attach", async (p: any) => {
       const sid = sidOf(p);
       const pty = await this.pty();
-      const scrollback = await pty.attach(sid);
+      // Watching before the answer: the hub drops what the scrollback already holds by the events' offsets.
       let set = this.watchers.get(sid);
       if (!set) this.watchers.set(sid, (set = new Set()));
       set.add(peer);
-      return { scrollback: b64(scrollback) };
+      try {
+        const r = await pty.attach(sid);
+        return { scrollback: b64(r.scrollback), end: r.end };
+      } catch (e) {
+        await this.unwatch(sid, peer);
+        throw e;
+      }
     });
     peer.handle("pty.detach", async (p: any) => {
       await this.unwatch(sidOf(p), peer);
