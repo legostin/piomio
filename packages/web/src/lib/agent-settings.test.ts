@@ -4,12 +4,18 @@ import {
   agentTab,
   allTools,
   anywhereList,
+  chosenComputer,
   holdersWith,
   holdersWithout,
   leftOutByPatterns,
+  noteWhere,
+  pageActions,
   parseRuns,
+  pendingText,
+  refusedText,
   skillGroups,
   startersFrom,
+  toolsShown,
   whereChange,
 } from "./agent-settings";
 
@@ -95,5 +101,56 @@ describe("the fields' texts", () => {
     expect(agentTab("thinking")).toBe("thinking");
     expect(agentTab("nope")).toBe("profile");
     expect(agentTab(undefined)).toBe("profile");
+  });
+});
+
+describe("what the page keeps while it is open", () => {
+  it("the Anywhere list is remembered past a binding, whatever tab was looked at meanwhile", () => {
+    const memory: { list?: string[] } = {};
+    noteWhere(memory, { brains: ["a@local", "b@local", "c@local"], machines: [] });
+    noteWhere(memory, { brains: ["a@local"], machines: ["mach_1"] });
+    expect(anywhereList(memory.list, ["a@local"])).toEqual(["a@local", "b@local", "c@local"]);
+    noteWhere(memory, { brains: ["c@local"], machines: [] });
+    expect(memory.list).toEqual(["c@local"]);
+  });
+  it("a tapped computer with no brain is shown as chosen only while it has none", () => {
+    const brainsOn = (n: Record<string, number>) => (id: string) => n[id] ?? 0;
+    expect(chosenComputer("pc", "mac", brainsOn({ mac: 1 }))).toBe("pc");
+    expect(chosenComputer("pc", "mac", brainsOn({ mac: 1, pc: 1 }))).toBe("mac");
+    expect(chosenComputer("pc", undefined, brainsOn({ pc: 2 }))).toBeUndefined();
+    expect(chosenComputer(undefined, "mac", brainsOn({}))).toBe("mac");
+  });
+  it("the tools switch follows the agent's list, and says when nothing is chosen yet", () => {
+    expect(toolsShown(["browser_*"], false)).toEqual({ only: true, chosen: ["browser_*"], none: false });
+    expect(toolsShown(["*"], false)).toEqual({ only: false, chosen: [], none: false });
+    expect(toolsShown(["*"], true)).toEqual({ only: true, chosen: [], none: true });
+    expect(toolsShown([], true)).toEqual({ only: true, chosen: [], none: true });
+  });
+  it("the page offers the actions the agent's menu has: none for the companion", () => {
+    expect(pageActions({})).toEqual(["archive", "delete"]);
+    expect(pageActions({ archived: true })).toEqual(["restore", "delete"]);
+    expect(pageActions({ companion: true })).toEqual([]);
+    expect(pageActions({ companion: true, archived: true })).toEqual(["restore", "delete"]);
+  });
+});
+
+describe("a text field that saves when left", () => {
+  const name = (v: string) => (v ? undefined : "empty");
+  const trim = (v: string) => v.trim();
+  it("saves a changed text that passes its check, cleaned", () => {
+    expect(pendingText(" Leon ", "Leo", trim, name)).toEqual({ text: "Leon" });
+    expect(pendingText("line \n", "line", (v) => v)).toEqual({ text: "line \n" });
+  });
+  it("saves nothing when the text was not touched or is the saved one again", () => {
+    expect(pendingText(undefined, "Leo", trim, name)).toBeUndefined();
+    expect(pendingText(" Leo ", "Leo", trim, name)).toBeUndefined();
+  });
+  it("a text that cannot be saved gives the reason", () => {
+    expect(pendingText("  ", "Leo", trim, name)).toEqual({ error: "empty" });
+  });
+  it("a refused text comes back into the field, unless the person has typed on", () => {
+    expect(refusedText(false, "Leon", undefined)).toBe("Leon");
+    expect(refusedText(false, "Leon", "Leona")).toBeUndefined();
+    expect(refusedText(true, "Leon", undefined)).toBeUndefined();
   });
 });

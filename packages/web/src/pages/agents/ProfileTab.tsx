@@ -2,7 +2,7 @@
 
 import type { AgentDef } from "@piomio/shared";
 import { defaultAvatar } from "@piomio/shared/avatar";
-import { startersFrom } from "../../lib/agent-settings";
+import { pageActions, startersFrom } from "../../lib/agent-settings";
 import { archiveAgent } from "../../state/agentActions";
 import { saveAgent, type AgentPatch } from "../../state/agentSave";
 import { t, type MessageKey } from "../../i18n";
@@ -19,6 +19,7 @@ export function ProfileTab({ agent }: { agent: AgentDef }) {
   const menu = useAgentMenu();
   const save = (patch: AgentPatch) => saveAgent(agent.id, patch);
   const starters = agent.starters ?? [];
+  const actions = pageActions(agent);
   /** The three lines with one of them retyped, as a list: empty lines drop out and the rest move up. */
   const startersWith = (i: number, text: string) => startersFrom(STARTER_SLOTS.map((n) => (n === i ? text : (starters[n] ?? ""))));
 
@@ -45,18 +46,21 @@ export function ProfileTab({ agent }: { agent: AgentDef }) {
         <span className="font-mono">{agent.id}</span>
         <span>{SOURCE[agent.source] ? t(SOURCE[agent.source]) : agent.source}</span>
         <span className="flex-1" />
-        {agent.archived ? (
+        {actions.includes("restore") && (
           <button type="button" className={quiet} onClick={() => void run(archiveAgent(agent.id, false), t("agentMenu.restored", { name: agent.name }))}>
             {t("agentMenu.restore")}
           </button>
-        ) : (
+        )}
+        {actions.includes("archive") && (
           <button type="button" className={quiet} onClick={() => menu.requestArchive(agent)}>
             {t("agentMenu.archive")}
           </button>
         )}
-        <button type="button" className={`${quiet} hover:text-danger`} onClick={() => menu.requestDelete(agent)}>
-          {t("agentMenu.delete")}
-        </button>
+        {actions.includes("delete") && (
+          <button type="button" className={`${quiet} hover:text-danger`} onClick={() => menu.requestDelete(agent)}>
+            {t("agentMenu.delete")}
+          </button>
+        )}
       </div>
       {menu.element}
     </>

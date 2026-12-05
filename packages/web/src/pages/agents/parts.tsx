@@ -7,7 +7,7 @@ import type { AgentAvatar as AgentAvatarValue, Computer } from "@piomio/shared";
 import { AVATAR_COLORS, AVATAR_PALETTE, AVATAR_SHAPES } from "@piomio/shared/avatar";
 import { useStore } from "../../lib/store";
 import { api } from "../../lib/api";
-import { anywhereList, type WhereValue } from "../../lib/agent-settings";
+import { anywhereList, chosenComputer, noteWhere, type WhereMemory, type WhereValue } from "../../lib/agent-settings";
 import { brainMachine, brainName, brainReady, brains, brainStatus, ensureBrains, findBrain, normalizeBrainRef } from "../../state/brains";
 import { t, type MessageKey } from "../../i18n";
 import { AgentAvatar } from "../../components/AgentAvatar";
@@ -149,24 +149,17 @@ const chip = (on: boolean) =>
  * Every change is the caller's to save at once, so: a computer with no brain there is shown as tapped but not sent on
  * (an agent bound to it could think with nothing), and "Anywhere" brings back the list the agent had before it was bound.
  */
-export function WhereItThinks({ value, onChange }: { value: WhereValue; onChange: (v: WhereValue) => void }) {
+export function WhereItThinks({ value, onChange, memory }: { value: WhereValue; onChange: (v: WhereValue) => void; memory?: WhereMemory }) {
   const list = useStore(brains);
   useEffect(() => ensureBrains(), []);
   const computers = useComputers();
-  // The "Anywhere" list as it last was while this is on screen: binding to a computer replaces it with one brain.
-  const remembered = useRef<string[]>(undefined);
-  useEffect(() => {
-    if (!value.machines.length) remembered.current = value.brains;
-  }, [value]);
-  // A computer tapped that has no brain: chosen for the eye only, until another choice.
+  // The "Anywhere" list as it last was: the caller's memory when it outlives this (a page with tabs), else its own.
+  const own = useRef<WhereMemory>({});
+  const remembered = memory ?? own.current;
+  useEffect(() => noteWhere(remembered, value), [remembered, value]);
+  // A computer tapped that has no brain: chosen for the eye only, until another choice or a brain appears there.
   const [empty, setEmpty] = useState<string>();
   if (!computers) return <Loading />;
-  // The binding may name a computer by a machine that serves it: the chip is the computer's.
-  const chosen = empty ?? (value.machines[0] && (computerOf(value.machines[0], computers)?.id ?? value.machines[0]));
-  const shown: Computer[] = [
-    ...computers.filter((c) => !c.standby || c.id === chosen),
-    ...value.machines.filter((id) => !computerOf(id, computers)).map((id) => ({ id, name: id, online: false })),
-  ];
   /** The computer's brains, each kind once: a ready one first, the hub's own "@local" before a machine's beside it. */
   const brainsOn = (id: string) => {
     const c = computers.find((x) => x.id === id);
@@ -175,10 +168,17 @@ export function WhereItThinks({ value, onChange }: { value: WhereValue; onChange
     const on = (list ?? []).filter((b) => refs.has(brainMachine(b.ref))).sort((a, b) => rank(a) - rank(b));
     return on.filter((b, i) => on.findIndex((x) => brainKind(x.ref) === brainKind(b.ref)) === i);
   };
+  // The binding may name a computer by a machine that serves it: the chip is the computer's.
+  const bound = value.machines[0] && (computerOf(value.machines[0], computers)?.id ?? value.machines[0]);
+  const chosen = chosenComputer(empty, bound || undefined, (id) => brainsOn(id).length);
+  const shown: Computer[] = [
+    ...computers.filter((c) => !c.standby || c.id === chosen),
+    ...value.machines.filter((id) => !computerOf(id, computers)).map((id) => ({ id, name: id, online: false })),
+  ];
   const pick = (id: string | undefined) => {
     if (!id) {
       setEmpty(undefined);
-      if (value.machines.length) onChange({ brains: anywhereList(remembered.current, value.brains), machines: [] });
+      if (value.machines.length) onChange({ brains: anywhereList(remembered.list, value.brains), machines: [] });
       return;
     }
     const there = brainsOn(id);

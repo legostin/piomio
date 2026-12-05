@@ -5,7 +5,7 @@
 import { useState } from "react";
 import { ChevronRight } from "lucide-react";
 import type { AgentDef } from "@piomio/shared";
-import { whereChange, type WhereValue } from "../../lib/agent-settings";
+import { whereChange, type WhereMemory, type WhereValue } from "../../lib/agent-settings";
 import { saveAgent } from "../../state/agentSave";
 import { refreshThinking } from "../../state/thinking";
 import { t } from "../../i18n";
@@ -52,7 +52,8 @@ function ExactForChat({ agent }: { agent: AgentDef }) {
   );
 }
 
-export function ThinkingTab({ agent }: { agent: AgentDef }) {
+/** `where`: what the page remembers about "where" while it is open (this tab comes and goes with the tab row). */
+export function ThinkingTab({ agent, where }: { agent: AgentDef; where?: WhereMemory }) {
   const machines = agent.machines ?? [];
   const change = (next: WhereValue) => {
     if (same(next.brains, agent.brains) && same(next.machines, machines)) return;
@@ -62,7 +63,7 @@ export function ThinkingTab({ agent }: { agent: AgentDef }) {
   return (
     <>
       <Field group label={t("agents.where")} hint={t(machines.length ? "agents.whereBoundHint" : "agents.whereAnyHint")}>
-        <WhereItThinks value={{ brains: agent.brains, machines }} onChange={change} />
+        <WhereItThinks value={{ brains: agent.brains, machines }} onChange={change} memory={where} />
       </Field>
       <Field group label={t("agentPage.how")}>
         <div className="overflow-hidden rounded-xl border border-border">

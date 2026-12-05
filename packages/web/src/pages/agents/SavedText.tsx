@@ -1,13 +1,14 @@
 // Text fields of an agent's page: there is no Save button, so a field saves its text when the person leaves it.
 
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactElement } from "react";
+import { pendingText, refusedText } from "../../lib/agent-settings";
 import { t, type MessageKey } from "../../i18n";
 import { Field, Input, Textarea } from "../../components/ui";
 
 interface SavedTextProps {
   /** The saved text (the store's): the field follows it unless the person has changed it here. */
   value: string;
-  /** Saves the text; false when the hub refused it (the saved text is shown again). */
+  /** Saves the text; false when it was not saved (the field keeps the text, marked as not saved). */
   onSave: (v: string) => Promise<boolean>;
   /** Why the text cannot be saved, or nothing. */
   check?: (v: string) => MessageKey | undefined;
@@ -25,6 +26,7 @@ interface SavedTextProps {
 /**
  * The text a field shows and what its keys and focus do. The person's own text (`draft`) lives only while it differs
  * from the saved one: leaving the field saves it when `check` lets it, Escape drops it, unmounting saves it too.
+ * A text the hub did not take comes back as the person's own, so nothing typed is lost: leaving the field tries again.
  */
 function useSavedText(p: Pick<SavedTextProps, "value" | "onSave" | "check">, clean: (v: string) => string) {
   const [draft, setDraft] = useState<string>();
@@ -36,14 +38,7 @@ function useSavedText(p: Pick<SavedTextProps, "value" | "onSave" | "check">, cle
   const mounted = useRef(true);
 
   /** What leaving the field would save: the cleaned text when it changed and passes the check. */
-  const pending = (): { text: string } | { error: MessageKey } | undefined => {
-    const c = now.current;
-    if (c.draft === undefined) return undefined;
-    const text = c.clean(c.draft);
-    if (text === c.value) return undefined;
-    const why = c.check?.(text);
-    return why ? { error: why } : { text };
-  };
+  const pending = () => pendingText(now.current.draft, now.current.value, now.current.clean, now.current.check);
 
   const commit = () => {
     const next = pending();
@@ -53,7 +48,14 @@ function useSavedText(p: Pick<SavedTextProps, "value" | "onSave" | "check">, cle
     setError(undefined);
     if (!next) return;
     void now.current.onSave(next.text).then((ok) => {
-      if (!ok || !mounted.current) return;
+      if (!mounted.current) return;
+      const back = refusedText(ok, next.text, now.current.draft);
+      if (back !== undefined) {
+        now.current.draft = back;
+        setDraft(back);
+        setError("agentPage.notSaved");
+      }
+      if (!ok) return;
       setSaved(true);
       clearTimeout(mark.current);
       mark.current = setTimeout(() => setSaved(false), 1500);

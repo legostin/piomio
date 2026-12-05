@@ -57,6 +57,10 @@ describe("an agent's page", () => {
     expect(view()).not.toContain("This agent is in the archive");
   });
 
+  it("an archived agent has no chat to change it in", () => {
+    expect(view({ agent: { ...leo, archived: true } })).not.toContain("Change in the chat");
+  });
+
   it("an agent that is gone renders nothing and does not throw", () => {
     expect(renderToStaticMarkup(createElement(AgentSettings, { agentId: "ghost" }))).toBe("");
   });

@@ -40,6 +40,25 @@ describe("saving an agent's setting", () => {
     expect(toast).toHaveBeenCalledWith("Not in the demo", "error");
   });
 
+  it("a save that fails while the hub cannot be asked puts back what it changed, and only that", async () => {
+    put.mockRejectedValue(new Error("Failed to fetch"));
+    refreshAgents.mockRejectedValue(new Error("Failed to fetch"));
+    const done = saveAgent("leo", { name: "Leon", model: null, thinking: {} });
+    agents.set((list) => list!.map((a) => (a.id === "leo" ? { ...a, initiative: 2 } : a)));
+    expect(await done).toBe(false);
+    expect(agents.get()![0]).toEqual({ ...leo, initiative: 2 });
+    expect(toast).toHaveBeenCalledWith("Failed to fetch", "error");
+  });
+
+  it("what was taken away comes back too when the save fails", async () => {
+    put.mockRejectedValue(new Error("Failed to fetch"));
+    refreshAgents.mockRejectedValue(new Error("Failed to fetch"));
+    const old = { ...leo, model: "opus", thinking: { chat: { preset: "deep" } } } as unknown as AgentDef;
+    agents.set([old, mia]);
+    expect(await saveAgent("leo", { model: null, thinking: {}, codeMode: "off" })).toBe(false);
+    expect(agents.get()![0]).toEqual(old);
+  });
+
   it("an agent that is gone is not sent: the hub would make it anew from the patch", async () => {
     expect(await saveAgent("ghost", { name: "Ghost" })).toBe(false);
     expect(put).not.toHaveBeenCalled();

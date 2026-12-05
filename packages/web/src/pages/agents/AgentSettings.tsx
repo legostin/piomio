@@ -1,11 +1,11 @@
 // An agent's settings: its own page in the settings panel (Agents → the agent). Who it is on top, one way to the chat,
 // five tabs; everything is saved as it is changed, so the page has no Save button.
 
-import { useEffect, type ReactElement, type ReactNode } from "react";
+import { useEffect, useRef, type ReactElement, type ReactNode } from "react";
 import { ArchiveRestore, MessageCircle } from "lucide-react";
 import type { AgentDef } from "@piomio/shared";
 import { useStore } from "../../lib/store";
-import { AGENT_TABS, agentTab, type AgentTab } from "../../lib/agent-settings";
+import { AGENT_TABS, agentTab, type AgentTab, type WhereMemory } from "../../lib/agent-settings";
 import { agents, ensureAgents } from "../../state/app";
 import { archiveAgent } from "../../state/agentActions";
 import { useAsk } from "../../state/ask";
@@ -31,9 +31,12 @@ export function AgentSettingsView(p: { agent: AgentDef; tab: AgentTab; onTab: (t
           <h3 className="truncate text-[15px] leading-tight font-semibold">{agent.name}</h3>
           {agent.description && <p className="mt-0.5 line-clamp-2 text-[13px] text-muted">{agent.description}</p>}
         </div>
-        <Button size="sm" icon={<MessageCircle className="size-3.5" />} onClick={p.onAsk}>
-          {t("agentPage.askInChat")}
-        </Button>
+        {/* An archived agent has no chat: bringing it back comes first. */}
+        {!agent.archived && (
+          <Button size="sm" icon={<MessageCircle className="size-3.5" />} onClick={p.onAsk}>
+            {t("agentPage.askInChat")}
+          </Button>
+        )}
       </div>
       {agent.archived && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-surface-2 px-3 py-2 text-[13px] text-muted">
@@ -53,14 +56,14 @@ export function AgentSettingsView(p: { agent: AgentDef; tab: AgentTab; onTab: (t
   );
 }
 
-function Body({ agent, tab }: { agent: AgentDef; tab: AgentTab }) {
+function Body({ agent, tab, where }: { agent: AgentDef; tab: AgentTab; where: WhereMemory }) {
   switch (tab) {
     case "profile":
       return <ProfileTab agent={agent} />;
     case "character":
       return <CharacterTab agent={agent} />;
     case "thinking":
-      return <ThinkingTab agent={agent} />;
+      return <ThinkingTab agent={agent} where={where} />;
     case "abilities":
       return <AbilitiesTab agent={agent} />;
     case "access":
@@ -70,6 +73,8 @@ function Body({ agent, tab }: { agent: AgentDef; tab: AgentTab }) {
 
 function Shown({ agent, tab }: { agent: AgentDef; tab: AgentTab }) {
   const ask = useAsk();
+  // Kept here, above the tabs: the Thinking tab is unmounted whenever another one is shown.
+  const where = useRef<WhereMemory>({});
   return (
     <AgentSettingsView
       agent={agent}
@@ -78,7 +83,7 @@ function Shown({ agent, tab }: { agent: AgentDef; tab: AgentTab }) {
       onAsk={() => ask(t("agentPage.ask"), agent.id)}
       onRestore={() => void run(archiveAgent(agent.id, false), t("agentMenu.restored", { name: agent.name }))}
     >
-      <Body agent={agent} tab={tab} />
+      <Body agent={agent} tab={tab} where={where.current} />
     </AgentSettingsView>
   );
 }

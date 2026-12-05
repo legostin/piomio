@@ -6,7 +6,7 @@ import { Plus, Sparkles } from "lucide-react";
 import type { AgentDef } from "@piomio/shared";
 import { api, errorText } from "../../lib/api";
 import { useStore } from "../../lib/store";
-import { allTools, holdersWith, holdersWithout, leftOutByPatterns, skillGroups, type SkillInfo } from "../../lib/agent-settings";
+import { allTools, holdersWith, holdersWithout, leftOutByPatterns, skillGroups, toolsShown, type SkillInfo } from "../../lib/agent-settings";
 import { agents, hubEvents } from "../../state/app";
 import { saveAgent, type AgentPatch } from "../../state/agentSave";
 import { openPanel } from "../../state/panel";
@@ -130,9 +130,10 @@ export function AbilitiesTab({ agent }: { agent: AgentDef }) {
   const names = Object.fromEntries((team ?? []).map((a) => [a.id, a.name]));
   const save = (patch: AgentPatch) => void saveAgent(agent.id, patch);
   const holders = (skill: string, ids: string[]) => void api.put(`/api/skills/${encodeURIComponent(skill)}/agents`, { agents: ids }).catch((e) => toast(errorText(e), "error"));
-  // "Only chosen" with nothing chosen yet is not saved: the hub keeps "all" until the first pattern is added.
-  const [only, setOnly] = useState(!allTools(agent.tools));
-  const chosen = allTools(agent.tools) ? [] : agent.tools;
+  // "Only chosen" with nothing chosen yet is not saved: the hub keeps "all" until the first pattern is added, and the
+  // switch follows the agent's own list (a refused "All tools" shows the list again).
+  const [asked, setAsked] = useState(false);
+  const tools = toolsShown(agent.tools, asked);
   const patterned = agent.skills.length > 0 && !(agent.skills.length === 1 && agent.skills[0] === "*");
   const mode = agent.codeMode ?? "off";
 
@@ -146,11 +147,11 @@ export function AbilitiesTab({ agent }: { agent: AgentDef }) {
           <TagInput value={agent.skills} onChange={(v) => save({ skills: v })} placeholder="*" />
         </Field>
       )}
-      <Field group label={t("agents.tools")} hint={only ? t("agents.toolsHint") : undefined}>
+      <Field group label={t("agents.tools")} hint={tools.only ? t("agents.toolsHint") : undefined}>
         <Segmented
-          value={only ? "chosen" : "all"}
+          value={tools.only ? "chosen" : "all"}
           onChange={(v) => {
-            setOnly(v === "chosen");
+            setAsked(v === "chosen");
             if (v === "all" && !allTools(agent.tools)) save({ tools: ["*"] });
           }}
           options={[
@@ -160,7 +161,8 @@ export function AbilitiesTab({ agent }: { agent: AgentDef }) {
           className="self-start"
         />
         {/* The last pattern stays until "All tools" is chosen: an empty list is not a choice the person made. */}
-        {only && <TagInput value={chosen} onChange={(v) => v.length && save({ tools: v })} placeholder="browser_*" />}
+        {tools.only && <TagInput value={tools.chosen} onChange={(v) => v.length && save({ tools: v })} placeholder="browser_*" />}
+        {tools.none && <div className="text-xs text-muted">{t("agentPage.toolsNone")}</div>}
       </Field>
       <Field group label={t("agents.codeMode")}>
         <div className="grid gap-2 sm:grid-cols-3" role="radiogroup" aria-label={t("agents.codeMode")}>
