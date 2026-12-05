@@ -10,6 +10,7 @@ export default {
   "network.badPrivateList": "Укажите имена хостов, шаблоны *.домен или IP-адреса своей сети. URL, пути и порты не допускаются.",
 
   // terminals (project tasks' CLI sessions and shell tabs)
+  "project.cliExited": "CLI агента завершился в терминале: напишите здесь, чтобы запустить его снова с того же места",
   "project.turnEnded": "Агент закончил ход в терминале: ответьте здесь или напишите в его терминале, чтобы продолжить",
   "projects.notFound": "Нет такого проекта",
   "projects.notRepo": "{path} — не git-репозиторий",

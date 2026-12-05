@@ -4,7 +4,7 @@
 // started, waits for the person, ended), and builds the task's chat from the transcript lines each hook ships.
 
 import { parseClaudeTranscriptLine, type TranscriptEntry } from "@piomio/brains-cli/claude-interactive";
-import type { Message, MessagePart, ToolCallContext } from "@piomio/shared";
+import type { MessagePart, ToolCallContext } from "@piomio/shared";
 import { newId } from "@piomio/shared";
 import type { SessionRow, Store } from "../store.ts";
 import type { SpendEntry } from "../spend.ts";
@@ -20,12 +20,12 @@ export interface CliHookDeps {
   spend(e: SpendEntry): void;
 }
 
-/** A user line of the transcript that repeats what the chat typed into the terminal this recently is that message. */
+/** A user line of the transcript that repeats what the hub typed into the terminal this recently is already in the chat. */
 const ECHO_MS = 120_000;
+const same = (a: string) => a.replace(/\r\n?/g, "\n").trim();
 /** Transcript lines one hook call may carry (the rest come with the next). */
 const MAX_LINES = 2000;
 
-const textOf = (m: Message) => m.parts.flatMap((p) => (p.type === "text" ? [p.text] : [])).join("");
 const preToolUse = (decision: "allow" | "deny", reason?: string) => ({
   hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: decision, ...(reason ? { permissionDecisionReason: reason } : {}) },
 });
@@ -36,6 +36,8 @@ export class CliHooks {
   private seen = new Map<string, Set<string>>();
   /** The assistant message a session's turn is writing into. */
   private open = new Map<string, string>();
+  /** What the hub typed into a task's terminal (the first prompt, the chat's words), by task: their echoes are skipped. */
+  private sent = new Map<string, Array<{ text: string; at: number }>>();
 
   constructor(d: CliHookDeps) {
     this.d = d;
@@ -46,6 +48,24 @@ export class CliHooks {
     if (!s) this.seen.set(sessionId, (s = new Set()));
     if (s.size > 20_000) s.clear();
     return s;
+  }
+
+  /** The hub typed this into the task's CLI (runner.ts): its echo in the transcript is not a new message. */
+  typed(taskId: string, text: string): void {
+    const now = Date.now();
+    const list = (this.sent.get(taskId) ?? []).filter((x) => now - x.at < ECHO_MS);
+    list.push({ text: same(text), at: now });
+    this.sent.set(taskId, list.slice(-50));
+  }
+
+  private echo(taskId: string | undefined, text: string): boolean {
+    const list = taskId ? this.sent.get(taskId) : undefined;
+    if (!list) return false;
+    const now = Date.now();
+    const i = list.findIndex((x) => now - x.at < ECHO_MS && x.text === same(text));
+    if (i < 0) return false;
+    list.splice(i, 1);
+    return true;
   }
 
   /** `token`: the session's bearer token. Returns what the hook prints (PreToolUse's decision), or {}. */
@@ -131,9 +151,8 @@ export class CliHooks {
       }
       if (e.kind === "user") {
         this.close(s.id);
-        // What the chat typed into the terminal is already in the chat.
-        const recent = this.d.store.listMessages(s.conversationId, { limit: 20 }).filter((m) => m.role === "user" && Date.now() - Date.parse(m.createdAt) < ECHO_MS);
-        if (recent.some((m) => textOf(m).trim() === e.text.trim())) continue;
+        // What the hub typed into the terminal is already in the chat.
+        if (this.echo(s.taskId, e.text)) continue;
         this.d.store.addMessage({ conversationId: s.conversationId, role: "user", parts: [{ type: "text", text: e.text }], status: "complete", ...(s.taskId ? { taskId: s.taskId } : {}) });
         continue;
       }

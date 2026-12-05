@@ -41,6 +41,8 @@ export interface TerminalOpen {
   projectId?: string;
   cols?: number;
   rows?: number;
+  /** An agent on a paired computer: what its node builds the command line from (pty.openAgent); argv is unused there. */
+  launch?: Record<string, unknown>;
 }
 
 interface Row {
@@ -161,6 +163,7 @@ export class Terminals {
     const id = newId("term_");
     const spec = { sid: id, argv: o.argv, cwd: o.cwd, env: o.env, cols: o.cols ?? 120, rows: o.rows ?? 32 };
     if (local) await (await this.local()).open(spec);
+    else if (o.kind === "agent") await this.d.machines.call(machine, "pty.openAgent", { sid: id, launch: o.launch ?? {}, cols: spec.cols, rows: spec.rows }, 30_000);
     else await this.d.machines.call(machine, "pty.open", { ...spec, kind: o.kind }, 30_000);
     const now = nowIso();
     this.d.db

@@ -1,0 +1,7 @@
+{
+  "id": "fakeclaude",
+  "name": "Fake Claude Code",
+  "server": "./server/index.ts",
+  "contributes": { "brains": ["claude-code"], "settings": { "type": "object", "properties": { "command": { "type": "string" } } } },
+  "permissions": {}
+}

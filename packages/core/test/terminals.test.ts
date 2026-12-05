@@ -76,7 +76,7 @@ function fakeMachines(o: { commands?: boolean } = {}) {
     async call<T>(machine: string, method: string, params: any): Promise<T> {
       calls.push({ machine, method, params });
       if (!online.has(machine)) throw new Error("offline");
-      if (method === "pty.open") nodeSessions.set(params.sid, true);
+      if (method === "pty.open" || method === "pty.openAgent") nodeSessions.set(params.sid, true);
       if (method === "pty.attach") return { scrollback: Buffer.from("node history").toString("base64"), end: 12 } as T;
       if (method === "pty.list") return [...nodeSessions].map(([sid, running]) => ({ sid, pid: 1, running })) as T;
       return { pid: 3 } as T;
@@ -121,10 +121,14 @@ describe("terminals", () => {
     expect(s.terms.list({ taskId: "task_1" }).map((x) => x.id)).toEqual([t.id]);
   });
 
-  it("opens on a node through pty.open", async () => {
+  it("opens on a node through pty.open, an agent through pty.openAgent", async () => {
     const s = setup();
-    const t = await s.terms.open(agent("mach_pc"));
-    expect(s.machines.calls[0]).toMatchObject({ machine: "mach_pc", method: "pty.open", params: { sid: t.id, kind: "agent", argv: ["claude"], cwd: "/w/p/t" } });
+    const sh = await s.terms.open({ ...agent("mach_pc"), kind: "shell", argv: ["/bin/zsh"] });
+    expect(s.machines.calls[0]).toMatchObject({ machine: "mach_pc", method: "pty.open", params: { sid: sh.id, kind: "shell", argv: ["/bin/zsh"], cwd: "/w/p/t" } });
+    // The node builds an agent's command line itself, from what the hub says of the session.
+    const t = await s.terms.open({ ...agent("mach_pc"), argv: [], launch: { sessionId: "s1", workspace: "projects/p/t" } });
+    expect(s.machines.calls[1]).toMatchObject({ machine: "mach_pc", method: "pty.openAgent", params: { sid: t.id, launch: { sessionId: "s1", workspace: "projects/p/t" } } });
+    expect(s.machines.calls[1].params.argv).toBeUndefined();
     expect(s.pty.opened).toHaveLength(0);
   });
 

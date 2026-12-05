@@ -4,10 +4,10 @@
 // the transcript's new lines to the hub and, for PreToolUse, prints the hub's decision. So the hub decides each tool
 // the way it decides the headless CLI's permission prompts, and builds the task's chat from the transcript.
 
-import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { accessSync, chmodSync, constants, mkdirSync, writeFileSync } from "node:fs";
+import { delimiter, isAbsolute, join } from "node:path";
 import type { BrainSessionOptions } from "@piomio/shared";
-import { childEnv, textOfToolContent } from "./proc.ts";
+import { childEnv, resolveCommand, textOfToolContent } from "./proc.ts";
 import { sandboxSettings } from "./claude-code.ts";
 import { confinedNetwork, confinedProxyEnv } from "./network.ts";
 
@@ -41,6 +41,22 @@ const PRE_TOOL_TIMEOUT_S = 3600;
 
 const CLAUDE_ENV = { DISABLE_AUTOUPDATER: "1", DISABLE_TELEMETRY: "1" };
 
+/** The CLI by its full path: a terminal helper starts argv[0] as it is, not through a shell's PATH. */
+export function findOnPath(command: string, path: string | undefined): string {
+  if (isAbsolute(command) || command.includes("/")) return command;
+  for (const dir of (path ?? "").split(delimiter)) {
+    if (!dir) continue;
+    const file = join(dir, command);
+    try {
+      accessSync(file, constants.X_OK);
+      return file;
+    } catch {
+      /* not here */
+    }
+  }
+  return command;
+}
+
 /** One word for sh -c: Claude Code runs a hook's command through the shell. */
 const quote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 
@@ -65,8 +81,21 @@ export function claudeInteractiveLaunch(o: InteractiveLaunch): { argv: string[];
   const hook = (event: string) => ({ type: "command", command: [...o.hookCommand, event].map(quote).join(" "), ...(event === "PreToolUse" ? { timeout: PRE_TOOL_TIMEOUT_S } : {}) });
   const hooks = Object.fromEntries(CLAUDE_HOOK_EVENTS.map((e) => [e, [{ ...(e === "PreToolUse" || e === "PostToolUse" ? { matcher: "*" } : {}), hooks: [hook(e)] }]]));
   writePrivate(join(dir, "settings.json"), JSON.stringify({ ...(o.confine ? sandboxSettings(o.confine, confinedNetwork(asOptions)?.allowedDomains) : {}), hooks }));
+  const env = childEnv(process.env, {
+    ...o.env,
+    ...confinedProxyEnv(asOptions),
+    ...CLAUDE_ENV,
+    // A tool question may wait for the person for minutes (tools/native-permission.ts).
+    MCP_TOOL_TIMEOUT: String(15 * 60_000),
+    PIOMIO_URL: o.mcp.url,
+    PIOMIO_TOKEN_FILE: tokenFile,
+    PIOMIO_HOOK_DIR: dir,
+  });
+  // A script (a wrapper, the tests' fake CLI) runs through this Node.
+  const [file, pre] = resolveCommand(findOnPath(o.claudePath, env.PATH), []);
   const argv = [
-    o.claudePath,
+    file,
+    ...pre,
     "--settings",
     join(dir, "settings.json"),
     "--mcp-config",
@@ -82,16 +111,6 @@ export function claudeInteractiveLaunch(o: InteractiveLaunch): { argv: string[];
     ...(o.resumeCliSession ? ["--resume", o.resumeCliSession] : []),
     ...(o.firstPrompt ? [o.firstPrompt] : []),
   ];
-  const env = childEnv(process.env, {
-    ...o.env,
-    ...confinedProxyEnv(asOptions),
-    ...CLAUDE_ENV,
-    // A tool question may wait for the person for minutes (tools/native-permission.ts).
-    MCP_TOOL_TIMEOUT: String(15 * 60_000),
-    PIOMIO_URL: o.mcp.url,
-    PIOMIO_TOKEN_FILE: tokenFile,
-    PIOMIO_HOOK_DIR: dir,
-  });
   return { argv, env, cwd: o.workspace };
 }
 

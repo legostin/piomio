@@ -504,6 +504,13 @@ export class Hub {
       machines: () => this.machines.list(),
       canonicalMachine: (id) => this.machines.canonical(id),
       projects: () => this.projects,
+      terminals: () => this.terminals,
+      cliHooks: () => this.cliHooks,
+      // The brain plugin's own setting for the CLI, as its headless sessions run it.
+      claudeCommand: () => {
+        const rec = this.plugins.list().find((r) => r.enabled && r.layout?.manifest.contributes?.brains?.includes("claude-code"));
+        return String(rec?.settings?.command || "claude");
+      },
       connections: (ref) => this.brainConnections.enabled(ref),
       groupArchived: (id) => this.groupsState.isArchived(id),
       here: () => this.here(),
