@@ -98,7 +98,8 @@ describe("BrainHost", () => {
       "http://replica.test:8080",
     );
     expect(l.cwd).toBe(join(userHome, "piomio-workspace", "projects", "p1", "t1"));
-    expect(l.argv[0]).toBe(ENV_CLAUDE);
+    // The fake CLI is a script: it runs through this Node.
+    expect(l.argv.slice(0, 3)).toEqual([process.execPath, "--disable-warning=ExperimentalWarning", ENV_CLAUDE]);
     expect(l.argv.at(-1)).toBe("Fix the header");
     expect(l.env.TZ).toBe("UTC");
     expect(l.env.NODE_OPTIONS).not.toBe("--require /tmp/evil.js");
