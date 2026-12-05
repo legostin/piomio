@@ -679,6 +679,12 @@ export interface Task {
    * ERRAND_MINUTES or asking a question becomes an ordinary task (the kind is cleared).
    */
   kind?: "message" | "goal" | "errand";
+  /** A project's task (core/src/projects/): it works on `branch` in `worktree` on the project's computer. */
+  projectId?: string;
+  branch?: string;
+  worktree?: string;
+  /** Its CLI's terminal, when its brain runs interactively there (terminals.ts). */
+  terminalId?: string;
   /** A goal's rounds so far (kind "goal"): it pauses every GOAL_ROUNDS of them. */
   rounds?: number;
   /** A thread's other side (kind "message"): the teammate who wrote. `agentId` is the one answering. */
@@ -1286,6 +1292,38 @@ export interface MachineInfo {
   terminals?: boolean;
 }
 
+/**
+ * A project (core/src/projects/): a git repository on one computer that agents work on in parallel, each task on its
+ * own branch in its own worktree.
+ */
+export interface Project {
+  id: string;
+  name: string;
+  /** The computer the repository is on: a concrete id (the hub's own as `here`, or a machine id). */
+  machine: string;
+  /** The repository's root on that computer. */
+  path: string;
+  /** What tasks branch from (and merge into): the remote's default branch, else the branch checked out. */
+  baseBranch: string;
+  remote: boolean;
+  /** Commands run once in a new worktree (`npm ci`), sandboxed, only after the person approved this exact list. */
+  setup: string[];
+  /** sha256 of the setup list the person approved. */
+  setupApproved?: string;
+  /** Named commands (`dev`, `test`) the person can run in a task's worktree. */
+  run: Record<string, string>;
+  /** What every task of the project is told (conventions, how to check work). */
+  instructions?: string;
+  /** The agent that splits the project's goals into tasks. */
+  lead?: string;
+  /** The agents that take its tasks (left out: anyone on the team). */
+  agents?: string[];
+  /** How many of its tasks run at once. */
+  maxParallel: number;
+  createdAt: ISODate;
+  updatedAt: ISODate;
+}
+
 /** A terminal kept by piomio-pty on one of the person's computers (core/src/terminals.ts). */
 export interface TerminalInfo {
   id: string;
@@ -1816,6 +1854,7 @@ export type UiEvent =
   | { type: "stream.items"; data: { id: string } }
   | { type: "task.updated"; data: Task }
   | { type: "terminal.updated"; data: TerminalInfo }
+  | { type: "project.updated"; data: Project }
   | { type: "notification.created"; data: Notification }
   | { type: "inbox.changed"; data: { unread: number } }
   | { type: "approval.pending"; data: { count: number } }

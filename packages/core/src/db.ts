@@ -214,6 +214,17 @@ const MIGRATIONS: string[] = [
     project_id text, title text not null, status text not null, exit_code integer, cli_session text,
     created_at text not null, updated_at text not null);
   create index terminals_task on terminals(task_id);`,
+  // Projects (projects/): a repository on one computer that agents work on in parallel, a branch and worktree per task.
+  // A project task is an ordinary task with these four columns.
+  `create table projects(id text primary key, name text not null, machine text not null, path text not null,
+    base_branch text not null, remote integer not null default 0, setup text not null default '[]', setup_approved text,
+    run text not null default '{}', instructions text, lead text, agents text, max_parallel integer not null default 3,
+    created_at text not null, updated_at text not null);
+  alter table tasks add column project_id text;
+  alter table tasks add column branch text;
+  alter table tasks add column worktree text;
+  alter table tasks add column terminal_id text;
+  create index tasks_project on tasks(project_id);`,
 ];
 
 /**

@@ -63,6 +63,7 @@ import { AuthService } from "./auth.ts";
 import { DesktopTickets } from "./desktop-login.ts";
 import { MachineHub } from "./machines.ts";
 import { Terminals } from "./terminals.ts";
+import { Projects, SETUP_EGRESS } from "./projects/index.ts";
 import { PtyClient, ptySocketPath } from "@piomio/shared/pty";
 import { MachineSetups } from "./machine-setup.ts";
 import { ArrivalWatch, type Arrival } from "./arrival.ts";
@@ -189,6 +190,8 @@ export class Hub {
   machines: MachineHub;
   /** Terminals on the person's computers: project tasks' CLI sessions and shell tabs (terminals.ts). */
   terminals: Terminals;
+  projects: Projects;
+  private setupToken?: string;
   setups: MachineSetups;
   /** This hub's place among its replicas (cluster.ts); a hub of one always leads. */
   cluster: Cluster;
@@ -348,6 +351,18 @@ export class Hub {
         return pty;
       },
       hubCommands: () => this.settings.get().hubCommands,
+    });
+    this.projects = new Projects({
+      db: this.db,
+      bus: this.bus,
+      dataDir: config.dataDir,
+      here: () => this.here(),
+      resolve: (name) => this.resolveComputer(name),
+      info: (id) => this.machines.get(id)?.info,
+      call: (machine, method, params, timeoutMs) => this.machines.call(machine, method, params, timeoutMs),
+      name: (id) => (this.machines.canonical(id) === this.here() ? this.machines.localName() : this.machines.name(id)),
+      // A setup reaches package registries only, through the egress proxy.
+      proxy: () => `http://${(this.setupToken ??= this.egress.issueToken("project:setup", SETUP_EGRESS))}:x@127.0.0.1:${this.config.egressPort}`,
     });
     this.machines.terminalEvents = {
       data: (id, p) => this.terminals.nodeData(id, p),

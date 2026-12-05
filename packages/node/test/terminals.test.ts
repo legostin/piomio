@@ -1,7 +1,8 @@
 // Terminals on a paired computer (terminals.ts): what the hub may open there and where its output goes; the helper
 // binary a Linux node downloads (pty-binary.ts).
 import { describe, expect, it } from "vitest";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { NodeTerminals, type PtyLike } from "../src/terminals.ts";
@@ -143,6 +144,32 @@ describe("node terminals", () => {
     expect(s.runs).toHaveLength(0);
     await expect(s.peer.call("sandbox.run", { command: "npm ci", cwd: wt, allowWrite: [wt], timeoutMs: 5000 })).resolves.toMatchObject({ code: 0 });
     expect(s.runs[0]).toMatchObject({ command: "npm ci", allowWrite: [expect.stringContaining("t1")] });
+  });
+
+  it("repo.* work on a repo in the allowed folders, worktrees only under projects", async () => {
+    const s = setup(false);
+    const code = realpathSync(join(s.root, "code"));
+    const git = (cwd: string, ...a: string[]) => execFileSync("git", a, { cwd, encoding: "utf8" }).trim();
+    git(code, "init", "-q", "-b", "main");
+    git(code, "config", "user.email", "t@example.com");
+    git(code, "config", "user.name", "T");
+    writeFileSync(join(code, "a.txt"), "a");
+    git(code, "add", "-A");
+    git(code, "commit", "-q", "-m", "first");
+    await expect(s.peer.call("repo.detect", { path: code })).resolves.toMatchObject({ root: code, baseBranch: "main" });
+    await expect(s.peer.call("repo.detect", { path: s.root })).rejects.toThrow();
+    const wt = join(s.ws, "projects", "p1", "t2");
+    // Never outside the projects folder, never a branch that reads as an option.
+    await expect(s.peer.call("repo.worktreeAdd", { repo: code, path: join(code, "inside"), branch: "piomio/x-0001", base: "main" })).rejects.toThrow();
+    await expect(s.peer.call("repo.worktreeAdd", { repo: code, path: wt, branch: "--orphan", base: "main" })).rejects.toThrow();
+    await s.peer.call("repo.worktreeAdd", { repo: code, path: wt, branch: "piomio/x-0001", base: "main" });
+    expect(git(wt, "rev-parse", "--abbrev-ref", "HEAD")).toBe("piomio/x-0001");
+    writeFileSync(join(wt, "b.txt"), "b");
+    await expect(s.peer.call("repo.status", { worktree: wt, base: "main" })).resolves.toEqual({ files: [{ path: "b.txt", status: "??" }], ahead: 0 });
+    await expect(s.peer.call("repo.commit", { worktree: wt, message: "b" })).resolves.toHaveProperty("commit");
+    await expect(s.peer.call("repo.commit", { worktree: code, message: "main" })).rejects.toThrow();
+    await expect(s.peer.call("repo.worktreeRemove", { repo: code, path: wt, branch: "piomio/x-0001", deleteBranch: true })).resolves.toEqual({ branchDeleted: false });
+    expect(existsSync(wt)).toBe(false);
   });
 
   it("a dropped hub connection stops getting data", async () => {

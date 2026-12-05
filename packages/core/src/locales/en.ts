@@ -11,6 +11,12 @@ export default {
   "network.badPrivateList": "Enter host names, *.domain wildcards or IP addresses of your own network. URLs, paths and ports are not allowed.",
 
   // terminals (project tasks' CLI sessions and shell tabs)
+  "projects.notFound": "No such project",
+  "projects.notRepo": "{path} is not a git repository",
+  "projects.exists": "This repository is already the project “{name}”",
+  "projects.bad": "A project’s {field} is not right",
+  "projects.noWorktreeRoot": "{computer} has not said where its workspaces are yet: update Piomio there",
+  "projects.notProjectTask": "This task is not a project’s task",
   "terminals.notFound": "No such terminal",
   "terminals.commandsOff": "Commands are off on {computer}: a shell tab opens only where they are on. Ask an agent in the chat to turn them on.",
   "terminals.notSupported": "{computer} cannot keep terminals yet (Windows, or an older Piomio there)",

@@ -21,7 +21,8 @@
     "./thread-pool": "./src/thread-pool.ts",
     "./minisign": "./src/minisign.ts",
     "./pty": "./src/pty.ts",
-    "./sandbox-run": "./src/sandbox-run.ts"
+    "./sandbox-run": "./src/sandbox-run.ts",
+    "./repo": "./src/repo.ts"
   },
   "dependencies": {
     "@anthropic-ai/sandbox-runtime": "^0.0.83",

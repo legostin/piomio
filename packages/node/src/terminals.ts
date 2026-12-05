@@ -2,7 +2,9 @@
 // the hub sees a terminal's output only while it has attached to it. Shell terminals need commands on (the same
 // switch as exec.run); every terminal starts inside the allowed folders or this computer's project worktrees.
 
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
+import { repoCommit, repoDetect, repoStatus, worktreeAdd, worktreeRemove } from "@piomio/shared/repo";
 import type { RpcPeer } from "@piomio/shared";
 import type { PtyLike } from "@piomio/shared/pty";
 import type { SandboxRunResult, SandboxRunSpec } from "@piomio/shared/sandbox-run";
@@ -15,6 +17,13 @@ export type { PtyLike };
 type Peer = Pick<RpcPeer, "handle" | "notify" | "closed">;
 
 const b64 = (d: Uint8Array) => Buffer.from(d).toString("base64");
+
+/** A branch or base name git cannot read as an option; a task's own branch is always piomio/…. */
+function ref(v: unknown, own = false): string {
+  if (typeof v !== "string" || !/^[A-Za-z0-9._/-]{1,200}$/.test(v) || v.startsWith("-") || v.includes("..")) throw new Error("repo: bad branch name");
+  if (own && !v.startsWith("piomio/")) throw new Error("repo: a task's branch is piomio/…");
+  return v;
+}
 
 export class NodeTerminals {
   private readonly o: { policy: () => Policy; guard: GuardOptions; pty: () => Promise<PtyLike>; log: Logger; sandboxRun?: (spec: SandboxRunSpec) => Promise<SandboxRunResult> };
@@ -46,6 +55,18 @@ export class NodeTerminals {
   private cwd(cwd: unknown): string {
     const pol = this.o.policy();
     return resolveAllowedPath(cwd, [...pol.allowedDirs, join(pol.workspacesRoot, "projects")], this.o.guard);
+  }
+
+  /** A project's repository: inside the allowed folders. */
+  private repoPath(path: unknown): string {
+    return resolveAllowedPath(path, this.o.policy().allowedDirs, this.o.guard);
+  }
+
+  /** A task's worktree: under <workspacesRoot>/projects, nowhere else. */
+  private worktree(path: unknown): string {
+    const root = join(this.o.policy().workspacesRoot, "projects");
+    mkdirSync(root, { recursive: true });
+    return resolveAllowedPath(path, [root], this.o.guard);
   }
 
   register(peer: Peer): void {
@@ -107,6 +128,21 @@ export class NodeTerminals {
       this.o.log(`sandbox.run (in ${cwd}) ${p.command.slice(0, 120)}`);
       return run({ command: p.command, cwd, allowWrite, denyRead, proxy: typeof p.proxy === "string" ? p.proxy : undefined, timeoutMs, env });
     });
+    // Git for the hub's projects: a repository in the allowed folders, its worktrees only under <workspacesRoot>/projects.
+    peer.handle("repo.detect", async (p: any) => repoDetect(this.repoPath(p?.path)));
+    peer.handle("repo.worktreeAdd", async (p: any) => {
+      await worktreeAdd({ repo: this.repoPath(p?.repo), path: this.worktree(p?.path), branch: ref(p?.branch, true), base: ref(p?.base) });
+      return {};
+    });
+    peer.handle("repo.worktreeRemove", async (p: any) =>
+      worktreeRemove({ repo: this.repoPath(p?.repo), path: this.worktree(p?.path), branch: ref(p?.branch, true), deleteBranch: p?.deleteBranch === true }),
+    );
+    peer.handle("repo.commit", async (p: any) => {
+      if (typeof p?.message !== "string" || !p.message.trim() || p.message.length > 5000) throw new Error("repo.commit: bad message");
+      const files = Array.isArray(p.files) ? p.files.filter((f: unknown): f is string => typeof f === "string" && !!f) : undefined;
+      return repoCommit({ worktree: this.worktree(p.worktree), message: p.message, ...(files?.length ? { files } : {}) });
+    });
+    peer.handle("repo.status", async (p: any) => repoStatus(this.worktree(p?.worktree), p?.base === undefined ? undefined : ref(p.base)));
     peer.handle("pty.detach", async (p: any) => {
       await this.unwatch(sidOf(p), peer);
       return {};
