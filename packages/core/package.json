@@ -8,6 +8,7 @@
     "./signal-check": "./src/signals/decl-check.ts"
   },
   "dependencies": {
+    "@piomio/brains-cli": "*",
     "@fastify/cookie": "^11.1.3",
     "@fastify/static": "^10.1.7",
     "@fastify/websocket": "^11.3.4",

@@ -77,6 +77,7 @@ export function createNodeDaemon(o: NodeDaemonOptions): NodeDaemon {
   let ptyClient: Promise<PtyClient> | undefined;
   service.terminals = new NodeTerminals({
     policy: () => policy.get(),
+    agentLaunch: (launch, hubUrl) => brains.interactiveLaunch(launch, hubUrl),
     guard: { deny: [o.home] },
     log: o.log,
     pty: async () => {

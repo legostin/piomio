@@ -3,6 +3,6 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "bin": { "piomio-mcp-bridge": "./src/index.ts" },
-  "exports": { ".": "./src/index.ts" }
+  "bin": { "piomio-mcp-bridge": "./src/index.ts", "piomio-hook": "./src/hook-bin.ts" },
+  "exports": { ".": "./src/index.ts", "./hook": "./src/hook.ts" }
 }

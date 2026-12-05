@@ -2274,6 +2274,17 @@ export class SessionRunner {
 
   // ---------- turns ----------
 
+  /**
+   * Where a session's brain works, for deciding its own tools (native-permission.ts): a project task's worktree on
+   * the hub's computer, else its own folder.
+   */
+  sessionWorkspace(s: { agentId: string; taskId?: string; conversationId: string; brainRef?: string }): string {
+    const task = s.taskId ? this.d.store.getTask(s.taskId) : undefined;
+    const ref = s.brainRef ? parseBrainRef(s.brainRef).machineId : "local";
+    if (task?.worktree && ref === "local" && this.projectOf(task, "local")) return task.worktree;
+    return this.workspacePath(s);
+  }
+
   workspacePath(s: { agentId: string; taskId?: string; conversationId: string }): string {
     return join(this.d.config.dataDir, "workspaces", s.agentId, this.workspaceKey(s));
   }

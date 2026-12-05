@@ -43,7 +43,7 @@ import { thinkingView } from "./thinking.ts";
 import { registerPageTools } from "./tools/page-tools.ts";
 import { registerCardTools } from "./tools/card-tools.ts";
 import { registerGroupTools } from "./tools/group-tools.ts";
-import { registerNativePermission } from "./tools/native-permission.ts";
+import { registerNativePermission, type NativeDecider } from "./tools/native-permission.ts";
 import { registerVaultExec } from "./tools/vault-exec.ts";
 import { ownedWorkspaces, ownsWorkspacePaths } from "@piomio/shared/agent-workspaces";
 import { ordinaryFilePaths } from "./access/owned-files.ts";
@@ -65,6 +65,7 @@ import { MachineHub } from "./machines.ts";
 import { Terminals } from "./terminals.ts";
 import { Projects, SETUP_EGRESS } from "./projects/index.ts";
 import { registerProjectTools, startProjectTask } from "./projects/tools.ts";
+import { CliHooks } from "./projects/cli-hooks.ts";
 import { PtyClient, ptySocketPath } from "@piomio/shared/pty";
 import { MachineSetups } from "./machine-setup.ts";
 import { ArrivalWatch, type Arrival } from "./arrival.ts";
@@ -192,6 +193,9 @@ export class Hub {
   /** Terminals on the person's computers: project tasks' CLI sessions and shell tabs (terminals.ts). */
   terminals: Terminals;
   projects: Projects;
+  /** The headless CLIs' permission decision, for an interactive Claude Code's PreToolUse hook (projects/cli-hooks.ts). */
+  nativeDecide: NativeDecider;
+  cliHooks: CliHooks;
   private setupToken?: string;
   setups: MachineSetups;
   /** This hub's place among its replicas (cluster.ts); a hub of one always leads. */
@@ -310,7 +314,7 @@ export class Hub {
       redactor: this.vault.redactor,
       settings: this.settings,
       agents: this.agents,
-      workspaceFor: (s) => this.runner.workspacePath(s),
+      workspaceFor: (s) => this.runner.sessionWorkspace(s),
       jobTools: (s) => (s.taskId && this.store.getTask(s.taskId)?.feedId ? FEED_RUN_TOOLS : []),
       skills: this.skills,
       auto: this.auto,
@@ -780,7 +784,7 @@ export class Hub {
       egress: this.egress, approvals: this.approvals, settings: this.settings, store: this.store, audit: this.audit, agents: this.agents,
       note: (r, message) => this.runner.networkDenied(r.sessionId, r.conversationId, message),
       auto: this.auto,
-      workspaceFor: (r) => this.runner.workspacePath(r),
+      workspaceFor: (r) => this.runner.sessionWorkspace(r),
       machine: () => this.runner.computerName("local"),
     });
     registerFeedTools({
@@ -807,7 +811,7 @@ export class Hub {
       approvals: this.approvals,
       approvalWaitMs: () => Math.max(120_000, this.settings.get().approvalInlineWaitSec * 1000),
     });
-    registerNativePermission({
+    this.nativeDecide = registerNativePermission({
       registry: this.tools,
       approvals: this.approvals,
       rules: this.rules,
@@ -827,6 +831,14 @@ export class Hub {
       given: (s) => this.gateway.egressGiven(s),
       askPerson: (ctx, text, options, waitMs) => this.runner.askPerson(ctx.conversationId, ctx.sessionId, text, options, waitMs),
       callInput: (ctx, toolUseId) => this.runner.toolCallInput(ctx.conversationId, toolUseId),
+    });
+    this.cliHooks = new CliHooks({
+      store: this.store,
+      context: (s, callId) => this.gateway.contextFor(s, callId),
+      decide: (ctx, tool, input, id) => this.nativeDecide(ctx, tool, input, id),
+      setCliSession: (terminalId, cliSession) => this.terminals.setCliSession(terminalId, cliSession),
+      askStarter: (taskId, question) => this.runner.askStarter(taskId, question),
+      spend: (e) => recordSpend(this.db, e),
     });
     registerStreamTools({
       registry: this.tools,

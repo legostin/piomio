@@ -11,6 +11,7 @@ export default {
   "network.badPrivateList": "Enter host names, *.domain wildcards or IP addresses of your own network. URLs, paths and ports are not allowed.",
 
   // terminals (project tasks' CLI sessions and shell tabs)
+  "project.turnEnded": "The agent finished its turn in the terminal: answer here or type in its terminal to go on",
   "projects.notFound": "No such project",
   "projects.notRepo": "{path} is not a git repository",
   "projects.exists": "This repository is already the project “{name}”",

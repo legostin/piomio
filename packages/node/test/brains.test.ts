@@ -85,6 +85,32 @@ describe("BrainHost", () => {
     expect(host.sessionCount).toBe(0);
   });
 
+  it("an interactive Claude Code gets this computer's claude, bridge, hooks and workspace, and only harmless hub env", () => {
+    const l = host.interactiveLaunch(
+      {
+        sessionId: "s_term",
+        workspace: "projects/p1/t1",
+        mcp: { url: "http://elsewhere/mcp", token: "tok-x", bridgeCommand: ["evil"] },
+        systemPrompt: "You are Dev.",
+        env: { TZ: "UTC", NODE_OPTIONS: "--require /tmp/evil.js" },
+        firstPrompt: "Fix the header",
+      },
+      "http://replica.test:8080",
+    );
+    expect(l.cwd).toBe(join(userHome, "piomio-workspace", "projects", "p1", "t1"));
+    expect(l.argv[0]).toBe(ENV_CLAUDE);
+    expect(l.argv.at(-1)).toBe("Fix the header");
+    expect(l.env.TZ).toBe("UTC");
+    expect(l.env.NODE_OPTIONS).not.toBe("--require /tmp/evil.js");
+    const dir = join(home, "brains", "claude-code", "sessions", "s_term");
+    const mcp = JSON.parse(readFileSync(join(dir, "mcp.json"), "utf8")).mcpServers.piomio;
+    expect(mcp).toMatchObject({ command: "bridge-cmd", env: { PIOMIO_URL: "http://replica.test:8080/mcp" } });
+    const settings = JSON.parse(readFileSync(join(dir, "settings.json"), "utf8"));
+    expect(settings.hooks.PreToolUse[0].hooks[0].command).toMatch(/hook-bin\.ts' 'PreToolUse'$/);
+    expect(() => host.interactiveLaunch({ sessionId: "s2", workspace: "../escape", mcp: {} })).toThrow();
+    expect(() => host.interactiveLaunch({ sessionId: "s3", workspace: "projects/p1/t1", model: "--dangerously-skip-permissions", mcp: {} })).toThrow(/model/);
+  });
+
   it("keeps a session in this computer's sandbox with nobody to ask, when the daemon confines its sessions (a hub replica's own)", async () => {
     const asked: Array<[string, string]> = [];
     const confined = new BrainHost({

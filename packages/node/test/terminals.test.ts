@@ -82,7 +82,13 @@ function setup(commands: boolean) {
   mkdirSync(join(root, "code"), { recursive: true });
   const pty = fakePty();
   const runs: any[] = [];
+  const launched: any[] = [];
+  const state = { cwd: join(ws, "projects", "p1", "t1") };
   const terms = new NodeTerminals({
+    agentLaunch: (launch, hubUrl) => {
+      launched.push({ launch, hubUrl });
+      return { argv: ["claude", String(launch.firstPrompt)], env: { A: "1" }, cwd: state.cwd };
+    },
     policy: () => policy,
     guard: {},
     pty: async () => pty,
@@ -93,8 +99,19 @@ function setup(commands: boolean) {
     },
   });
   const peer = fakePeer();
-  terms.register(peer as any);
-  return { root, ws, pty, terms, peer, runs };
+  terms.register(peer as any, "http://hub.test");
+  return {
+    root,
+    ws,
+    pty,
+    terms,
+    peer,
+    runs,
+    launched,
+    set cwd(v: string) {
+      state.cwd = v;
+    },
+  };
 }
 
 const open = (cwd: string, kind: "agent" | "shell" = "shell") => ({ sid: "t1", kind, argv: ["/bin/sh"], cwd, env: {}, cols: 80, rows: 24 });
@@ -108,9 +125,18 @@ describe("node terminals", () => {
     await expect(on.peer.call("pty.open", open(join(on.root, "code")))).resolves.toEqual({ pid: 42 });
   });
 
-  it("an agent terminal in a project worktree needs no commands switch", async () => {
+  it("an agent terminal opens only through pty.openAgent, in a project worktree, with no commands switch", async () => {
     const s = setup(false);
-    await expect(s.peer.call("pty.open", open(join(s.ws, "projects", "p1", "t1"), "agent"))).resolves.toEqual({ pid: 42 });
+    const wt = join(s.ws, "projects", "p1", "t1");
+    // pty.open never runs an argv the hub chose without commands on, whatever kind it says.
+    await expect(s.peer.call("pty.open", open(wt, "agent"))).rejects.toThrow(/openAgent/);
+    const launch = { sessionId: "s1", workspace: "projects/p1/t1", firstPrompt: "go" };
+    await expect(s.peer.call("pty.openAgent", { sid: "t1", launch, cols: 100, rows: 30 })).resolves.toEqual({ pid: 42 });
+    expect(s.launched[0]).toEqual({ launch, hubUrl: "http://hub.test" });
+    expect(s.pty.opened.at(-1)).toMatchObject({ sid: "t1", argv: ["claude", "go"], cwd: realpathSync(wt), cols: 100, rows: 30 });
+    // Its folder is a worktree under projects, nowhere else.
+    s.cwd = join(s.root, "code");
+    await expect(s.peer.call("pty.openAgent", { sid: "t2", launch })).rejects.toThrow();
   });
 
   it("cwd outside allowed dirs is refused", async () => {

@@ -1,0 +1,163 @@
+// What an interactive Claude Code's hooks tell the hub (POST /api/cli-hook from piomio-hook, mcp-bridge/src/hook.ts),
+// authenticated by its session's token like its MCP calls. The hub decides each tool before it runs (PreToolUse: the
+// same decision as the headless CLI's permission prompt, native-permission.ts), follows the task's state (a turn
+// started, waits for the person, ended), and builds the task's chat from the transcript lines each hook ships.
+
+import { parseClaudeTranscriptLine, type TranscriptEntry } from "@piomio/brains-cli/claude-interactive";
+import type { Message, MessagePart, ToolCallContext } from "@piomio/shared";
+import { newId } from "@piomio/shared";
+import type { SessionRow, Store } from "../store.ts";
+import type { SpendEntry } from "../spend.ts";
+import type { NativeAnswer } from "../tools/native-permission.ts";
+import { LocalizedError, t } from "../i18n.ts";
+
+export interface CliHookDeps {
+  store: Store;
+  context(s: SessionRow, callId: string): ToolCallContext;
+  decide(ctx: ToolCallContext, tool: string, input: Record<string, unknown>, toolUseId?: string): Promise<NativeAnswer>;
+  setCliSession(terminalId: string, cliSession: string): void;
+  askStarter(taskId: string, question: string): Promise<unknown>;
+  spend(e: SpendEntry): void;
+}
+
+/** A user line of the transcript that repeats what the chat typed into the terminal this recently is that message. */
+const ECHO_MS = 120_000;
+/** Transcript lines one hook call may carry (the rest come with the next). */
+const MAX_LINES = 2000;
+
+const textOf = (m: Message) => m.parts.flatMap((p) => (p.type === "text" ? [p.text] : [])).join("");
+const preToolUse = (decision: "allow" | "deny", reason?: string) => ({
+  hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: decision, ...(reason ? { permissionDecisionReason: reason } : {}) },
+});
+
+export class CliHooks {
+  private readonly d: CliHookDeps;
+  /** Transcript lines already in the chat, and API responses already counted (per session; bounded). */
+  private seen = new Map<string, Set<string>>();
+  /** The assistant message a session's turn is writing into. */
+  private open = new Map<string, string>();
+
+  constructor(d: CliHookDeps) {
+    this.d = d;
+  }
+
+  private seenOf(sessionId: string): Set<string> {
+    let s = this.seen.get(sessionId);
+    if (!s) this.seen.set(sessionId, (s = new Set()));
+    if (s.size > 20_000) s.clear();
+    return s;
+  }
+
+  /** `token`: the session's bearer token. Returns what the hook prints (PreToolUse's decision), or {}. */
+  async handle(token: string | undefined, body: { event?: unknown; input?: unknown; transcript?: unknown }): Promise<unknown> {
+    const session = token ? this.d.store.sessionByToken(token) : undefined;
+    if (!session) throw new LocalizedError("auth.required", undefined, 401);
+    const event = String(body.event ?? "");
+    const input = body.input && typeof body.input === "object" ? (body.input as Record<string, unknown>) : {};
+    const lines = Array.isArray(body.transcript) ? body.transcript.filter((l): l is string => typeof l === "string").slice(0, MAX_LINES) : [];
+    const task = session.taskId ? this.d.store.getTask(session.taskId) : undefined;
+    this.transcript(session, lines.flatMap(parseClaudeTranscriptLine));
+
+    switch (event) {
+      case "SessionStart":
+        if (task?.terminalId && typeof input.session_id === "string") this.d.setCliSession(task.terminalId, input.session_id);
+        return {};
+      case "UserPromptSubmit":
+        this.open.delete(session.id);
+        if (task && (task.status === "waiting_input" || task.question)) this.d.store.updateTask(task.id, { status: "running", question: undefined });
+        return {};
+      case "PreToolUse": {
+        const tool = String(input.tool_name ?? "");
+        // The hub's own tools: the hub gates them itself, as the headless CLI's allowed list says.
+        if (tool.startsWith("mcp__piomio__")) return preToolUse("allow");
+        const toolInput = input.tool_input && typeof input.tool_input === "object" ? (input.tool_input as Record<string, unknown>) : {};
+        const id = typeof input.tool_use_id === "string" ? input.tool_use_id : undefined;
+        const ctx = this.d.context(session, id ?? newId("call_"));
+        const a = await this.d.decide(ctx, tool, toolInput, id);
+        return a.behavior === "allow" ? preToolUse("allow") : preToolUse("deny", a.message);
+      }
+      case "Notification": {
+        const message = typeof input.message === "string" ? input.message.trim() : "";
+        if (task && message) this.d.store.updateTask(task.id, { status: "waiting_input", question: message.slice(0, 2000) });
+        return {};
+      }
+      case "Stop":
+        this.close(session.id);
+        if (task && task.status === "running") {
+          const question = t("project.turnEnded");
+          this.d.store.updateTask(task.id, { status: "waiting_input" });
+          await this.d.askStarter(task.id, question);
+        }
+        return {};
+      case "SessionEnd":
+        this.close(session.id);
+        return {};
+      default:
+        return {};
+    }
+  }
+
+  private close(sessionId: string): void {
+    const id = this.open.get(sessionId);
+    this.open.delete(sessionId);
+    if (id) this.d.store.updateMessage(id, { status: "complete" });
+  }
+
+  /** New transcript entries into the task's chat (each once), and each API response's usage into the spend once. */
+  private transcript(s: SessionRow, entries: TranscriptEntry[]): void {
+    if (!entries.length) return;
+    const seen = this.seenOf(s.id);
+    for (const e of entries) {
+      const key = `${e.uuid}:${e.kind}:${"id" in e ? e.id : ""}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      if (e.kind === "assistant" && e.usage) {
+        const response = `spend:${e.messageId ?? e.uuid}`;
+        if (!seen.has(response)) {
+          seen.add(response);
+          this.d.spend({
+            agentId: s.agentId,
+            brainRef: s.brainRef,
+            conversationId: s.conversationId,
+            ...(s.taskId ? { taskId: s.taskId } : {}),
+            sessionId: s.id,
+            ...(e.model ? { model: e.model } : {}),
+            inputTokens: e.usage.input + e.usage.cacheRead + e.usage.cacheWrite,
+            outputTokens: e.usage.output,
+            cacheReadTokens: e.usage.cacheRead,
+            cacheWriteTokens: e.usage.cacheWrite,
+          });
+        }
+      }
+      if (e.kind === "user") {
+        this.close(s.id);
+        // What the chat typed into the terminal is already in the chat.
+        const recent = this.d.store.listMessages(s.conversationId, { limit: 20 }).filter((m) => m.role === "user" && Date.now() - Date.parse(m.createdAt) < ECHO_MS);
+        if (recent.some((m) => textOf(m).trim() === e.text.trim())) continue;
+        this.d.store.addMessage({ conversationId: s.conversationId, role: "user", parts: [{ type: "text", text: e.text }], status: "complete", ...(s.taskId ? { taskId: s.taskId } : {}) });
+        continue;
+      }
+      const part: MessagePart | undefined =
+        e.kind === "assistant"
+          ? e.text.trim()
+            ? { type: "text", text: e.text }
+            : undefined
+          : e.kind === "tool"
+            ? { type: "tool_call", id: e.id, name: e.name, input: e.input }
+            : { type: "tool_result", id: e.id, output: e.text.slice(0, 20_000), ...(e.isError ? { isError: true } : {}) };
+      if (part) this.append(s, part);
+    }
+  }
+
+  /** One assistant message per turn: its text and tool steps in order, as the headless chat shows them. */
+  private append(s: SessionRow, part: MessagePart): void {
+    const id = this.open.get(s.id);
+    const cur = id ? this.d.store.getMessage(id) : undefined;
+    if (cur) {
+      this.d.store.updateMessage(cur.id, { parts: [...cur.parts, part] });
+      return;
+    }
+    const m = this.d.store.addMessage({ conversationId: s.conversationId, role: "assistant", agentId: s.agentId, parts: [part], status: "streaming", ...(s.taskId ? { taskId: s.taskId } : {}) });
+    this.open.set(s.id, m.id);
+  }
+}

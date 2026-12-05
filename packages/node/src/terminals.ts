@@ -25,14 +25,24 @@ function ref(v: unknown, own = false): string {
   return v;
 }
 
+export interface TerminalsOptions {
+  policy: () => Policy;
+  guard: GuardOptions;
+  pty: () => Promise<PtyLike>;
+  log: Logger;
+  sandboxRun?: (spec: SandboxRunSpec) => Promise<SandboxRunResult>;
+  /** A project task's Claude Code (brains.ts interactiveLaunch): the command line its terminal starts. */
+  agentLaunch?: (launch: Record<string, unknown>, hubUrl?: string) => { argv: string[]; env: Record<string, string>; cwd: string };
+}
+
 export class NodeTerminals {
-  private readonly o: { policy: () => Policy; guard: GuardOptions; pty: () => Promise<PtyLike>; log: Logger; sandboxRun?: (spec: SandboxRunSpec) => Promise<SandboxRunResult> };
+  private readonly o: TerminalsOptions;
   /** Which hub connections watch which terminal. */
   private watchers = new Map<string, Set<Peer>>();
   private peers = new Set<Peer>();
   private wired: PtyLike | undefined;
 
-  constructor(o: { policy: () => Policy; guard: GuardOptions; pty: () => Promise<PtyLike>; log: Logger; sandboxRun?: (spec: SandboxRunSpec) => Promise<SandboxRunResult> }) {
+  constructor(o: TerminalsOptions) {
     this.o = o;
   }
 
@@ -69,22 +79,35 @@ export class NodeTerminals {
     return resolveAllowedPath(path, [root], this.o.guard);
   }
 
-  register(peer: Peer): void {
+  register(peer: Peer, hubUrl?: string): void {
     this.peers.add(peer);
     const sidOf = (p: any): string => {
       if (typeof p?.sid !== "string" || !/^[\w.-]{1,80}$/.test(p.sid)) throw new Error("pty: bad sid");
       return p.sid;
     };
+    // A shell: whatever the hub asks to run, so only with commands on. An agent opens with pty.openAgent.
     peer.handle("pty.open", async (p: any) => {
       const sid = sidOf(p);
-      const kind = p?.kind === "agent" ? "agent" : "shell";
-      if (kind === "shell" && !this.o.policy().exec.enabled) throw new Error("Commands are off on this computer: a shell needs them on.");
+      if (p?.kind === "agent") throw new Error("pty.open: an agent's terminal opens with pty.openAgent");
+      if (!this.o.policy().exec.enabled) throw new Error("Commands are off on this computer: a shell needs them on.");
       if (!Array.isArray(p.argv) || !p.argv.length || !p.argv.every((a: unknown) => typeof a === "string")) throw new Error("pty.open: bad argv");
       const env: Record<string, string> = {};
       for (const [k, v] of Object.entries(p.env ?? {})) if (typeof v === "string") env[k] = v;
       const cwd = this.cwd(p.cwd);
       const r = await (await this.pty()).open({ sid, argv: p.argv, cwd, env, cols: Number(p.cols) || 80, rows: Number(p.rows) || 24 });
-      this.o.log(`pty.open ${kind} ${sid} (in ${cwd})`);
+      this.o.log(`pty.open shell ${sid} (in ${cwd})`);
+      return r;
+    });
+    // A project task's Claude Code: this computer builds its command line (its own claude, sandbox and hooks), in a
+    // worktree under <workspacesRoot>/projects. The same brain it runs headless, so no commands switch.
+    peer.handle("pty.openAgent", async (p: any) => {
+      const sid = sidOf(p);
+      if (!this.o.agentLaunch) throw new Error("pty.openAgent: no agent terminals on this computer");
+      const launch = p?.launch && typeof p.launch === "object" ? (p.launch as Record<string, unknown>) : {};
+      const l = this.o.agentLaunch(launch, hubUrl);
+      const cwd = this.worktree(l.cwd);
+      const r = await (await this.pty()).open({ sid, argv: l.argv, cwd, env: l.env, cols: Number(p.cols) || 80, rows: Number(p.rows) || 24 });
+      this.o.log(`pty.open agent ${sid} (in ${cwd})`);
       return r;
     });
     peer.handle("pty.write", async (p: any) => {

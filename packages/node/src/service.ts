@@ -164,7 +164,7 @@ export class NodeService {
       if (p.method === "act" || p.method === "screen.act" || p.method === "panel.file" || p.method === "control.begin") this.log(`computer.${p.method} ${String(p.params?.app ?? "")} ${String(p.params?.kind ?? p.params?.action ?? "")}`.trimEnd());
       return this.computer.call(p.method, p.params, ms);
     });
-    this.terminals?.register(peer);
+    this.terminals?.register(peer, hubUrl);
     peer.handle("exec.run", this.wrap("exec.run", (p: any) => execRun(p ?? {}, policy(), this.guard, this.children)));
     peer.handle("workspace.owns", (p: { agentId: string; keys: string[]; paths: string[]; write: boolean; copies?: [string, string][] }) => {
       const pol = policy();
