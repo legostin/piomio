@@ -208,6 +208,20 @@ const MIGRATIONS: string[] = [
   // What an invite is for (invites.ts): a device (a computer or a phone) or a replica of the hub, which gets all the
   // hub holds. Invites from before were all for devices.
   `alter table invites add column kind text not null default 'device';`,
+  // Habits (habits/store.ts): the journal of the person's own requests to an agent in their dialog (their words, the
+  // goals of the errands handed out for them, the skills used), the groups the quick model made of reworded requests,
+  // the habits an agent offered to keep as a skill with what the person answered, and how often each skill is used.
+  // Replicated (cluster.ts): an offer must work after another hub takes the lead.
+  `create table habit_entries(id text primary key, agent_id text not null, conversation_id text not null, at text not null,
+    day text not null, minute integer not null, weekday integer not null, text text not null,
+    goals text not null default '[]', skills text not null default '[]', failed integer not null default 0,
+    open integer not null default 1, seen integer not null default 0, group_id text, habit_id text);
+  create index habit_entries_agent on habit_entries(agent_id, at);
+  create index habit_entries_conv on habit_entries(conversation_id, at);
+  create table habit_groups(id text primary key, agent_id text not null, label text not null);
+  create table habits(id text primary key, agent_id text not null, conversation_id text not null, status text not null,
+    skill text, approval_id text, offered_at text not null, schedule_asked integer not null default 0, sample text not null default '[]');
+  create table skill_use(skill text primary key, uses integer not null default 0, last_at text, last_failed integer not null default 0);`,
 ];
 
 /**
