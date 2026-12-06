@@ -23,6 +23,7 @@ import { attachmentDisposition, HttpError, safeFile, sendFile } from "./http.ts"
 import { folderFor } from "../agent-folders.ts";
 import { StreamError } from "../streams/store.ts";
 import { UpdateError } from "../self-update.ts";
+import { AwakeError } from "../keep-awake.ts";
 import { imageFileName, MediaError, parseImageUrl } from "../media.ts";
 import { entryRef, googleScopes, listCatalog, listIntegrations, logoFile } from "../integrations.ts";
 import { callbackParams } from "../connections.ts";
@@ -738,6 +739,18 @@ export async function registerApi(api: FastifyInstance, hub: Hub, opts: ApiOptio
       return await hub.updates.update((req.params as { id: string }).id);
     } catch (e) {
       if (e instanceof UpdateError) throw new HttpError(409, `update.${e.reason}`, { version: e.version ?? "" });
+      throw e;
+    }
+  });
+  // The cup on a machine's row: keep it from sleeping for some minutes ({ minutes }), until turned off ({}), or not ({ off: true }).
+  api.post("/api/machines/:id/awake", async (req) => {
+    const b = (req.body ?? {}) as { minutes?: unknown; off?: unknown };
+    const minutes = b.off === true ? false : b.minutes === undefined || b.minutes === null ? undefined : Number(b.minutes);
+    if (typeof minutes === "number" && !(minutes > 0 && minutes <= 7 * 24 * 60)) throw new HttpError(400, "awake.badMinutes");
+    try {
+      return { awake: (await hub.keepAwake.set((req.params as { id: string }).id, minutes)) ?? null };
+    } catch (e) {
+      if (e instanceof AwakeError) throw e.reason === "notFound" ? new HttpError(404, "machine.notFound") : new HttpError(409, `awake.${e.reason}`, { detail: e.message });
       throw e;
     }
   });

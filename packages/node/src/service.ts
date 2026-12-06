@@ -17,6 +17,7 @@ import { fsList, fsRead, fsWrite } from "./fsops.ts";
 import { t as tLocal } from "./messages.ts";
 import { applyUpdate, launchApp, type NodeUpdate } from "./self-update.ts";
 import type { NodeTerminals } from "./terminals.ts";
+import { KeepAwake } from "@piomio/shared/keep-awake";
 
 const short = (s: unknown, max = 160): string => {
   const t = typeof s === "string" ? s : JSON.stringify(s ?? "");
@@ -67,6 +68,8 @@ export class NodeService {
   readonly guard: GuardOptions;
   private log: Logger;
   private children = new Set<ChildProcess>();
+  /** The cup in the hub's machines block: this computer kept from sleeping (node.awake). */
+  readonly awake = new KeepAwake({ log: (line) => this.log(line) });
   /** The hub connection the setup came from (the cluster's leader): spend goes back there. */
   private setupFrom: RpcPeer | undefined;
   /** The daemon learns the hub's replicas and starts sharing the workspaces. */
@@ -146,6 +149,15 @@ export class NodeService {
         if (!app) throw new Error("this machine does not run inside the Piomio desktop app");
         launchApp(app, ["--install-update"]);
         return { installing: true };
+      }),
+    );
+    // The cup in the hub's machines block: keep this computer awake for `seconds` (0: until turned off), or not.
+    peer.handle(
+      "node.awake",
+      this.wrap("node.awake", (p: { on?: boolean; seconds?: number }) => {
+        if (p?.on === false) return { awake: this.awake.set(false) ?? null };
+        const seconds = Number(p?.seconds) || 0;
+        return { awake: this.awake.set(seconds > 0 ? seconds : undefined) ?? null };
       }),
     );
     // The person turned commands on this computer on or off from the hub's chat, with their yes on a card there.
