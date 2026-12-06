@@ -4,8 +4,9 @@
 // outside the sandbox.
 
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, realpathSync, rmSync } from "node:fs";
-import { dirname } from "node:path";
+import { existsSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { DEFAULT_GITIGNORE } from "./folders.ts";
 
 const NO_HOOKS = process.platform === "win32" ? "NUL" : "/dev/null";
 
@@ -60,14 +61,57 @@ export async function worktreeAdd(o: { repo: string; path: string; branch: strin
  * The worktree's folder goes (with what was never committed there: dependencies, build output). Its branch goes only
  * when asked and only when merged: unmerged work is never deleted here.
  */
-export async function worktreeRemove(o: { repo: string; path: string; branch: string; deleteBranch: boolean }): Promise<{ branchDeleted: boolean }> {
+export async function worktreeRemove(o: { repo: string; path: string; branch: string; deleteBranch: boolean; force?: boolean }): Promise<{ branchDeleted: boolean }> {
   await git(o.repo, ["worktree", "remove", "--force", "--force", o.path]).catch(() => undefined);
   rmSync(o.path, { recursive: true, force: true });
   await git(o.repo, ["worktree", "prune"]).catch(() => undefined);
   if (!o.deleteBranch) return { branchDeleted: false };
   safeRef(o.branch);
-  const r = await git(o.repo, ["branch", "-d", o.branch], { ok: [1] });
+  // force: the person chose to delete the project's files, unmerged work included.
+  const r = await git(o.repo, ["branch", o.force ? "-D" : "-d", o.branch], { ok: [1] });
   return { branchDeleted: r.code === 0 };
+}
+
+/** The computer's own git identity; a fallback (for this one command) only where it has none. */
+async function identity(cwd: string): Promise<string[]> {
+  const email = line((await git(cwd, ["config", "user.email"], { ok: [1] })).out);
+  return email ? [] : ["-c", "user.name=Piomio", "-c", "user.email=piomio@localhost"];
+}
+
+/**
+ * A plain folder made a repository, after the person's yes: `git init` (branch main) unless it has a .git already,
+ * a default .gitignore only where there is none, and a first commit of what is there. Nothing is pushed.
+ */
+export async function initRepo(path: string): Promise<{ root: string; baseBranch: string }> {
+  if (!existsSync(path)) throw new Error(`${path} does not exist`);
+  const root = realpathSync(path);
+  if (!existsSync(join(root, ".git"))) await git(root, ["init", "--quiet", "-b", "main"]);
+  const head = await git(root, ["rev-parse", "--verify", "--quiet", "HEAD"], { ok: [1, 128] });
+  if (head.code !== 0) {
+    if (!existsSync(join(root, ".gitignore"))) writeFileSync(join(root, ".gitignore"), DEFAULT_GITIGNORE);
+    await git(root, ["add", "-A"]);
+    await git(root, [...(await identity(root)), "commit", "--quiet", "--no-verify", "--allow-empty", "-m", "Start (Piomio)"]);
+  }
+  const baseBranch = line((await git(root, ["symbolic-ref", "--quiet", "--short", "HEAD"])).out);
+  return { root, baseBranch };
+}
+
+/** Which of a project's task branches still exist, and whether each is merged into `base`. */
+export async function branchesState(repo: string, base: string, branches: string[]): Promise<Array<{ branch: string; exists: boolean; merged: boolean }>> {
+  safeRef(base);
+  const merged = new Set(
+    line((await git(repo, ["branch", "--format=%(refname:short)", "--merged", base])).out)
+      .split("\n")
+      .map(line)
+      .filter(Boolean),
+  );
+  const out = [];
+  for (const branch of branches) {
+    safeRef(branch);
+    const exists = (await git(repo, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`], { ok: [1, 128] })).code === 0;
+    out.push({ branch, exists, merged: exists && merged.has(branch) });
+  }
+  return out;
 }
 
 /** Commits what changed in the worktree (or only `files`) on its branch. */
@@ -75,10 +119,7 @@ export async function repoCommit(o: { worktree: string; message: string; files?:
   await git(o.worktree, o.files?.length ? ["add", "--", ...o.files] : ["add", "-A"]);
   const staged = await git(o.worktree, ["diff", "--cached", "--quiet"], { ok: [1] });
   if (staged.code === 0) return { nothing: true };
-  // The computer's own git identity; a fallback only where it has none.
-  const email = line((await git(o.worktree, ["config", "user.email"], { ok: [1] })).out);
-  const who = email ? [] : ["-c", "user.name=Piomio", "-c", "user.email=piomio@localhost"];
-  await git(o.worktree, [...who, "commit", "--quiet", "--no-verify", "-m", o.message]);
+  await git(o.worktree, [...(await identity(o.worktree)), "commit", "--quiet", "--no-verify", "-m", o.message]);
   return { commit: line((await git(o.worktree, ["rev-parse", "HEAD"])).out) };
 }
 

@@ -23,7 +23,8 @@
     "./private-dirs": "./src/private-dirs.ts",
     "./pty": "./src/pty.ts",
     "./sandbox-run": "./src/sandbox-run.ts",
-    "./repo": "./src/repo.ts"
+    "./repo": "./src/repo.ts",
+    "./folders": "./src/folders.ts"
   },
   "dependencies": {
     "@anthropic-ai/sandbox-runtime": "^0.0.83",
