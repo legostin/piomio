@@ -18,7 +18,8 @@ export function groupOf(t: Pick<Task, "status">): ProjectGroup {
 
 export function groupTasks(tasks: readonly Task[]): Record<ProjectGroup, Task[]> {
   const out: Record<ProjectGroup, Task[]> = { needsYou: [], working: [], queued: [], done: [] };
-  for (const t of [...tasks].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))) out[groupOf(t)].push(t);
+  // A review or agent step's own task ("stage") belongs to its project task, not to the list.
+  for (const t of [...tasks].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))) if (t.kind !== "stage") out[groupOf(t)].push(t);
   return out;
 }
 
