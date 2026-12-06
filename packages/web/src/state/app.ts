@@ -519,7 +519,6 @@ function handleEvent(e: UiEvent): void {
       break;
     case "project.updated":
     case "project.removed":
-    case "terminal.updated":
       onProjectEvent(e);
       break;
     case "machines.activity":

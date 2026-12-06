@@ -1,7 +1,7 @@
-// The Projects tab: the projects (made and set up in the chat with an agent), one project's tasks and terminals, and
+// The Projects tab: the projects (made and set up in the chat with an agent), one project's tasks, and
 // how its tasks are grouped for the person: what needs them, what works, what waits in line, what is over.
 
-import type { FolderCheck, Project, ProjectSession, Task, TerminalInfo } from "@piomio/shared";
+import type { FolderCheck, Project, ProjectSession, Task } from "@piomio/shared";
 import { createStore } from "../lib/store";
 import { api } from "../lib/api";
 
@@ -25,9 +25,6 @@ export function groupTasks(tasks: readonly Task[]): Record<ProjectGroup, Task[]>
 export interface ProjectView {
   project: Project;
   tasks: Task[];
-  terminals: TerminalInfo[];
-  /** Shell tabs can open: commands are on on the project's computer. */
-  shell: boolean;
 }
 
 export const projects = createStore<Project[] | null>(null);
@@ -61,9 +58,6 @@ export function splitProjects(list: readonly Project[]): { active: Project[]; ar
 }
 
 export const isArchived = (p: Pick<Project, "archivedAt">): boolean => !!p.archivedAt;
-
-/** New shell tabs: commands on on the project's computer, and the project not in the archive (it is read only). */
-export const canOpenShell = (v: Pick<ProjectView, "project" | "shell">): boolean => v.shell && !isArchived(v.project);
 
 export interface FolderList {
   machine: string;
@@ -122,11 +116,6 @@ export async function deleteProject(id: string, forgetFolder: boolean): Promise<
   onProjectEvent({ type: "project.removed", data: { id } });
 }
 
-/** A shell tab in a task's worktree: a plain shell, or one of the project's run commands. */
-export function openShell(taskId: string, command?: string): Promise<TerminalInfo> {
-  return api.post<TerminalInfo>("/api/terminals", { taskId, ...(command ? { command } : {}) });
-}
-
 /** The open tasks of the active projects, for the side column (each with the brain it thinks with). */
 export const projectSessions = createStore<ProjectSession[] | null>(null);
 
@@ -156,7 +145,7 @@ export function brainMark(brain: string | undefined): BrainMark {
 
 /** The hub's events for the tab (state/app.ts passes them on). */
 export function onProjectEvent(
-  e: { type: "project.updated"; data: Project } | { type: "project.removed"; data: { id: string } } | { type: "terminal.updated"; data: TerminalInfo } | { type: "task.updated"; data: Task },
+  e: { type: "project.updated"; data: Project } | { type: "project.removed"; data: { id: string } } | { type: "task.updated"; data: Task },
 ): void {
   const v = projectView.get();
   if (e.type === "project.removed" || e.type === "project.updated" || (e.type === "task.updated" && e.data.projectId)) refreshSessions();
@@ -171,6 +160,5 @@ export function onProjectEvent(
     return;
   }
   if (!v) return;
-  if (e.type === "terminal.updated" && e.data.projectId === v.project.id) projectView.set({ ...v, terminals: upsert(v.terminals, e.data) });
   if (e.type === "task.updated" && e.data.projectId === v.project.id) projectView.set({ ...v, tasks: upsert(v.tasks, e.data) });
 }
