@@ -10,10 +10,11 @@ npx playwright test --config packages/web/e2e/playwright.config.ts
 The `panel-layout` CI job captures the library and page using the base branch's sources, then restores the PR sources
 and checks both browser engines. Screenshots are uploaded as the `panel-layout` artifact.
 
-Coverage: 52 checks across Chromium/WebKit. Library, page, settings, plugin pane, expanded live view, full-screen map,
+Coverage: 56 checks across Chromium/WebKit. Library, page, settings, an agent's page, plugin pane, expanded live view, full-screen map,
 media viewer, photo editor, modal card and command palette at 1100×720 (simulated macOS shell) and 390×844 (phone).
 Checks cover traffic-light clearance, controls fitting horizontally, close/collapse/cancel, desktop inset removal,
-document opacity, responsive settings, and a tall modal in a short window. Every panel/width is captured.
+document opacity, responsive settings, an agent's five tabs fitting the panel (or their row scrolling), and a tall
+modal in a short window. Every panel/width is captured.
 
 The fixture does not emulate native traffic lights, dragging a real Tauri window, an iOS notch, or touch gestures.
 Browser screenshots cannot prove that the native window is opaque. On macOS put another application with large,

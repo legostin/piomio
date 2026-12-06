@@ -69,6 +69,8 @@ export interface AgentMenuApi {
   openFor?: string;
   /** Delete, with the successor first for the default agent (the Agents settings use it too). */
   requestDelete: (agent: AgentDef) => void;
+  /** Into the archive, with the successor first for the default agent (the agent's page uses it). */
+  requestArchive: (agent: AgentDef) => void;
   /** The menu and its dialogs: render once. */
   element: ReactNode;
 }
@@ -192,6 +194,7 @@ export function useAgentMenu({ onNavigate }: { onNavigate?: () => void } = {}): 
     toggle: (agentId, anchor) => setMenu((m) => (m?.agentId === agentId ? null : { agentId, anchor })),
     openFor: menu?.agentId,
     requestDelete,
+    requestArchive: (a) => act("archive", a),
     element,
   };
 }

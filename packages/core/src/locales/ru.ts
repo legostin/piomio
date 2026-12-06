@@ -88,6 +88,8 @@ export default {
   "permissions.alwaysAll": "Разрешить всем агентам {tools} без вопросов",
   "permissions.alwaysAgent": "Разрешить агенту {agent} {tools} без вопросов",
   // навыки, которым человек научил показом (карточки hub_skill_save / hub_skill_delete)
+  "skills.notFound": "Нет такого скилла",
+  "skills.badAgents": "Агенты — это список id агентов",
   "skills.save": "Сохранить навык «{name}»: {description}",
   "skills.update": "Обновить навык «{name}»: {description}",
   "skills.allow": "Без вопросов: «{label}» на {site}{amount}",
