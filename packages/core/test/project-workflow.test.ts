@@ -136,6 +136,13 @@ describe("a project task through its workflow (integration)", () => {
     const said = hub.store.listMessages(done.conversationId, { limit: 200 }).map(textOf).join("\n");
     expect(said).toContain("Rename the button to Save");
     expect(said).toContain("FAIL header.test.ts");
+    // The person sees each way back in the chat as a note: which stage sent it back, the round, why.
+    const notes = hub.store.listMessages(done.conversationId, { limit: 200 }).flatMap((m) => m.parts.flatMap((p) => (p.type === "note" ? [p.text] : [])));
+    expect(notes).toHaveLength(2);
+    expect(notes[0]).toMatch(/review.*1.*3.*Rename the button to Save/i);
+    expect(notes[1]).toMatch(/ship.*2.*3.*test/i);
+    // What the coder reads says the review's notes once, not twice.
+    expect(said.split("Rename the button to Save").length - 1).toBeLessThanOrEqual(2);
 
     // The review ran as child tasks (stage), out of the project's list, each with its verdict.
     const stages = hub.store.projectTasks(project.id).filter((x) => x.kind === "stage" && x.parentTaskId === t.id);

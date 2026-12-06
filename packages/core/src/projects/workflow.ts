@@ -489,16 +489,18 @@ export class WorkflowEngine {
       void this.h.notifyStopped(now, question);
       return;
     }
+    const log = job.log?.trim() ?? "";
     const text = [
       `${what} failed: ${job.summary ?? "no reason given"}`,
-      ...(job.log?.trim() ? [tailOf(job.log.trim(), FAILURE_LOG)] : []),
+      // A review's notes are its summary already: the log only when it says more.
+      ...(log && !(job.summary ?? "").includes(log) ? [tailOf(log, FAILURE_LOG)] : []),
       "Fix it, commit with project_commit, and end your turn.",
     ].join("\n");
-    this.rework(task, target, text);
+    this.rework(task, target, text, t("workflow.reworkNote", { stage: what, round: f.round + 1, max: f.maxRounds, summary: job.summary ?? "" }));
   }
 
   /** Back to `target`: a round more, that stage and those after it from scratch, the coder told why. */
-  private rework(task: Task, target: number, text: string): void {
+  private rework(task: Task, target: number, text: string, note: string): void {
     const f = task.flow!;
     for (let i = target; i < f.stages.length; i++) {
       for (const n of f.stages[i].nodes) {
@@ -512,6 +514,8 @@ export class WorkflowEngine {
     f.at = target;
     delete f.stopped;
     this.h.audit.append("core", "workflow.rework", task.id, { stage: f.stages[target].id, round: f.round });
+    // The person sees the way back in the task's chat; the coder gets `text` as its next turn.
+    this.h.store.addMessage({ conversationId: task.conversationId, role: "system", parts: [{ type: "note", text: note }], status: "complete", taskId: task.id });
     const hasCode = f.stages[target].nodes.some((n) => n.kind === "code");
     if (!hasCode) this.h.store.addMessage({ conversationId: task.conversationId, role: "system", parts: [{ type: "text", text }], status: "complete", taskId: task.id });
     const now = this.save(task, f, { question: undefined });
@@ -772,7 +776,7 @@ export class WorkflowEngine {
           f.at = at;
           f.stages[at].nodes.forEach((n) => (f.jobs[n.id] = { ...f.jobs[n.id], status: "pending" }));
         }
-        this.rework(task, target, text);
+        this.rework(task, target, text, note ? t("workflow.reworkByYouNote", { note: note.slice(0, 300) }) : t("workflow.reworkByYou"));
         return this.get(taskId)!;
       }
       if (action === "approve") {
