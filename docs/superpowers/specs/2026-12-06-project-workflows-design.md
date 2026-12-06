@@ -106,6 +106,24 @@ nodes per stage; maxRounds 1–10.
 A project with no workflows uses the built-in **Quick** (`code` only): the task ends `done` after its turn, its work on
 its branch. That alone fixes the hang the person hit.
 
+### Agent nodes do anything agents can (the person, 2026-12-07)
+
+"мы можем крайне высокоуровневые вещи описывать — что угодно, что наши агенты могут". The agent node is the main
+primitive; code/review are its two common roles. So:
+
+- An `agent`/`review`/`code` node may name **any agent of the team** and runs with **all that agent's tools**
+  (browser, integrations, Telegram, Linear, deploy scripts, other agents), not only the worktree. Its `prompt` is the
+  job in the person's words ("задеплой на стейджинг и проверь в браузере, что форма работает", "напиши команде в
+  Telegram, что вышло, со ссылкой на PR").
+- **Any** agent node may end its stage red or green with `workflow_verdict({verdict:"pass"|"fail"|"changes", notes})`
+  (`changes` = back to rework with the notes; `fail` = red, onFail rules apply); ending without a verdict passes for
+  `agent` nodes and fails for `review` nodes.
+- **Context flows forward**: every agent node's prompt carries a "So far" block — each earlier node's one-line summary
+  and short result (the coder's answer, review notes, script results, PR url, CI state, merge commit), ≤ 6000 chars
+  in all, newest first in detail. A node's result (its final answer, trimmed) is stored in `JobRun.summary`/`log`.
+- The builder leads an agent node with its instruction; roles (Writes code / Reviews / Any job) are presets, with
+  example jobs shown when adding one.
+
 ## Engine (`packages/core/src/projects/workflow.ts`)
 
 - Start: after the worktree is ready, the task gets `flow` from the chosen workflow (task's `workflow` name → the
