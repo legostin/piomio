@@ -19,6 +19,7 @@ import { RuleStore } from "./policy/rules.ts";
 import { ApprovalService } from "./approvals.ts";
 import { ToolRegistry } from "./tools/registry.ts";
 import { HookRegistry } from "./hooks.ts";
+import { Habits } from "./habits/index.ts";
 import { ToolGateway } from "./tools/gateway.ts";
 import { AgentRegistry, agentFromMarkdown, agentMoved, agentName, brainMoved } from "./agents.ts";
 import { AgentsStateStore } from "./agents-state.ts";
@@ -160,6 +161,8 @@ export class Hub {
   channels: ChannelRegistry;
   notifier: Notifier;
   runner: SessionRunner;
+  /** The journal of the person's requests and what agents offered to keep as skills (habits/index.ts). */
+  habits: Habits;
   /** "/task …", "/brain": the hub's own commands (commands.ts). */
   commands: HubCommands;
   team: Team;
@@ -485,10 +488,33 @@ export class Hub {
       computer: (id) => this.machines.canonical(id),
       egress: { proxy: this.egress, port: () => this.config.egressPort },
     });
+    this.habits = new Habits({
+      db: this.db,
+      settings: () => this.settings.get(),
+      conversation: (id) => this.store.getConversation(id),
+      taskOf: (id) => {
+        const task = this.store.getTask(id);
+        return task && { parent: task.parentConversationId, goal: task.goal };
+      },
+      hasSkill: (agentId, name) => {
+        const agent = this.agents.get(agentId);
+        return !!agent && !!this.skills.get(name) && this.skills.has(agent, name);
+      },
+      // The grouping of reworded requests, at most once in 20 hours: a line of its own.
+      quick: quickModel({ brains: this.brains, dataDir: config.dataDir, env: () => this.quickEnv(), spend: (e) => recordSpend(this.db, e) }),
+    });
+    // The person's request is journaled before its turn, and what the agent did for it (an errand, a skill) after each call.
+    this.hooks.register("turn.context", "habits", async (p) => this.habits.context(p as Parameters<Habits["context"]>[0]));
+    this.hooks.register("tool.after", "habits", async (p) => this.habits.toolAfter(p as Parameters<Habits["toolAfter"]>[0]));
+    // A no on the card of a skill offered for a repeated request ends that habit for good.
+    this.bus.on("approval.resolved", (a) => {
+      if (a) this.habits.resolved(a as Parameters<Habits["resolved"]>[0]);
+    });
     this.runner = new SessionRunner({
       config,
       store: this.store,
       settings: this.settings,
+      habits: this.habits,
       agents: this.agents,
       brains: this.brains,
       // Which of the team's work rules a task falls under, asked before its first run: a line of its own.
@@ -1497,6 +1523,7 @@ export class Hub {
     if (this.agents.shipped(id)) this.agentsState.set("removed", id, true);
     this.feeds.handOver(id, defaultAgent);
     this.store.deleteAgentData(id);
+    this.habits.deleteAgent(id);
     this.skills.holders?.dropAgent(id);
     this.audit.append(actor, "agent.delete", id, { name: agent.name });
     this.bus.emit("agent.removed", { agentId: id });
@@ -1716,6 +1743,8 @@ export class Hub {
     await this.triggers.start().catch((e) => console.log(`[piomio] triggers did not start: ${e?.message ?? e}`));
     await this.mcpClients.sync(this.pluginMcpFiles());
     this.mcpClients.onChange = () => this.bus.emit("plugins.updated", {});
+    // Requests whose turn went with the hub that led before are closed: they were not done.
+    this.habits.started();
     // Terminals the helpers kept through the restart run on: a project task's CLI session is found again, not restarted.
     await this.terminals.reconcile().catch((e) => console.log(`[piomio] terminals: ${e?.message ?? e}`));
     this.runner.start();

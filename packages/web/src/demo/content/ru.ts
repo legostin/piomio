@@ -55,6 +55,11 @@ export const ru: Content = {
     { id: "linear", name: "Linear", summary: "Задачи и проекты", category: "work", icon: "list-checks", connect: "signin", status: "needs-setup" },
     { id: "github", name: "GitHub", summary: "Репозитории, задачи и пулл-реквесты", category: "work", icon: "github", connect: "signin", status: "connected", account: "sasha", via: { name: "Composio", about: "Вход через Composio — сервис, который хранит подключение" } },
   ],
+  skills: [
+    { name: "traffic-home", description: "Дорога домой: сколько ехать сейчас и какие улицы стоят" },
+    { name: "weekly-report", description: "Цифры магазина за неделю, собранные на одной странице" },
+    { name: "dentist-booking", description: "Записаться к врачу на сайте клиники" },
+  ],
   chapters: {
     morning: {
       digestTitle: "Доброе утро, Саша",

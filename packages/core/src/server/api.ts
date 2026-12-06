@@ -241,7 +241,7 @@ export async function registerApi(api: FastifyInstance, hub: Hub, opts: ApiOptio
     const { approval, fresh } = hub.approvals.requestNetworkRetry(id);
     if (fresh) {
       try {
-        await hub.runner.userMessage(approval.conversationId, tFor(requestLocale(req))("network.retryMessage", { host: approval.ask!.host!, port: approval.ask!.port ?? 443 }), { channel: opts.kind === "device" ? "app" : "web" });
+        await hub.runner.userMessage(approval.conversationId, tFor(requestLocale(req))("network.retryMessage", { host: approval.ask!.host!, port: approval.ask!.port ?? 443 }), { channel: opts.kind === "device" ? "app" : "web", byHub: true });
       } catch (e) { hub.approvals.networkRetryFailed(id); throw e; }
     }
     return reply.code(202).send({ requested: true });
@@ -668,7 +668,7 @@ export async function registerApi(api: FastifyInstance, hub: Hub, opts: ApiOptio
   // no model (the trigger form's switch asks).
   api.get("/api/skills", async () => {
     const held = hub.skills.holders?.all() ?? new Map<string, string[]>();
-    return hub.skills.list().map((s) => ({ ...s, agents: held.get(s.name) ?? [], script: s.taught && readSkillScript(s) !== undefined }));
+    return hub.skills.list().map((s) => ({ ...s, agents: held.get(s.name) ?? [], script: s.taught && readSkillScript(s) !== undefined, ...hub.habits.facts(s) }));
   });
   // Who has a skill, set by the person on an agent's page (the chat has hub_skill_assign): the whole new list, [] = the whole team.
   api.put("/api/skills/:name/agents", async (req) => {

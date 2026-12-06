@@ -112,7 +112,15 @@ export interface SkillSave {
   replaces?: string;
   /** The skill's script (skill-scripts.ts): JavaScript for the mechanical part of the task, run with skill_run. */
   script?: string;
+  /**
+   * For a skill made from the person's repeated requests (habits/index.ts): the journal's ids of the requests the
+   * agent considers the same job. The hub checks them before the person is asked.
+   */
+  habit?: { entries: string[] };
 }
+
+/** How many earlier requests hub_skill_save's `habit` may name. */
+export const MAX_HABIT_ENTRIES = 20;
 
 /** The rule note that ties a pre-approval to its skill. */
 export const skillNote = skillRuleNote;
@@ -307,6 +315,13 @@ export function parseSkillSave(input: any): SkillSave {
   const out: SkillSave = { name, description, instructions, files, sites, allow, apps, ...(machine ? { machine } : {}) };
   if (i.replaces !== undefined && i.replaces !== null && i.replaces !== "") out.replaces = str(i.replaces, "replaces", 40);
   if (i.script !== undefined && i.script !== null && i.script !== "") out.script = scriptText(i.script);
+  if (i.habit !== undefined && i.habit !== null) {
+    if (typeof i.habit !== "object" || Array.isArray(i.habit)) fail('habit must be {entries: [ids from the [Habits] note]}.');
+    const entries = list(i.habit.entries, "habit.entries", MAX_HABIT_ENTRIES).map((e) =>
+      typeof e === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(e.trim()) ? e.trim() : fail("habit.entries: each one is a request's id from the [Habits] note, e.g. hq_abc123."),
+    );
+    out.habit = { entries: [...new Set(entries)] };
+  }
   return out;
 }
 
@@ -383,6 +398,8 @@ export function skillSaveSummary(
   s: Pick<SkillSave, "name" | "description" | "allow" | "replaces" | "script"> & Partial<Pick<SkillSave, "apps" | "machine">>,
   locale: Locale,
   computers?: string[],
+  /** For a skill made from the person's repeated requests: how many times they asked, as the hub counted. */
+  asked?: number,
 ): string {
   const t = tFor(locale);
   const apps = s.apps ?? [];
@@ -400,7 +417,8 @@ export function skillSaveSummary(
     return t("skills.allow", { label, site: a.site ?? "", amount });
   });
   const where = apps.length ? [t("skills.worksIn", { apps: apps.map((x) => x.name).join(", "), machine })] : [];
-  return [head, ...(s.script ? [t("skills.withScript")] : []), ...where, ...allows].join(" · ");
+  const from = asked ? [t("skills.fromRequests", { count: asked })] : [];
+  return [head, ...from, ...(s.script ? [t("skills.withScript")] : []), ...where, ...allows].join(" · ");
 }
 
 /** "recording.md", "recording-2.md": a name not yet used in the folder (SKILL.md stays the skill's own). */
@@ -421,11 +439,14 @@ function freeName(name: string, used: Set<string>): string {
 export function saveTaughtSkill(
   s: SkillSave,
   checked: { files: string[]; replaced?: string },
-  d: { skills: SkillIndex; rules: RuleStore; skillsDir: string; agentId: string; machines?: string[]; now?: Date },
+  d: { skills: SkillIndex; rules: RuleStore; skillsDir: string; agentId: string; machines?: string[]; now?: Date; /** The habit it is made from (habits/index.ts). */ habit?: string },
 ): { dir: string; files: string[]; rules: Rule[] } {
   const now = (d.now ?? new Date()).toISOString();
   const old = checked.replaced ? d.skills.get(checked.replaced) : undefined;
   let created = now;
+  // Where it came from (the skills list shows it): made from the person's repeated requests. An update keeps it.
+  let origin: { from: "requests"; habit: string; learned: string } | undefined = d.habit ? { from: "requests", habit: d.habit, learned: now } : undefined;
+  if (!origin && old?.origin) origin = { from: "requests", habit: old.origin.habit, learned: old.origin.at };
   // An update that brings no script keeps the one the skill has (and the version before it).
   const kept = old ? { script: readOr(join(old.dir, SKILL_SCRIPT_FILE)), prev: readOr(join(old.dir, SKILL_SCRIPT_PREV)) } : {};
   if (old) {
@@ -447,7 +468,7 @@ export function saveTaughtSkill(
     cpSync(src, join(dir, name), { dereference: true });
     return name;
   });
-  const front = { name: s.name, description: s.description, taught: true, sites: s.sites, ...(s.apps.length ? { apps: s.apps } : {}), agent: d.agentId, created, updated: now };
+  const front = { name: s.name, description: s.description, taught: true, sites: s.sites, ...(s.apps.length ? { apps: s.apps } : {}), agent: d.agentId, created, updated: now, ...(origin ?? {}) };
   writeFileSync(join(dir, "SKILL.md"), `---\n${toYaml(front).trimEnd()}\n---\n\n${s.instructions.trim()}\n`);
   const script = s.script ?? kept.script;
   const prev = s.script !== undefined && kept.script !== undefined && kept.script !== s.script ? kept.script : kept.prev;
