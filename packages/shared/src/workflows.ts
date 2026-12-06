@@ -60,6 +60,8 @@ export interface WorkflowNode {
   onFail?: string;
   /** ship: how it delivers (default shipDefaults). */
   ship?: ShipOptions;
+  /** Where it runs: a computer id (default: the project's computer). Another computer needs the repository's remote. */
+  machine?: string;
 }
 
 export interface WorkflowStage {
@@ -98,6 +100,12 @@ export interface JobRun {
   links?: { label: string; url: string }[];
   /** ship: its steps. */
   steps?: ShipStep[];
+  /** An agent node's workflow_verdict in this attempt. */
+  verdict?: "pass" | "fail" | "changes";
+  /** The card a ship node of a tainted task waits on (the person's yes before it pushes or merges). */
+  approvalId?: string;
+  /** What the node spent (its brain's turns; a code node's across rounds). */
+  cost?: { usd?: number; tokens?: number };
 }
 
 /** A task's way through its workflow. */
@@ -117,9 +125,24 @@ export interface WorkflowRun {
   stopped?: string;
 }
 
+/** Where a repository's pull requests and CI live. */
+export type ForgeKind = "github" | "gitlab" | "bitbucket";
+
+/** The forge a remote's address names: github.com → github, a host with "gitlab" → gitlab, bitbucket.org → bitbucket. */
+export function forgeOf(url: string | undefined): ForgeKind | undefined {
+  const host = /^(?:[a-z+]+:\/\/)?(?:[^@/]+@)?([^/:]+)/i.exec(url?.trim() ?? "")?.[1]?.toLowerCase();
+  if (!host) return undefined;
+  if (host === "github.com" || host.endsWith(".github.com")) return "github";
+  if (host.includes("gitlab")) return "gitlab";
+  if (host === "bitbucket.org" || host.endsWith(".bitbucket.org")) return "bitbucket";
+  return undefined;
+}
+
 export interface ProjectMeta {
   version?: string;
   repoUrl?: string;
+  /** Where its pull requests and CI live: detected from the remote, or set by the person (default github). */
+  forge?: ForgeKind;
   stack?: string[];
   links?: { label: string; url: string }[];
   notes?: Record<string, string>;
@@ -139,6 +162,7 @@ export interface WorkflowProblem {
     | "twoWriters"
     | "alone"
     | "twoShips"
+    | "machineNeedsRemote"
     | "needsPr"
     | "noRemote"
     | "noCommands"
@@ -167,7 +191,7 @@ export const nodeWrites = (kind: WorkflowNodeKind): boolean => kind === "code" |
 export const nodeThinks = (kind: WorkflowNodeKind): boolean => kind === "code" || kind === "review" || kind === "agent";
 
 /** What is wrong with a workflow, for the builder's marks and the hub's refusals. Empty: it can be saved. */
-export function validateWorkflow(w: Workflow, project: { remote: boolean }): WorkflowProblem[] {
+export function validateWorkflow(w: Workflow, project: { remote: boolean; machine?: string }): WorkflowProblem[] {
   const out: WorkflowProblem[] = [];
   if (!w.name?.trim()) out.push({ key: "noName" });
   if (!Number.isInteger(w.maxRounds) || w.maxRounds < 1 || w.maxRounds > MAX_ROUNDS) out.push({ key: "rounds", params: { max: MAX_ROUNDS } });
@@ -194,6 +218,8 @@ export function validateWorkflow(w: Workflow, project: { remote: boolean }): Wor
         else if (o.waitCi && !o.pr) out.push({ stage: s.id, node: n.id, key: "needsPr" });
       }
       if (n.kind === "run" && !n.commands?.some((c) => c.trim())) out.push({ stage: s.id, node: n.id, key: "noCommands" });
+      // Another computer gets the work through the remote.
+      if (n.machine && n.machine !== project.machine && !project.remote) out.push({ stage: s.id, node: n.id, key: "machineNeedsRemote" });
       if (n.onFail !== undefined && n.onFail !== "stop" && !w.stages.slice(0, i + 1).some((e) => e.id === n.onFail))
         out.push({ stage: s.id, node: n.id, key: "badOnFail" });
     }

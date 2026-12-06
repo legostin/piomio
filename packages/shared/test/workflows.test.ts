@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { QUICK_WORKFLOW, reworkStage, validateWorkflow, workflowFor, type Workflow } from "../src/workflows.ts";
+import { forgeOf, QUICK_WORKFLOW, reworkStage, validateWorkflow, workflowFor, type Workflow } from "../src/workflows.ts";
 
 const wf = (stages: Workflow["stages"], more: Partial<Workflow> = {}): Workflow => ({ id: "w", name: "Flow", maxRounds: 3, stages, ...more });
 const keys = (w: Workflow, remote = true) => validateWorkflow(w, { remote }).map((p) => p.key);
@@ -30,6 +30,21 @@ describe("validateWorkflow", () => {
     expect(keys(wf([{ id: "a", nodes: [ship({ pr: true })] }]), false)).toContain("noRemote");
     // Without a remote the default delivery is a local merge.
     expect(keys(wf([{ id: "a", nodes: [{ id: "c", kind: "code" }] }, { id: "b", nodes: [ship()] }]), false)).toEqual([]);
+  });
+
+  it("runs a node on another computer only with a remote", () => {
+    const w: Workflow = { id: "w", name: "W", maxRounds: 3, stages: [{ id: "a", nodes: [{ id: "c", kind: "code" }] }, { id: "b", nodes: [{ id: "r", kind: "run", commands: ["x"], machine: "mach_pc" }] }] };
+    expect(validateWorkflow(w, { remote: false, machine: "local" }).map((p) => p.key)).toEqual(["machineNeedsRemote"]);
+    expect(validateWorkflow(w, { remote: true, machine: "local" })).toEqual([]);
+    expect(validateWorkflow(w, { remote: false, machine: "mach_pc" })).toEqual([]);
+  });
+
+  it("names the forge of a remote", () => {
+    expect(forgeOf("git@github.com:me/x.git")).toBe("github");
+    expect(forgeOf("https://gitlab.example.com/team/x")).toBe("gitlab");
+    expect(forgeOf("https://user@bitbucket.org/me/x.git")).toBe("bitbucket");
+    expect(forgeOf("https://git.example.com/x")).toBeUndefined();
+    expect(forgeOf(undefined)).toBeUndefined();
   });
 
   it("wants commands on a run node and a known earlier stage in onFail", () => {
