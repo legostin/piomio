@@ -13,6 +13,7 @@ import { flowAction, getTask, type FlowAction } from "../../../state/workflows";
 import { toast } from "../../../state/toast";
 import { Badge, Button, cx, EmptyState, Spinner, Textarea } from "../../../components/ui";
 import { ChatView } from "../../chat/ChatView";
+import { ApprovalActions } from "../../chat/ApprovalActions";
 import { forgeOf, KIND_ICON, nodeLabel, requestShort, shipStepName, statusName } from "./kinds";
 import { PipelineStrip, StatusDot, useNow } from "./Pipeline";
 import { t } from "../../../i18n";
@@ -65,15 +66,23 @@ export function NodePanel({ project, task, nodeId, onSelect }: { project: Projec
   const { node, stage } = found;
   const job = run.jobs[node.id];
   const status = job?.status ?? "pending";
-  const needs = (status === "failed" && !node.allowFailure) || status === "waiting" || (!!run.stopped && stage === run.at);
+  // A ship of a tainted task waits on the person's yes (an approval card) before it pushes or merges.
+  const tap = node.kind === "ship" && !!job?.approvalId && status !== "passed" && status !== "failed" && status !== "skipped";
+  const needs = !tap && ((status === "failed" && !node.allowFailure) || status === "waiting" || (!!run.stopped && stage === run.at));
   const chat = node.kind === "code";
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      {(!chat || needs) && (
+      {(!chat || needs || tap) && (
         <div className="shrink-0 border-b border-hairline px-4 py-2.5">
           <div className="mx-auto flex w-full max-w-3xl flex-col gap-2.5">
             <NodeHeader node={node} job={job} />
             {needs && <ActionBar task={task} run={run} node={node} job={job} />}
+            {tap && (
+              <div className="animate-in rounded-xl bg-warning-soft px-3 py-2.5">
+                <p className="text-[13px] leading-snug text-warning">{t("flow.approval.waiting")}</p>
+                <ApprovalActions approvalId={job!.approvalId!} always={false} />
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -152,6 +161,7 @@ function NodeHeader({ node, job }: { node: WorkflowNode; job?: JobRun }) {
         {sec !== undefined && <span>{shortDuration(sec)}</span>}
         {cost && <span>{cost}</span>}
         {(job?.attempts ?? 0) > 1 && <span className="font-sans">{t("flow.attempts", { n: job!.attempts })}</span>}
+        {job?.verdict && <span className={cx("font-sans", job.verdict === "pass" ? "text-success" : job.verdict === "changes" ? "text-warning" : "text-danger")}>{t(`flow.verdict.${job.verdict}`)}</span>}
       </span>
       <span className="flex-1" />
       {job?.links?.map((l) => (

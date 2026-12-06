@@ -77,7 +77,7 @@ export function WorkflowBuilder({ project, initial, onClose }: { project: Projec
   const [drafting, setDrafting] = useState(false);
   const [proposal, setProposal] = useState<{ workflow: Workflow; said?: string }>();
   const isNew = !initial.id;
-  const problems = useMemo(() => validateWorkflow(w, { remote: project.remote }), [w, project.remote]);
+  const problems = useMemo(() => validateWorkflow(w, { remote: project.remote, machine: project.machine }), [w, project.remote, project.machine]);
   const dirty = isNew || !sameWorkflow(w, initial);
   const panel = useRef<HTMLDivElement>(null);
 

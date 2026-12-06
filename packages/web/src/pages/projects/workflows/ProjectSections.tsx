@@ -212,6 +212,8 @@ interface ProjectTrigger {
   kind: string;
   when: string;
   enabled: boolean;
+  /** The workflow its tasks go through (the project's default when none). */
+  workflow?: string;
 }
 
 export function RunsSection({ project }: { project: Project }) {
@@ -274,7 +276,10 @@ export function RunsSection({ project }: { project: Project }) {
             <div key={tr.id} className={cx("flex items-center gap-3 px-3.5 py-2.5", i > 0 && "border-t border-hairline", !tr.enabled && "opacity-60")}>
               <button type="button" onClick={() => openPanelItem("triggers", tr.id)} className="min-w-0 flex-1 text-left hover:underline-offset-2 [&:hover_.name]:underline">
                 <div className="name truncate text-[13.5px] font-medium">{tr.name}</div>
-                <div className="truncate text-[12px] text-muted">{tr.when}</div>
+                <div className="truncate text-[12px] text-muted">
+                  {tr.when}
+                  {tr.workflow && <> · {project.workflows?.find((w) => w.id === tr.workflow || w.name === tr.workflow)?.name ?? tr.workflow}</>}
+                </div>
               </button>
               {busy === tr.id ? (
                 <Spinner size={14} />

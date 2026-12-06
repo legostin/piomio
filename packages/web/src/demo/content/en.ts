@@ -70,6 +70,7 @@ export const en: Content = {
       docs: "Update the README and the changelog for what changed. Keep it to what a customer or a new developer would notice.",
       screens: "Open the changed pages in Safari on this laptop at phone and desktop widths, take screenshots and attach them.",
     },
+    docsName: "Docs",
     tasks: {
       signin: { title: "Sign in with Google", goal: "Let customers sign in with their Google account at checkout." },
       darkMode: { title: "Dark mode for checkout", goal: "Checkout follows the phone's dark mode." },

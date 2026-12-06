@@ -182,19 +182,27 @@ export function registerRoutes(hub: DemoHub, notInDemo: string): void {
   const project = (id: string) => (w().projects.project.id === id ? w().projects.project : refuse());
   r.route("GET", "/api/projects", () => [w().projects.project]);
   r.route("GET", "/api/projects/sessions", () => sessionsOf(w().projects));
-  r.route("GET", "/api/projects/:id", ({ params }) => ({ project: project(params.id), tasks: w().projects.tasks }));
+  // A workflow's own step tasks (kind "stage") are reached through their job's taskId, not listed.
+  r.route("GET", "/api/projects/:id", ({ params }) => ({ project: project(params.id), tasks: w().projects.tasks.filter((t) => t.kind !== "stage") }));
   r.route("GET", "/api/projects/:id/info", ({ params }) => {
     const p = project(params.id);
     const tasks = w().projects.tasks.filter((t) => t.kind !== "stage");
     const count = (...st: string[]) => tasks.filter((t) => st.includes(t.status)).length;
     return {
       project: p,
-      detected: { forge: "github", version: p.meta?.version, repoUrl: p.meta?.repoUrl, stack: p.meta?.stack?.slice(0, 3) },
+      detected: {
+        forge: "github",
+        version: p.meta?.version,
+        repoUrl: p.meta?.repoUrl,
+        stack: p.meta?.stack?.slice(0, 3),
+        lastCommit: { sha: "4f2a9c1e7b0d3a5c8e6f1b2d4a7c9e0f3b5d8a1c", subject: w().content.project.tasks.footer.title, at: iso(25 * 3_600_000) },
+      },
       stats: { working: count("running", "queued"), needsYou: count("waiting_input", "waiting_approval", "paused", "interrupted"), done: count("done"), failed: count("failed") },
     };
   });
   r.route("GET", "/api/projects/:id/triggers", ({ params }) => (project(params.id), w().projects.triggers));
   r.route("GET", "/api/workflow-templates", () => {
+    // ?project=<id>: made for that project (the demo has one).
     const p = w().projects.project;
     return workflowTemplates({ brains: ["claude-code", "codex", "kimi"], remote: p.remote, run: p.run }).map((x) => ({ id: x.id, name: x.name, description: "", workflow: x }));
   });

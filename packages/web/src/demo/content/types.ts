@@ -150,6 +150,8 @@ export interface ProjectText {
   workflows: { main: string; mainDescription: string; decide: string; decideDescription: string };
   /** Agent steps' jobs (the person's words in the builder). */
   prompts: { docs: string; screens: string };
+  /** The docs step's short name. */
+  docsName: string;
   tasks: {
     signin: { title: string; goal: string };
     darkMode: { title: string; goal: string };

@@ -30,14 +30,14 @@ export function TemplateGallery({ project, open, onClose, onPick }: { project: P
   useEffect(() => {
     if (!open) return;
     setError(undefined);
-    loadTemplates().catch((e) => setError(errorText(e)));
-  }, [open]);
+    loadTemplates(project.id).catch((e) => setError(errorText(e)));
+  }, [open, project.id]);
   const first = !project.workflows?.length;
   const pick = (w: Workflow) => onPick({ ...w, id: "", ...(first ? { isDefault: true } : {}) });
   return (
     <Modal open={open} onClose={onClose} title={t("workflow.gallery.title")} wide>
       <p className="-mt-1 mb-4 text-[13px] text-muted">{t("workflow.gallery.hint")}</p>
-      {error && !list && <ErrorNote onRetry={() => void loadTemplates().catch((e) => setError(errorText(e)))}>{error}</ErrorNote>}
+      {error && !list && <ErrorNote onRetry={() => void loadTemplates(project.id).catch((e) => setError(errorText(e)))}>{error}</ErrorNote>}
       {!list && !error && (
         <div className="flex justify-center py-10">
           <Spinner />

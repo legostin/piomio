@@ -9,6 +9,7 @@ import { ExternalLink, MessageSquare, Plus, X } from "lucide-react";
 import type { Project } from "@piomio/shared";
 import type { ProjectMeta } from "@piomio/shared/workflows";
 import { errorText } from "../../lib/api";
+import { relativeTime } from "../../lib/format";
 import { useStore } from "../../lib/store";
 import { agents, ensureAgents, ensureMachineActivity, machineActivity, session } from "../../state/app";
 import { patchProject, projectInfo, type ProjectInfo, type ProjectPatch } from "../../state/workflows";
@@ -46,7 +47,9 @@ export function ProjectInfoPanel({ project, onClose }: { project: Project; onClo
     }
   };
   const meta: ProjectMeta = project.meta ?? {};
-  const found: ProjectMeta = info?.detected ?? {};
+  const found: ProjectInfo["detected"] = info?.detected ?? {};
+  // The Bitbucket API needs a token: its vault reference, never the token (forges are added by meta.forgeToken).
+  const forgeToken = (meta as ProjectMeta & { forgeToken?: string }).forgeToken;
   const setMeta = (patch: Partial<ProjectMeta>) => {
     const next: Record<string, unknown> = { ...meta, ...patch };
     for (const k of Object.keys(next)) if (next[k] === undefined || next[k] === "" || (Array.isArray(next[k]) && !(next[k] as unknown[]).length)) delete next[k];
@@ -90,6 +93,12 @@ export function ProjectInfoPanel({ project, onClose }: { project: Project; onClo
               />
               {forge && <span className="mt-0.5 block text-[11.5px] text-muted">{forgeName(forge)}</span>}
             </Fact>
+            {forge === "bitbucket" && (
+              <Fact label={t("projects.info.forgeToken")}>
+                <Inline value={forgeToken} onSave={(v) => setMeta({ forgeToken: v.trim() } as Partial<ProjectMeta>)} mono />
+                <span className="mt-0.5 block text-[11.5px] text-muted">{t("projects.info.forgeTokenHint")}</span>
+              </Fact>
+            )}
             <Fact label={t("projects.info.stack")}>
               <Inline
                 value={meta.stack?.join(", ")}
@@ -117,6 +126,15 @@ export function ProjectInfoPanel({ project, onClose }: { project: Project; onClo
             <Fact label={t("projects.info.base")}>
               <span className="font-mono text-[12.5px]">{project.baseBranch}</span>
             </Fact>
+            {found.lastCommit && (
+              <Fact label={t("projects.info.lastCommit")}>
+                <span className="line-clamp-2 block">{found.lastCommit.subject}</span>
+                <span className="block font-mono text-[11.5px] text-muted">
+                  {found.lastCommit.sha.slice(0, 7)}
+                  {found.lastCommit.at && <span className="font-sans"> · {relativeTime(found.lastCommit.at)}</span>}
+                </span>
+              </Fact>
+            )}
             <Fact label={t("projects.info.workflows")}>{t("projects.info.workflowsCount", { n: project.workflows?.length ?? 0 })}</Fact>
             <Fact label={t("projects.info.tasks")}>
               {stats ? (

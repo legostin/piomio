@@ -17,8 +17,8 @@ export interface WorkflowTemplate {
 
 export interface ProjectInfo {
   project: Project;
-  /** What the hub found in the repository (version, remote, stack); the person's own values win over these. */
-  detected: ProjectMeta;
+  /** What the hub found in the repository (version, remote, forge, stack, last commit); the person's own values win. */
+  detected: ProjectMeta & { lastCommit?: { sha: string; subject: string; at: string } };
   stats: { working: number; needsYou: number; done: number; failed: number };
 }
 
@@ -28,9 +28,13 @@ const enc = encodeURIComponent;
 
 export const workflowTemplates = createStore<WorkflowTemplate[] | null>(null);
 
-export async function loadTemplates(): Promise<WorkflowTemplate[]> {
-  const list = await api.get<WorkflowTemplate[]>("/api/workflow-templates");
-  workflowTemplates.set(list);
+let templatesFor: string | undefined;
+/** The gallery's templates, made for a project (its remote and its run commands). */
+export async function loadTemplates(projectId: string): Promise<WorkflowTemplate[]> {
+  if (templatesFor !== projectId) workflowTemplates.set(null);
+  templatesFor = projectId;
+  const list = await api.get<WorkflowTemplate[]>(`/api/workflow-templates?project=${enc(projectId)}`);
+  if (templatesFor === projectId) workflowTemplates.set(list);
   return list;
 }
 

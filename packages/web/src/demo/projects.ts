@@ -16,6 +16,7 @@ export interface ProjectTrigger {
   kind: string;
   when: string;
   enabled: boolean;
+  workflow?: string;
 }
 
 export interface DemoProjects {
@@ -63,7 +64,7 @@ function workflows(c: Content["project"]): Workflow[] {
           id: "review",
           nodes: [
             { id: "review", kind: "review", agent: "ada", thinking: { brain: "codex", effort: "high" } },
-            { id: "docs", kind: "agent", agent: "pio", title: "Docs", prompt: c.prompts.docs, thinking: { brain: "claude-code", model: "sonnet", effort: "medium" } },
+            { id: "docs", kind: "agent", agent: "pio", title: c.docsName, prompt: c.prompts.docs, thinking: { brain: "claude-code", model: "sonnet", effort: "medium" } },
           ],
         },
         { id: "ship", nodes: [{ id: "ship", kind: "ship", ship: { pr: true, waitCi: true, merge: true, method: "squash" } }] },
@@ -124,7 +125,7 @@ export function makeProjects(content: Content): DemoProjects {
       version: "2.3.0",
       repoUrl: "https://github.com/corner-bakery/shop",
       stack: ["React", "TypeScript", "Vite", "Node"],
-      links: [{ label: "Shop", url: "https://shop.corner-bakery.example" }],
+      links: [{ label: c.name, url: "https://shop.corner-bakery.example" }],
       notes: c.notes,
     },
     workflows: [main, decide],
@@ -227,7 +228,7 @@ export function makeProjects(content: Content): DemoProjects {
         {
           code: ran("passed", 75, 58, { summary: s.codeOther, cost: { usd: 0.64 } }),
           checks: ran("passed", 58, 55, { summary: s.checks }),
-          review: ran("passed", 55, 40, { summary: s.review, cost: { usd: 0.42 } }),
+          review: ran("passed", 55, 40, { summary: s.review, verdict: "pass", cost: { usd: 0.42 } }),
           docs: ran("passed", 55, 47, { summary: s.docs, cost: { usd: 0.09 } }),
           ship: ran("running", 40, undefined, {
             summary: `PR #${pr.number}`,
@@ -260,7 +261,7 @@ export function makeProjects(content: Content): DemoProjects {
       flow: run(main, main.stages.length, {
         code: ran("passed", 26 * 60, 25 * 60 + 40, { summary: s.codeOther, cost: { usd: 0.38 } }),
         checks: ran("passed", 25 * 60 + 40, 25 * 60 + 36, { summary: s.checks }),
-        review: ran("passed", 25 * 60 + 36, 25 * 60 + 20, { summary: s.review, cost: { usd: 0.27 } }),
+        review: ran("passed", 25 * 60 + 36, 25 * 60 + 20, { summary: s.review, verdict: "pass", cost: { usd: 0.27 } }),
         docs: ran("passed", 25 * 60 + 36, 25 * 60 + 30, { summary: s.docs, cost: { usd: 0.05 } }),
         ship: ran("passed", 25 * 60 + 20, 25 * 60, {
           summary: s.shipped,
@@ -285,7 +286,7 @@ export function makeProjects(content: Content): DemoProjects {
     tasks,
     conversations,
     messages,
-    triggers: c.triggers.map((x, i) => ({ id: `trg_shop_${i}`, name: x.name, kind: i === 0 ? "signal" : "schedule", when: x.when, enabled: i === 0 })),
+    triggers: c.triggers.map((x, i) => ({ id: `trg_shop_${i}`, name: x.name, kind: i === 0 ? "signal" : "schedule", when: x.when, enabled: i === 0, ...(i === 1 ? { workflow: "i-decide" } : {}) })),
   };
 }
 
