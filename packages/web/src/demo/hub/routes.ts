@@ -8,7 +8,7 @@ import memoryEn from "../../../../../plugins/memory/.piomio-plugin/locales/en.js
 import memoryRu from "../../../../../plugins/memory/.piomio-plugin/locales/ru.json";
 import type { TriggerSettings } from "../../lib/triggers";
 import type { CoreSettings } from "../../pages/Settings";
-import { iso } from "../world";
+import { HOUR, iso } from "../world";
 import type { DemoHub } from "./hub";
 import { DemoError } from "./router";
 
@@ -172,7 +172,17 @@ export function registerRoutes(hub: DemoHub, notInDemo: string): void {
   r.route("GET", "/api/machines/activity", () => w().machines);
   r.route("GET", "/api/notifications", () => []);
   r.route("GET", "/api/commands", () => []);
-  r.route("GET", "/api/skills", () => []);
+  r.route("GET", "/api/tools", () => []);
+  // The Skills page: one skill made from the person's requests, one whose last run stopped, one gone unused.
+  r.route("GET", "/api/skills", () => {
+    const [habit, report, visit] = w().content.skills;
+    const DAY = 24 * HOUR;
+    return [
+      { ...habit, source: "user", agents: ["pio"], uses: 9, lastUsedAt: iso(20 * HOUR), lastRunFailed: false, unused: false, fromRequests: iso(12 * DAY) },
+      { ...report, source: "user", agents: ["ada"], uses: 3, lastUsedAt: iso(2 * DAY), lastRunFailed: true, unused: false },
+      { ...visit, source: "user", agents: [], uses: 1, lastUsedAt: iso(45 * DAY), lastRunFailed: false, unused: true },
+    ];
+  });
   r.route("PUT", "/api/skills/:name/agents", refuse);
 
   // ----- hub settings: the Settings page and the Triggers section's Settings part (changes kept for the visit only) -----

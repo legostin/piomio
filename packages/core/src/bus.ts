@@ -88,6 +88,8 @@ export type BusEvents = {
   "machines.activity": MachineActivity[];
   /** An update came on offer for this hub or a machine, started or ended (self-update.ts). */
   "updates.changed": Record<string, never>;
+  /** A computer was set to stay awake, or let sleep again, or its time ran out (keep-awake.ts). */
+  "keepAwake.changed": { id: string };
   /** A phone paired, was renamed or revoked: listeners re-read the list. */
   "device.updated": { id: string };
   "devices.network": DeviceNetwork;
