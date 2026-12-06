@@ -1723,6 +1723,7 @@ export function registerHubTools(hub: Hub): void {
         else if (skill.replaces !== skill.name) {
           holders.set(skill.replaces, []);
           holders.set(skill.name, had);
+          hub.habits.skillRenamed(skill.replaces, skill.name);
         }
         // A skill with apps belongs to the Mac it was taught on; an update keeps its computers (under its new name too).
         if (skill.replaces && skill.replaces !== skill.name) hub.skills.machines!.set(skill.replaces, []);
@@ -1826,6 +1827,7 @@ export function registerHubTools(hub: Hub): void {
       const r = deleteTaughtSkill(name, { skills: hub.skills, rules: hub.rules });
       hub.skills.holders!.set(name, []);
       hub.skills.machines!.set(name, []);
+      hub.habits.skillGone(name);
       hub.bus.emit("skills.updated", {});
       hub.audit.append(`agent:${ctx.agentId}`, "skill.delete", name, { rules: r.rules });
       return text(`Deleted the skill "${name}"${r.rules ? ` and its ${r.rules} pre-approved click(s)` : ""}. Tell the person in a sentence.`);
@@ -1841,7 +1843,8 @@ export function registerHubTools(hub: Hub): void {
       effect: "read",
       description:
         'List the team\'s skills: name, description, where it comes from, whether the person taught it, who has it ("team" = every agent, or the ids of the agents it was given to), ' +
-        "and for a skill that belongs to computers (one taught in an app on a Mac) their names in `computers`: it works there only.",
+        "and for a skill that belongs to computers (one taught in an app on a Mac) their names in `computers`: it works there only; " +
+        "also how many times it was used and when last, whether it has gone unused for a month, and whether it was made from the person's repeated requests.",
       inputSchema: obj({}),
     },
     () => {
@@ -1855,6 +1858,7 @@ export function registerHubTools(hub: Hub): void {
           taught: s.taught,
           has: held.get(s.name) ?? "team",
           ...(bound.has(s.name) ? { computers: computerNames(bound.get(s.name)!) } : {}),
+          ...hub.habits.facts(s),
         })),
       );
     },

@@ -627,7 +627,7 @@ export async function registerApi(api: FastifyInstance, hub: Hub, opts: ApiOptio
   // no model (the trigger form's switch asks).
   api.get("/api/skills", async () => {
     const held = hub.skills.holders?.all() ?? new Map<string, string[]>();
-    return hub.skills.list().map((s) => ({ ...s, agents: held.get(s.name) ?? [], script: s.taught && readSkillScript(s) !== undefined }));
+    return hub.skills.list().map((s) => ({ ...s, agents: held.get(s.name) ?? [], script: s.taught && readSkillScript(s) !== undefined, ...hub.habits.facts(s) }));
   });
   // The hub's own commands first, then the skills' (one named like a hub command is the hub's).
   api.get("/api/commands", async (req) => {

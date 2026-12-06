@@ -25,6 +25,8 @@ export interface Skill {
    * hub_skill_save on their tap): when, and the habit it came from (habits/index.ts). Only the user's own skills.
    */
   origin?: { from: "requests"; at: string; habit: string };
+  /** When the hub wrote it (frontmatter `created`, by saveTaughtSkill); a skill put into the folder by hand has none. */
+  created?: string;
 }
 
 /** An app a skill works in: its bundle id is what the rules and the tools name it by. */
@@ -161,7 +163,18 @@ export class SkillIndex {
               r.source === USER_SKILLS && data.from === "requests" && typeof data.habit === "string" && data.habit
                 ? { from: "requests" as const, at: String(data.learned ?? data.created ?? ""), habit: data.habit }
                 : undefined;
-            this.skills.set(name, { name, description: String(data.description ?? ""), dir, source: r.source, taught, sites: sitesOf(data.sites), apps: appsOf(data.apps), ...(origin ? { origin } : {}) });
+            const created = r.source === USER_SKILLS && typeof data.created === "string" && data.created ? data.created : undefined;
+            this.skills.set(name, {
+              name,
+              description: String(data.description ?? ""),
+              dir,
+              source: r.source,
+              taught,
+              sites: sitesOf(data.sites),
+              apps: appsOf(data.apps),
+              ...(origin ? { origin } : {}),
+              ...(created ? { created } : {}),
+            });
           } catch (e) {
             console.error(`[skills] bad SKILL.md in ${dir}:`, (e as Error).message);
           }

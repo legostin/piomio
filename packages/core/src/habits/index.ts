@@ -12,7 +12,7 @@ import type { Db } from "../db.ts";
 import { tx } from "../db.ts";
 import { answerList, GROUP_SAMPLE, GROUPING_SYSTEM, groupingPrompt, PASS_MAX_ENTRIES, PASS_MAX_GROUPS, readAnswer } from "./grouping.ts";
 import { HINT_GROUP_ENTRIES, HINT_MAX_ENTRIES, HINT_MAX_GROUPS, hintText } from "./hint.ts";
-import { alike, distinctAsks, ENTRY_TEXT_MAX, isRepeat, KEEP_DAYS, localParts, OFFER_GAP_DAYS, PASS_GAP_HOURS, sameAsSample, scheduleProposal, type Proposal } from "./rules.ts";
+import { alike, distinctAsks, ENTRY_TEXT_MAX, isRepeat, KEEP_DAYS, localParts, OFFER_GAP_DAYS, PASS_GAP_HOURS, sameAsSample, scheduleProposal, UNUSED_DAYS, type Proposal } from "./rules.ts";
 import { HabitStore, type Entry, type Group, type Habit } from "./store.ts";
 
 export { HabitStore } from "./store.ts";
@@ -83,6 +83,19 @@ export interface Candidates {
   skillHabit?: Habit;
   /** The habit this request belongs to that will not be offered: refused, or its skill is gone. */
   refused?: Habit;
+}
+
+/** What the person and the agents see of a skill in the skills list. */
+export interface SkillFacts {
+  /** How many times it was loaded or run through the hub. */
+  uses: number;
+  lastUsedAt?: string;
+  /** Its last run through the hub stopped with an error. */
+  lastRunFailed: boolean;
+  /** It exists for 30 days or more and was not used in the last 30. */
+  unused: boolean;
+  /** When it was learned from the person's repeated requests (ISO). */
+  fromRequests?: string;
 }
 
 const cut = (s: string) => s.replace(/\s+/g, " ").trim().slice(0, ENTRY_TEXT_MAX);
@@ -507,6 +520,43 @@ export class Habits {
       this.store.setPassAt(at);
     });
     return "done";
+  }
+
+  /** The skills list's facts of a skill. Unused: not used for 30 days, or never and it is 30 days old (its age known). */
+  facts(skill: { name: string; origin?: { from: "requests"; at: string; habit: string }; created?: string }): SkillFacts {
+    const none: SkillFacts = { uses: 0, lastRunFailed: false, unused: false };
+    try {
+      const use = this.store.use(skill.name);
+      const old = (at: string | undefined) => !!at && this.now().getTime() - Date.parse(at) >= UNUSED_DAYS * DAY_MS;
+      const learned = skill.origin?.at && !Number.isNaN(Date.parse(skill.origin.at)) ? skill.origin.at : undefined;
+      return {
+        uses: use?.uses ?? 0,
+        ...(use?.lastAt ? { lastUsedAt: use.lastAt } : {}),
+        lastRunFailed: !!use?.lastFailed,
+        unused: use?.lastAt ? old(use.lastAt) : old(skill.created),
+        ...(learned ? { fromRequests: learned } : {}),
+      };
+    } catch {
+      return none;
+    }
+  }
+
+  /** A skill was deleted: a new one of its name starts from nothing. Its habit stays closed (it is not offered again). */
+  skillGone(skill: string): void {
+    try {
+      this.store.forgetUse(skill);
+    } catch {
+      // As above.
+    }
+  }
+
+  /** A skill was saved under a new name: its count and its habit follow it. */
+  skillRenamed(from: string, to: string): void {
+    try {
+      if (from && to && from !== to) this.store.renameSkill(from, to);
+    } catch {
+      // As above.
+    }
   }
 
   deleteAgent(agentId: string): void {

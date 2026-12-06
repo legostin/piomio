@@ -287,6 +287,20 @@ export class HabitStore {
     return r && toUse(r);
   }
 
+  /** A skill is deleted: a new one of its name starts from nothing. */
+  forgetUse(skill: string): void {
+    this.db.prepare("delete from skill_use where skill = ?").run(skill);
+  }
+
+  /** A skill got a new name: its count and the habit it was made from follow it. */
+  renameSkill(from: string, to: string): void {
+    tx(this.db, () => {
+      this.db.prepare("delete from skill_use where skill = ?").run(to);
+      this.db.prepare("update skill_use set skill = ? where skill = ?").run(to, from);
+      this.db.prepare("update habits set skill = ? where skill = ?").run(to, from);
+    });
+  }
+
   allUse(): Map<string, SkillUse> {
     const rows = this.db.prepare("select * from skill_use").all() as unknown as UseRow[];
     return new Map(rows.map((r) => [r.skill, toUse(r)]));
