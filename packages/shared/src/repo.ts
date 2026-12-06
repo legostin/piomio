@@ -146,3 +146,86 @@ export async function repoStatus(worktree: string, base?: string): Promise<{ fil
   const ahead = base ? Number(line((await git(worktree, ["rev-list", "--count", `${base}..HEAD`])).out)) || 0 : 0;
   return { files, ahead };
 }
+
+// ----- a task's branch on another computer than its project's (a workflow node that names one) -----
+// The code travels through the repository's remote: the hub keeps its own clone of the project on that computer and a
+// worktree of it per task. Clone and fetch use that computer's own git sign-in; `ext::` transports are never allowed.
+
+const NO_EXT = ["-c", "protocol.ext.allow=never"];
+
+/** A remote's address git may fetch from: a network URL, scp-like user@host:path, or a path on this computer. */
+export function fetchableUrl(url: string): boolean {
+  const u = url.trim();
+  if (!u || u.length > 2000 || u.startsWith("-") || /[\s\0]/.test(u)) return false;
+  if (/^(https?|ssh|git|file):\/\//i.test(u)) return true;
+  if (/^[\w.-]+@[\w.-]+:[^:]/.test(u)) return true;
+  return u.startsWith("/");
+}
+
+/** The address of the repository's `origin`. */
+export async function remoteUrl(repo: string): Promise<string> {
+  const r = await git(repo, ["remote", "get-url", "origin"], { ok: [2, 128] });
+  const url = line(r.out);
+  if (r.code !== 0 || !url) throw new Error(`${repo} has no remote "origin"`);
+  return url;
+}
+
+/** What a refused fast-forward's error starts with (the hub words it for the person). */
+export const NOT_FAST_FORWARD = "cannot fast-forward";
+
+async function fetchBranch(cwd: string, branch: string): Promise<string> {
+  const ref = `refs/remotes/origin/${branch}`;
+  await git(cwd, [...NO_EXT, "fetch", "--quiet", "origin", `+refs/heads/${branch}:${ref}`]);
+  return ref;
+}
+
+/** The worktree's branch moves to `ref` only when that is a fast-forward. */
+async function fastForward(worktree: string, ref: string, branch: string): Promise<string> {
+  const ahead = await git(worktree, ["merge-base", "--is-ancestor", "HEAD", ref], { ok: [1] });
+  if (ahead.code !== 0) throw new Error(`${NOT_FAST_FORWARD}: ${branch} here has commits that origin/${branch} does not, the two went apart`);
+  await git(worktree, ["merge", "--ff-only", "--quiet", ref]);
+  return line((await git(worktree, ["rev-parse", "HEAD"])).out);
+}
+
+/**
+ * The task's branch on this computer: the hub's own clone of the project at `mirror` (cloned once from `url`, fetched
+ * after) and a worktree of it at the branch's remote head. A worktree already there is the hub's copy: what was left
+ * uncommitted in it goes, then it fast-forwards (refused when its branch went apart from the remote's).
+ */
+export async function awayWorktree(o: { mirror: string; url: string; worktree: string; branch: string }): Promise<{ created: boolean; head: string }> {
+  safeRef(o.branch);
+  if (!fetchableUrl(o.url)) throw new Error(`not a remote address git may fetch from: ${o.url}`);
+  if (!existsSync(join(o.mirror, ".git"))) {
+    rmSync(o.mirror, { recursive: true, force: true });
+    mkdirSync(dirname(o.mirror), { recursive: true });
+    await git(dirname(o.mirror), [...NO_EXT, "clone", "--quiet", "--no-checkout", "--", o.url, o.mirror]);
+  } else if (line((await git(o.mirror, ["remote", "get-url", "origin"], { ok: [2, 128] })).out) !== o.url) {
+    await git(o.mirror, ["remote", "set-url", "origin", "--", o.url]);
+  }
+  const ref = await fetchBranch(o.mirror, o.branch);
+  if (!existsSync(o.worktree)) {
+    await git(o.mirror, ["worktree", "prune"]);
+    mkdirSync(dirname(o.worktree), { recursive: true });
+    await git(o.mirror, ["worktree", "add", "--quiet", "-B", o.branch, o.worktree, ref]);
+    return { created: true, head: line((await git(o.worktree, ["rev-parse", "HEAD"])).out) };
+  }
+  await git(o.worktree, ["reset", "--hard", "--quiet"]);
+  await git(o.worktree, ["clean", "-fdq"]);
+  return { created: false, head: await fastForward(o.worktree, ref, o.branch) };
+}
+
+/** The project's own worktree takes what was pushed to its branch from another computer: fetch, fast-forward only. */
+export async function worktreeCatchUp(o: { worktree: string; branch: string }): Promise<{ head: string }> {
+  safeRef(o.branch);
+  const ref = await fetchBranch(o.worktree, o.branch);
+  return { head: await fastForward(o.worktree, ref, o.branch) };
+}
+
+/** The task's worktree of the hub's clone goes, its branch there too; the clone stays for the project's next tasks. */
+export async function awayRemove(o: { mirror: string; worktree: string; branch: string }): Promise<void> {
+  if (!existsSync(join(o.mirror, ".git"))) {
+    rmSync(o.worktree, { recursive: true, force: true });
+    return;
+  }
+  await worktreeRemove({ repo: o.mirror, path: o.worktree, branch: o.branch, deleteBranch: true, force: true });
+}
