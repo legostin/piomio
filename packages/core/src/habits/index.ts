@@ -9,8 +9,9 @@
 import { newId as sharedNewId, stems } from "@piomio/shared";
 import type { QuickModel } from "../bare-ask.ts";
 import type { Db } from "../db.ts";
-import { ENTRY_TEXT_MAX, KEEP_DAYS, localParts } from "./rules.ts";
-import { HabitStore, type Entry } from "./store.ts";
+import { HINT_GROUP_ENTRIES, HINT_MAX_ENTRIES, HINT_MAX_GROUPS, hintText } from "./hint.ts";
+import { alike, ENTRY_TEXT_MAX, isRepeat, KEEP_DAYS, localParts, OFFER_GAP_DAYS, sameAsSample } from "./rules.ts";
+import { HabitStore, type Entry, type Habit } from "./store.ts";
 
 export { HabitStore } from "./store.ts";
 export type { Entry, Group, Habit, HabitStatus, SkillUse } from "./store.ts";
@@ -62,6 +63,19 @@ export interface ToolDone {
   context: { agentId: string; conversationId: string; taskId?: string };
 }
 
+/** What the hub found for a request (Habits.candidates). */
+export interface Candidates {
+  /** Earlier requests that may be the same job and may still be offered as a skill, oldest first. */
+  entries: Entry[];
+  /** Groups that are a repeat by themselves, whatever this request's words are. */
+  groups: Array<{ label: string; entries: Entry[] }>;
+  /** A skill the agent has for this job, and the saved habit it was made from, if it was. */
+  skill?: string;
+  skillHabit?: Habit;
+  /** The habit this request belongs to that will not be offered: refused, or its skill is gone. */
+  refused?: Habit;
+}
+
 const cut = (s: string) => s.replace(/\s+/g, " ").trim().slice(0, ENTRY_TEXT_MAX);
 
 export class Habits {
@@ -70,6 +84,8 @@ export class Habits {
   private readonly now: () => Date;
   private readonly newId: (prefix: string) => string;
   private purgedAt = 0;
+  /** The hint given for an open entry: words that join its turn do not bring the same lines again. */
+  private readonly hinted = new Map<string, string>();
 
   constructor(d: HabitsDeps) {
     this.d = d;
@@ -78,14 +94,96 @@ export class Habits {
     this.newId = d.newId ?? sharedNewId;
   }
 
-  /** turn.context: journals the person's request. */
+  /** turn.context: journals the person's request and returns the hint for it, when an offer could follow. */
   context(p: TurnInput): { context: string } | undefined {
     try {
-      this.journal(p);
+      const j = this.journal(p);
+      if (!j) return undefined;
+      const hint = this.hint(j.entry);
+      const before = this.hinted.get(j.entry.id);
+      if (hint) this.hinted.set(j.entry.id, hint);
+      // More words for a turn that has the hint already: nothing new to say.
+      if (!hint || (j.joined && hint === before)) return undefined;
+      return { context: hint };
     } catch {
       // The journal is a convenience: the turn goes on without it.
+      return undefined;
     }
-    return undefined;
+  }
+
+  /**
+   * Earlier entries of this agent that may be the same job as `current`, by the generous look (rules.ts alike). A
+   * request in the words of a habit that was refused, or whose skill is gone, is filed under that habit and gets
+   * nothing; so is one in the words of a habit offered lately.
+   */
+  candidates(current: Entry): Candidates {
+    const agentId = current.agentId;
+    const none: Candidates = { entries: [], groups: [] };
+    const habits = this.store.habitsOf(agentId);
+    const byId = new Map(habits.map((h) => [h.id, h]));
+    const all = this.store.entriesOf(agentId).filter((e) => e.id !== current.id);
+    const live = (h: Habit) => h.status === "saved" && !!h.skill && this.d.hasSkill(agentId, h.skill);
+    const closed = (h: Habit) => h.status === "refused" || (h.status === "saved" && !live(h));
+    const lately = (h: Habit) => h.status === "offered" && this.now().getTime() - Date.parse(h.offeredAt) < OFFER_GAP_DAYS * DAY_MS;
+
+    // The habit this request is in the words of: its sample, and what the journal still holds of it.
+    const wordsOf = (h: Habit) => [...h.sample, ...all.filter((e) => e.habitId === h.id).map((e) => e.text)];
+    const mine = habits.findLast((h) => sameAsSample(current.text, wordsOf(h)));
+    if (mine && !live(mine)) {
+      if (current.habitId !== mine.id) this.store.updateEntry(current.id, { habitId: mine.id });
+      if (closed(mine)) return { ...none, refused: mine };
+      if (lately(mine)) return none;
+    }
+
+    const pool = all.filter((e) => !e.failed);
+    const near = pool.filter((e) => alike(current.text, e));
+    const nearGroups = new Set(near.flatMap((e) => (e.groupId ? [e.groupId] : [])));
+    const around = pool.filter((e) => near.includes(e) || (!!e.groupId && nearGroups.has(e.groupId)));
+
+    // A skill for it: the one made from these requests, else one an alike request was done with.
+    if (mine && live(mine)) return { ...none, skill: mine.skill, skillHabit: mine };
+    for (const e of around.toReversed()) {
+      const h = e.habitId ? byId.get(e.habitId) : undefined;
+      if (h && live(h)) return { ...none, skill: h.skill, skillHabit: h };
+    }
+    for (const e of around.toReversed()) {
+      const name = e.skills.find((s) => this.d.hasSkill(agentId, s));
+      if (!name) continue;
+      const h = habits.findLast((x) => x.skill === name && live(x));
+      return { ...none, skill: name, ...(h ? { skillHabit: h } : {}) };
+    }
+
+    // What may still be offered: not done with a skill, not of a habit saved, refused or offered lately; and a group
+    // is spoken of only when all of it may be (one refused request of a group speaks for the whole job).
+    const free = (e: Entry) => {
+      if (e.skills.length) return false;
+      const h = e.habitId ? byId.get(e.habitId) : undefined;
+      return !h || (h.status === "offered" && !lately(h));
+    };
+    const taken = new Set(pool.flatMap((e) => (e.groupId && !free(e) ? [e.groupId] : [])));
+    const offerable = (e: Entry) => free(e) && !(e.groupId && taken.has(e.groupId));
+    const entries = around.filter(offerable).slice(-HINT_MAX_ENTRIES);
+    const listed = new Set(entries.map((e) => e.id));
+    const groups = this.store
+      .groupsOf(agentId)
+      .map((g) => ({ id: g.id, label: g.label, entries: pool.filter((e) => e.groupId === g.id) }))
+      .filter((g) => g.entries.length && !taken.has(g.id) && isRepeat(g.entries) && !g.entries.some((e) => listed.has(e.id)))
+      .sort((a, b) => Date.parse(b.entries.at(-1)!.at) - Date.parse(a.entries.at(-1)!.at))
+      .slice(0, HINT_MAX_GROUPS)
+      .map((g) => ({ label: g.label, entries: g.entries.slice(-HINT_GROUP_ENTRIES) }));
+    return { entries, groups };
+  }
+
+  /** The hint for an entry, when an offer could follow or a skill is there for it. */
+  private hint(current: Entry): string | undefined {
+    const timezone = this.d.settings().timezone;
+    const c = this.candidates(current);
+    if (c.refused) return undefined;
+    if (c.skill) return hintText({ entries: [], groups: [], skill: c.skill, made: !!c.skillHabit, timezone });
+    // The requests found are listed only when, with this one, they are a repeat: an offer could follow.
+    const entries = isRepeat([...c.entries, current]) ? c.entries : [];
+    if (!entries.length && !c.groups.length) return undefined;
+    return hintText({ entries, groups: c.groups, timezone });
   }
 
   /** tool.after: an errand's goal, a skill used. */
@@ -117,7 +215,10 @@ export class Habits {
   turnEnded(conversationId: string, failed: boolean): void {
     try {
       const open = this.store.openEntry(conversationId);
-      if (open) this.store.updateEntry(open.id, { open: false, failed });
+      if (open) {
+        this.store.updateEntry(open.id, { open: false, failed });
+        this.hinted.delete(open.id);
+      }
       const t = this.now().getTime();
       if (t - this.purgedAt >= PURGE_EVERY_MS) {
         this.purgedAt = t;
@@ -136,8 +237,11 @@ export class Habits {
     }
   }
 
-  /** The entry of this input: a new one, or the open one of the turn it joins. Undefined when it is not a request. */
-  private journal(p: TurnInput): Entry | undefined {
+  /**
+   * The entry of this input: a new one, or the open one of the turn it joins (`joined`: with new words; the same words
+   * again are the turn's start tried on another brain). Undefined when the input is not a request.
+   */
+  private journal(p: TurnInput): { entry: Entry; joined: boolean } | undefined {
     if (!p.fromUser || p.background || p.taskId || !this.d.settings().habits) return undefined;
     const conv = this.d.conversation(p.conversationId);
     if (conv?.kind !== "main") return undefined;
@@ -149,15 +253,16 @@ export class Habits {
       open = undefined;
     }
     // "да", "ок", a file with no words: not a request.
-    if (!stems(words).length) return open;
+    if (!stems(words).length) return undefined;
     if (open) {
-      // More words for the running turn (or its start tried again on another brain): one request.
-      if (!open.text.includes(words)) this.store.updateEntry(open.id, { text: cut(`${open.text} ${words}`) });
-      return this.store.entry(open.id);
+      // More words for the running turn: one request.
+      if (open.text.includes(words)) return { entry: open, joined: false };
+      this.store.updateEntry(open.id, { text: cut(`${open.text} ${words}`) });
+      return { entry: this.store.entry(open.id)!, joined: true };
     }
     const id = this.newId("hq_");
     this.store.addEntry({ id, agentId: conv.agentId, conversationId: p.conversationId, at: at.toISOString(), ...localParts(at, this.d.settings().timezone), text: words });
-    return this.store.entry(id);
+    return { entry: this.store.entry(id)!, joined: false };
   }
 
   /** The dialog's entry a call made there belongs to: the open one, or the last one for a few minutes after its turn. */
