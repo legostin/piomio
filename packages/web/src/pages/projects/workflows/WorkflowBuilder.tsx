@@ -8,7 +8,7 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useLocation } from "wouter";
-import { AlertCircle, ArrowLeft, ArrowRight, Check, CircleCheck, MessageSquare, Plus, Redo2, Sparkles, Trash2, Undo2, X } from "lucide-react";
+import { AlertCircle, ArrowLeft, ArrowRight, Check, CircleCheck, MessageSquare, Monitor, Plus, Redo2, Sparkles, Trash2, Undo2, X } from "lucide-react";
 import type { Project } from "@piomio/shared";
 import { nodeThinks, nodeWrites, validateWorkflow, type Workflow, type WorkflowNode, type WorkflowNodeKind, type WorkflowStage } from "@piomio/shared/workflows";
 import {
@@ -30,6 +30,7 @@ import {
   redo,
   removeNode,
   removeStage,
+  shipSteps,
   splitNode,
   undo,
   type History,
@@ -38,7 +39,7 @@ import {
 import { errorText } from "../../../lib/api";
 import { useStore } from "../../../lib/store";
 import type { MenuAnchor } from "../../../lib/menu";
-import { agents, session } from "../../../state/app";
+import { agents, machineActivity, session } from "../../../state/app";
 import { deleteWorkflow, draftWorkflow, saveWorkflow } from "../../../state/workflows";
 import { toast } from "../../../state/toast";
 import { ContextMenu, type MenuItem } from "../../../components/ContextMenu";
@@ -46,7 +47,7 @@ import { Button, cx, IconButton, Modal, Spinner } from "../../../components/ui";
 import { WindowTitlebar } from "../../../components/WindowTitlebar";
 import { BrainMark } from "../BrainMark";
 import { typeInChat } from "../type-in-chat";
-import { brainId, KIND_ICON, KIND_ORDER, kindHint, kindName, nodeLabel, stageLabel } from "./kinds";
+import { brainId, FAMILIES, FAMILY_ICON, FAMILY_KIND, familyHint, familyName, KIND_ICON, kindHint, kindName, forgeOf, nodeLabel, shipStepName, stageLabel, type Family } from "./kinds";
 import { NodeInspector, WorkflowSettings, type Move } from "./NodeInspector";
 import { PipelineStrip } from "./Pipeline";
 import { problemText, problemWhere } from "./problems";
@@ -108,17 +109,19 @@ export function WorkflowBuilder({ project, initial, onClose }: { project: Projec
 
   useEffect(() => panel.current?.focus(), []);
 
-  const addMenu = (anchor: MenuAnchor, kinds: WorkflowNodeKind[], pick: (k: WorkflowNodeKind) => void) =>
+  const addMenu = (anchor: MenuAnchor, families: Family[], pick: (k: WorkflowNodeKind) => void, writes = false) =>
     setMenu({
       anchor,
-      items: kinds.map((k) => {
-        const Icon = KIND_ICON[k];
-        return { id: k, label: kindName(k), hint: kindHint(k), icon: <Icon className="size-4" />, onSelect: () => pick(k) };
+      items: families.map((f) => {
+        const Icon = FAMILY_ICON[f];
+        // Beside a step that changes the work, a new agent reviews (one writer per stage).
+        const kind = f === "agent" && writes ? "review" : FAMILY_KIND[f];
+        return { id: f, label: familyName(f), hint: familyHint(f), icon: <Icon className="size-4" />, onSelect: () => pick(kind) };
       }),
     });
 
   const addStageAt = (at: number, anchor: MenuAnchor) =>
-    addMenu(anchor, KIND_ORDER, (k) => {
+    addMenu(anchor, FAMILIES, (k) => {
       const r = insertStage(w, at, k, project);
       edit(r.workflow);
       setSelected(r.node);
@@ -129,12 +132,13 @@ export function WorkflowBuilder({ project, initial, onClose }: { project: Projec
     const writes = st.nodes.some((n) => nodeWrites(n.kind));
     addMenu(
       anchor,
-      KIND_ORDER.filter((k) => !aloneKind(k) && !(writes && nodeWrites(k))),
+      FAMILIES.filter((f) => !aloneKind(FAMILY_KIND[f])),
       (k) => {
         const r = insertNode(w, stage, k, project);
         edit(r.workflow);
         setSelected(r.node);
       },
+      writes,
     );
   };
 
@@ -381,6 +385,7 @@ export function WorkflowBuilder({ project, initial, onClose }: { project: Projec
                         endDrag={() => setDrag(undefined)}
                         allow={allow}
                         onDrop={(index) => dropOnStage(i, index)}
+                        project={project}
                       />
                       <Gap index={i + 1} edge={i === w.stages.length - 1} drag={drag} onAdd={canAddStage(w) ? (a) => addStageAt(i + 1, a) : undefined} onDrop={() => dropOnGap(i + 1)} allow={allow} />
                     </div>
@@ -516,6 +521,7 @@ function StageColumn({
   endDrag,
   allow,
   onDrop,
+  project,
 }: {
   stage: WorkflowStage;
   index: number;
@@ -534,6 +540,7 @@ function StageColumn({
   endDrag: () => void;
   allow: (e: DragEvent) => void;
   onDrop: (index?: number) => void;
+  project: Project;
 }) {
   const [over, setOver] = useState(false);
   const own = problemsOf(problems, stage.id);
@@ -606,6 +613,7 @@ function StageColumn({
             onDragEnd={endDrag}
             onDropBefore={drag?.kind === "node" && drag.id !== n.id ? () => onDrop(ni) : undefined}
             workflow={workflow}
+            project={project}
           />
         ))}
         {nodeDrag && over && <div className="h-12 rounded-xl border-2 border-dashed border-fg/20" />}
@@ -639,8 +647,8 @@ function StageButton({ label, onClick, disabled, danger, children }: { label: st
   );
 }
 
-/** What a step does, in a line under its name: how it thinks, its commands, how it merges. */
-function useDetail(n: WorkflowNode): string {
+/** What a step does, in a line under its name: who and how it thinks, its commands, how it ships. */
+function useDetail(n: WorkflowNode, project: Project): string {
   const team = useStore(agents);
   const parts: string[] = [];
   if (nodeThinks(n.kind)) {
@@ -651,7 +659,7 @@ function useDetail(n: WorkflowNode): string {
     if (!parts.length) parts.push(n.thinking?.brain ? "" : t("workflow.node.agentsChoice"));
   }
   if (n.kind === "run") parts.push((n.commands ?? []).join(" · ") || t("workflow.node.noCommands"));
-  if (n.kind === "merge") parts.push(t(`workflow.method.${n.method ?? "squash"}`));
+  if (n.kind === "ship") parts.push(shipSteps(n, undefined, project.remote).map((s) => shipStepName(s.id, forgeOf(project))).join(" → "));
   if (n.allowFailure) parts.push(t("workflow.node.mayFail"));
   const line = parts.filter(Boolean).join(" · ");
   return line || (n.title ? kindName(n.kind) : "");
@@ -667,6 +675,7 @@ function NodeCard({
   onDragStart,
   onDragEnd,
   onDropBefore,
+  project,
 }: {
   node: WorkflowNode;
   problems: ReturnType<typeof validateWorkflow>;
@@ -678,9 +687,13 @@ function NodeCard({
   onDragEnd: () => void;
   onDropBefore?: () => void;
   workflow: Workflow;
+  project: Project;
 }) {
   const Icon = KIND_ICON[node.kind];
-  const detail = useDetail(node);
+  const detail = useDetail(node, project);
+  const machines = useStore(machineActivity);
+  const elsewhere = node.machine && node.machine !== project.machine ? (machines?.find((m) => m.id === node.machine)?.name ?? node.machine) : undefined;
+  const prompt = nodeThinks(node.kind) ? node.prompt?.trim() : undefined;
   const brain = nodeThinks(node.kind) ? brainId(node.thinking?.brain) : undefined;
   const bad = problems.length > 0;
   return (
@@ -719,6 +732,13 @@ function NodeCard({
         </div>
         {brain && <BrainMark brain={brain} className="size-4" />}
       </div>
+      {prompt && <p className="mt-2 line-clamp-3 text-[12px] leading-snug text-fg/75">{prompt}</p>}
+      {elsewhere && (
+        <div className="mt-2 flex items-center gap-1 text-[11px] text-muted">
+          <Monitor className="size-3 shrink-0" />
+          <span className="truncate">{elsewhere}</span>
+        </div>
+      )}
       {bad && (
         <div className="mt-2 flex items-start gap-1.5 text-[11.5px] leading-snug text-danger">
           <AlertCircle className="mt-px size-3.5 shrink-0" />

@@ -4,13 +4,13 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Columns3, Plus, Trash2, X } from "lucide-react";
 import type { Project } from "@piomio/shared";
-import { MAX_ROUNDS, nodeThinks, nodeWrites, WORKFLOW_NODE_KINDS, type Workflow, type WorkflowNode, type WorkflowProblem } from "@piomio/shared/workflows";
+import { MAX_ROUNDS, nodeThinks, nodeWrites, shipDefaults, type ShipOptions, type Workflow, type WorkflowNode, type WorkflowProblem } from "@piomio/shared/workflows";
 import { useStore } from "../../../lib/store";
-import { agents, ensureAgents, session } from "../../../state/app";
+import { agents, ensureAgents, ensureMachineActivity, machineActivity, session } from "../../../state/app";
 import { ensureThinking, effortName, thinking } from "../../../state/thinking";
-import { cx, Field, IconButton, Input, Select, Textarea, Toggle } from "../../../components/ui";
+import { cx, Field, IconButton, Input, Segmented, Select, Textarea, Toggle } from "../../../components/ui";
 import { BrainMark } from "../BrainMark";
-import { brainId, KIND_ICON, kindHint, kindName, stageLabel } from "./kinds";
+import { AGENT_EXAMPLES, brainId, ciName, forgeOf, requestLong, exampleJob, FAMILIES, FAMILY_ICON, FAMILY_KIND, familyName, familyOf, kindHint, kindName, roleName, ROLES, stageLabel, type Family, type Role } from "./kinds";
 import { problemText } from "./problems";
 import { t } from "../../../i18n";
 
@@ -69,7 +69,8 @@ export function NodeInspector({
   const allowed = (team ?? []).filter((a) => !project.agents?.length || project.agents.includes(a.id));
   const thinkingAgent = node.agent ?? project.lead ?? s?.defaultAgent;
   const brains = useBrainOptions(thinkingAgent);
-  const Icon = KIND_ICON[node.kind];
+  const family = familyOf(node.kind);
+  const Icon = FAMILY_ICON[family];
   const th = node.thinking ?? {};
   const brain = brains.find((b) => b.id === brainId(th.brain));
   const setThinking = (patch: Partial<NonNullable<WorkflowNode["thinking"]>>) => {
@@ -89,14 +90,14 @@ export function NodeInspector({
         </span>
         <div className="min-w-0 flex-1">
           <Select
-            aria-label={t("workflow.node.kind")}
-            value={node.kind}
-            onChange={(e) => onPatch({ kind: e.target.value as WorkflowNode["kind"] })}
+            aria-label={t("workflow.node.family")}
+            value={family}
+            onChange={(e) => onPatch({ kind: FAMILY_KIND[e.target.value as Family] === "agent" && writers > 0 ? "review" : FAMILY_KIND[e.target.value as Family], ...(e.target.value === "ship" ? { ship: shipDefaults(project.remote) } : {}) })}
             className="h-8 border-transparent bg-transparent px-0 text-[14px] font-semibold hover:border-border hover:px-2 focus:px-2"
           >
-            {WORKFLOW_NODE_KINDS.map((k) => (
-              <option key={k} value={k} disabled={nodeWrites(k) && writers > 0}>
-                {kindName(k)}
+            {FAMILIES.map((f) => (
+              <option key={f} value={f} disabled={f === "ship" && stage.nodes.length > 1}>
+                {familyName(f)}
               </option>
             ))}
           </Select>
@@ -107,6 +108,16 @@ export function NodeInspector({
         </IconButton>
       </div>
 
+      {family === "agent" && (
+        <Segmented<Role>
+          compact
+          className="w-full"
+          value={node.kind as Role}
+          onChange={(r) => onPatch({ kind: r })}
+          options={ROLES.map((r) => ({ value: r, label: roleName(r), title: nodeWrites(r) && writers > 0 ? t("workflow.node.oneWriter") : kindHint(r) }))}
+        />
+      )}
+
       {problems.length > 0 && (
         <div className="flex flex-col gap-1 rounded-lg bg-danger-soft px-3 py-2 text-[12.5px] text-danger">
           {problems.map((p, i) => (
@@ -115,12 +126,36 @@ export function NodeInspector({
         </div>
       )}
 
-      <Field label={t("workflow.node.title")}>
-        <Input id={`${id}-title`} value={node.title ?? ""} placeholder={kindName(node.kind)} onChange={(e) => onPatch({ title: e.target.value }, `title:${node.id}`)} />
-      </Field>
 
       {nodeThinks(node.kind) && (
         <>
+          <Field label={t("workflow.node.prompt")} hint={t("workflow.node.promptHint")}>
+            <Textarea
+              rows={6}
+              autoFocus={!node.prompt}
+              value={node.prompt ?? ""}
+              placeholder={t(`workflow.node.promptPlaceholder.${node.kind as Role}`)}
+              onChange={(e) => onPatch({ prompt: e.target.value }, `prompt:${node.id}`)}
+              className="min-h-32 text-[13.5px]"
+            />
+          </Field>
+          {!node.prompt?.trim() && node.kind === "agent" && (
+            <div className="-mt-3 flex flex-col gap-1">
+              <span className="text-[11.5px] text-muted">{t("workflow.node.examples")}</span>
+              <div className="flex flex-wrap gap-1">
+                {AGENT_EXAMPLES.map((x) => (
+                  <button
+                    key={x}
+                    type="button"
+                    onClick={() => onPatch({ prompt: exampleJob(x) })}
+                    className="press rounded-lg border border-dashed border-border px-2 py-1 text-left text-[12px] leading-snug text-muted hover:border-fg/30 hover:text-fg"
+                  >
+                    {exampleJob(x)}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
           <Field label={t("workflow.node.agent")}>
             <Select value={node.agent ?? ""} onChange={(e) => onPatch({ agent: e.target.value || undefined })}>
               <option value="">{t("workflow.node.agentDefault")}</option>
@@ -173,25 +208,18 @@ export function NodeInspector({
               </div>
             </Field>
           )}
-          <Field label={t("workflow.node.prompt")} hint={t("workflow.node.promptHint")}>
-            <Textarea rows={4} value={node.prompt ?? ""} placeholder={t(`workflow.node.promptPlaceholder.${node.kind as "code" | "review" | "agent"}`)} onChange={(e) => onPatch({ prompt: e.target.value }, `prompt:${node.id}`)} />
-          </Field>
         </>
       )}
 
+      <Field label={t("workflow.node.title")}>
+        <Input id={`${id}-title`} value={node.title ?? ""} placeholder={kindName(node.kind)} onChange={(e) => onPatch({ title: e.target.value }, `title:${node.id}`)} />
+      </Field>
+
       {node.kind === "run" && <Commands project={project} value={node.commands ?? []} onChange={(commands) => onPatch({ commands })} />}
 
-      {node.kind === "merge" && (
-        <Field label={t("workflow.node.method")} group>
-          <div className="flex flex-wrap gap-1">
-            {(["squash", "merge", "rebase"] as const).map((m) => (
-              <button key={m} type="button" className={chip((node.method ?? "squash") === m)} onClick={() => onPatch({ method: m })}>
-                {t(`workflow.method.${m}`)}
-              </button>
-            ))}
-          </div>
-        </Field>
-      )}
+      {node.kind === "ship" && <ShipFields project={project} value={node.ship ?? shipDefaults(project.remote)} onChange={(ship) => onPatch({ ship })} />}
+
+      {(nodeThinks(node.kind) || node.kind === "run") && <MachinePicker project={project} value={node.machine} onChange={(machine) => onPatch({ machine })} />}
 
       {node.kind !== "gate" && (
         <Field label={t("workflow.node.onFail")} hint={node.kind === "code" && !node.onFail ? t("workflow.node.onFailCode") : undefined}>
@@ -207,7 +235,7 @@ export function NodeInspector({
         </Field>
       )}
 
-      {node.kind !== "gate" && node.kind !== "merge" && (
+      {node.kind !== "gate" && node.kind !== "ship" && (
         <div className="flex flex-col gap-1">
           <Toggle checked={!!node.allowFailure} onChange={(v) => onPatch({ allowFailure: v || undefined })} label={t("workflow.node.allowFailure")} />
           <span className="pl-[46px] text-xs text-muted">{t("workflow.node.allowFailureHint")}</span>
@@ -331,5 +359,65 @@ export function WorkflowSettings({ workflow, problems, onChange }: { workflow: W
         <span className="pl-[46px] text-xs text-muted">{t("workflow.builder.makeDefaultHint")}</span>
       </div>
     </div>
+  );
+}
+
+/** How a ship step delivers: via a pull request, waiting for CI, merging by itself, and how. */
+function ShipFields({ project, value, onChange }: { project: Project; value: ShipOptions; onChange: (v: ShipOptions) => void }) {
+  const remote = project.remote;
+  const forge = forgeOf(project);
+  const set = (patch: Partial<ShipOptions>) => {
+    const next = { ...value, ...patch };
+    if (!next.pr) next.waitCi = false;
+    if (!next.merge) delete next.method;
+    else next.method ??= "squash";
+    onChange(next);
+  };
+  const row = (checked: boolean, on: (v: boolean) => void, label: string, hint: string, disabled?: boolean) => (
+    <div className="flex flex-col gap-1">
+      <Toggle checked={checked} onChange={on} label={label} disabled={disabled} />
+      <span className="pl-[46px] text-xs text-muted">{hint}</span>
+    </div>
+  );
+  return (
+    <div className="flex flex-col gap-3.5">
+      {!remote && <p className="rounded-lg bg-surface-2 px-3 py-2 text-[12.5px] text-muted">{t("workflow.ship.noRemote")}</p>}
+      {row(value.pr, (v) => set({ pr: v }), t("workflow.ship.pr", { request: requestLong(forge) }), t("workflow.ship.prHint", { request: requestLong(forge) }), !remote && !value.pr)}
+      {row(value.waitCi, (v) => set({ waitCi: v }), t("workflow.ship.waitCi", { ci: ciName(forge) }), t("workflow.ship.waitCiHint", { ci: ciName(forge) }), !value.pr)}
+      {row(value.merge, (v) => set({ merge: v }), t("workflow.ship.merge"), value.pr ? t("workflow.ship.mergeHint", { request: requestLong(forge) }) : t("workflow.ship.mergeLocalHint"))}
+      {value.merge && (
+        <Field label={t("workflow.node.method")} group>
+          <div className="flex flex-wrap gap-1">
+            {(["squash", "merge", "rebase"] as const).map((m) => (
+              <button key={m} type="button" className={chip((value.method ?? "squash") === m)} onClick={() => set({ method: m })}>
+                {t(`workflow.method.${m}`)}
+              </button>
+            ))}
+          </div>
+        </Field>
+      )}
+    </div>
+  );
+}
+
+/** Where a step runs: the project's computer, or another of the team's (it needs the repository's remote to get there). */
+function MachinePicker({ project, value, onChange }: { project: Project; value?: string; onChange: (v: string | undefined) => void }) {
+  const list = useStore(machineActivity);
+  useEffect(() => ensureMachineActivity(), []);
+  const own = list?.find((m) => m.id === project.machine)?.name ?? (project.machine === "local" ? t("projects.add.thisComputer") : project.machine);
+  const others = (list ?? []).filter((m) => m.id !== project.machine);
+  if (!others.length && !value) return null;
+  return (
+    <Field label={t("workflow.node.machine")} hint={project.remote ? t("workflow.node.machineHint") : t("workflow.node.machineNoRemote")}>
+      <Select value={value ?? ""} disabled={!project.remote && !value} onChange={(e) => onChange(e.target.value || undefined)}>
+        <option value="">{t("workflow.node.machineProject", { computer: own })}</option>
+        {others.map((m) => (
+          <option key={m.id} value={m.id}>
+            {m.online ? m.name : t("workflow.node.machineOffline", { computer: m.name })}
+          </option>
+        ))}
+        {value && !others.some((m) => m.id === value) && <option value={value}>{value}</option>}
+      </Select>
+    </Field>
   );
 }
