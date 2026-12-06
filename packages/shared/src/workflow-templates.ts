@@ -3,7 +3,7 @@
 // preferring a brain other than the coder's (fresh eyes).
 
 import type { ThinkingChoice } from "./types.ts";
-import type { Workflow, WorkflowStage } from "./workflows.ts";
+import { shipDefaults, type ShipOptions, type Workflow, type WorkflowStage } from "./workflows.ts";
 
 export type WorkflowTemplateId = "quick" | "code-review" | "classic-ci" | "two-reviewers" | "test-first" | "i-decide" | "research";
 export const WORKFLOW_TEMPLATE_IDS: WorkflowTemplateId[] = ["quick", "code-review", "classic-ci", "two-reviewers", "test-first", "i-decide", "research"];
@@ -33,18 +33,12 @@ export function workflowTemplate(id: WorkflowTemplateId, c: TemplateContext): Wo
   const review = (n = 0, thinking = reviewer): WorkflowStage["nodes"][number] => ({ id: n ? `review-${n + 1}` : "review", kind: "review", ...(thinking ? { thinking } : {}) });
   const run = checks(c.run);
   const tests: WorkflowStage[] = run.length ? [{ id: "checks", nodes: [{ id: "checks", kind: "run", commands: run }] }] : [];
-  const ship: WorkflowStage[] = c.remote
-    ? [
-        { id: "pr", nodes: [{ id: "pr", kind: "pr" }] },
-        { id: "ci", nodes: [{ id: "ci", kind: "ci" }] },
-        { id: "merge", nodes: [{ id: "merge", kind: "merge", method: "squash" }] },
-      ]
-    : [{ id: "merge", nodes: [{ id: "merge", kind: "merge" }] }];
+  const ship = (o: Partial<ShipOptions> = {}): WorkflowStage[] => [{ id: "ship", nodes: [{ id: "ship", kind: "ship", ship: { ...shipDefaults(c.remote), ...(c.remote ? o : {}) } }] }];
   const stages: Record<WorkflowTemplateId, WorkflowStage[]> = {
     quick: [code],
     "code-review": [code, { id: "review", nodes: [review()] }],
-    "classic-ci": [code, ...tests, { id: "review", nodes: [review()] }, ...ship],
-    "two-reviewers": [code, ...tests, { id: "review", nodes: [review(), review(1, reviewerOf(c.brains, coder?.brain, 1) ?? coder)] }, ...ship],
+    "classic-ci": [code, ...tests, { id: "review", nodes: [review()] }, ...ship()],
+    "two-reviewers": [code, ...tests, { id: "review", nodes: [review(), review(1, reviewerOf(c.brains, coder?.brain, 1) ?? coder)] }, ...ship()],
     "test-first": [
       {
         id: "tests",
@@ -61,7 +55,7 @@ export function workflowTemplate(id: WorkflowTemplateId, c: TemplateContext): Wo
       ...tests,
       { id: "review", nodes: [review()] },
     ],
-    "i-decide": [code, ...tests, { id: "you", nodes: [{ id: "you", kind: "gate" }] }, ...ship.filter((s) => s.id !== "ci")],
+    "i-decide": [code, ...tests, { id: "you", nodes: [{ id: "you", kind: "gate" }] }, ...ship({ waitCi: false })],
     research: [
       {
         id: "research",

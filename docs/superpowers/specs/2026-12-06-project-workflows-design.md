@@ -40,7 +40,10 @@ done on words that came from a web page (tainted tasks ask first).
 
 ```ts
 // packages/shared/src/types.ts
-export type WorkflowNodeKind = "code" | "review" | "agent" | "run" | "gate" | "pr" | "ci" | "merge";
+export type WorkflowNodeKind = "code" | "review" | "agent" | "run" | "gate" | "ship";
+// Revised with the person 2026-12-07: "мы более высокоуровнево работаем — смесь агентов и скриптов". The person thinks
+// in agents (code / review / any job), scripts, themselves (gate) and delivery: PR, CI and merge are not stages of
+// their own but the inside of one "ship" node (ShipOptions {pr, waitCi, merge, method}; its progress in JobRun.steps).
 export interface WorkflowNode {
   id: string;                 // [a-z0-9-]{1,32}, unique in the workflow
   kind: WorkflowNodeKind;
@@ -51,7 +54,7 @@ export interface WorkflowNode {
   commands?: string[];        // run: names from Project.run or literal commands
   allowFailure?: boolean;     // red but the stage still passes
   onFail?: string;            // a stage id to go back to, or "stop" (default: the nearest earlier stage with a code node)
-  method?: "merge" | "squash" | "rebase"; // merge (default squash)
+  ship?: ShipOptions;         // ship: {pr, waitCi, merge, method} (default shipDefaults(remote))
 }
 export interface WorkflowStage { id: string; title?: string; nodes: WorkflowNode[] } // nodes run in parallel
 export interface Workflow {
@@ -94,13 +97,11 @@ Node kinds (what "passes" means):
 | `agent` | a child task doing any other job (docs, changelog, a migration review, a screenshot) in the worktree | its turn ends; it may call `workflow_verdict` to fail |
 | `run` | commands in the worktree on the project's computer, sandboxed like setup | every command exits 0 |
 | `gate` | waits for the person's tap ("Approve" / "Back to rework") | the person approves |
-| `pr` | commits what's left (message from the task's title/result), `git push -u origin <branch>`, `gh pr create` (title/body from the task) — or just pushes when the PR exists | pushed and the PR exists |
-| `ci` | polls `gh pr checks` every 30 s (resumes after a hub restart) | all required checks pass; fails with failing checks + `gh run view --log-failed` tail; 90 min timeout fails |
-| `merge` | `gh pr merge --<method>`; without a remote: a local merge into the base (refuses if the main checkout has uncommitted work) | merged |
+| `ship` | delivery, its steps shown inside it: commit what's left (message from the task), `git push -u origin <branch>`, open or reuse the PR (`gh pr create`), wait for its checks (`gh pr checks` every 30 s, resumes after a restart, 90 min timeout; failing checks + `gh run view --log-failed` tail are its log), merge (`gh pr merge --<method>`, or a local merge into the base without a remote — refused while the main checkout has uncommitted work); each step only if its option is on | every step it has passed; red on the step that failed (CI red → rework by default) |
 
-Rules validated on save: ids unique; one writing node (`code`/`agent`) per stage; `pr`, `ci`, `merge` alone in their
-stage; `ci` and `merge` need an earlier `pr` (or, for `merge`, a repo without a remote); `onFail` names an earlier
-stage or `stop`; 1–12 stages, 1–4 nodes per stage; maxRounds 1–10.
+Rules validated on save: ids unique; one writing node (`code`/`agent`) per stage; `ship` alone in its stage and at
+most one; PR and CI need a remote, CI needs the PR; `onFail` names an earlier stage or `stop`; 1–12 stages, 1–4
+nodes per stage; maxRounds 1–10.
 
 A project with no workflows uses the built-in **Quick** (`code` only): the task ends `done` after its turn, its work on
 its branch. That alone fixes the hang the person hit.
@@ -124,7 +125,7 @@ its branch. That alone fixes the hang the person hit.
   starter as today; after a merge the worktree is removed and the branch deleted.
 - Restart: tasks whose current stage was running resume it (`run` re-runs, `pr` re-pushes, `ci` re-polls, `merge`
   re-checks the PR state; child tasks continue as tasks do).
-- Tainted tasks (`task.tainted`): `pr` and `merge` nodes ask on a card first.
+- Tainted tasks (`task.tainted`): a `ship` node asks on a card before it pushes or merges.
 - Notifications: a stop is a question (existing push/inbox path); done reports as today.
 
 Git/GitHub runs on the project's computer: shared functions in `packages/shared/src/repo.ts` for the hub's own

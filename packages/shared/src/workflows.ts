@@ -4,8 +4,41 @@
 
 import type { ISODate, ThinkingChoice } from "./types.ts";
 
-export type WorkflowNodeKind = "code" | "review" | "agent" | "run" | "gate" | "pr" | "ci" | "merge";
-export const WORKFLOW_NODE_KINDS: WorkflowNodeKind[] = ["code", "review", "agent", "run", "gate", "pr", "ci", "merge"];
+/**
+ * What a node is, at the level the person thinks in — agents, scripts, the person, and delivery:
+ * - "code": an agent writes the change (the task's own session: every rework round keeps its context);
+ * - "review": an agent reads the change and approves it or sends it back (workflow_verdict);
+ * - "agent": an agent does any other job described in its prompt (docs, a migration check, research);
+ * - "run": a script — commands in the task's worktree (tests, build, lint);
+ * - "gate": the person decides;
+ * - "ship": delivery — commit what's left, push, open the PR, wait for CI, merge, as its options say.
+ */
+export type WorkflowNodeKind = "code" | "review" | "agent" | "run" | "gate" | "ship";
+export const WORKFLOW_NODE_KINDS: WorkflowNodeKind[] = ["code", "review", "agent", "run", "gate", "ship"];
+
+/** How a ship node delivers. Without a GitHub remote: a commit and, with `merge`, a local merge into the base. */
+export interface ShipOptions {
+  /** Push the branch and open (or reuse) a pull request. */
+  pr: boolean;
+  /** Wait for the PR's checks; red ones fail the node (and the task goes back to rework). */
+  waitCi: boolean;
+  /** Merge once everything before passed: the PR on GitHub, or locally into the base. */
+  merge: boolean;
+  method?: "merge" | "squash" | "rebase";
+}
+
+/** What a ship node does by default: the whole way with a remote, a local merge without one. */
+export const shipDefaults = (remote: boolean): ShipOptions =>
+  remote ? { pr: true, waitCi: true, merge: true, method: "squash" } : { pr: false, waitCi: false, merge: true };
+
+export type ShipStepId = "commit" | "push" | "pr" | "ci" | "merge";
+/** A ship node's progress inside it: "push ✓ · PR #41 ✓ · CI ● · merge ·". */
+export interface ShipStep {
+  id: ShipStepId;
+  status: JobStatus;
+  summary?: string;
+  url?: string;
+}
 
 export interface WorkflowNode {
   /** [a-z0-9-]{1,32}, unique in the workflow. */
@@ -25,8 +58,8 @@ export interface WorkflowNode {
   allowFailure?: boolean;
   /** A stage id to go back to, or "stop" (default: the nearest earlier stage with a code node). */
   onFail?: string;
-  /** merge: how (default squash). */
-  method?: "merge" | "squash" | "rebase";
+  /** ship: how it delivers (default shipDefaults). */
+  ship?: ShipOptions;
 }
 
 export interface WorkflowStage {
@@ -63,6 +96,8 @@ export interface JobRun {
   /** review/agent nodes run as child tasks: their chat is the node's view. */
   taskId?: string;
   links?: { label: string; url: string }[];
+  /** ship: its steps. */
+  steps?: ShipStep[];
 }
 
 /** A task's way through its workflow. */
@@ -103,6 +138,7 @@ export interface WorkflowProblem {
     | "duplicateId"
     | "twoWriters"
     | "alone"
+    | "twoShips"
     | "needsPr"
     | "noRemote"
     | "noCommands"
@@ -129,7 +165,6 @@ export const QUICK_WORKFLOW: Workflow = {
 export const nodeWrites = (kind: WorkflowNodeKind): boolean => kind === "code" || kind === "agent";
 /** Nodes that run a brain (have an agent, thinking and a prompt). */
 export const nodeThinks = (kind: WorkflowNodeKind): boolean => kind === "code" || kind === "review" || kind === "agent";
-const ALONE: WorkflowNodeKind[] = ["pr", "ci", "merge"];
 
 /** What is wrong with a workflow, for the builder's marks and the hub's refusals. Empty: it can be saved. */
 export function validateWorkflow(w: Workflow, project: { remote: boolean }): WorkflowProblem[] {
@@ -140,7 +175,7 @@ export function validateWorkflow(w: Workflow, project: { remote: boolean }): Wor
   if (w.stages.length > MAX_STAGES) out.push({ key: "tooManyStages", params: { max: MAX_STAGES } });
   const stageIds = new Set<string>();
   const nodeIds = new Set<string>();
-  let pr = false;
+  let ships = 0;
   w.stages.forEach((s, i) => {
     if (!ID.test(s.id)) out.push({ stage: s.id, key: "badId" });
     else if (stageIds.has(s.id)) out.push({ stage: s.id, key: "duplicateId" });
@@ -151,15 +186,17 @@ export function validateWorkflow(w: Workflow, project: { remote: boolean }): Wor
       if (!ID.test(n.id)) out.push({ stage: s.id, node: n.id, key: "badId" });
       else if (nodeIds.has(n.id)) out.push({ stage: s.id, node: n.id, key: "duplicateId" });
       nodeIds.add(n.id);
-      if (ALONE.includes(n.kind) && s.nodes.length > 1) out.push({ stage: s.id, node: n.id, key: "alone" });
-      if (n.kind === "pr" && !project.remote) out.push({ stage: s.id, node: n.id, key: "noRemote" });
-      if (n.kind === "ci" && (!pr || !project.remote)) out.push({ stage: s.id, node: n.id, key: project.remote ? "needsPr" : "noRemote" });
-      if (n.kind === "merge" && project.remote && !pr) out.push({ stage: s.id, node: n.id, key: "needsPr" });
+      if (n.kind === "ship") {
+        if (s.nodes.length > 1) out.push({ stage: s.id, node: n.id, key: "alone" });
+        if (++ships === 2) out.push({ stage: s.id, node: n.id, key: "twoShips" });
+        const o = n.ship ?? shipDefaults(project.remote);
+        if ((o.pr || o.waitCi) && !project.remote) out.push({ stage: s.id, node: n.id, key: "noRemote" });
+        else if (o.waitCi && !o.pr) out.push({ stage: s.id, node: n.id, key: "needsPr" });
+      }
       if (n.kind === "run" && !n.commands?.some((c) => c.trim())) out.push({ stage: s.id, node: n.id, key: "noCommands" });
       if (n.onFail !== undefined && n.onFail !== "stop" && !w.stages.slice(0, i + 1).some((e) => e.id === n.onFail))
         out.push({ stage: s.id, node: n.id, key: "badOnFail" });
     }
-    if (s.nodes.some((n) => n.kind === "pr")) pr = true;
     stageIds.add(s.id);
   });
   return out;
