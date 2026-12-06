@@ -9,10 +9,12 @@ import { useStore } from "../../lib/store";
 import { errorText } from "../../lib/api";
 import { taskStatus } from "../../lib/format";
 import { agents, ensureAgents, reconnected, session } from "../../state/app";
-import { groupTasks, loadProject, PROJECT_GROUPS, projectView, type ProjectGroup } from "../../state/projects";
+import { ensureProjects, groupTasks, loadProject, PROJECT_GROUPS, projectView, type ProjectGroup } from "../../state/projects";
 import { Badge, Button, EmptyState, ErrorNote, Loading } from "../../components/ui";
 import { AgentAvatar } from "../../components/AgentAvatar";
 import { TopBar } from "../../components/Layout";
+import { MoreButton } from "../chat/AgentMenu";
+import { ProjectArchivedBar, useProjectMenu } from "./ProjectMenu";
 import { typeInChat } from "./type-in-chat";
 import { t } from "../../i18n";
 
@@ -28,11 +30,13 @@ export function ProjectPage({ id }: { id: string }) {
   const s = useStore(session);
   const [error, setError] = useState<string>();
   const [, navigate] = useLocation();
+  const menu = useProjectMenu();
   useEffect(() => {
     let alive = true;
     const load = () => loadProject(id).then(() => alive && setError(undefined), (e) => alive && setError(errorText(e)));
     void load();
     ensureAgents();
+    ensureProjects();
     const off = reconnected.on(() => void load());
     return () => {
       alive = false;
@@ -53,9 +57,14 @@ export function ProjectPage({ id }: { id: string }) {
           {p.baseBranch}
         </span>
         <span className="flex-1" />
-        <Button size="sm" icon={<Plus className="size-3.5" />} onClick={() => void typeInChat(p.lead ?? s?.defaultAgent, t("projects.newTaskRequest", { project: p.name }), navigate)}>
-          {t("projects.newTask")}
-        </Button>
+        {!p.archivedAt && (
+          <Button size="sm" icon={<Plus className="size-3.5" />} onClick={() => void typeInChat(p.lead ?? s?.defaultAgent, t("projects.newTaskRequest", { project: p.name }), navigate)}>
+            {t("projects.newTask")}
+          </Button>
+        )}
+        <span className="group/agent relative size-7 shrink-0">
+          <MoreButton label={t("projects.menu.more", { name: p.name })} open={menu.openFor === p.id} onOpen={(a) => menu.toggle(p.id, a)} className="pointer-events-auto inset-0.5 opacity-100" />
+        </span>
       </TopBar>
       <div className="min-h-0 flex-1 overflow-y-auto">
         {!current.tasks.length ? (
@@ -77,6 +86,12 @@ export function ProjectPage({ id }: { id: string }) {
           </div>
         )}
       </div>
+      {p.archivedAt && (
+        <div className="shrink-0 px-4">
+          <ProjectArchivedBar project={p} menu={menu} />
+        </div>
+      )}
+      {menu.element}
     </div>
   );
 }

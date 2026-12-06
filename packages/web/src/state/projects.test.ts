@@ -2,7 +2,7 @@
 // line, and what is over.
 import { describe, expect, it } from "vitest";
 import type { Project, Task } from "@piomio/shared";
-import { groupTasks, onProjectEvent, projects, projectView, splitProjects } from "./projects";
+import { canOpenShell, groupTasks, isArchived, onProjectEvent, projects, projectView, splitProjects } from "./projects";
 
 const task = (id: string, status: Task["status"], updatedAt = "2026-12-05T10:00:00.000Z"): Task =>
   ({ id, status, updatedAt, createdAt: updatedAt, title: id, goal: id, agentId: "dev", conversationId: `c_${id}`, background: false, createdBy: "user", projectId: "p1" }) as Task;
@@ -49,5 +49,21 @@ describe("archived projects", () => {
     expect(projectView.get()).toBeNull();
     onProjectEvent({ type: "project.removed", data: { id: "b" } });
     expect(projects.get()).toEqual([]);
+  });
+});
+
+describe("an archived project on screen", () => {
+  it("archiving updates the list through project.updated and the page shows the archived state", () => {
+    projects.set([project("a"), project("b")]);
+    projectView.set({ project: project("a"), tasks: [], terminals: [], shell: true });
+    onProjectEvent({ type: "project.updated", data: project("a", "2026-12-06T10:00:00.000Z") });
+    const { active, archived } = splitProjects(projects.get()!);
+    expect(active.map((p) => p.id)).toEqual(["b"]);
+    expect(archived.map((p) => p.id)).toEqual(["a"]);
+    expect(isArchived(projectView.get()!.project)).toBe(true);
+    expect(canOpenShell(projectView.get()!)).toBe(false);
+    onProjectEvent({ type: "project.updated", data: project("a") });
+    expect(isArchived(projectView.get()!.project)).toBe(false);
+    expect(canOpenShell(projectView.get()!)).toBe(true);
   });
 });

@@ -12,7 +12,7 @@ import { desktopApp } from "../../lib/desktop";
 import { shellLabels, terminalShortcut } from "../../lib/terminal-keys";
 import { taskStatus } from "../../lib/format";
 import { machineActivity, reconnected } from "../../state/app";
-import { loadProject, openShell, projectView } from "../../state/projects";
+import { canOpenShell, loadProject, openShell, projectView } from "../../state/projects";
 import { toast } from "../../state/toast";
 import { Badge, cx, EmptyState, ErrorNote, IconButton, Loading } from "../../components/ui";
 import { TopBar } from "../../components/Layout";
@@ -65,7 +65,7 @@ export function ProjectTaskPage({ projectId, taskId }: { projectId: string; task
   const rows = machines ?? [];
   const machineName = (id: string) => rows.find((m) => m.id === id)?.name ?? rows.find((m) => m.id === "local")?.name;
   const place = { machine: machineName(p.machine), branch: task.branch, folder: task.worktree };
-  const canShell = !!task.worktree && current.shell;
+  const canShell = !!task.worktree && canOpenShell(current);
   const shell = async (command?: string, replacing?: string) => {
     setMenu(false);
     try {
@@ -155,6 +155,7 @@ export function ProjectTaskPage({ projectId, taskId }: { projectId: string; task
           {shells.map((x) => tabButton(x.id, labels[x.id] ?? x.title, x.status, true))}
         </div>
         {task.worktree &&
+          !p.archivedAt &&
           (current.shell ? (
             <div className="relative ml-1 shrink-0">
               <IconButton label={t("projects.shell") + (desktopApp() ? ` (${MOD}T)` : "")} onClick={() => setMenu((v) => !v)} className="size-7">

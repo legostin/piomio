@@ -62,6 +62,9 @@ export function splitProjects(list: readonly Project[]): { active: Project[]; ar
 
 export const isArchived = (p: Pick<Project, "archivedAt">): boolean => !!p.archivedAt;
 
+/** New shell tabs: commands on on the project's computer, and the project not in the archive (it is read only). */
+export const canOpenShell = (v: Pick<ProjectView, "project" | "shell">): boolean => v.shell && !isArchived(v.project);
+
 export interface FolderList {
   machine: string;
   path: string;
@@ -102,16 +105,21 @@ export function archiveSummary(id: string): Promise<ArchiveSummary> {
   return api.get<ArchiveSummary>(`/api/projects/${encodeURIComponent(id)}/archive-summary`);
 }
 
-export function archiveProject(id: string, removeFiles: boolean): Promise<Project> {
-  return api.post<Project>(`/api/projects/${encodeURIComponent(id)}/archive`, { removeFiles });
+export async function archiveProject(id: string, removeFiles: boolean): Promise<Project> {
+  const p = await api.post<Project>(`/api/projects/${encodeURIComponent(id)}/archive`, { removeFiles });
+  onProjectEvent({ type: "project.updated", data: p });
+  return p;
 }
 
-export function restoreProject(id: string): Promise<Project> {
-  return api.post<Project>(`/api/projects/${encodeURIComponent(id)}/restore`, {});
+export async function restoreProject(id: string): Promise<Project> {
+  const p = await api.post<Project>(`/api/projects/${encodeURIComponent(id)}/restore`, {});
+  onProjectEvent({ type: "project.updated", data: p });
+  return p;
 }
 
 export async function deleteProject(id: string, forgetFolder: boolean): Promise<void> {
   await api.del(`/api/projects/${encodeURIComponent(id)}${forgetFolder ? "?forgetFolder=1" : ""}`);
+  onProjectEvent({ type: "project.removed", data: { id } });
 }
 
 /** A shell tab in a task's worktree: a plain shell, or one of the project's run commands. */
