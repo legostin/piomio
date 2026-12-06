@@ -69,14 +69,15 @@ const CARDS = new Set(["network_request", "secret_request", "plugin_setup", "age
 const OWN_CARD = new Set(["plugin_install", "permission_always", "skill_save", "agent_delete", "machine_commands", "agent_folder_add", "brain_connection_set", "secret_app"]);
 /**
  * The same by their full names: auto mode never decides for them (policy/auto.ts), the person always does.
- * group-tools.ts's group_delete and streams/tools.ts's stream_delete too, and what gives another machine all the hub
- * holds: a replica's invite and the vault's key for a replica (their card is the gateway's ordinary one). So is
- * hub_secret_app's (a login let into an app) and the computer plugin's computer_access.
+ * group-tools.ts's group_delete, streams/tools.ts's stream_delete and feed-tools.ts's feed_delete too, and what gives
+ * another machine all the hub holds: a replica's invite and the vault's key for a replica (their card is the gateway's
+ * ordinary one). So is hub_secret_app's (a login let into an app) and the computer plugin's computer_access.
  */
 export const OWN_CARD_TOOLS: ReadonlySet<string> = new Set([
   ...[...OWN_CARD].map((n) => HUB_TOOL_PREFIX + n),
   "group_delete",
   "stream_delete",
+  "feed_delete",
   HUB_TOOL_PREFIX + "cluster_invite",
   HUB_TOOL_PREFIX + "replica_unlock",
   // The computer plugin's: opening a kind of app (the person's own browser, terminals) to agents on a Mac.

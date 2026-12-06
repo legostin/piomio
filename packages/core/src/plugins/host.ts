@@ -358,7 +358,20 @@ export class PluginHost {
     const runner = join(cfg.appRoot, "packages", "plugin-sdk", "src", "runner.ts");
     const nodeArgs = ["--disable-warning=ExperimentalWarning", runner, rec.layout.serverEntry];
     const base = isBrainHost ? withPath(scrubEnv(process.env), [], this.d.cliBinDirs?.() ?? []) : scrubEnv(process.env);
-    const child: ChildProcess = spawn(process.execPath, nodeArgs, { cwd: rec.dir, env: { ...base, ...env }, stdio: ["pipe", "pipe", "pipe"] });
+    let child: ChildProcess;
+    try {
+      child = spawn(process.execPath, nodeArgs, { cwd: rec.dir, env: { ...base, ...env }, stdio: ["pipe", "pipe", "pipe"] });
+    } catch (e) {
+      // No process at all (spawn EBADF in a hub out of file descriptors): said and shown, and tried again like a crash,
+      // never left looking as if it were still starting.
+      this.d.egress.revokeOwner(`plugin:${id}`);
+      rec.status = "error";
+      rec.lastError = (e as Error).message;
+      this.log(rec, "error", `could not start: ${(e as Error).message}`);
+      this.retryLater(id, rec);
+      this.d.bus.emit("plugins.updated", {});
+      throw e;
+    }
 
     const peer = createRpcPeer(ndjsonTransport(child.stdout!, child.stdin!));
     const running: Running = { child, peer, stopping: false, unsubs: [] };
@@ -495,6 +508,13 @@ export class PluginHost {
     this.cleanup(id);
     if (expected) return;
     this.log(rec, "error", `process exited unexpectedly (code=${code}, signal=${signal})`);
+    rec.status = "crashed";
+    this.retryLater(id, rec);
+    this.d.bus.emit("plugins.updated", {});
+  }
+
+  /** Starts an enabled plugin again after a crash or a failed start, 1 s later and doubling; the fifth in 10 minutes stops it. */
+  private retryLater(id: string, rec: PluginRecord): void {
     const now = Date.now();
     const list = (this.crashes.get(id) ?? []).filter((t) => now - t < 10 * 60_000);
     list.push(now);
@@ -503,15 +523,13 @@ export class PluginHost {
       rec.status = "crashed";
       rec.lastError = tFor(hubLocale())("plugin.crashLoop");
       this.d.audit.append("core", "plugin.crash-disabled", id);
-      this.d.bus.emit("plugins.updated", {});
       return;
     }
-    rec.status = "crashed";
     const delay = Math.min(30_000, 1000 * 2 ** (list.length - 1));
     setTimeout(() => {
-      if (rec.enabled && !this.running.has(id)) this.start(id).catch((e) => this.log(rec, "error", `restart failed: ${e.message}`));
+      // start() logs why it failed and, when it could not even spawn, schedules the next try itself.
+      if (rec.enabled && !this.running.has(id)) this.start(id).catch(() => {});
     }, delay).unref();
-    this.d.bus.emit("plugins.updated", {});
   }
 
   private log(rec: PluginRecord, level: string, msg: string): void {

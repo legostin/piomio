@@ -191,7 +191,7 @@ export default {
 
   // plugins
   "plugin.notFound": "Плагин не найден",
-  "plugin.crashLoop": "Плагин падал 5 раз за 10 минут и был остановлен",
+  "plugin.crashLoop": "Плагин падал или не запускался 5 раз за 10 минут и был остановлен",
   "plugin.dirNotFound": "Папка не найдена: {path}",
   "plugin.builtinCannotReplace": "Плагин {id} встроенный и не может быть заменён",
   "plugin.coreId": "«{id}» — часть самого Piomio, поэтому плагин не может взять себе это имя",
@@ -272,6 +272,8 @@ export default {
   "feed.unknownAgent": "В команде нет агента «{id}»",
   "feed.badTimes": "Время указывается как «ЧЧ:ММ», от одного до двенадцати раз в день",
   "feed.badWeekdays": "Дни — числа от 0 (воскресенье) до 6 (суббота)",
+  "feed.archived": "«{title}» в архиве. Верните канал, чтобы собирать его.",
+  "feed.deleteCard": "Удалить канал «{title}» навсегда вместе со всеми постами",
   "device.badLocation": "Телефон прислал местоположение, которое хаб не может прочитать",
   "device.notFound": "Такого устройства нет",
   "push.off": "Пуши на этом хабе выключены (PIOMIO_PUSH_RELAY=off).",
