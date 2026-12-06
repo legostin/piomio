@@ -23,6 +23,8 @@ export interface FileRoot {
   name: string;
   /** absolute folder */
   dir: string;
+  /** Top-level folders (posix, relative to the root) that never sync, as if the root's .gitignore said "/<name>/". */
+  skip?: string[];
 }
 
 export interface FileChange {
@@ -139,7 +141,7 @@ export class FileSync {
   constructor(o: FileSyncOptions) {
     for (const r of o.roots) {
       if (!r.name || this.roots.has(r.name)) throw new Error(`file root "${r.name}" is empty or repeated`);
-      this.roots.set(r.name, { name: r.name, dir: resolve(r.dir) });
+      this.roots.set(r.name, { name: r.name, dir: resolve(r.dir), skip: r.skip });
     }
     this.rootNames = JSON.stringify([...this.roots.keys()]);
     this.self = o.self;
@@ -705,12 +707,15 @@ export class FileSync {
   }
 
   private ignoreOf(root: FileRoot): Ignore {
+    const skip = (root.skip ?? []).map((d) => `/${d.replace(/^\/+|\/+$/g, "")}/`).join("\n");
     return new Ignore((dir) => {
+      let text: string | undefined;
       try {
-        return readFileSync(join(root.dir, ...(dir ? dir.split("/") : []), ".gitignore"), "utf8");
+        text = readFileSync(join(root.dir, ...(dir ? dir.split("/") : []), ".gitignore"), "utf8");
       } catch {
-        return undefined;
+        text = undefined;
       }
+      return !dir && skip ? `${text ?? ""}\n${skip}\n` : text;
     });
   }
 

@@ -85,7 +85,28 @@ jobs:
         run: node scripts/release-version.mjs
       # The browser plugin's tests drive Playwright's Chromium, with the system libraries it needs.
       - run: npx playwright install --with-deps chromium
-      - run: npm test
+      # Project commands run under @anthropic-ai/sandbox-runtime: on Linux it needs bubblewrap, socat and ripgrep, and
+      # Ubuntu 24.04 lets a program make the user namespaces bubblewrap needs only when that is allowed.
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends bubblewrap socat ripgrep apparmor-profiles
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          sudo sysctl -w kernel.unprivileged_userns_clone=1 || true
+          # What the sandbox needs from the kernel, here rather than as a test that fails without saying why.
+          ls /etc/apparmor.d | grep -i bwrap || true
+          bwrap --unshare-pid --unshare-user --cap-drop ALL --ro-bind / / --proc /proc true
+          bwrap --unshare-user --cap-drop ALL --ro-bind / / --proc /proc unshare -U -r true && echo 'nested user namespace: ok' || echo 'nested user namespace: refused'
+      # The terminal helper (packages/pty, Go): its own tests, and the binary the terminal tests start.
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: packages/pty/go.mod
+          cache-dependency-path: packages/pty/go.sum
+      - run: go test ./...
+        working-directory: packages/pty
+      - run: npm run build:pty
+      - run: |
+          sysctl kernel.apparmor_restrict_unprivileged_userns
+          npm test
 
   site:
     runs-on: ubuntu-latest

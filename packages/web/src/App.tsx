@@ -20,6 +20,8 @@ import { sectionForPath, type PanelSection } from "./components/nav";
 import { ChatPage } from "./pages/chat/ChatPage";
 import { AgentPage } from "./pages/chat/AgentPage";
 import { TaskDetailPage } from "./pages/TaskDetail";
+import { ProjectPage } from "./pages/projects/ProjectPage";
+import { ProjectTaskPage } from "./pages/projects/ProjectTaskPage";
 import { ChannelPage } from "./pages/channels/ChannelPage";
 import { entityPath } from "./state/ask";
 import { MobileApp, useMobileReadyOnError } from "./pages/MobileApp";
@@ -166,6 +168,9 @@ function Routes() {
       <Route path="/agent/:id">{(params) => <AgentPage key={params.id} agentId={params.id} />}</Route>
       <Route path="/chat/:id">{(params) => <ChatRoute id={params.id} />}</Route>
       <Route path="/tasks/:id">{(params) => <TaskDetailPage id={params.id} />}</Route>
+      <Route path="/projects">{() => <ProjectsHome />}</Route>
+      <Route path="/projects/:id">{(params) => <ProjectPage key={params.id} id={params.id} />}</Route>
+      <Route path="/projects/:id/:taskId">{(params) => <ProjectTaskPage projectId={params.id} taskId={params.taskId} />}</Route>
       <Route path="/channels/:id">{(params) => <ChannelPage key={params.id} id={params.id} />}</Route>
       <Route>
         <TopBar />
@@ -174,5 +179,17 @@ function Routes() {
         </div>
       </Route>
     </Switch>
+  );
+}
+
+/** Projects mode with none open: what the mode is, and where a project comes from (the chat). */
+function ProjectsHome() {
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <TopBar>
+        <span className="truncate text-[15px] font-semibold">{t("projects.title")}</span>
+      </TopBar>
+      <EmptyState icon="folder" title={t("projects.pick")} hint={t("projects.pickHint")} />
+    </div>
   );
 }
