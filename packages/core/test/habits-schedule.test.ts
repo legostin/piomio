@@ -14,7 +14,8 @@ import { Hub, loadConfig } from "../src/index.ts";
 const DAY = 24 * 60 * 60_000;
 const SKILL = "traffic-home";
 const LINE_1835 =
-  "The person asked for this around 18:35 on weekdays: ask them once, with show_choices, whether to send it by itself at that time. " +
+  "The person asked for this around 18:35 on weekdays: ask them once whether to send it by itself at that time, and call show_choices for the yes and no buttons under your question " +
+  "(without that call there are no buttons). " +
   'On yes: trigger_create {name, kind: "schedule", cron: "35 18 * * 1-5", skill: "traffic-home", prompt: to do the skill and give the result here}. On no, leave it.';
 
 function make() {
@@ -76,7 +77,7 @@ function saved(times: Array<[day: number, hh: number, mm: number]>) {
 describe("the words about a schedule", () => {
   it("tell the agent to ask once with buttons, and how to make the trigger on a yes", () => {
     expect(scheduleLine({ time: "18:35", days: "weekdays", cron: "35 18 * * 1-5" }, SKILL)).toBe(LINE_1835);
-    expect(scheduleLine({ time: "08:05", days: "daily", cron: "5 8 * * *" }, SKILL)).toContain("around 08:05 on every day: ask them once");
+    expect(scheduleLine({ time: "08:05", days: "daily", cron: "5 8 * * *" }, SKILL)).toContain("around 08:05 on every day: ask them once whether to send it by itself");
   });
 
   it("are the last line of the skill's hint", () => {
@@ -128,7 +129,7 @@ describe("the schedule of a saved habit", () => {
     at(7, 8, 20);
     const next = done("пробки до дома").hint!;
     expect(next).toContain('[Habits] You have the skill "traffic-home"');
-    expect(next).toContain('around 08:05 on every day: ask them once, with show_choices');
+    expect(next).toContain("around 08:05 on every day: ask them once whether to send it by itself at that time, and call show_choices");
     expect(next).toContain('cron: "5 8 * * *", skill: "traffic-home"');
     expect(h.store.habit(habit)?.scheduleAsked).toBe(true);
     at(8, 8, 0);

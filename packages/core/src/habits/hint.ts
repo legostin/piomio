@@ -44,7 +44,7 @@ const OFFER =
  */
 export function scheduleLine(p: Proposal, skill: string): string {
   return (
-    `The person asked for this around ${p.time} on ${p.days === "weekdays" ? "weekdays" : "every day"}: ask them once, with show_choices, whether to send it by itself at that time. ` +
+    `The person asked for this around ${p.time} on ${p.days === "weekdays" ? "weekdays" : "every day"}: ask them once whether to send it by itself at that time, and call show_choices for the yes and no buttons under your question (without that call there are no buttons). ` +
     `On yes: trigger_create {name, kind: "schedule", cron: "${p.cron}", skill: "${skill}", prompt: to do the skill and give the result here}. On no, leave it.`
   );
 }
