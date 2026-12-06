@@ -5,7 +5,7 @@ import { taskBrains, taskPlacement } from "./task-routing.ts";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
-import type { AgentDef, Approval, BrainEvent, BrainSessionOptions, TerminalInfo, ImageItem, BrainTurn, Conversation, Machine, Message, MessagePart, OutboundMedia, OutboundMessage, SecretRequest, Task, TaskStatus, ThinkingChoice, ToolResult, WorkKind, WorkRule } from "@piomio/shared";
+import type { AgentDef, Approval, BrainEvent, BrainSessionOptions, ImageItem, BrainTurn, Conversation, Machine, Message, MessagePart, OutboundMedia, OutboundMessage, SecretRequest, Task, TaskStatus, ThinkingChoice, ToolResult, WorkKind, WorkRule } from "@piomio/shared";
 import { replyText, replyContext, bound, brainSpeed, brainsFor, expandBrains, formatBrainRef, goalLimit, GOAL_ROUNDS, newId, nowIso, onMachine, onMachines, parseBrainRef, resolveThinking, RpcCodes, RpcError, sameBrain, taskThinking, thinkingFor, truncate, workKind } from "@piomio/shared";
 import { cardBrief, cardCaption } from "./cards.ts";
 import { MAX_SYNC_FILE_BYTES } from "@piomio/replica";
@@ -60,9 +60,6 @@ import type { QuickModel } from "./bare-ask.ts";
 import { heardParts, type HeardPrefix } from "./speech/interruption.ts";
 import { runSkillScript } from "./skill-scripts.ts";
 import type { Projects } from "./projects/index.ts";
-import type { CliHooks } from "./projects/cli-hooks.ts";
-import type { Terminals } from "./terminals.ts";
-import { claudeInteractiveLaunch } from "@piomio/brains-cli/claude-interactive";
 import { readSkillScript } from "./taught-skills.ts";
 import { SCRIPT_BRAIN, SCRIPT_RUN_MARK, scriptHandover, scriptMissing, scriptNoteIn, scriptStarted, scriptValue, scriptWaiting, scriptWords } from "./script-runs.ts";
 
@@ -98,14 +95,6 @@ export interface RunnerDeps {
   here?: () => string;
   /** Projects (projects/): a project task works on its own branch in its own worktree on the project's computer. */
   projects?: () => Projects | undefined;
-  /** Terminals (terminals.ts): a project task on Claude Code runs the real CLI in one, in its worktree. */
-  terminals?: () => Terminals | undefined;
-  /** What an interactive CLI's hooks report (projects/cli-hooks.ts): told what the hub types, so its echo is not shown twice. */
-  cliHooks?: () => CliHooks | undefined;
-  /** How the hub's own computer runs Claude Code (the brain plugin's command setting). */
-  claudeCommand?: () => string;
-  /** HOME and PATH for a CLI the hub starts itself: the brain plugin's (its login's home, the user's and the hub's CLI folders). */
-  cliEnv?: () => Record<string, string>;
   /** The quick model that says which of the team's work rules a task falls under, before its first run (work-rules.ts). */
   quick?: QuickModel;
   /** The kinds of brain the brain plugins and the computers offer: one of those not connected now may come back. */
@@ -244,9 +233,6 @@ interface ActiveTurn {
 }
 
 /** Tasks still going: what the starter's turns list as open. */
-/** A terminal its helper no longer had (its computer restarted): it did not end on its own or by the person. */
-const lostTerminal = (t: TerminalInfo): boolean => t.status === "exited" && t.exitCode === -1;
-
 const OPEN_TASK: TaskStatus[] = ["queued", "running", "waiting_approval", "waiting_input", "paused", "interrupted"];
 /** How much of what the person wrote in a finished task's thread its starter is told. */
 const ADDED_CHARS = 1000;
@@ -369,14 +355,10 @@ export class SessionRunner {
   private brainWaits = new Map<string, BrainWait>();
   /** Stopped (the hub stops, or another replica leads): turns end without writing why, the leader carries on. */
   private stopped = false;
-  /** start() ran: terminals seen gone before it (reconciled at the hub's start) are the start's to take up again. */
-  private started = false;
   /** The team's rules for where work goes: in every dialog's instructions. */
   readonly rules: WorkRules;
   /** Timers that look at the tasks again when one waiting is due (cleared on stop, like the others). */
   private wakes = new Set<NodeJS.Timeout>();
-  /** How long a CLI just opened in a terminal may stay silent (no hook) before its task goes to the person. */
-  cliStartWaitMs = 20_000;
 
   constructor(deps: RunnerDeps) {
     this.d = deps;
@@ -390,34 +372,17 @@ export class SessionRunner {
     deps.secrets.onResolved = (r, how) => this.onSecretResolved(r, how);
     // Brains or computers came (or went): the dialogs waiting for them look again.
     for (const ev of ["brains.updated", "machine.updated"] as const) deps.bus.on(ev, () => this.wakeBrainWaits());
-    deps.bus.on("terminal.updated", (term: TerminalInfo) => this.terminalChanged(term));
   }
 
   // ---------- lifecycle ----------
 
   start(): void {
     this.stopped = false;
-    this.started = true;
-    // A project task's CLI in its terminal outlives the hub: the turn it is in goes on, its next steps in a new message.
-    const live = (t: Task) => {
-      const term = t.terminalId ? this.d.terminals?.()?.get(t.terminalId) : undefined;
-      return !!term && term.status !== "exited";
-    };
-    const goesOn = new Set(this.d.store.listTasks({ status: ["running", "waiting_approval", "interrupted"] }).filter(live).map((t) => t.id));
-    this.d.store.failStreamingMessages((m) => !!m.taskId && goesOn.has(m.taskId));
+    this.d.store.failStreamingMessages();
+    this.endTerminalLeftovers();
     // A card that never got into a chat (asked outside a turn by an older hub, or on another replica) gets one now.
     for (const a of this.d.approvals.list(["pending"], 200)) if (!this.hasApprovalPart(a)) this.attachApprovalPart(a);
-    for (const t of this.d.store.listTasks({ status: ["running", "waiting_approval", "interrupted"] })) {
-      // A project task's CLI in its terminal outlives the hub: it goes on there, and its hooks report here again (a
-      // card it waited on was answered "no" when the hub went, so it is working).
-      if (goesOn.has(t.id)) {
-        if (t.status !== "running") this.d.store.updateTask(t.id, { status: "running" });
-        continue;
-      }
-      this.d.store.updateTask(t.id, { status: "queued" });
-    }
-    // A task that waits for the person, whose CLI went with a computer restart: its Claude Code comes back as it was.
-    for (const t of this.d.store.listTasks({ status: ["waiting_input"] })) if (t.projectId && t.terminalId) void this.restoreTerminal(t).catch(() => {});
+    for (const t of this.d.store.listTasks({ status: ["running", "waiting_approval", "interrupted"] })) this.d.store.updateTask(t.id, { status: "queued" });
     this.timer = setInterval(() => {
       this.scheduleTasks();
       this.tidyErrands();
@@ -429,6 +394,17 @@ export class SessionRunner {
     }, 15_000);
     this.timer.unref();
     this.kickoff = setTimeout(() => this.scheduleTasks(), 1000).unref();
+  }
+
+  /**
+   * Project tasks of the old terminal sessions (tasks.terminal_id, unused since) that waited after their CLI's turn with
+   * nothing asked: the hub could not tell finished from asked, so they hung. They end done with what they had.
+   */
+  private endTerminalLeftovers(): void {
+    const rows = this.d.store.db
+      .prepare("select id, result from tasks where project_id is not null and terminal_id is not null and status = 'waiting_input' and (question is null or question = '')")
+      .all() as Array<{ id: string; result: string | null }>;
+    for (const r of rows) this.d.store.updateTask(r.id, { status: "done", result: r.result || t("projects.endedWithoutTerminal") });
   }
 
   /** Turns running now (a replica hands the lead over once they are done). */
@@ -1092,7 +1068,7 @@ export class SessionRunner {
     return this.cancel(id).task;
   }
 
-  /** Cancels the task; `stopped` settles once its CLI is gone and its turn ended (and its worktree went, unless kept). */
+  /** Cancels the task; `stopped` settles once its turn ended (and its worktree went, unless kept). */
   private cancel(id: string, o: { keepWorktree?: boolean } = {}): { task?: Task; stopped: Promise<void> } {
     const t = this.d.store.getTask(id);
     if (!t) return { stopped: Promise.resolve() };
@@ -1103,13 +1079,10 @@ export class SessionRunner {
   }
 
   /**
-   * A project going to the archive: its unfinished tasks are cancelled, their worktrees kept; resolves once their CLIs
-   * are gone and their turns ended, so nothing writes there while the project's files are removed. How many stopped.
+   * A project going to the archive: its unfinished tasks are cancelled, their worktrees kept; resolves once their
+   * turns ended, so nothing writes there while the project's files are removed. How many stopped.
    */
   async stopProjectTasks(projectId: string): Promise<number> {
-    // Its shell tabs (a dev server from a run command) end too.
-    const terminals = this.d.terminals?.();
-    for (const s of terminals?.list({ projectId }) ?? []) if (s.kind === "shell" && s.status !== "exited") await terminals!.kill(s.id).catch(() => {});
     const open = this.d.store.db
       .prepare("select id from tasks where project_id = ? and status in ('queued', 'running', 'paused', 'waiting_approval', 'waiting_input', 'interrupted')")
       .all(projectId) as Array<{ id: string }>;
@@ -1117,10 +1090,8 @@ export class SessionRunner {
     return open.length;
   }
 
-  /** The task's CLI goes and its turn ends: nothing writes in its worktree after this. */
+  /** The task's turn ends: nothing writes in its worktree after this. */
   private async stopWork(t: Task): Promise<void> {
-    const term = t.terminalId ? this.d.terminals?.()?.get(t.terminalId) : undefined;
-    if (term && term.status !== "exited") await this.d.terminals!()!.kill(term.id).catch(() => {});
     await this.enqueue(t.conversationId, async () => {});
   }
 
@@ -1131,7 +1102,7 @@ export class SessionRunner {
   private async dropWorktree(t: Task): Promise<void> {
     const projects = this.d.projects?.();
     if (!projects) return;
-    // Its CLI goes first: nothing writes in the worktree while it is removed.
+    // Its turn ends first: nothing writes in the worktree while it is removed.
     await this.stopWork(t);
     try {
       await projects.removeWorktree(t, { deleteBranch: true });
@@ -1411,12 +1382,6 @@ export class SessionRunner {
             taskEnding(fresh),
           ].join("\n");
 
-    // Claude Code on a computer with terminals: the real CLI in the task's terminal; its hooks say how it goes.
-    const terminalRef = this.terminalBrain(fresh, agent);
-    if (terminalRef && (await this.runTerminalTask(fresh, agent, conv, terminalRef, prompt))) {
-      for (const m of pendingInputs) this.inputStatus(m.id, "steered");
-      return;
-    }
     const attachments = pendingInputs.flatMap((m) => m.parts.filter((p): p is AttachmentPart => p.type === "attachment"));
     const r = await this.runTurn(conv, prompt, { task: fresh, inputMessageIds: pendingInputs.map((m) => m.id), ...(attachments.length ? { attachments } : {}) });
     // A run counts against the day's budget once it really ran, not for each look at whether its brains are back.
@@ -1697,8 +1662,6 @@ export class SessionRunner {
     }
     // Outside content stays marked in every session of the task from now on.
     if (opts.taint && !cur.tainted) this.d.store.updateTask(cur.id, { tainted: true });
-    // Its CLI runs in a terminal (or did): the words are typed there.
-    if (cur.terminalId && this.d.terminals?.() && cur.status !== "queued") return this.wakeTerminal(cur, text, opts);
     if (await this.steerInto(cur.conversationId, text, opts)) {
       for (const id of opts.inputMessageIds ?? []) this.inputStatus(id, "steered");
       if (opts.fromUser) this.added.get(cur.id)?.push(words);
@@ -2533,219 +2496,6 @@ export class SessionRunner {
   }
 
   /** `fresh`: the session replaces one that cannot be resumed (another brain, no token): its first turn needs the recap. */
-  /** A task's CLI ended in its terminal while the task was open: it waits for the person, whose words start it again. */
-  private async cliSilent(taskId: string, terminalId: string, sessionId: string): Promise<void> {
-    if (this.stopped || this.d.cliHooks?.()?.heard(sessionId)) return;
-    const task = this.d.store.getTask(taskId);
-    if (!task || task.status !== "running" || task.terminalId !== terminalId) return;
-    if (this.d.terminals?.()?.get(terminalId)?.status !== "running") return;
-    const question = t("project.cliWaits");
-    this.d.store.updateTask(task.id, { status: "waiting_input", question });
-    await this.d.notifier.notify({ level: "notify", title: t("notify.turnEnded", { title: task.title }), body: question, agentId: task.agentId, taskId: task.id });
-  }
-
-  /** Words for a CLI whose computer is out of reach: typed once its terminal runs again. */
-  private untyped = new Map<string, Array<{ text: string; ids: string[] }>>();
-
-  private terminalChanged(term: TerminalInfo): void {
-    if (term.status === "running" && this.untyped.has(term.id)) {
-      const waiting = this.untyped.get(term.id)!;
-      this.untyped.delete(term.id);
-      const task = term.taskId ? this.d.store.getTask(term.taskId) : undefined;
-      if (task && task.terminalId === term.id && task.status !== "cancelled") {
-        void (async () => {
-          for (const w of waiting) await this.wakeTerminal(this.d.store.getTask(task.id)!, w.text, { inputMessageIds: w.ids });
-        })().catch(() => {});
-      }
-      return;
-    }
-    if (term.status === "exited" && this.untyped.has(term.id)) {
-      // The CLI is gone: its words start it again (with --resume) as words for an exited CLI do.
-      const waiting = this.untyped.get(term.id)!;
-      this.untyped.delete(term.id);
-      const task = term.taskId ? this.d.store.getTask(term.taskId) : undefined;
-      if (task && task.status !== "cancelled") void this.wakeTerminal(task, waiting.map((w) => w.text).join("\n\n"), { inputMessageIds: waiting.flatMap((w) => w.ids) }).catch(() => {});
-    }
-    if (!this.started || this.stopped || term.status !== "exited" || !term.taskId) return;
-    const task = this.d.store.getTask(term.taskId);
-    if (!task || task.terminalId !== term.id || !["running", "waiting_approval", "waiting_input"].includes(task.status)) return;
-    // Lost with its helper (the computer restarted) while it waited: back as it was, with nothing said to it.
-    if (task.status === "waiting_input" && lostTerminal(term)) {
-      void this.restoreTerminal(task).catch(() => {});
-      return;
-    }
-    this.d.store.updateTask(task.id, { status: "waiting_input", question: t("project.cliExited") });
-  }
-
-  private restoring = new Set<string>();
-
-  /**
-   * A waiting task's Claude Code that went with its helper (a restart of its computer, not the person closing it)
-   * starts again from its own session with no words: its terminal shows the conversation, and the task still waits.
-   */
-  private async restoreTerminal(task: Task): Promise<void> {
-    const terms = this.d.terminals?.();
-    const was = task.terminalId ? terms?.get(task.terminalId) : undefined;
-    if (!terms || !was || !lostTerminal(was) || this.restoring.has(task.id)) return;
-    const resume = terms.cliSession(was.id);
-    const conv = this.d.store.getConversation(task.conversationId);
-    const agent = this.d.agents.get(task.agentId);
-    if (!resume || !conv || !agent) return;
-    this.restoring.add(task.id);
-    try {
-      await this.enqueue(conv.id, async () => {
-        const now = this.d.store.getTask(task.id);
-        if (this.stopped || !now || now.status !== "waiting_input" || now.terminalId !== was.id) return;
-        const ref = this.terminalBrain(now, agent);
-        if (!ref) return;
-        await this.openSession(conv, agent, ref, now, this.d.store.activeSession(conv.id, agent.id), undefined, undefined, { prompt: "", resume });
-      });
-    } finally {
-      this.restoring.delete(task.id);
-    }
-  }
-
-  /**
-   * The brain a project task runs in a terminal: Claude Code first among its brains, on a computer with terminals.
-   * Others (and Claude Code where there are none) run headless in the worktree.
-   */
-  private terminalBrain(task: Task, agent: AgentDef): string | undefined {
-    if (!task.projectId || !this.d.terminals?.()) return undefined;
-    const kind = workKind(task);
-    const refs = taskBrains(this.ownBrains(agent, kind, taskThinking(agent, kind, task.thinking)), agent, task, this.here(), this.d.canonicalMachine);
-    const first = refs.find((r) => this.d.brains.has(r));
-    if (!first) return undefined;
-    const r = parseBrainRef(first);
-    if (r.brainId !== "claude-code") return undefined;
-    const canonical = (id: string) => this.d.canonicalMachine?.(id) ?? id;
-    if (r.machineId === "local" || canonical(r.machineId) === canonical(this.here())) return process.platform === "win32" ? undefined : first;
-    return this.d.machines?.().find((m) => canonical(m.id) === canonical(r.machineId))?.info?.terminals ? first : undefined;
-  }
-
-  /**
-   * A project task's turn in its terminal: the CLI starts there with the prompt (or goes on from its own session after
-   * its terminal was gone), and its hooks report the rest (cli-hooks.ts). A terminal still running (the hub restarted,
-   * its computer came back) is the task's as it is. False when no terminal could be opened: the task runs headless.
-   */
-  private async runTerminalTask(task: Task, agent: AgentDef, conv: Conversation, ref: string, prompt: string): Promise<boolean> {
-    const terms = this.d.terminals?.();
-    if (!terms) return false;
-    const was = task.terminalId ? terms.get(task.terminalId) : undefined;
-    if (was && was.status !== "exited") return true;
-    const resume = was ? terms.cliSession(was.id) : undefined;
-    const prior = this.d.store.activeSession(conv.id, agent.id);
-    try {
-      await this.openSession(conv, agent, ref, task, prior, undefined, undefined, { prompt, ...(resume ? { resume } : {}) });
-      return true;
-    } catch (e) {
-      this.d.audit.append("core", "project.terminal.failed", task.id, { error: (e as Error).message });
-      return false;
-    }
-  }
-
-  /** Opens the task's terminal with its CLI (claude-interactive.ts): built here on the hub's own computer, by the node elsewhere. */
-  private async openTerminal(row: SessionRow, task: Task, ref: ReturnType<typeof parseBrainRef>, o: BrainSessionOptions, terminal: { prompt: string; resume?: string }): Promise<BrainHandle> {
-    const terms = this.d.terminals!()!;
-    const launch = {
-      sessionId: row.id,
-      workspace: o.workspace,
-      mcp: o.mcp,
-      systemPrompt: o.systemPrompt,
-      ...(o.model ? { model: o.model } : {}),
-      ...(o.effort ? { effort: o.effort } : {}),
-      env: o.env ?? {},
-      firstPrompt: terminal.prompt,
-      ...(terminal.resume ? { resumeCliSession: terminal.resume } : {}),
-    };
-    // Its echo in the transcript is the task's prompt, not a new message.
-    this.d.cliHooks?.()?.typed(task.id, terminal.prompt);
-    const common = { machine: ref.machineId, kind: "agent" as const, title: task.title, taskId: task.id, ...(task.projectId ? { projectId: task.projectId } : {}) };
-    let info;
-    if (ref.machineId === "local") {
-      const l = claudeInteractiveLaunch({
-        ...launch,
-        env: { ...launch.env, ...(this.d.cliEnv?.() ?? {}) },
-        ...(o.confine ? { confine: o.confine } : {}),
-        stateDir: join(this.d.config.dataDir, "terminals", "claude-code"),
-        claudePath: this.d.claudeCommand?.() || "claude",
-        hookCommand: [process.execPath, "--disable-warning=ExperimentalWarning", join(this.d.config.appRoot, "packages", "mcp-bridge", "src", "hook-bin.ts")],
-      });
-      info = await terms.open({ ...common, argv: l.argv, cwd: l.cwd, env: l.env });
-    } else {
-      // The node fills in its own CLI, bridge, hooks and sandbox (node brains.ts interactiveLaunch).
-      info = await terms.open({ ...common, argv: [], cwd: "", env: {}, launch: { ...launch, mcp: { url: o.mcp.url, token: o.mcp.token, bridgeCommand: [] } } });
-    }
-    if (terminal.resume) terms.setCliSession(info.id, terminal.resume);
-    this.d.store.updateTask(task.id, { terminalId: info.id });
-    const id = info.id;
-    // A CLI that never calls a hook waits on its screen (a folder to trust, a sign-in): the person is the one to answer.
-    const watch = setTimeout(() => {
-      this.wakes.delete(watch);
-      void this.cliSilent(task.id, id, row.id).catch(() => {});
-    }, this.cliStartWaitMs);
-    watch.unref();
-    this.wakes.add(watch);
-    return {
-      ref: formatBrainRef(ref),
-      send: async () => {
-        throw new Error("This task's CLI runs in its terminal.");
-      },
-      // Words for it are typed into the terminal (wakeTask), not steered.
-      steer: async () => false,
-      warm: async () => {},
-      // Esc stops Claude Code's turn.
-      interrupt: async () => {
-        await terms.write(id, new Uint8Array([0x1b])).catch(() => {});
-      },
-      // The CLI outlives the hub's session handle; cancelling the task ends it (dropWorktree).
-      close: async () => {},
-    };
-  }
-
-  /**
-   * Words for a project task whose CLI runs in a terminal: typed in as the person would paste them, and the task is
-   * working again. A terminal that is gone starts again from the CLI's own session, with the words as its prompt.
-   */
-  private async wakeTerminal(task: Task, text: string, opts: Pick<TurnOpts, "inputMessageIds">): Promise<"steered" | "started" | "cancelled"> {
-    const terms = this.d.terminals!()!;
-    const info = task.terminalId ? terms.get(task.terminalId) : undefined;
-    if (info && info.status === "running") {
-      this.d.cliHooks?.()?.typed(task.id, text);
-      await terms.type(info.id, text);
-      for (const id of opts.inputMessageIds ?? []) this.inputStatus(id, "steered");
-      if (task.status !== "running") this.d.store.updateTask(task.id, { status: "running", question: undefined, resumeAt: undefined, error: undefined });
-      return "steered";
-    }
-    if (info && info.status === "unreachable") {
-      // Its computer is out of reach, the CLI may well run on there: the words wait for it (terminalChanged).
-      const list = this.untyped.get(info.id) ?? [];
-      list.push({ text, ids: opts.inputMessageIds ?? [] });
-      this.untyped.set(info.id, list);
-      for (const id of opts.inputMessageIds ?? []) this.inputStatus(id, "queued");
-      return "started";
-    }
-    const conv = this.d.store.getConversation(task.conversationId);
-    const agent = this.d.agents.get(task.agentId);
-    if (!conv || !agent) return "cancelled";
-    void this.enqueue(conv.id, async () => {
-      const now = this.d.store.getTask(task.id);
-      if (!now || now.status === "cancelled") {
-        for (const id of opts.inputMessageIds ?? []) this.inputStatus(id, "failed");
-        return;
-      }
-      const ref = this.terminalBrain(now, agent);
-      this.d.store.updateTask(now.id, { status: "running", question: undefined, resumeAt: undefined, error: undefined });
-      if (ref && (await this.runTerminalTask(now, agent, conv, ref, text))) {
-        for (const id of opts.inputMessageIds ?? []) this.inputStatus(id, "steered");
-        return;
-      }
-      // No terminal now: the words go to a headless turn in the worktree.
-      const r = await this.runTurn(conv, text, { task: now, ...opts });
-      await this.afterTaskTurn(now.id, r);
-    });
-    return "started";
-  }
-
   private async openSession(
     conv: Conversation,
     agent: AgentDef,
@@ -2754,8 +2504,6 @@ export class SessionRunner {
     prior?: SessionRow,
     pick?: Pick<Route, "model" | "effort">,
     plan?: LifePlan,
-    /** A project task's Claude Code in a terminal instead of headless: its first prompt, and its CLI session to resume. */
-    terminal?: { prompt: string; resume?: string },
   ): Promise<{ row: SessionRow; handle: BrainHandle; fresh: boolean }> {
     const background = task?.background ?? false;
     const ref = parseBrainRef(brainRef);
@@ -2889,7 +2637,7 @@ export class SessionRunner {
       // A task keeps its whole history: its brain compacts it at the person's cap instead of near the model's limit.
       ...(task ? { compactWindow: s.taskContextCap } : {}),
     };
-    const handle = terminal && task ? await this.openTerminal(row, task, ref, sessionOpts, terminal) : await this.d.brains.create(formatBrainRef(ref), sessionOpts);
+    const handle = await this.d.brains.create(formatBrainRef(ref), sessionOpts);
     const stamp = this.stampOf(agent, conv, kind, formatBrainRef(ref));
     this.live.set(row.id, { handle, brainRef: formatBrainRef(ref), ...(!resume ? { newLife: true } : {}), ...(thinking.model ? { model: thinking.model } : {}), ...(thinking.effort ? { effort: thinking.effort } : {}) });
     // Its life, kept with it (session-life.ts): the prompt it has from here on, and what it was opened with and told.

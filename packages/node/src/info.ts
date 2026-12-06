@@ -40,8 +40,6 @@ export function machineInfo(policy: Policy, clis: MachineInfo["clis"], gpus: str
     workspacesRoot: policy.workspacesRoot,
     commands: policy.exec.enabled,
     secretEnv: true,
-    // Project terminals (piomio-pty): macOS and Linux for now.
-    terminals: process.platform !== "win32",
     ...(gpus.length ? { gpus } : {}),
     ...(computerUse ? { computerUse } : {}),
   };

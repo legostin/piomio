@@ -241,7 +241,7 @@ export function registerProjectTools(hub: Hub): void {
     (i) => tFor(hubLocale())("projects.deleteApproval", { name: String(i.project ?? "") }),
   );
 
-  /** Run commands the patch adds or changes: they run as the person, unsandboxed, when a shell tab opens them. */
+  /** Run commands the patch adds or changes: they run as the person, unsandboxed. */
   const newRun = (p: Project | undefined, run: unknown): Record<string, string> => {
     if (!run || typeof run !== "object" || Array.isArray(run)) return {};
     return Object.fromEntries(Object.entries(run as Record<string, unknown>).map(([k, v]) => [k, String(v)]).filter(([k, v]) => p?.run[k] !== v));

@@ -21,7 +21,6 @@
     "./thread-pool": "./src/thread-pool.ts",
     "./minisign": "./src/minisign.ts",
     "./private-dirs": "./src/private-dirs.ts",
-    "./pty": "./src/pty.ts",
     "./sandbox-run": "./src/sandbox-run.ts",
     "./repo": "./src/repo.ts",
     "./folders": "./src/folders.ts"

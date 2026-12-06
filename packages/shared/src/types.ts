@@ -683,8 +683,6 @@ export interface Task {
   projectId?: string;
   branch?: string;
   worktree?: string;
-  /** Its CLI's terminal, when its brain runs interactively there (terminals.ts). */
-  terminalId?: string;
   /** A goal's rounds so far (kind "goal"): it pauses every GOAL_ROUNDS of them. */
   rounds?: number;
   /** A thread's other side (kind "message"): the teammate who wrote. `agentId` is the one answering. */
@@ -1292,8 +1290,6 @@ export interface MachineInfo {
   desktopApp?: boolean;
   /** Its desktop app lets agents work in its apps (computer use; a Mac). */
   computerUse?: ComputerUse;
-  /** It keeps terminals for project tasks and shell tabs (pty.*, piomio-pty); older daemons and Windows don't. */
-  terminals?: boolean;
 }
 
 /**
@@ -1348,7 +1344,6 @@ export interface Project {
   archivedAt?: ISODate;
 }
 
-/** A terminal kept by piomio-pty on one of the person's computers (core/src/terminals.ts). */
 /** A project's open task as the side column lists it, with the brain it thinks with ("claude-code", "codex", "kimi"…). */
 export interface ProjectSession {
   id: string;
@@ -1356,22 +1351,6 @@ export interface ProjectSession {
   title: string;
   status: TaskStatus;
   brain?: string;
-}
-
-export interface TerminalInfo {
-  id: string;
-  /** The computer as agents name it (the hub's own id, or a machine id). */
-  machine: string;
-  /** "agent": a project task's CLI session; "shell": a person's shell tab. */
-  kind: "agent" | "shell";
-  taskId?: string;
-  projectId?: string;
-  title: string;
-  /** "unreachable": its computer is offline now; the terminal may still run there. */
-  status: "running" | "exited" | "unreachable";
-  exitCode?: number;
-  createdAt: ISODate;
-  updatedAt: ISODate;
 }
 
 export interface Machine {
@@ -1886,7 +1865,6 @@ export type UiEvent =
   /** A set's items changed: re-read them. */
   | { type: "stream.items"; data: { id: string } }
   | { type: "task.updated"; data: Task }
-  | { type: "terminal.updated"; data: TerminalInfo }
   | { type: "project.updated"; data: Project }
   | { type: "project.removed"; data: { id: string } }
   | { type: "notification.created"; data: Notification }

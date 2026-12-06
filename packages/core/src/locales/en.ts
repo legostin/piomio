@@ -10,10 +10,6 @@ export default {
   "network.badList": "Enter host names or public IPs, optionally with a leading *. wildcard. URLs, ports and private addresses are not allowed.",
   "network.badPrivateList": "Enter host names, *.domain wildcards or IP addresses of your own network. URLs, paths and ports are not allowed.",
 
-  // terminals (project tasks' CLI sessions and shell tabs)
-  "project.cliExited": "The agent's CLI exited in its terminal: write here to start it again where it stopped",
-  "project.cliWaits": "Claude Code is waiting in its terminal (a question on its screen, such as trusting the folder or signing in): open the task's terminal to answer it.",
-  "project.turnEnded": "The agent finished its turn in the terminal: answer here or type in its terminal to go on",
   "projects.notFound": "No such project",
   "projects.notRepo": "{path} is not a git repository",
   "projects.exists": "This repository is already the project “{name}”",
@@ -44,13 +40,9 @@ export default {
   "projects.sandbox.platform": "The setup commands of “{name}” did not run: their sandbox does not work on {computer}.",
   "projects.sandbox.off": "The setup commands of “{name}” did not run: their sandbox is turned off on {computer}.",
   "projects.sandbox.server": "The setup commands of “{name}” did not run: their sandbox isn't set up on {computer} yet. Set it up once there, as root: {command}",
-  "projects.runApproval": "Shell-tab commands for “{name}” (they run as you, not sandboxed, when you open them):\n{commands}",
+  "projects.runApproval": "Commands for “{name}” (they run as you, not sandboxed):\n{commands}",
+  "projects.endedWithoutTerminal": "Ended: project tasks no longer run in a terminal. Its work is on its branch.",
   "projects.notProjectTask": "This task is not a project’s task",
-  "terminals.notFound": "No such terminal",
-  "terminals.commandsOff": "Commands are off on {computer}: a shell tab opens only where they are on. Ask an agent in the chat to turn them on.",
-  "terminals.notSupported": "{computer} cannot keep terminals yet (Windows, or an older Piomio there)",
-  "terminals.offline": "{computer} is offline",
-  "terminals.unavailable": "Terminals are unavailable on this computer: {reason}",
 
   // auth
   "auth.required": "Sign-in required",
@@ -84,7 +76,6 @@ export default {
   "notify.report.emptyTitle": "“{title}” came back empty",
   "notify.report.emptyBody": "The run finished without a reply. The task has the details.",
   "notify.taskDone": "Done: {title}",
-  "notify.turnEnded": "Waiting for you: {title}",
   "notify.digest.morning": "Morning digest · {date}",
   "notify.digest.day": "Afternoon digest · {date}",
   "notify.digest.evening": "Evening digest · {date}",

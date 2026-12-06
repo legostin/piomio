@@ -370,9 +370,6 @@ export async function registerApi(api: FastifyInstance, hub: Hub, opts: ApiOptio
   });
 
   // ----- projects (the Projects tab; made and set up in the chat, project_* tools) -----
-  /** Whether the person may open shell tabs on a project's computer: commands on there. */
-  const shellOn = (machine: string) =>
-    hub.machines.canonical(machine) === hub.here() ? hub.settings.get().hubCommands : !!hub.machines.get(machine)?.info?.commands;
   api.get("/api/projects", async () => hub.projects.list());
   // The side column: each active project's open tasks, latest first, with the brain each thinks with (its session's,
   // else its agent's first).
@@ -390,7 +387,7 @@ export async function registerApi(api: FastifyInstance, hub: Hub, opts: ApiOptio
   api.get("/api/projects/:id", async (req) => {
     const p = hub.projects.get((req.params as any).id);
     if (!p) throw new HttpError(404, "projects.notFound");
-    return { project: p, tasks: hub.store.projectTasks(p.id), terminals: hub.terminals.list({ projectId: p.id }), shell: shellOn(p.machine) };
+    return { project: p, tasks: hub.store.projectTasks(p.id) };
   });
   // The person's own sheet: a folder picker on a computer, what adding a folder would do, then adding it. The same is
   // done in the chat with project_create (a card); a folder outside a paired computer's allowed ones goes in only
@@ -424,27 +421,6 @@ export async function registerApi(api: FastifyInstance, hub: Hub, opts: ApiOptio
     await hub.machines.setProjectRepo((req.params as { id: string }).id, path, false);
     return { ok: true };
   });
-  // A shell tab in a task's worktree: a plain shell, or one of the project's run commands.
-  api.post("/api/terminals", async (req) => {
-    const b = (req.body ?? {}) as { taskId?: string; command?: string };
-    const task = typeof b.taskId === "string" ? hub.store.getTask(b.taskId) : undefined;
-    const p = task?.projectId ? hub.projects.get(task.projectId) : undefined;
-    if (!task || !p || !task.worktree) throw new HttpError(404, "task.notFound");
-    if (p.archivedAt) throw new HttpError(409, "projects.archived", { name: p.name });
-    const run = typeof b.command === "string" && b.command ? p.run[b.command] : undefined;
-    if (b.command && run === undefined) throw new HttpError(400, "projects.bad");
-    const argv = run ? ["/bin/sh", "-lc", run] : ["/bin/sh", "-c", 'exec "${SHELL:-/bin/sh}" -l'];
-    return hub.terminals.open({ machine: p.machine, kind: "shell", argv, cwd: task.worktree, env: {}, title: b.command || task.title, taskId: task.id, projectId: p.id });
-  });
-  // Closing a shell tab ends its shell. An agent's CLI is not closed from a tab: it ends with its task.
-  api.delete("/api/terminals/:id", async (req) => {
-    const term = hub.terminals.get((req.params as any).id);
-    if (!term) throw new HttpError(404, "task.notFound");
-    if (term.kind !== "shell") throw new HttpError(400, "projects.bad");
-    await hub.terminals.kill(term.id);
-    return { ok: true };
-  });
-
   // ----- tasks -----
   api.get("/api/tasks", async (req) => {
     const q = req.query as { status?: string; limit?: string };
@@ -1148,60 +1124,6 @@ export async function registerApi(api: FastifyInstance, hub: Hub, opts: ApiOptio
     const file = dir ? safeFile(dir, (req.params as any)["*"]) : undefined;
     if (!file) throw new HttpError(404, "not found");
     return sendFile(reply, file, { compress: true });
-  });
-
-  // ----- terminals: one socket per viewer; output as binary frames, state as JSON; input and size from the viewer -----
-  api.get("/api/terminal/:id", { websocket: true }, (socket, req) => {
-    if (!opts.wsAllowed(req)) {
-      socket.close(4403, "origin");
-      return;
-    }
-    const ws = socket as unknown as WebSocket;
-    // On a standby replica the terminal is the leader's: the socket goes there (binary frames too).
-    if (((req as any).device && pipeToLeader(hub, ws, req)) || opts.relaySocket?.(ws, req)) return keepAlive(ws);
-    keepAlive(ws);
-    const id = String((req.params as { id?: string }).id ?? "");
-    const json = (m: unknown) => {
-      if (socket.readyState === 1) socket.send(JSON.stringify(m));
-    };
-    let off: (() => void) | undefined;
-    let closed = false;
-    hub.terminals
-      .attach(id, {
-        send: (d) => {
-          if (socket.readyState === 1) socket.send(d);
-        },
-        state: (status) => json({ type: "state", status }),
-        reset: () => json({ type: "reset" }),
-      })
-      .then(
-        (f) => {
-          if (closed) f();
-          else off = f;
-        },
-        (e) => {
-          json({ type: "error", message: errorText(e, requestLocale(req)) });
-          socket.close(4404, "terminal");
-        },
-      );
-    socket.on("message", (raw) => {
-      if (isPing(raw)) {
-        if (socket.readyState === 1) socket.send(PONG);
-        return;
-      }
-      let m: { type?: string; data?: unknown; cols?: unknown; rows?: unknown };
-      try {
-        m = JSON.parse(String(raw));
-      } catch {
-        return;
-      }
-      if (m?.type === "input" && typeof m.data === "string" && m.data.length <= 1_000_000) void hub.terminals.write(id, new Uint8Array(Buffer.from(m.data, "base64"))).catch(() => {});
-      else if (m?.type === "resize" && typeof m.cols === "number" && typeof m.rows === "number") void hub.terminals.resize(id, m.cols, m.rows).catch(() => {});
-    });
-    socket.on("close", () => {
-      closed = true;
-      off?.();
-    });
   });
 
   // ----- realtime -----

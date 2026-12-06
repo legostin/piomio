@@ -95,7 +95,7 @@ export async function buildMainApp(hub: Hub, opts: MainAppOptions = {}): Promise
       return reply;
     }
     // A machine's MCP calls on a standby belong to the leader that opened its session.
-    if ((req.url.startsWith("/mcp") || req.url.startsWith("/api/cli-hook")) && hub.cluster.leaderTarget()?.link) {
+    if (req.url.startsWith("/mcp") && hub.cluster.leaderTarget()?.link) {
       forwardToLeader(hub, req, reply, () => {}, "main");
       return reply;
     }
@@ -231,12 +231,6 @@ export async function buildMainApp(hub: Hub, opts: MainAppOptions = {}): Promise
   });
   app.get("/mcp", async (_req, reply) => reply.code(405).header("allow", "POST").send());
   app.delete("/mcp", async () => ({}));
-
-  // A project task's Claude Code in a terminal: its hooks (piomio-hook) report here with the session's token.
-  app.post("/api/cli-hook", async (req) => {
-    const token = /^Bearer\s+(.+)$/i.exec(req.headers.authorization ?? "")?.[1]?.trim();
-    return hub.cliHooks.handle(token, (req.body ?? {}) as Record<string, unknown>);
-  });
 
   // ---------- public: machine nodes ----------
 

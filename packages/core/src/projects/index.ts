@@ -203,7 +203,7 @@ export class Projects {
     const name = String(asked ?? "").trim() || "local";
     const machine = this.h.resolve(name);
     if (!machine) throw new LocalizedError("agents.folder.computer", { computer: name }, 400);
-    // Terminals and worktrees need a PTY and POSIX paths: not on Windows yet.
+    // Worktrees need POSIX paths: not on Windows yet.
     const windows = this.isLocal({ machine }) ? process.platform === "win32" : /windows/i.test(this.h.info(machine)?.os ?? "");
     if (windows) throw new LocalizedError("projects.windows", { computer: this.computerName(machine) }, 400);
     return machine;

@@ -1,5 +1,5 @@
 // The real Claude Code brain on the fake CLI (packages/brains-cli/test/fixtures/fake-claude.mjs), for project tasks
-// that run it in a terminal (project-terminal.test.ts). Kept apart from fixtures/plugins: other hubs see no claude-code.
+// on Claude Code (project-headless.test.ts). Kept apart from fixtures/plugins: other hubs see no claude-code.
 import { join } from "node:path";
 import type { PluginContext } from "@piomio/plugin-sdk";
 import { createClaudeCodeProvider } from "@piomio/brains-cli";
@@ -12,6 +12,8 @@ export default {
         allowedTools: () => [],
         stateDir: ctx.dataDir,
         locale: () => ctx.i18n.locale(),
+        // Signed in, as the fake CLI says with this.
+        authEnv: async () => ({ FAKE_LOGGED_IN: "1" }),
       }),
     );
   },

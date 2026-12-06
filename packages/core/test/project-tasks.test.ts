@@ -129,23 +129,20 @@ describe("project tasks (integration)", () => {
     expect(git(site, "worktree", "list")).not.toContain(t.id);
   });
 
-  it("the Projects tab reads projects with their tasks and opens shell tabs only with commands on", async () => {
+  it("the Projects tab reads projects with their tasks", async () => {
     const base = `http://127.0.0.1:${hub.config.port}`;
     const { token, session } = hub.auth.createSession("main");
-    const headers = { cookie: `piomio_session=${token}`, origin: base, "x-csrf": session.csrf, "content-type": "application/json" };
+    const headers = { cookie: `piomio_session=${token}`, origin: base, "x-csrf": session.csrf };
     const list = (await (await fetch(`${base}/api/projects`, { headers })).json()) as Project[];
     expect(list.map((p) => p.name)).toContain("Site");
-    const one = (await (await fetch(`${base}/api/projects/${project.id}`, { headers })).json()) as { project: Project; tasks: Task[]; terminals: unknown[]; shell: boolean };
+    const one = (await (await fetch(`${base}/api/projects/${project.id}`, { headers })).json()) as { project: Project; tasks: Task[] };
+    expect(Object.keys(one).sort()).toEqual(["project", "tasks"]);
     expect(one.project.id).toBe(project.id);
     expect(one.tasks.length).toBeGreaterThan(0);
     expect(one.tasks.every((t) => t.projectId === project.id)).toBe(true);
-    expect(one.shell).toBe(false);
     expect((await fetch(`${base}/api/projects/nope`, { headers })).status).toBe(404);
-    const t = one.tasks.find((x) => x.worktree)!;
-    const open = (body: unknown) => fetch(`${base}/api/terminals`, { method: "POST", headers, body: JSON.stringify(body) });
-    // Commands are off on the hub's own computer: no shell.
-    expect((await open({ taskId: t.id })).status).toBe(403);
-    expect((await open({ taskId: "nope" })).status).toBe(404);
+    // The shell tabs are gone with the terminal.
+    expect((await fetch(`${base}/api/terminals`, { method: "POST", headers: { ...headers, "content-type": "application/json" }, body: "{}" })).status).toBe(404);
   });
 
   it("project_commit refuses outside a project task", async () => {
@@ -230,7 +227,7 @@ describe("Projects on Windows", () => {
       dataDir: dir,
       here: () => "local",
       resolve: (n) => (n === "PC" ? "mach_pc" : n === "local" ? "local" : undefined),
-      info: () => ({ os: "Windows 11 Pro", terminals: false }) as any,
+      info: () => ({ os: "Windows 11 Pro" }) as any,
       call: async () => {
         throw new Error("must not be called");
       },

@@ -138,6 +138,12 @@ if (!login) {
       out({ session_id: sid, type: "result", subtype: "success", is_error: false, result: "done", usage: { input_tokens: 1, output_tokens: 1 } });
       continue;
     }
+    // "WHERE?": says the folder it runs in.
+    if (input.includes("WHERE?")) {
+      out({ type: "assistant", message: { id: `w${turns}`, content: [{ type: "text", text: `works in ${process.cwd()}` }] }, parent_tool_use_id: null, session_id: sid });
+      out({ session_id: sid, type: "result", subtype: "success", is_error: false, result: "done", usage: { input_tokens: 1, output_tokens: 1 } });
+      continue;
+    }
     if (input.endsWith("SLOW")) {
       out({ type: "assistant", message: { id: `s${turns}`, content: [{ type: "tool_use", id: "tu-slow", name: "Bash", input: { command: "sleep" } }] }, parent_tool_use_id: null, session_id: sid });
       await sleep(Number(process.env.FAKE_SLOW_MS ?? 400));

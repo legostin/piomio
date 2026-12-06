@@ -112,13 +112,6 @@ export class MachineHub {
   boundTo?: (agentId: string) => string[] | undefined;
   /** This hub's own computer: its id for agents ("local", or its replica id) and its name (app.ts). */
   here?: () => { id: string; name: string };
-  /** Terminals on paired computers (terminals.ts): their output and exits, and the computers coming and going. */
-  terminalEvents?: {
-    data(machineId: string, p: any): void;
-    exit(machineId: string, p: any): void;
-    online(machineId: string): void;
-    offline(machineId: string): void;
-  };
   /** This hub's version: machine_list says which computers run an older Piomio. */
   version?: string;
   private host?: HostIdentity;
@@ -394,10 +387,7 @@ export class MachineHub {
       this.bus.emit("machine.updated", m);
       this.bus.emit("brains.updated", {});
       // After the hello's answer: the daemon then takes requests.
-      setTimeout(() => {
-        void this.pushSetup(id);
-        this.terminalEvents?.online(id);
-      }, 0);
+      setTimeout(() => void this.pushSetup(id), 0);
       return { machineId: id, name: m.name, language: hubLocale() };
     });
     // The machine's workspaces folder and the hub's are one: each side pulls what the other changed.
@@ -423,8 +413,6 @@ export class MachineHub {
     }, 5_000);
     timer.unref();
     this.fileTimers.set(id, timer);
-    peer.onNotification("pty.data", (p: unknown) => this.terminalEvents?.data(id, p));
-    peer.onNotification("pty.exit", (p: unknown) => this.terminalEvents?.exit(id, p));
     peer.onNotification("node.usage", (u: MachineUsage) => {
       if (!this.setups || !u || typeof u !== "object") return;
       const before = this.setups.checkLimit(id);
@@ -449,7 +437,6 @@ export class MachineHub {
         const m = this.get(id);
         if (m) this.bus.emit("machine.updated", m);
         this.bus.emit("brains.updated", {});
-        this.terminalEvents?.offline(id);
         this.audit.append(`machine:${id}`, "machine.offline", id);
       }
     });

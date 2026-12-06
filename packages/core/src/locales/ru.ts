@@ -9,10 +9,6 @@ export default {
   "network.badList": "Укажите имена хостов или публичные IP, при необходимости с *. в начале. URL, порты и приватные адреса не допускаются.",
   "network.badPrivateList": "Укажите имена хостов, шаблоны *.домен или IP-адреса своей сети. URL, пути и порты не допускаются.",
 
-  // terminals (project tasks' CLI sessions and shell tabs)
-  "project.cliExited": "CLI агента завершился в терминале: напишите здесь, чтобы запустить его снова с того же места",
-  "project.cliWaits": "Claude Code ждёт в своём терминале (вопрос на экране — например, доверять ли папке или войти в аккаунт): откройте терминал задачи, чтобы ответить.",
-  "project.turnEnded": "Агент закончил ход в терминале: ответьте здесь или напишите в его терминале, чтобы продолжить",
   "projects.notFound": "Нет такого проекта",
   "projects.notRepo": "{path} — не git-репозиторий",
   "projects.exists": "Этот репозиторий уже проект «{name}»",
@@ -43,13 +39,9 @@ export default {
   "projects.sandbox.platform": "Команды подготовки «{name}» не выполнились: их песочница не работает на {computer}.",
   "projects.sandbox.off": "Команды подготовки «{name}» не выполнились: их песочница выключена на {computer}.",
   "projects.sandbox.server": "Команды подготовки «{name}» не выполнились: их песочница на {computer} ещё не настроена. Настройте её там один раз, от root: {command}",
-  "projects.runApproval": "Команды shell-вкладок «{name}» (выполняются от вашего имени, без песочницы, когда вы их откроете):\n{commands}",
+  "projects.runApproval": "Команды «{name}» (выполняются от вашего имени, без песочницы):\n{commands}",
+  "projects.endedWithoutTerminal": "Завершена: задачи проектов больше не работают в терминале. Её работа — в её ветке.",
   "projects.notProjectTask": "Это задача не из проекта",
-  "terminals.notFound": "Нет такого терминала",
-  "terminals.commandsOff": "На компьютере {computer} выключены команды: shell-вкладка открывается только там, где они включены. Попросите агента в чате их включить.",
-  "terminals.notSupported": "{computer} пока не умеет держать терминалы (Windows или старая версия Piomio)",
-  "terminals.offline": "{computer} не в сети",
-  "terminals.unavailable": "Терминалы на этом компьютере недоступны: {reason}",
 
   // auth
   "auth.required": "Требуется вход",
@@ -83,7 +75,6 @@ export default {
   "notify.report.emptyTitle": "«{title}» пришёл пустым",
   "notify.report.emptyBody": "Запуск закончился без ответа. Подробности — в задаче.",
   "notify.taskDone": "Готово: {title}",
-  "notify.turnEnded": "Ждёт вас: {title}",
   "notify.digest.morning": "Утренняя сводка · {date}",
   "notify.digest.day": "Дневная сводка · {date}",
   "notify.digest.evening": "Вечерняя сводка · {date}",
