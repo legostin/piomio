@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-const panels = ["library", "page", "settings", "plugin", "live", "map", "media", "edit", "modal", "palette"];
+const panels = ["library", "page", "settings", "agent", "plugin", "live", "map", "media", "edit", "modal", "palette"];
 for (const platform of ["mac", "phone"]) {
   for (const panel of panels) {
     test(`${platform}: ${panel} header and controls`, async ({ page }) => {
@@ -9,7 +9,7 @@ for (const platform of ["mac", "phone"]) {
       await page.route("**/api/**", route => route.fulfill({ json: { items: [], more: false, path: "fixture.png" } }));
       await page.goto(`/e2e/panels.html?panel=${panel}&platform=${platform}`);
       if (panel === "map") await page.getByRole("button", { name: "Full screen", exact: true }).click();
-      const surface = ["settings", "plugin"].includes(panel) ? page.locator("aside") : panel === "map" ? page.locator("figure") : page.getByRole("dialog");
+      const surface = ["settings", "agent", "plugin"].includes(panel) ? page.locator("aside") : panel === "map" ? page.locator("figure") : page.getByRole("dialog");
       await expect(surface).toBeVisible();
       await surface.evaluate(el => Promise.all(el.getAnimations().map(animation => animation.finished.catch(() => {}))));
       expect(await surface.evaluate(el => {
@@ -21,7 +21,7 @@ for (const platform of ["mac", "phone"]) {
       const controls = panel === "palette" ? surface.locator("input")
         : ["library", "page"].includes(panel) ? surface.locator("header button")
         : ["media", "edit"].includes(panel) ? surface.locator("[data-viewer-ui] .top-0 button")
-        : ["settings", "plugin"].includes(panel) ? surface.locator(":scope > .glass button")
+        : ["settings", "agent", "plugin"].includes(panel) ? surface.locator(":scope > .glass button")
         : panel === "live" ? surface.locator(":scope > div button")
         : panel === "map" ? surface.getByRole("button", { name: "Exit full screen", exact: true })
         : surface.locator("button");
@@ -35,11 +35,22 @@ for (const platform of ["mac", "phone"]) {
         if (platform === "mac") expect(box.x >= 100 || box.y >= 52).toBe(true);
         await expect(control).not.toHaveAttribute("data-tauri-drag-region");
       }
+      if (panel === "agent") {
+        // An agent's page: its five tabs fit the panel, or their row scrolls sideways.
+        const tabs = surface.getByRole("tablist");
+        await expect(tabs.getByRole("tab")).toHaveCount(5);
+        await expect(tabs.getByRole("tab", { selected: true })).toHaveText("Profile");
+        const scrolls = await tabs.evaluate(el => el.scrollWidth > el.clientWidth);
+        for (const tab of await tabs.getByRole("tab").all()) {
+          const box = (await tab.boundingBox())!;
+          expect(scrolls || (box.x >= 0 && box.x + box.width <= page.viewportSize()!.width + 1)).toBe(true);
+        }
+      }
       if (platform === "phone") {
         for (const strip of await surface.locator(".window-titlebar").all()) await expect(strip).toHaveCSS("height", "0px");
       }
       await page.screenshot({ path: `output/playwright/${test.info().project.name}-${panel}-${platform}.png`, animations: "disabled" });
-      if (["settings", "plugin"].includes(panel)) {
+      if (["settings", "agent", "plugin"].includes(panel)) {
         await surface.getByRole("button", { name: "Close panel", exact: true }).click();
         await expect(surface).toHaveCount(0);
       } else if (panel === "map") {

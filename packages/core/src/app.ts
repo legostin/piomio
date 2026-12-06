@@ -1053,6 +1053,13 @@ export class Hub {
     return thinkingView(this.brains, this.db, agent, this.here(), (id) => this.machines.canonical(id));
   }
 
+  /** Who has a skill from now on ([]: the whole team). The caller has checked the skill and the agents. */
+  assignSkill(name: string, agents: string[], actor: string): void {
+    this.skills.holders!.set(name, agents);
+    this.audit.append(actor, "skill.assign", name, { agents });
+    this.bus.emit("skills.updated", {});
+  }
+
   saveAgent(agent: AgentDef, actor: string): AgentDef {
     // The order its conversations try brains in: the agent's, the brain each kind of work prefers, and its computers.
     const refs = (a: AgentDef | undefined) =>
