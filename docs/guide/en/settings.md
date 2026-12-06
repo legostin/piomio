@@ -127,6 +127,7 @@ On a hub that had the Triggers plugin, what its settings card said is carried ov
 | Replies to Telegram (`channelMirror`) | on | in the chat: "don't send my web conversations to Telegram" |
 | Approval mode (`approvalMode`) | auto mode | in the chat, see [Approvals and auto mode](approvals.md) |
 | Access from anywhere (`remoteAccess`) | off | its card, or "turn on access from anywhere", see [Access from anywhere](anywhere.md) |
+| Skills for what you ask again (`habits`) | on | in the chat: "stop offering skills for what I repeat". Off, the hub no longer notes your requests to agents, agents no longer offer to keep a repeated job as a skill, and requests are no longer grouped; see [A skill for what you ask again](agents.md#a-skill-for-what-you-ask-again) |
 
 ## Environment variables
 
