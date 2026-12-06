@@ -2,16 +2,14 @@
 // reads and writes right here, saved at once; its name and character change in words, and the card follows.
 
 import { useEffect } from "react";
-import type { AgentDef } from "@piomio/shared";
 import { defaultAvatar } from "@piomio/shared/avatar";
 import { useStore } from "../../lib/store";
-import { api, errorText } from "../../lib/api";
-import { agents, ensureAgents, refreshAgents } from "../../state/app";
-import { toast } from "../../state/toast";
+import { agents, ensureAgents } from "../../state/app";
+import { saveAgent, type AgentPatch } from "../../state/agentSave";
 import { AgentAvatar } from "../../components/AgentAvatar";
 import { AgentFolders } from "../../components/AgentFolders";
 import { Spinner } from "../../components/ui";
-import { AvatarPicker, InitiativeChoice } from "../Agents";
+import { AvatarPicker, InitiativeChoice } from "../agents/parts";
 import { t } from "../../i18n";
 
 export function AgentProfileCard({ agentId }: { agentId: string }) {
@@ -29,13 +27,7 @@ export function AgentProfileCard({ agentId }: { agentId: string }) {
   if (!agent) return <div className="text-sm text-muted">{t("agentProfile.missing")}</div>;
 
   const avatar = agent.avatar ?? defaultAvatar(agent.id);
-  const save = (patch: Pick<Partial<AgentDef>, "avatar" | "initiative">) => {
-    agents.set((l) => l?.map((a) => (a.id === agent.id ? { ...a, ...patch } : a)) ?? l);
-    api.put<AgentDef>(`/api/agents/${encodeURIComponent(agent.id)}`, patch).catch((e) => {
-      toast(errorText(e), "error");
-      void refreshAgents().catch(() => {});
-    });
-  };
+  const save = (patch: AgentPatch) => void saveAgent(agent.id, patch);
 
   return (
     <div className="w-full max-w-xl rounded-xl border border-hairline bg-surface p-4 shadow-card">
