@@ -64,6 +64,16 @@ An archived project leaves the list and waits under **Archive** at the bottom of
 
 In the chat: "archive the site project", "archive it and delete its branches", "bring the site project back", "delete the site project for good". Archiving and deleting show a card with the same words first.
 
+## GitLab and Bitbucket
+
+A workflow's ship step opens the pull request, waits for CI and merges on the service your repository's remote points at: GitHub, GitLab (gitlab.com or your own GitLab) or Bitbucket. Piomio tells them apart by the remote's address; to set it yourself, tell the project's agent ("the site project is on GitLab").
+
+- **GitHub**: the GitHub CLI on the project's computer, signed in there: `gh auth login`.
+- **GitLab**: the GitLab CLI on the project's computer, signed in there: `glab auth login` (for your own GitLab, `glab auth login --hostname gitlab.example.com`). Merge requests, pipelines and failing jobs' logs go through it.
+- **Bitbucket**: a Bitbucket access token in the vault (a repository or workspace access token with pull request and pipeline access; or your username or email and an app password or API token as `username:secret`). Then tell the project's agent to use it: "use vault://bitbucket_token for the site project". The token stays in the hub: Bitbucket is called from the hub itself, never from the project's computer, and the project keeps only the `vault://` reference. Pull requests read the statuses of the branch's commit, so Bitbucket Pipelines and other CI both count; a failing Pipelines step's log goes back to the coder.
+
+If something is missing (no `glab`, not signed in, no token), the ship step stops and says what to do.
+
 ## What the first version does not do
 
 - There is no merge or pull request for project tasks yet: look at the branch yourself and merge it as you usually do.
