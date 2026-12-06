@@ -1,20 +1,19 @@
-// The side column in Projects mode: the projects, and a way to make one, which opens the chat (the agent asks
-// the rest: where the repository is, what to run in a new worktree).
+// The side column in Projects mode: the projects, and a way to add one: the folder picker sheet (the chat is the
+// other way, from the sheet or any dialog).
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { Link, useLocation } from "wouter";
 import { FolderGit2, Plus } from "lucide-react";
 import { useStore } from "../../lib/store";
 import { cx } from "../../components/ui";
-import { session } from "../../state/app";
 import { ensureProjects, projects } from "../../state/projects";
-import { typeInChat } from "./type-in-chat";
+import { AddProjectSheet } from "./AddProjectSheet";
 import { t } from "../../i18n";
 
 export function ProjectsColumn({ onNavigate }: { onNavigate?: () => void }) {
   const list = useStore(projects);
-  const s = useStore(session);
-  const [loc, navigate] = useLocation();
+  const [loc] = useLocation();
+  const [adding, setAdding] = useState(false);
   useEffect(() => ensureProjects(), []);
   const active = /^\/projects\/([^/]+)/.exec(loc)?.[1];
   return (
@@ -25,10 +24,7 @@ export function ProjectsColumn({ onNavigate }: { onNavigate?: () => void }) {
           type="button"
           title={t("projects.new")}
           aria-label={t("projects.new")}
-          onClick={() => {
-            void typeInChat(s?.defaultAgent, t("projects.newRequest"), navigate);
-            onNavigate?.();
-          }}
+          onClick={() => setAdding(true)}
           className="press flex size-7 items-center justify-center rounded-md text-muted hover:bg-row-hover hover:text-fg"
         >
           <Plus className="size-4" />
@@ -48,6 +44,7 @@ export function ProjectsColumn({ onNavigate }: { onNavigate?: () => void }) {
           </Link>
         ))}
       </nav>
+      <AddProjectSheet open={adding} onClose={() => setAdding(false)} onNavigate={onNavigate} />
     </div>
   );
 }
