@@ -13,15 +13,15 @@ describe("app version", () => {
     const html = render({ version: "0.2.25", hubName: "VPS" });
     expect(html).toContain("v0.2.25");
     expect(html).toContain("VPS");
-    expect(html).not.toContain("bg-accent");
+    expect(html).not.toContain("bg-info");
     expect(render({})).toBe("");
   });
   it("shows both versions and a dot only for a mismatch or an offered update", () => {
     const html = render({ version: "0.2.25", hubName: "Mac", desktop });
     expect(html).toContain("v0.2.24");
-    expect(html).toContain("bg-accent");
-    expect(render({ version: "0.2.24", desktop })).not.toContain("bg-accent");
-    expect(render({ version: "0.2.24", desktop, update: "0.2.25" })).toContain("bg-accent");
-    expect(render({ version: "0.2.24", desktop: { ...desktop, version: undefined } })).not.toContain("bg-accent");
+    expect(html).toContain("bg-info");
+    expect(render({ version: "0.2.24", desktop })).not.toContain("bg-info");
+    expect(render({ version: "0.2.24", desktop, update: "0.2.25" })).toContain("bg-info");
+    expect(render({ version: "0.2.24", desktop: { ...desktop, version: undefined } })).not.toContain("bg-info");
   });
 });

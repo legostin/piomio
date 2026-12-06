@@ -75,6 +75,9 @@ describe("a hub on two machines", () => {
     const { link } = a.cluster.invite();
     expect(a.cluster.leads()).toBe(true);
     await joinCluster({ dataDir: vps.dir, link, name: "vps", urls: [vps.deviceUrl], nodeUrls: [] });
+    // What the leader's triggers hear of computers starting (hub.started).
+    const started: Array<{ machineId: string; name: string; reason: string }> = [];
+    a.bus.on("hub.started", (h) => started.push(h));
     const b = await boot(vps);
     expect(b.cluster.enabled).toBe(true);
     expect(b.cluster.leads()).toBe(false);
@@ -93,6 +96,14 @@ describe("a hub on two machines", () => {
       ["mac", "leader"],
       ["vps", "standby"],
     ]);
+
+    // The standby's launch reaches the leader's triggers, named by the standby: it has no engine of its own to tell.
+    const launch = await until(async () => {
+      await b.arrivals.flush();
+      return started.find((h) => h.name === "vps");
+    }, "the standby's launch at the leader");
+    expect(launch).toMatchObject({ machineId: b.cluster.identity!.id, reason: "launch" });
+    expect(started.filter((h) => h.name === "vps")).toHaveLength(1);
 
     // The leader asks the person once to unlock the standby's vault; the tap hands the key over.
     const ask = await until(() => a.approvals.list(["pending"]).find((x) => x.tool === "replica_unlock"), "the unlock card");

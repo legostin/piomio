@@ -223,7 +223,7 @@ function Pill({ view, now }: { view: LiveViewEntry; now: number }) {
       title={view.activity.status || t("liveView.show", { title: view.title })}
       aria-label={t("liveView.show", { title: view.title })}
       className={cx(
-        "animate-in inline-flex max-w-64 items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium shadow-card transition",
+        "animate-in inline-flex max-w-64 items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium shadow-card transition",
         attention ? "border-warning/50 bg-warning-soft text-warning" : "border-border bg-surface text-fg hover:bg-surface-2",
       )}
     >

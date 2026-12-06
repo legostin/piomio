@@ -28,7 +28,7 @@ The browser's settings are on its page: **Settings → Plugins → Browser → S
 ## Watch and take over
 
 When an agent works in the browser, the live view opens by itself in a corner of the window, showing the page and the
-agent's current step. After the work stops it shrinks to a small pill. **Browser** in the sidebar opens it at any time,
+agent's current step. After the work stops it shrinks to a small pill. **Browser** in the strip of icons along the left edge opens it at any time,
 **Expand** makes it a full browser, and you can drag the small window to another corner.
 
 - **Take control** hands the page to you: your clicks and keys go to it, and the agent waits. Use it to pass a

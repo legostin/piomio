@@ -46,6 +46,7 @@ describe("private hosts", () => {
   let token: string;
   let dns: Record<string, string[]>;
   let reviews: string[];
+  let wiring: Parameters<typeof wireNetworkApprovals>[0];
   const pending = () => until(() => approvals.list(["pending"])[0]);
   const ask = (host: string, port = 443) => proxy.requestHost(context.sessionId, host, port);
   const reviewer: Reviewer = async (prompt) => { reviews.push(prompt); return "ALLOW"; };
@@ -70,7 +71,9 @@ describe("private hosts", () => {
     token = proxy.issueToken(`brain:${row.id}`, ["known.example"], context);
     reviews = [];
     const auto = new AutoMode({ reviewer: () => reviewer, context: () => ({ person: ["Open our Jira"], calls: [] }), dataDir: "/hub", language: () => "en", audit });
-    wireNetworkApprovals({ egress: proxy, approvals, settings, store, audit, auto, workspaceFor: () => "/hub/workspaces/developer", timeoutMs: 300 });
+    // Long enough that a busy machine never lets a card run out before the test answers it.
+    wiring = { egress: proxy, approvals, settings, store, audit, auto, workspaceFor: () => "/hub/workspaces/developer", timeoutMs: 30_000 };
+    wireNetworkApprovals(wiring);
   });
   afterEach(async () => { await proxy.close(); db.close(); });
 
@@ -227,6 +230,7 @@ describe("private hosts", () => {
     const declined = proxy.requestPrivate(ctx, "jira.corp.example", 443); const no = expect(declined).rejects.toThrow("user declined");
     approvals.resolve((await pending()).id, "deny", { via: "web" });
     await no;
+    wiring.timeoutMs = 50;
     await expect(proxy.requestPrivate(ctx, "jira.corp.example", 443)).rejects.toThrow("user did not answer in time");
     await expect(proxy.resolveTarget("jira.corp.example")).rejects.toThrow(/private/);
     expect(settings.get().egressPrivateAllow).toEqual([]);

@@ -10,12 +10,10 @@ import { closePanel, openPanel, panel, panelBack } from "../state/panel";
 import { usePluginRegistry } from "../plugins/slots";
 import { PluginBoundary } from "../plugins/boundary";
 import { t } from "../i18n";
-import { AVATAR_PALETTE } from "@piomio/shared/avatar";
-import type { AvatarColor } from "@piomio/shared";
 import { Icon } from "./icon";
 import { cx, EmbeddedPage, IconButton } from "./ui";
 import { GROUPS, SECTIONS, sectionDef, takenBySection, type PanelSection } from "./nav";
-import { AgentsPage } from "../pages/Agents";
+import { AgentsPage } from "../pages/agents/AgentsPage";
 import { BrainsPage } from "../pages/Brains";
 import { PluginsPage } from "../pages/Plugins";
 import { MachinesPage } from "../pages/Machines";
@@ -69,47 +67,21 @@ function SectionBody({ section }: { section: PanelSection }) {
   );
 }
 
-/** Each section's tile, in the agents' candy palette, as in the phone's own Settings. */
-const TILE: Record<string, AvatarColor> = {
-  agents: "violet",
-  skills: "pink",
-  triggers: "teal",
-  streams: "amber",
-  tasks: "blue",
-  notifications: "red",
-  spend: "green",
-  brains: "indigo",
-  plugins: "orange",
-  machines: "slate",
-  devices: "green",
-  mcp: "amber",
-  settings: "slate",
-  console: "green",
-  plugin: "amber",
-};
-
-function Tile({ color, children }: { color: AvatarColor; children: ReactNode }) {
-  const p = AVATAR_PALETTE[color];
-  return (
-    <span
-      className="flex size-[30px] shrink-0 items-center justify-center rounded-[9px] text-white shadow-[inset_0_1px_0_rgb(255_255_255/0.35),0_1px_2px_rgb(0_0_0/0.12)]"
-      style={{ background: `linear-gradient(180deg, ${p.top}, ${p.bottom})` }}
-    >
-      {children}
-    </span>
-  );
+/** A row's glyph: plain and grey. */
+function Tile({ children }: { children: ReactNode }) {
+  return <span className="flex size-5 shrink-0 items-center justify-center text-muted transition-colors group-hover:text-fg">{children}</span>;
 }
 
 /** One section: its tile and name; what it holds is the row's tooltip (the list stays short). */
-function Row({ icon, color, label, hint, onClick, href }: { icon: ReactNode; color: AvatarColor; label: string; hint?: string; onClick?: () => void; href?: string }) {
+function Row({ icon, label, hint, onClick, href }: { icon: ReactNode; label: string; hint?: string; onClick?: () => void; href?: string }) {
   const inner = (
     <>
-      <Tile color={color}>{icon}</Tile>
-      <span className="min-w-0 flex-1 truncate text-[14px] font-medium">{label}</span>
-      {href ? <ExternalLink className="size-4 shrink-0 text-muted/70" /> : <ChevronRight className="size-4 shrink-0 text-muted/60 transition-transform group-hover:translate-x-0.5" />}
+      <Tile>{icon}</Tile>
+      <span className="min-w-0 flex-1 truncate text-[13.5px]">{label}</span>
+      {href ? <ExternalLink className="size-3.5 shrink-0 text-muted/70" /> : <ChevronRight className="size-3.5 shrink-0 text-muted/50" />}
     </>
   );
-  const cls = "group flex w-full items-center gap-3 px-3 py-2 text-left transition-colors hover:bg-surface-2/70";
+  const cls = "group flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-surface-2";
   return href ? (
     <a href={href} target="_blank" rel="noopener noreferrer" className={cls} title={hint}>
       {inner}
@@ -124,8 +96,8 @@ function Row({ icon, color, label, hint, onClick, href }: { icon: ReactNode; col
 function Group({ label, children }: { label: string; children: ReactNode }) {
   return (
     <section>
-      <div className="px-3 pb-1.5 text-[12px] font-medium text-muted">{label}</div>
-      <div className="overflow-hidden rounded-2xl border border-hairline bg-surface shadow-card [&>*+*]:relative [&>*+*]:before:absolute [&>*+*]:before:top-0 [&>*+*]:before:right-0 [&>*+*]:before:left-[54px] [&>*+*]:before:h-px [&>*+*]:before:bg-border [&>*+*]:before:content-['']">
+      <div className="px-2.5 pb-1 text-[11.5px] font-medium text-muted">{label}</div>
+      <div className="flex flex-col">
         {children}
       </div>
     </section>
@@ -138,9 +110,9 @@ function Home() {
   // A plugin page at a section's address (the old Triggers page) is the section's now.
   const pluginPages = routes.filter((r) => r.nav && !r.path.includes(":") && !takenBySection(r.path));
   return (
-    <div className="flex flex-col gap-5 px-4 pt-2 pb-6 sm:px-5">
-      <div className="flex items-start gap-2.5 px-1 text-[13px] leading-relaxed text-muted">
-        <MessageCircleMore className="mt-0.5 size-4 shrink-0 text-accent-text" />
+    <div className="flex flex-col gap-4 px-2.5 pt-1 pb-6">
+      <div className="flex items-start gap-2.5 px-2.5 text-[12.5px] leading-relaxed text-muted">
+        <MessageCircleMore className="mt-0.5 size-4 shrink-0" />
         <span>{t("panel.askHint")}</span>
       </div>
       {GROUPS.map((g) => {
@@ -149,13 +121,12 @@ function Home() {
         return (
           <Group key={g.id} label={t(g.label)}>
             {items.map((x) => (
-              <Row key={x.id} icon={<x.icon className="size-[17px]" />} color={TILE[x.id] ?? "slate"} label={t(x.label)} hint={t(x.hint)} onClick={() => openPanel(x.id)} />
+              <Row key={x.id} icon={<x.icon className="size-4" />} label={t(x.label)} hint={t(x.hint)} onClick={() => openPanel(x.id)} />
             ))}
             {extra.map((r) => (
               <Row
                 key={r.key}
-                icon={<Icon name={r.icon} className="size-[17px]" />}
-                color={TILE.plugin}
+                icon={<Icon name={r.icon} className="size-4" />}
                 label={r.title}
                 hint={t("panel.hint.plugin", { plugin: r.pluginId })}
                 onClick={() => openPanel(`plugin:${r.key}`)}
@@ -163,16 +134,16 @@ function Home() {
             ))}
             {g.id === "general" && s && (
               <>
-                <Row icon={<ShieldCheck className="size-[17px]" />} color={TILE.console} label={t("common.securityConsole")} hint={t("panel.hint.console")} href={s.consoleUrl} />
-                <button type="button" onClick={() => void clearCacheNow()} title={t("panel.hint.clearCache")} className="flex w-full items-center gap-3 px-3 py-2 text-left text-[14px] font-medium transition-colors hover:bg-surface-2/70">
-                  <Tile color="slate">
-                    <Eraser className="size-[17px]" />
+                <Row icon={<ShieldCheck className="size-4" />} label={t("common.securityConsole")} hint={t("panel.hint.console")} href={s.consoleUrl} />
+                <button type="button" onClick={() => void clearCacheNow()} title={t("panel.hint.clearCache")} className="group flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[13.5px] transition-colors hover:bg-surface-2">
+                  <Tile>
+                    <Eraser className="size-4" />
                   </Tile>
                   {t("common.clearCache")}
                 </button>
-                <button type="button" onClick={() => void logout()} className="flex w-full items-center gap-3 px-3 py-2 text-left text-[14px] font-medium text-danger transition-colors hover:bg-surface-2/70">
-                  <span className="flex size-[30px] shrink-0 items-center justify-center rounded-[9px] bg-danger-soft">
-                    <LogOut className="size-[17px]" />
+                <button type="button" onClick={() => void logout()} className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[13.5px] text-danger transition-colors hover:bg-danger-soft">
+                  <span className="flex size-5 shrink-0 items-center justify-center">
+                    <LogOut className="size-4" />
                   </span>
                   {t("common.logout")}
                 </button>
@@ -217,10 +188,10 @@ export function SettingsPanel() {
 
   return (
     <>
-      <div className="animate-fade fixed inset-0 z-30 hidden bg-[rgb(20_14_6/0.22)] backdrop-blur-[2px] md:block xl:hidden" onClick={closePanel} aria-hidden />
+      <div className="animate-fade fixed inset-0 z-30 hidden bg-scrim md:block xl:hidden" onClick={closePanel} aria-hidden />
       <aside
         aria-label={t("nav.settings")}
-        className="window-overlay animate-slide fixed inset-0 z-40 flex flex-col overflow-hidden bg-bg md:inset-y-2 md:right-2 md:left-auto md:w-[540px] md:max-w-[calc(100vw-5rem)] md:rounded-[22px] md:shadow-pop xl:relative xl:inset-auto xl:z-auto xl:my-2 xl:mr-2 xl:max-w-none xl:shrink-0 xl:shadow-sheet 2xl:w-[600px]"
+        className="window-overlay animate-slide fixed inset-0 z-40 flex flex-col overflow-hidden bg-bg md:inset-y-1.5 md:right-1.5 md:left-auto md:w-[540px] md:max-w-[calc(100vw-5rem)] md:rounded-xl md:shadow-pop xl:relative xl:inset-auto xl:z-auto xl:my-1.5 xl:mr-1.5 xl:max-w-none xl:shrink-0 xl:shadow-sheet 2xl:w-[600px]"
         onClick={onClick}
       >
         <WindowTitlebar className="md:hidden" />
@@ -230,7 +201,7 @@ export function SettingsPanel() {
               <ArrowLeft className="size-[18px]" />
             </IconButton>
           )}
-          <h2 key={title} className={cx("animate-fade min-w-0 flex-1 truncate text-[15px] font-semibold", home && "pl-2")}>
+          <h2 key={title} className={cx("animate-fade min-w-0 flex-1 truncate text-[13.5px] font-semibold", home && "pl-2")}>
             {title}
           </h2>
           <IconButton label={t("layout.closePanel")} onClick={closePanel} className="size-8">

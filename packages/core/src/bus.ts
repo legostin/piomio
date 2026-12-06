@@ -2,6 +2,18 @@
 
 import type { AgentDraft, BrainLoginState, DeviceNetwork, Feed, FeedPost, GroupChat, InviteUsed, MachineActivity, PageView, RemoteView, ReplicaState, SpeechStatus, Stream, TeamMember, UiEvent } from "@piomio/shared";
 
+/** A hub's launch or wake, as the leading hub tells its triggers. */
+export interface HubStarted {
+  /** The computer as agents name it: "local", or its replica id in a cluster. */
+  machineId: string;
+  name: string;
+  reason: "launch" | "wake";
+  /** When it was noted (ISO). */
+  at: string;
+  /** Seconds it was asleep, or since this hub last ran there; unset when not known. */
+  awaySec?: number;
+}
+
 export type BusEvents = {
   "message.created": any;
   "message.updated": any;
@@ -55,6 +67,8 @@ export type BusEvents = {
   /** A connected account (Google) came, went or broke. */
   "connections.updated": { provider: string };
   "machine.updated": any;
+  /** Piomio began working on a computer: a launch, or a wake with someone at it (arrival.ts; signals as hub.started). */
+  "hub.started": HubStarted;
   /** A removed machine record's computer paired again as `to` (machines.ts successor): what named `from` moves. */
   "machine.replaced": { from: string; to: string };
   /** A machine's setup (brains, keys, models, limit) changed. */

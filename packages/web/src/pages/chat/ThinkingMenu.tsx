@@ -75,7 +75,7 @@ type Menu = ReturnType<typeof useThinkingMenu>;
 
 const chip = (selected: boolean) =>
   cx(
-    "inline-flex h-7 items-center gap-1 rounded-full border px-2.5 text-xs font-medium transition disabled:opacity-50",
+    "inline-flex h-7 items-center gap-1 rounded-md border px-2.5 text-xs font-medium transition disabled:opacity-50",
     selected ? "border-accent bg-accent text-accent-fg" : "border-border text-muted hover:border-fg/30 hover:text-fg",
   );
 
@@ -113,8 +113,8 @@ function Presets({ m }: { m: Menu }) {
   );
 }
 
-/** The brain's own models or efforts as chips, "Default" first. */
-function Exact({ m, what }: { m: Menu; what: "model" | "effort" }) {
+/** The brain's own models or efforts as chips, "Default" first (the header's menu, the chat card, the agent's page). */
+export function Exact({ m, what }: { m: Menu; what: "model" | "effort" }) {
   const o = m.option;
   if (!o) return null;
   const items = what === "model" ? o.models.map((x) => ({ id: x.id, name: x.name })) : o.efforts.map((e) => ({ id: e, name: effortName(e) }));

@@ -111,6 +111,7 @@ export function makeWorld(content: Content): World {
     id,
     name: content.cast.team[id].name,
     description: content.cast.team[id].description,
+    starters: content.cast.team[id].starters,
     brains: BRAINS[id],
     initiative: id === "pio" ? 2 : 1,
     tools: ["*"],

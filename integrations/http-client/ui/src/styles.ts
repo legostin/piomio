@@ -26,7 +26,7 @@ select.hc-input{width:auto;max-width:100%}
 .hc-tab:hover{color:var(--fg)}
 .hc-tab.is-on{background:var(--surface-2);color:var(--fg)}
 .hc-chips{display:flex;gap:4px;padding:8px 12px 0;flex-wrap:wrap}
-.hc-chip{border:1px solid var(--border);background:var(--surface);border-radius:999px;padding:1px 9px;color:var(--muted);font:inherit;font-size:11px;cursor:pointer}
+.hc-chip{border:1px solid var(--border);background:var(--surface);border-radius:6px;padding:1px 9px;color:var(--muted);font:inherit;font-size:11px;cursor:pointer}
 .hc-chip.is-on{background:var(--accent-soft);border-color:transparent;color:var(--accent-text)}
 .hc-list{flex:1;min-height:0;overflow:hidden auto;padding:8px;display:flex;flex-direction:column;gap:1px}
 .hc-item{display:flex;flex-direction:column;gap:2px;padding:7px 8px;border:0;border-radius:8px;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer;min-width:0;position:relative}

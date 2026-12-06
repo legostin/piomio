@@ -315,7 +315,7 @@ export function EditTop({ saving, onCancel, onDone }: { saving: boolean; onCance
       <button
         type="button"
         onClick={onCancel}
-        className="pointer-events-auto h-10 rounded-full bg-black/45 px-4 text-sm font-medium text-white ring-1 ring-white/12 backdrop-blur-xl transition hover:bg-black/65 active:scale-95"
+        className="pointer-events-auto h-10 rounded-lg bg-black/45 px-4 text-sm font-medium text-white ring-1 ring-white/12 backdrop-blur-xl transition hover:bg-black/65 active:scale-95"
       >
         {t("markup.cancel")}
       </button>
@@ -323,7 +323,7 @@ export function EditTop({ saving, onCancel, onDone }: { saving: boolean; onCance
         type="button"
         onClick={onDone}
         disabled={saving}
-        className="pointer-events-auto inline-flex h-10 items-center gap-1.5 rounded-full bg-accent px-5 text-sm font-semibold text-accent-fg shadow-lg transition hover:brightness-105 active:scale-95 disabled:opacity-80"
+        className="pointer-events-auto inline-flex h-10 items-center gap-1.5 rounded-lg bg-white px-5 text-sm font-semibold text-black shadow-lg transition hover:bg-white/90 active:scale-95 disabled:opacity-80"
       >
         {saving ? <Loader2 className="size-4 animate-spin" /> : <Check className="size-4" />}
         {t(saving ? "markup.saving" : "markup.done")}
@@ -350,7 +350,7 @@ export function EditBar({
   const divider = <span className="mx-1 h-6 w-px shrink-0 bg-white/15" aria-hidden />;
   return (
     <div className="absolute inset-x-0 bottom-0 flex justify-center px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
-      <div className="pointer-events-auto flex max-w-full flex-col items-center gap-1.5 rounded-[24px] bg-black/60 p-1.5 text-white shadow-2xl ring-1 ring-white/12 backdrop-blur-xl sm:flex-row sm:gap-0">
+      <div className="pointer-events-auto flex max-w-full flex-col items-center gap-1.5 rounded-xl bg-black/60 p-1.5 text-white shadow-2xl ring-1 ring-white/12 backdrop-blur-xl sm:flex-row sm:gap-0">
         <div className="flex items-center" role="radiogroup" aria-label={t("markup.tools")}>
           {TOOLS.map((tool) => {
             const Icon = TOOL_ICON[tool];

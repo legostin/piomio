@@ -18,7 +18,7 @@ export function LocaleSwitch({ className }: { className?: string }) {
           onClick={() => setLocale(l)}
           className={cx(
             "min-w-9 flex-1 rounded-md px-2 py-1 text-xs font-semibold tracking-wide",
-            locale === l ? "bg-surface text-fg shadow-sm ring-1 ring-line" : "text-faint hover:text-fg",
+            locale === l ? "bg-surface text-fg shadow-card ring-1 ring-line dark:bg-line-strong" : "text-faint hover:text-fg",
           )}
         >
           {l.toUpperCase()}

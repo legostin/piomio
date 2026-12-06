@@ -81,6 +81,8 @@ export interface CoreTriggersDeps {
   skillScript?: (name: string) => string | undefined;
   /** The computers a skill belongs to, as triggers name computers (TriggerHost.skillMachines); unset: no skill is bound. */
   skillMachines?: (name: string) => string[];
+  /** The engine's boot ended (its catch-ups ran) and it still runs: once for each start that got that far. */
+  onBooted?: () => void;
 }
 
 /** What one start registered: released together, so a stop during a start takes back exactly that start's. */
@@ -143,7 +145,11 @@ export class CoreTriggers {
           atomically: (fn) => tx(this.d.db, fn),
           warn: (m) => console.warn(`[piomio] triggers warn: ${m}`),
         });
-        const engine = await startTriggers(this.host(s, store));
+        const engine = await startTriggers(this.host(s, store), {
+          onBooted: (e) => {
+            if (this.engine === e) this.d.onBooted?.();
+          },
+        });
         if (this.gen !== gen) {
           engine.stop();
           this.release(s);
@@ -167,6 +173,11 @@ export class CoreTriggers {
     };
     p.then(clear, clear);
     return p;
+  }
+
+  /** The engine runs and its boot is over: what was missed while the hub was away has had its catch-up. */
+  booted(): boolean {
+    return !!this.engine?.ready();
   }
 
   /** Stop it: its timers, its tools, its bus and settings listeners, its HTTP. A start in flight is stopped too. */

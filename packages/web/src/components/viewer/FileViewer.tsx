@@ -80,11 +80,11 @@ function Doc({ file }: { file: OpenFile }) {
               <p>{load.status === "large" ? t("fileViewer.tooLarge") : t("viewer.failed")}</p>
               <div className="flex gap-2">
                 {load.status === "error" && (
-                  <button type="button" onClick={() => setAttempt((n) => n + 1)} className="press rounded-full border border-border px-3.5 py-1.5 text-fg hover:bg-surface-2">
+                  <button type="button" onClick={() => setAttempt((n) => n + 1)} className="press rounded-lg border border-border px-3.5 py-1.5 text-fg hover:bg-surface-2">
                     {t("viewer.retry")}
                   </button>
                 )}
-                <button type="button" onClick={save} className="press rounded-full bg-accent px-3.5 py-1.5 font-medium text-white">
+                <button type="button" onClick={save} className="press rounded-lg bg-accent px-3.5 py-1.5 font-medium text-accent-fg">
                   {t("viewer.download")}
                 </button>
               </div>

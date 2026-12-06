@@ -3,6 +3,9 @@
 // an approval brings its summary but never the tool input. SignalSources starts the listeners with the engine and
 // stops them with it.
 //
+// hub.started is not a change the bus already told of: arrival.ts notes each hub process's launch and its wakes, and
+// the hub that leads puts them on the bus (app.ts arrived), a standby's too.
+//
 // Left out because the hub emits nothing for them: a changed place (the phone's report is only stored, user-location.ts)
 // and a file added to an agent's library (the library is read from the conversations, library.ts).
 
@@ -62,6 +65,16 @@ export const HUB_SOURCES: HubSource[] = [
     description: "A computer disconnected from the hub (or was removed). Data: the machine's id and name; the subject is its name. At most one per machine and minute.",
     data: { type: "object", properties: { machineId: str, name: str }, required: ["machineId", "name"] },
     sample: { machineId: "mach_ab12", name: "Studio Mac" },
+  },
+  {
+    type: "hub.started",
+    external: false,
+    description:
+      "Piomio began working on a computer the hub itself runs on (this one, or another copy of the hub in a cluster): its app or service was launched there (after an update or a restart too), reason launch; or the computer woke from a sleep of a minute or more, reason wake. A computer that is only paired as a machine brings hub.machine.online when it connects instead. On a Mac a wake counts once someone touches the keyboard or the pointer, so the short wakes a sleeping Mac makes by itself at night bring nothing; on other systems every such wake counts. " +
+      "Data: the computer's id (local, or its replica's id in a cluster; not an id of the machines list) and name (the subject), the reason, and awaySec when known: seconds asleep, or since Piomio last ran there. One computer taking over from another is not a start. " +
+      "To run only after a long break, give the entry idleMinutes (the trigger has not run that long) or a where on data.reason or data.awaySec. A schedule's slot missed while the hub was off already runs once at the start by itself (reason catch-up), before this signal comes.",
+    data: { type: "object", properties: { machineId: str, name: str, reason: { type: "string", enum: ["launch", "wake"] }, awaySec: { type: "number" } }, required: ["machineId", "name", "reason"] },
+    sample: { machineId: "local", name: "Studio Mac", reason: "wake", awaySec: 32400 },
   },
   {
     type: "hub.feed.post",
@@ -185,6 +198,20 @@ export function listenToHub(bus: { on<K extends keyof BusEvents>(name: K, cb: (p
       if ((before?.online ?? false) === online) return;
       const minute = new Date(d.now()).toISOString().slice(0, 16);
       emit(online ? "hub.machine.online" : "hub.machine.offline", { key: `${m.id}:${m.status}:${minute}`, external: false, data: { machineId: m.id, name }, subject: name.slice(0, SUBJECT_MAX) });
+    }),
+    bus.on("hub.started", (h) => {
+      if (!h || typeof h.machineId !== "string" || !h.machineId || (h.reason !== "launch" && h.reason !== "wake")) return;
+      const at = typeof h.at === "string" ? Date.parse(h.at) : NaN;
+      if (Number.isNaN(at)) return;
+      const name = text(h.name, 100) || h.machineId;
+      const away = typeof h.awaySec === "number" && Number.isFinite(h.awaySec) && h.awaySec >= 0 ? Math.round(h.awaySec) : undefined;
+      emit("hub.started", {
+        // The same arrival told twice (a standby's retry) is one signal.
+        key: `${h.machineId}:${h.reason}:${new Date(at).toISOString().slice(0, 16)}`,
+        external: false,
+        data: { machineId: h.machineId, name, reason: h.reason, ...(away !== undefined ? { awaySec: away } : {}) },
+        subject: name.slice(0, SUBJECT_MAX),
+      });
     }),
     bus.on("feed.post", (p) => {
       if (!p || typeof p.id !== "string") return;

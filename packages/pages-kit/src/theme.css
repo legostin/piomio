@@ -1,66 +1,77 @@
-/* shadcn/ui's tokens in Piomio's own look ("Amber": warm paper and ink, amber the one light, Onest), for Tailwind's
-   browser runtime; the hub puts this into every page. */
+/* shadcn/ui's tokens in Piomio's own look ("Graphite": neutral greys, hairlines instead of shadows, solid ink for what
+   you press, small even corners, Geist), for Tailwind's browser runtime; the hub puts this into every page.
+   The values are the app's (packages/web/src/index.css): keep the two in step. */
 @custom-variant dark (&:is(.dark *));
 
 :root {
-  --radius: 0.875rem;
-  --background: #f7f4ef;
-  --foreground: #1c1814;
+  --radius: 0.5rem;
+  --background: #ffffff;
+  --foreground: #18181b;
   --card: #ffffff;
-  --card-foreground: #1c1814;
+  --card-foreground: #18181b;
   --popover: #ffffff;
-  --popover-foreground: #1c1814;
-  --primary: #f4a11a;
-  --primary-foreground: #2b1a03;
-  --secondary: #f1ece5;
-  --secondary-foreground: #1c1814;
-  --muted: #f1ece5;
-  --muted-foreground: #7b7369;
-  --accent: #f1ece5;
-  --accent-foreground: #1c1814;
-  --destructive: #d33a2c;
-  --border: #e4ddd3;
-  --input: #e4ddd3;
-  --ring: #f4a11a;
-  --chart-1: #f4a11a;
-  --chart-2: #2d6ae3;
-  --chart-3: #1c8a4b;
-  --chart-4: #d33a2c;
-  --chart-5: #7b7369;
+  --popover-foreground: #18181b;
+  /* Ink: what you press. */
+  --primary: #18181b;
+  --primary-foreground: #ffffff;
+  --secondary: #f4f4f5;
+  --secondary-foreground: #18181b;
+  --muted: #f4f4f5;
+  --muted-foreground: #71717a;
+  /* shadcn's "accent" is the fill under what is pointed at or chosen, not a brand colour. */
+  --accent: #ececef;
+  --accent-foreground: #18181b;
+  --destructive: #d1242f;
+  --border: #e4e4e7;
+  --input: #e4e4e7;
+  /* Focus: blue, like the app's. */
+  --ring: #2563eb;
+  /* Series colours: blue, teal, violet, orange, grey. */
+  --chart-1: #2563eb;
+  --chart-2: #0d9488;
+  --chart-3: #7c3aed;
+  --chart-4: #c2600c;
+  --chart-5: #71717a;
 }
 
 .dark {
-  --background: #12100e;
-  --foreground: #f4eee6;
-  --card: #1d1a17;
-  --card-foreground: #f4eee6;
-  --popover: #1d1a17;
-  --popover-foreground: #f4eee6;
-  --primary: #ffb52e;
-  --primary-foreground: #241602;
-  --secondary: #26221e;
-  --secondary-foreground: #f4eee6;
-  --muted: #26221e;
-  --muted-foreground: #a0968a;
-  --accent: #26221e;
-  --accent-foreground: #f4eee6;
-  --destructive: #ff6a58;
-  --border: #2c2722;
-  --input: #332d27;
-  --ring: #ffb52e;
-  --chart-1: #ffb52e;
-  --chart-2: #7ea8ff;
-  --chart-3: #4cd787;
-  --chart-4: #ff6a58;
-  --chart-5: #a0968a;
+  --background: #111113;
+  --foreground: #ededef;
+  --card: #18181a;
+  --card-foreground: #ededef;
+  --popover: #18181a;
+  --popover-foreground: #ededef;
+  --primary: #ededef;
+  --primary-foreground: #111113;
+  --secondary: #1e1e21;
+  --secondary-foreground: #ededef;
+  --muted: #1e1e21;
+  --muted-foreground: #8e8e97;
+  --accent: #27272b;
+  --accent-foreground: #ededef;
+  --destructive: #f2685f;
+  --border: #27272b;
+  --input: #2a2a2e;
+  --ring: #7aa7ff;
+  --chart-1: #7aa7ff;
+  --chart-2: #4fc3b5;
+  --chart-3: #a78bfa;
+  --chart-4: #f0a04b;
+  --chart-5: #8e8e97;
 }
 
 @theme inline {
-  --font-sans: "Onest Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-sans: "Geist Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", sans-serif, "Apple Color Emoji", "Segoe UI Emoji";
+  --font-mono: "Geist Mono Variable", ui-monospace, SFMono-Regular, "Cascadia Code", "JetBrains Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  /* Corners: small and even (4, 6, 8, 10, 12, 16 px), the app's scale. */
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) + 4px);
+  --radius-xl: calc(var(--radius) + 2px);
+  --radius-2xl: calc(var(--radius) + 4px);
+  --radius-3xl: calc(var(--radius) + 8px);
+  /* What sits on the page (a card) is held by its hairline; the shadow under it is barely there. */
+  --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.04);
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
@@ -103,5 +114,6 @@
   }
   body {
     @apply bg-background font-sans text-foreground antialiased;
+    letter-spacing: -0.006em;
   }
 }

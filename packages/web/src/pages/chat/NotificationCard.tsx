@@ -36,7 +36,7 @@ export async function sendFeedback(id: string, value: Feedback): Promise<boolean
 
 /** What a digest drew on: chips that open the schedule's task, the agent or the channel. `bare`: under a chat bubble, not inside a card. */
 export function Sources({ sources, bare }: { sources: NotificationSource[]; bare?: boolean }) {
-  const chip = "rounded-full border border-border px-2 py-0.5 text-muted";
+  const chip = "rounded-md border border-border px-2 py-0.5 text-muted";
   return (
     <div className={cx("flex flex-wrap items-center gap-1.5 text-[11.5px]", bare ? "px-1" : "mt-2.5 border-t border-hairline pt-2")}>
       <span className="text-muted">{t("notifications.sources")}</span>
@@ -142,13 +142,13 @@ export function NotificationCard({ part, taskId }: { part: Part; taskId?: string
       {(long || taskId) && (
         <div className="mt-2 flex items-center gap-3 text-xs">
           {long && (
-            <button type="button" onClick={() => setAll((v) => !v)} className="text-accent-text hover:underline">
+            <button type="button" onClick={() => setAll((v) => !v)} className="text-link hover:underline">
               {all ? t("notifications.showLess") : t("notifications.showAll")}
             </button>
           )}
           <span className="flex-1" />
           {taskId && (
-            <Link href={`/tasks/${taskId}`} className="text-accent-text underline decoration-border underline-offset-2 hover:decoration-current">
+            <Link href={`/tasks/${taskId}`} className="text-link underline decoration-border underline-offset-2 hover:decoration-current">
               {t("notifications.toTask")}
             </Link>
           )}

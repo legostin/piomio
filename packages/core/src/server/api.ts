@@ -9,7 +9,7 @@ import { join } from "node:path";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { WebSocket } from "ws";
 import type { AgentDef, LibraryKind, SpendPeriod, TaskStatus } from "@piomio/shared";
-import { formatBrainRef, GROUP_MAX_MEMBERS, GROUP_MIN_MEMBERS, isWorkKind, LOCALES, parseBrainRef, SPEND_PERIODS, type Locale, type ThinkingPatch } from "@piomio/shared";
+import { exactStarters, formatBrainRef, GROUP_MAX_MEMBERS, GROUP_MIN_MEMBERS, isWorkKind, LOCALES, parseBrainRef, SPEND_PERIODS, STARTER_MAX_LENGTH, STARTERS_MAX, type Locale, type ThinkingPatch } from "@piomio/shared";
 import { hubLocale, localizePluginValue, requestLocale, tFor } from "../i18n.ts";
 import type { Hub } from "../app.ts";
 import { toUiEvent } from "../bus.ts";
@@ -395,6 +395,14 @@ export async function registerApi(api: FastifyInstance, hub: Hub, opts: ApiOptio
     // Code mode as the form sends it: "off" (or anything else) clears it; the kept tools are name globs.
     if ("codeMode" in b) b.codeMode = b.codeMode === "beside" || b.codeMode === "first" ? b.codeMode : undefined;
     if ("codeKeep" in b) b.codeKeep = Array.isArray(b.codeKeep) ? [...new Set(b.codeKeep.map(String).filter((g) => /^[a-zA-Z0-9_*-]{1,64}$/.test(g)))] : undefined;
+    // The model from before thinking presets: null or a blank one takes it away.
+    if ("model" in b) b.model = typeof b.model === "string" && b.model.trim() ? b.model.trim() : undefined;
+    // Starters as the form sends them, in the reader's language like the name: all of them fit, or nothing is saved ([] or null: none).
+    if ("starters" in b) {
+      const starters = exactStarters(b.starters);
+      if (!starters) throw new HttpError(400, "agent.badStarters", { max: STARTERS_MAX, length: STARTER_MAX_LENGTH });
+      b.starters = starters;
+    }
     const agent: AgentDef = b.markdown ? agentFromMarkdown(id, b.markdown, "user") : { ...patchAgent(base, b, requestLocale(req)), id, source: "user" };
     return hub.saveAgent(agent, "user");
   });
@@ -622,6 +630,17 @@ export async function registerApi(api: FastifyInstance, hub: Hub, opts: ApiOptio
   api.get("/api/skills", async () => {
     const held = hub.skills.holders?.all() ?? new Map<string, string[]>();
     return hub.skills.list().map((s) => ({ ...s, agents: held.get(s.name) ?? [], script: s.taught && readSkillScript(s) !== undefined }));
+  });
+  // Who has a skill, set by the person on an agent's page (the chat has hub_skill_assign): the whole new list, [] = the whole team.
+  api.put("/api/skills/:name/agents", async (req) => {
+    const name = (req.params as { name: string }).name;
+    if (!hub.skills.get(name)) throw new HttpError(404, "skills.notFound");
+    const asked = (req.body as { agents?: unknown } | undefined)?.agents;
+    if (!Array.isArray(asked) || asked.some((a) => typeof a !== "string")) throw new HttpError(400, "skills.badAgents");
+    const agents = [...new Set((asked as string[]).map((a) => a.trim().toLowerCase()).filter(Boolean))];
+    if (agents.some((id) => !hub.agents.get(id))) throw new HttpError(400, "agent.notFound");
+    hub.assignSkill(name, agents, "user");
+    return { name, agents };
   });
   // The hub's own commands first, then the skills' (one named like a hub command is the hub's).
   api.get("/api/commands", async (req) => {

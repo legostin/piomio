@@ -97,8 +97,9 @@ const FIELDS: Record<string, JsonSchema> = {
     description:
       "What it listens to, instead of kind and its fields (see trigger_sources): at most one built-in source, time.cron { cron } or { times, weekdays }, time.at { at }, web.page { url, selector?, jsonPath?, intervalMinutes? } or web.webhook { verify? }, and subscriptions to other sources' signal types. " +
       "where (other sources only; filter a built-in source's signals in the script) keeps a signal by its fields: { path: 'data.from', eq | ne | contains | matches | in | exists | gt | lt: … }, combined with { all: [...] }, { any: [...] }, { not: … }; matches is a regular expression without backreferences or lookaround (flag i allowed). " +
+      "idleMinutes (other sources only): the entry counts only when this trigger's last run, by any of its conditions, was at least that many minutes ago, or it never ran; e.g. a daily cron plus { type: 'hub.started', idleMinutes: 1440 } runs every day, and at a start when a day went by without a run. " +
       "update replaces the whole list; null clears it.",
-    items: { type: "object", properties: { type: { type: "string" }, config: { type: "object" }, where: { type: "object" } }, required: ["type"] },
+    items: { type: "object", properties: { type: { type: "string" }, config: { type: "object" }, where: { type: "object" }, idleMinutes: { type: "integer", minimum: 1 } }, required: ["type"] },
   },
   batch: {
     type: "object",

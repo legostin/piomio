@@ -26,9 +26,8 @@ export function defaultAvatar(id: string): AgentAvatar {
 // ---------- how the web UI and the phone app draw it (the same geometry on both) ----------
 
 /**
- * Each agent is a little candy with eyes: its shape, filled with its colour as a gradient (the light at the top, the
- * body at the bottom), and a face. The face is not stored: it comes from the agent's id, so it never changes and every
- * agent, old ones included, has one.
+ * Each agent is a flat shape in its colour with two eyes. The face is not stored: it comes from the agent's id, so it
+ * never changes and every agent, old ones included, has one.
  */
 export const AVATAR_FACES = ["look", "glance", "up", "wide", "happy", "wink"] as const;
 export type AvatarFace = (typeof AVATAR_FACES)[number];
@@ -38,19 +37,24 @@ export function avatarFace(id: string): AvatarFace {
   return AVATAR_FACES[(hash(id) >>> 16) % AVATAR_FACES.length];
 }
 
-/** The candy palette: the colour at the top of the shape and at its bottom. */
-export const AVATAR_PALETTE: Record<AvatarColor, { top: string; bottom: string }> = {
-  teal: { top: "#4fd8c4", bottom: "#0e9384" },
-  blue: { top: "#6aa8ff", bottom: "#2563eb" },
-  indigo: { top: "#8f97ff", bottom: "#4f46e5" },
-  violet: { top: "#c08bff", bottom: "#7c3aed" },
-  pink: { top: "#ff8fc8", bottom: "#db2777" },
-  red: { top: "#ff8a80", bottom: "#dc2626" },
-  orange: { top: "#ffb067", bottom: "#ea580c" },
-  amber: { top: "#ffd45e", bottom: "#dd8500" },
-  green: { top: "#7be495", bottom: "#16a34a" },
-  slate: { top: "#a3b1c6", bottom: "#475569" },
-};
+/**
+ * The palette. Avatars are flat now: `bottom` is the colour, and `top` equals it (the pair is kept for callers that
+ * still draw a gradient from one to the other).
+ */
+export const AVATAR_PALETTE: Record<AvatarColor, { top: string; bottom: string }> = Object.fromEntries(
+  Object.entries({
+    teal: "#12a594",
+    blue: "#3e7bea",
+    indigo: "#5b5bd6",
+    violet: "#8e4ec6",
+    pink: "#d6409f",
+    red: "#e5484d",
+    orange: "#ef6c2a",
+    amber: "#e2a00b",
+    green: "#30a46c",
+    slate: "#6b7280",
+  } satisfies Record<AvatarColor, string>).map(([k, v]) => [k, { top: v, bottom: v }]),
+) as Record<AvatarColor, { top: string; bottom: string }>;
 
 /** Where the eyes sit in each shape's 40×40 box: their height, half the distance between them, and their radius. */
 export const AVATAR_EYES: Record<AvatarShape, { y: number; dx: number; r: number }> = {

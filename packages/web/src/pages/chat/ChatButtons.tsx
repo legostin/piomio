@@ -39,12 +39,12 @@ export function Choices({ part, messageId }: { part: Extract<MessagePart, { type
           disabled={done || busy !== undefined}
           onClick={() => void choose(i)}
           className={cx(
-            "press inline-flex h-9 items-center gap-1.5 rounded-full px-4 text-sm font-medium select-none",
+            "press inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-[13.5px] font-medium select-none",
             part.chosen === i
               ? "candy"
               : done
                 ? "border border-hairline text-muted opacity-45"
-                : "border border-accent/45 bg-surface text-accent-text shadow-[0_1px_2px_rgb(70_45_10/0.06)] hover:-translate-y-px hover:border-accent hover:bg-accent-soft hover:shadow-card",
+                : "border border-border bg-surface text-fg hover:border-muted/60 hover:bg-row-hover",
           )}
         >
           {busy === i ? <Spinner size={14} className="text-current" /> : part.chosen === i ? <Check className="animate-pop size-4" strokeWidth={2.6} /> : null}
@@ -84,7 +84,7 @@ export function FeedCard({ feedId }: { feedId: string }) {
   const button = "press flex flex-1 items-center justify-center gap-1.5 px-2 py-2.5 text-[13px] font-medium text-fg hover:bg-surface-2 disabled:opacity-50";
 
   return (
-    <div className="w-full max-w-md overflow-hidden rounded-[22px] border border-hairline bg-surface shadow-card">
+    <div className="w-full max-w-md overflow-hidden rounded-xl border border-hairline bg-surface shadow-card">
       <Link href={feedPath(feed.id)} className="group flex items-start gap-3 p-3.5 transition-colors hover:bg-surface-2/60">
         <ChannelTile feedId={feed.id} size={44} running={!!feed.runningTaskId} paused={!feed.enabled} />
         <span className="min-w-0 flex-1">
@@ -99,12 +99,12 @@ export function FeedCard({ feedId }: { feedId: string }) {
             key={c}
             type="button"
             onClick={() => act(() => updateFeed(feed.id, CADENCES[c]))}
-            className={cx("press h-8 rounded-full px-3 text-[13px] font-medium", cadence === c ? "candy" : "bg-surface-2 text-muted hover:text-fg")}
+            className={cx("press h-8 rounded-lg px-3 text-[13px] font-medium", cadence === c ? "candy" : "bg-surface-2 text-muted hover:text-fg")}
           >
             {t(CADENCE_LABEL[c])}
           </button>
         ))}
-        {!cadence && <span className="candy flex h-8 items-center rounded-full px-3 text-[13px] font-medium">{feed.times.join(", ")}</span>}
+        {!cadence && <span className="candy flex h-8 items-center rounded-lg px-3 text-[13px] font-medium">{feed.times.join(", ")}</span>}
       </div>
       <div className="flex divide-x divide-border border-t border-border">
         <button type="button" className={button} disabled={!!feed.runningTaskId} onClick={() => act(() => runFeed(feed.id))}>

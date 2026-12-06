@@ -104,7 +104,7 @@ function RunDetail({ run, tz }: { run: TriggerRun; tz: string }) {
         </p>
       )}
       {run.taskId && (
-        <Link href={`/tasks/${encodeURIComponent(run.taskId)}`} className="inline-flex items-center gap-1 self-start text-sm font-medium text-accent-text hover:underline">
+        <Link href={`/tasks/${encodeURIComponent(run.taskId)}`} className="inline-flex items-center gap-1 self-start text-sm font-medium text-link hover:underline">
           {t("triggers.run.openTask")}
           {run.taskStatus ? <span className="font-normal text-muted">· {taskStatus(run.taskStatus).label}</span> : null}
           <ChevronRight className="size-3.5" />

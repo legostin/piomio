@@ -241,7 +241,7 @@ export function TriggerForm({ initial, list, onClose, onSaved }: { initial: Trig
                       type="button"
                       aria-pressed={on}
                       onClick={() => setWeekdays(on ? weekdays.filter((x) => x !== d) : [...weekdays, d])}
-                      className={cx("press h-8 rounded-full px-3 text-[13px] font-medium", on ? "bg-fg text-bg" : "bg-surface-2 text-muted hover:text-fg")}
+                      className={cx("press h-8 rounded-lg px-3 text-[13px] font-medium", on ? "bg-fg text-bg" : "bg-surface-2 text-muted hover:text-fg")}
                     >
                       {weekdayName(d)}
                     </button>

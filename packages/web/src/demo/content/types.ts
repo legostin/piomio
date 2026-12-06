@@ -13,7 +13,8 @@ export interface Line {
 
 export interface Cast {
   person: string;
-  team: Record<AgentId, { name: string; description: string }>;
+  /** `starters`: the three requests an agent's empty dialog offers (AgentDef.starters). */
+  team: Record<AgentId, { name: string; description: string; starters: string[] }>;
   machines: { home: string; laptop: string };
 }
 

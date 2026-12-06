@@ -1,30 +1,29 @@
 // The settings panel beside the chat: open or closed, which section it shows ("home" = the section list), and the
-// item of that section opened on a page of its own (a plugin of the Plugins catalog).
+// item of that section opened on a page of its own (a plugin of the Plugins catalog, an agent of the Agents list).
 
 import { navigate } from "wouter/use-browser-location";
 import { createStore } from "../lib/store";
 import { errorText } from "../lib/api";
 import type { PanelSection } from "../components/nav";
+import type { AgentTab } from "../lib/agent-settings";
 import { session } from "./app";
 import { startSetup } from "./ask";
 import { toast } from "./toast";
 import { t } from "../i18n";
 
-/** A one-off request for the section to act on as it opens (the section clears it). */
-export type PanelIntent = { kind: "agent.edit"; agentId: string };
-
 export interface PanelState {
   open: boolean;
   section: PanelSection | "home";
-  intent?: PanelIntent;
   /** The section's item open on its own page; Back returns to the section. */
   item?: string;
+  /** The tab of an item that has tabs (an agent's page). */
+  tab?: string;
 }
 
 export const panel = createStore<PanelState>({ open: false, section: "home" });
 
-export function openPanel(section: PanelSection | "home" = "home", intent?: PanelIntent): void {
-  panel.set({ open: true, section, intent });
+export function openPanel(section: PanelSection | "home" = "home"): void {
+  panel.set({ open: true, section });
 }
 
 /** One item of a section on its own page (a plugin: `openPanelItem("plugins", "weather")`). */
@@ -38,15 +37,11 @@ export function panelBack(): void {
 }
 
 export function closePanel(): void {
-  panel.set((p) => ({ ...p, open: false, intent: undefined }));
+  panel.set((p) => ({ ...p, open: false }));
 }
 
 export function togglePanel(): void {
-  panel.set((p) => (p.open ? { ...p, open: false, intent: undefined } : { open: true, section: "home" }));
-}
-
-export function clearPanelIntent(): void {
-  panel.set((p) => (p.intent ? { ...p, intent: undefined } : p));
+  panel.set((p) => (p.open ? { ...p, open: false } : { open: true, section: "home" }));
 }
 
 /**
@@ -60,7 +55,12 @@ export function addAgent(): void {
   startSetup("agent", navigate).catch((e) => toast(errorText(e), "error"));
 }
 
-/** An agent's settings: the Agents section with that agent's editor open. */
-export function editAgent(agentId: string): void {
-  openPanel("agents", { kind: "agent.edit", agentId });
+/** An agent's settings: its own page in the Agents section, on `tab` when one is named (Profile otherwise). */
+export function editAgent(agentId: string, tab?: AgentTab): void {
+  panel.set({ open: true, section: "agents", item: agentId, ...(tab ? { tab } : {}) });
+}
+
+/** The tab the open item shows now. */
+export function setPanelTab(tab: string): void {
+  panel.set((p) => (p.tab === tab ? p : { ...p, tab }));
 }

@@ -36,7 +36,7 @@ function Row({ e, open, onToggle, onOpenChat, dot }: { e: InboxEntry; open: bool
   return (
     <div id={rowDomId(e.id)}>
       <button type="button" onClick={onToggle} aria-expanded={open} className="flex w-full items-start gap-3 px-3 py-2.5 text-left hover:bg-surface-2/70">
-        <span className={cx("mt-2.5 size-1.5 shrink-0 rounded-full", dot ? "bg-accent" : "bg-transparent")} />
+        <span className={cx("mt-2.5 size-1.5 shrink-0 rounded-full", dot ? "bg-live" : "bg-transparent")} />
         <AgentAvatar avatar={a?.avatar} id={e.agentId} name={a?.name} size={28} />
         <span className="min-w-0 flex-1">
           <span className="block truncate text-sm font-medium">{e.title}</span>
@@ -67,12 +67,12 @@ function Row({ e, open, onToggle, onOpenChat, dot }: { e: InboxEntry; open: bool
               ))}
             <span className="flex-1" />
             {e.conversationId && (
-              <Link href={`/chat/${e.conversationId}`} onClick={onOpenChat} className="text-accent-text hover:underline">
+              <Link href={`/chat/${e.conversationId}`} onClick={onOpenChat} className="text-link hover:underline">
                 {t("inbox.openChat")}
               </Link>
             )}
             {e.taskId && e.kind !== "digest" && (
-              <Link href={`/tasks/${e.taskId}`} className="text-accent-text hover:underline">
+              <Link href={`/tasks/${e.taskId}`} className="text-link hover:underline">
                 {t("notifications.toTask")}
               </Link>
             )}
@@ -91,7 +91,7 @@ function BehindRow({ b, onOpenDigest }: { b: BehindEntry; onOpenDigest?: (id: st
     ? onOpenDigest
       ? tRich("inbox.why.inDigest", {
           title: (
-            <button type="button" onClick={() => onOpenDigest(digest.id)} className="text-accent-text hover:underline">
+            <button type="button" onClick={() => onOpenDigest(digest.id)} className="text-link hover:underline">
               {digest.title}
             </button>
           ),
@@ -261,7 +261,7 @@ export function InboxPage() {
         <div className="mb-4 flex items-center gap-2 rounded-xl border border-hairline bg-surface px-3 py-2 text-[13px] text-muted">
           <Sparkles className="size-4 shrink-0 text-accent-text" />
           <span className="min-w-0 flex-1">{view.next.time ? t("inbox.next", { time: view.next.time, n: view.next.count }) : t("inbox.nextNoTime", { n: view.next.count })}</span>
-          <button type="button" onClick={() => void collect()} disabled={collecting} className="shrink-0 font-medium text-accent-text hover:underline disabled:opacity-60">
+          <button type="button" onClick={() => void collect()} disabled={collecting} className="shrink-0 font-medium text-link hover:underline disabled:opacity-60">
             {t("inbox.collect")}
           </button>
         </div>

@@ -55,11 +55,11 @@ function Picker({ active, onPick }: { active: ChapterId; onPick: (id: ChapterId)
             data-chip={id}
             aria-selected={on}
             onClick={() => onPick(id)}
-            className={`flex shrink-0 items-baseline gap-2 rounded-full px-4 py-2 text-[14px] font-semibold whitespace-nowrap transition-all duration-300 ${
-              on ? "bg-fg text-bg shadow-[var(--shadow)]" : "bg-surface text-fg-2 shadow-[0_0_0_1px_var(--border)] hover:text-fg"
+            className={`flex shrink-0 items-baseline gap-2 rounded-lg px-3 py-1.5 text-[13.5px] font-medium whitespace-nowrap transition-colors duration-200 ${
+              on ? "bg-fg text-bg" : "bg-surface text-fg-2 edge hover:text-fg"
             }`}
           >
-            <span className={`font-display text-[11.5px] tracking-wide ${on ? "text-[var(--accent)]" : "text-accent-text"}`}>{t(`chapter.${id}.time`)}</span>
+            <span className={`font-mono text-[11.5px] ${on ? "opacity-60" : "text-muted"}`}>{t(`chapter.${id}.time`)}</span>
             {t(`chapter.${id}.chip`)}
           </button>
         );
@@ -104,16 +104,16 @@ export function Stage() {
 
   return (
     <section id="demo" className="relative overflow-hidden">
-      <div className="pointer-events-none absolute inset-x-0 top-[28%] -z-10 mx-auto h-[60%] max-w-[1100px] rounded-full bg-[radial-gradient(closest-side,var(--candy-glow),transparent)] opacity-60 blur-3xl" />
-      <div className="mx-auto max-w-[1320px] px-4 pt-8 pb-20 sm:px-6 sm:pt-9 lg:px-10 lg:pb-28">
+      <div className="mx-auto max-w-[1320px] px-4 pt-8 pb-16 sm:px-6 sm:pt-10 lg:px-10 lg:pb-24">
         <header className="mx-auto flex max-w-[72rem] flex-col items-center text-center">
-          <h1 className="font-display text-[clamp(1.7rem,3.2vw,2.75rem)] leading-[1.06] font-extrabold tracking-[-0.025em] text-balance">
-            {t("hero.titleLead")} <span className="marker whitespace-nowrap">{t("hero.titleMarker")}</span>
+          <h1 className="text-[clamp(1.8rem,3.4vw,2.9rem)] leading-[1.06] font-semibold tracking-[-0.035em] text-balance">
+            {/* The second half of the headline steps back to grey. */}
+            {t("hero.titleLead")} <span className="whitespace-nowrap text-muted">{t("hero.titleMarker")}</span>
           </h1>
-          <p className="mt-3 max-w-[66rem] text-[clamp(1rem,1.3vw,1.15rem)] leading-relaxed text-fg-2 text-pretty">{t("hero.lead")}</p>
+          <p className="mt-3 max-w-[60rem] text-[clamp(0.97rem,1.2vw,1.08rem)] leading-relaxed text-fg-2 text-pretty">{t("hero.lead")}</p>
           <div className="mt-5 flex flex-wrap items-center justify-center gap-x-3 gap-y-2">
             <DownloadButton />
-            <a href="#install" className="ghost hidden items-center gap-2 rounded-full px-5 py-3.5 text-[15px] font-semibold sm:inline-flex">
+            <a href="#install" className="ghost hidden h-11 items-center gap-2 rounded-lg px-5 text-[15px] font-medium sm:inline-flex">
               {t("hero.secondary")}
             </a>
           </div>
@@ -128,15 +128,15 @@ export function Stage() {
             className="h-[min(66svh,560px)] min-h-[420px] lg:h-[clamp(460px,calc(100svh_-_400px),700px)]"
             onEnded={() => setEnded({ id: chapter, at: Date.now() })}
           />
-          {wide === false && <button type="button" onClick={() => setStory(chapter)} aria-label={t("demo.tapToWatch")} className="absolute inset-x-0 top-10 bottom-0 rounded-b-[18px]" />}
+          {wide === false && <button type="button" onClick={() => setStory(chapter)} aria-label={t("demo.tapToWatch")} className="absolute inset-x-0 top-10 bottom-0 rounded-b-2xl" />}
         </div>
 
         <div className="mx-auto mt-6 max-w-[1140px]">
           <Picker active={chapter} onPick={setChapter} />
           <div className="mx-auto mt-6 flex max-w-[44rem] flex-col items-center text-center" aria-live="polite">
-            <h2 className="font-display text-[clamp(1.25rem,2.2vw,1.7rem)] leading-tight font-bold tracking-[-0.01em] text-balance">{t(`chapter.${chapter}.title`)}</h2>
-            <p className="mt-2.5 text-[16px] leading-relaxed text-fg-2 text-pretty">{t(`chapter.${chapter}.text`)}</p>
-            <button type="button" onClick={() => setStory(chapter)} className="mt-5 inline-flex items-center gap-2 rounded-full bg-fg px-5 py-3 text-[15px] font-semibold text-bg shadow-[var(--shadow)] lg:hidden">
+            <h2 className="text-[clamp(1.2rem,2vw,1.55rem)] leading-tight font-semibold tracking-[-0.025em] text-balance">{t(`chapter.${chapter}.title`)}</h2>
+            <p className="mt-2 text-[15.5px] leading-relaxed text-fg-2 text-pretty">{t(`chapter.${chapter}.text`)}</p>
+            <button type="button" onClick={() => setStory(chapter)} className="candy mt-5 inline-flex h-10 items-center gap-2 rounded-lg px-4 text-[14.5px] font-medium lg:hidden">
               <Play size={15} />
               {t("demo.fullScreen")}
             </button>

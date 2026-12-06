@@ -13,7 +13,7 @@ for (const panel of ["library", "page"]) {
     const dialog = page.getByRole("dialog");
     await expect(dialog).toBeVisible();
     for (const selector of ["html", "body", "#root"]) {
-      await expect(page.locator(selector)).toHaveCSS("background-color", "rgb(236, 231, 224)");
+      await expect(page.locator(selector)).toHaveCSS("background-color", "rgb(244, 244, 245)");
     }
     const strip = dialog.locator(".window-titlebar");
     await expect(strip).toHaveAttribute("data-tauri-drag-region", "");
@@ -24,7 +24,7 @@ for (const panel of ["library", "page"]) {
     expect(await dialog.evaluate(el => {
       const top = document.elementFromPoint(1, 1);
       return { y: el.getBoundingClientRect().y, covered: !!top && el.contains(top), opacity: getComputedStyle(el).opacity, background: getComputedStyle(top!).backgroundColor };
-    })).toEqual({ y: 0, covered: true, opacity: "1", background: "rgb(247, 244, 239)" });
+    })).toEqual({ y: 0, covered: true, opacity: "1", background: "rgb(255, 255, 255)" });
     await page.screenshot({ path: `output/playwright/${test.info().project.name}-${panel}-after.png`, animations: "disabled" });
     await close.click();
     await expect(dialog).toHaveCount(0);

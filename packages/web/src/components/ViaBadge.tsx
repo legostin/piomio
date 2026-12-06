@@ -64,7 +64,7 @@ export function ViaBadge({ via, className }: { via: IntegrationVia; className?: 
         aria-label={t("via.badgeLabel", { name: via.name })}
         onClick={toggle}
         onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && toggle(e)}
-        className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-border bg-surface-2 px-1.5 py-px text-[10.5px] leading-4 font-medium text-muted transition-colors hover:text-fg"
+        className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-border bg-surface-2 px-1.5 py-px text-[10.5px] leading-4 font-medium text-muted transition-colors hover:text-fg"
       >
         <Plug className="size-3" aria-hidden />
         {via.name}

@@ -23,6 +23,9 @@ const NAMED: Record<string, string> = {
   PageDown: "pagedown",
 };
 
+/** The agent's pointer in a 20×20 box, its tip at (3, 3): drawn twice, a white edge under the fill. */
+const POINTER = "M3 3 16.6 8.6 10.7 10.7 8.6 16.6Z";
+
 /** A key press as the backend's keys ("cmd+s", "enter"), or as text for a plain character; nothing for a bare modifier. */
 export function keyOf(e: { key: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean }): { keys: string } | { text: string } | null {
   if (["Meta", "Control", "Alt", "Shift", "CapsLock", "Dead", "Process", "Unidentified"].includes(e.key)) return null;
@@ -138,8 +141,15 @@ export function Screen({
       <div className="occ-pic">
         <img ref={imgRef} alt={frame?.title ?? ""} draggable={false} />
         {frame?.cursor && frame.width > 0 && frame.height > 0 && (
-          <div className="occ-cursor" style={{ left: `${(frame.cursor.x / frame.width) * 100}%`, top: `${(frame.cursor.y / frame.height) * 100}%` }}>
-            <i />
+          // The agent's pointer: an arrow with its tip on the spot and the agent's name beside it, on the side with room.
+          <div
+            className={`occ-cursor${frame.cursor.x > frame.width * 0.7 ? " is-left" : ""}${frame.cursor.y > frame.height * 0.85 ? " is-up" : ""}`}
+            style={{ left: `${(frame.cursor.x / frame.width) * 100}%`, top: `${(frame.cursor.y / frame.height) * 100}%` }}
+          >
+            <svg viewBox="0 0 20 20" aria-hidden="true">
+              <path d={POINTER} />
+              <path d={POINTER} />
+            </svg>
             {agentName && <b>{agentName}</b>}
           </div>
         )}

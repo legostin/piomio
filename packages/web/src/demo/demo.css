@@ -79,9 +79,9 @@
   max-width: 280px;
   padding: 0.45rem 0.75rem 0.45rem 2rem;
   border-radius: 1rem 1rem 1rem 0.3rem;
-  background: #1c1814;
-  color: #f7f4ef;
-  font: 500 13px/1.35 "Onest Variable", system-ui, sans-serif;
+  background: #18181b;
+  color: #fff;
+  font: 500 13px/1.35 "Geist Variable", system-ui, sans-serif;
   box-shadow: 0 10px 30px -10px rgb(0 0 0 / 0.45);
   pointer-events: none;
   opacity: 0;
@@ -99,7 +99,7 @@
   height: 0.7rem;
   margin-top: -0.35rem;
   border-radius: 50%;
-  background: #f4a11a;
+  background: #f59e0b;
   box-shadow: 0 0 0 4px rgb(244 161 26 / 0.3);
 }
 .demo-caption.is-in {
