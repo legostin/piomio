@@ -60,6 +60,8 @@ export interface WorkflowNode {
   onFail?: string;
   /** ship: how it delivers (default shipDefaults). */
   ship?: ShipOptions;
+  /** The computer the node runs on (default: the project's computer). */
+  machine?: string;
 }
 
 export interface WorkflowStage {
@@ -98,6 +100,8 @@ export interface JobRun {
   links?: { label: string; url: string }[];
   /** ship: its steps. */
   steps?: ShipStep[];
+  /** What the node's thinking cost, once known. */
+  cost?: { usd?: number; tokens?: number };
 }
 
 /** A task's way through its workflow. */
@@ -117,7 +121,10 @@ export interface WorkflowRun {
   stopped?: string;
 }
 
+export type ForgeKind = "github" | "gitlab" | "bitbucket";
+
 export interface ProjectMeta {
+  forge?: ForgeKind;
   version?: string;
   repoUrl?: string;
   stack?: string[];
@@ -144,7 +151,8 @@ export interface WorkflowProblem {
     | "noCommands"
     | "badOnFail"
     | "rounds"
-    | "noName";
+    | "noName"
+    | "machineNeedsRemote";
   params?: Record<string, string | number>;
 }
 
