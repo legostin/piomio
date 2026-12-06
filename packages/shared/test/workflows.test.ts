@@ -9,9 +9,7 @@ describe("validateWorkflow", () => {
     const w = wf([
       { id: "code", nodes: [{ id: "code", kind: "code", thinking: { brain: "claude-code", model: "opus", effort: "high" } }] },
       { id: "review", nodes: [{ id: "review", kind: "review", thinking: { brain: "codex" } }] },
-      { id: "ship", nodes: [{ id: "pr", kind: "pr" }] },
-      { id: "ci", nodes: [{ id: "ci", kind: "ci" }] },
-      { id: "merge", nodes: [{ id: "merge", kind: "merge" }] },
+      { id: "ship", nodes: [{ id: "ship", kind: "ship", ship: { pr: true, waitCi: true, merge: true } }] },
     ]);
     expect(validateWorkflow(w, { remote: true })).toEqual([]);
   });
@@ -24,13 +22,14 @@ describe("validateWorkflow", () => {
     expect(keys(w)).toEqual(expect.arrayContaining(["duplicateId", "twoWriters", "emptyStage"]));
   });
 
-  it("keeps pr, ci and merge alone in their stages, after a PR", () => {
-    expect(keys(wf([{ id: "a", nodes: [{ id: "c", kind: "code" }] }, { id: "b", nodes: [{ id: "ci", kind: "ci" }] }]))).toContain("needsPr");
-    expect(keys(wf([{ id: "a", nodes: [{ id: "p", kind: "pr" }, { id: "r", kind: "run", commands: ["npm test"] }] }]))).toContain("alone");
-    expect(keys(wf([{ id: "a", nodes: [{ id: "c", kind: "code" }] }, { id: "b", nodes: [{ id: "m", kind: "merge" }] }]))).toContain("needsPr");
-    // Without a remote a merge is local and needs no PR, but a PR cannot be opened.
-    expect(keys(wf([{ id: "a", nodes: [{ id: "c", kind: "code" }] }, { id: "b", nodes: [{ id: "m", kind: "merge" }] }]), false)).toEqual([]);
-    expect(keys(wf([{ id: "a", nodes: [{ id: "c", kind: "code" }] }, { id: "b", nodes: [{ id: "p", kind: "pr" }] }]), false)).toContain("noRemote");
+  it("keeps delivery alone in its stage, once, and PR/CI only with a remote", () => {
+    const ship = (o?: object) => ({ id: "ship", kind: "ship" as const, ...(o ? { ship: { pr: true, waitCi: true, merge: true, ...o } } : {}) });
+    expect(keys(wf([{ id: "a", nodes: [ship(), { id: "r", kind: "run", commands: ["npm test"] }] }]))).toContain("alone");
+    expect(keys(wf([{ id: "a", nodes: [ship()] }, { id: "b", nodes: [{ ...ship(), id: "ship-2" }] }]))).toContain("twoShips");
+    expect(keys(wf([{ id: "a", nodes: [ship({ pr: false })] }]))).toContain("needsPr");
+    expect(keys(wf([{ id: "a", nodes: [ship({ pr: true })] }]), false)).toContain("noRemote");
+    // Without a remote the default delivery is a local merge.
+    expect(keys(wf([{ id: "a", nodes: [{ id: "c", kind: "code" }] }, { id: "b", nodes: [ship()] }]), false)).toEqual([]);
   });
 
   it("wants commands on a run node and a known earlier stage in onFail", () => {
@@ -51,15 +50,13 @@ describe("reworkStage", () => {
   const w = wf([
     { id: "code", nodes: [{ id: "code", kind: "code" }] },
     { id: "checks", nodes: [{ id: "test", kind: "run", commands: ["npm test"] }, { id: "rev", kind: "review" }] },
-    { id: "ship", nodes: [{ id: "pr", kind: "pr" }] },
-    { id: "ci", nodes: [{ id: "ci", kind: "ci", onFail: "stop" }] },
+    { id: "ship", nodes: [{ id: "ship", kind: "ship", onFail: "stop" }] },
   ]);
   it("goes back to the nearest earlier stage with a code node by default", () => {
     expect(reworkStage(w.stages, 1, w.stages[1].nodes[0])).toBe(0);
-    expect(reworkStage(w.stages, 2, w.stages[2].nodes[0])).toBe(0);
   });
   it("stops where onFail says so or when there is no code stage before", () => {
-    expect(reworkStage(w.stages, 3, w.stages[3].nodes[0])).toBeUndefined();
+    expect(reworkStage(w.stages, 2, w.stages[2].nodes[0])).toBeUndefined();
     expect(reworkStage(w.stages, 0, w.stages[0].nodes[0])).toBeUndefined();
   });
 });
@@ -85,7 +82,8 @@ describe("workflow templates", () => {
   });
   it("code with Opus on high, review by Codex, then PR → CI → merge in Classic CI", () => {
     const w = workflowTemplates(ctx).find((x) => x.id === "classic-ci")!;
-    expect(w.stages.map((s) => s.id)).toEqual(["code", "checks", "review", "pr", "ci", "merge"]);
+    expect(w.stages.map((s) => s.id)).toEqual(["code", "checks", "review", "ship"]);
+    expect(w.stages[3].nodes[0].ship).toEqual({ pr: true, waitCi: true, merge: true, method: "squash" });
     expect(w.stages[0].nodes[0].thinking).toEqual({ brain: "claude-code", model: "opus", effort: "high" });
     expect(w.stages[2].nodes[0].thinking?.brain).toBe("codex");
     expect(w.stages[1].nodes[0].commands).toEqual(["test"]);
