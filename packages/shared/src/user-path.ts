@@ -49,21 +49,26 @@ export function mergeDirs(current: string | undefined, extra: string[], sep: str
 
 const pathOf = (env: Record<string, string | undefined>) => Object.entries(env).find(([k]) => k.toUpperCase() === "PATH")?.[1];
 
-/** Directories of the user's PATH the hub's own PATH lacks; empty when they cannot be read. */
-export async function readUserPath(o: UserPathOptions): Promise<string[]> {
+/**
+ * Directories of the user's PATH the hub's own PATH lacks; undefined when it cannot be read (the shell failed, hung or
+ * printed no PATH; no registry value could be read), which says nothing about the PATH itself.
+ */
+export async function readUserPath(o: UserPathOptions): Promise<string[] | undefined> {
   try {
     if (o.platform === "win32") {
       const keys = ["HKCU\\Environment", "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment"];
       const values = await Promise.all(keys.map((k) => o.run("reg", ["query", k, "/v", "Path"], SHELL_TIMEOUT_MS).then(parseRegPath, () => undefined)));
+      if (values.every((v) => v === undefined)) return undefined;
       const dirs = values.flatMap((v) => (v ? expandWinVars(v, o.env).split(";") : []));
       return mergeDirs(pathOf(o.env), dirs, ";");
     }
     // A login, interactive shell reads the files where nvm, Homebrew and npm add their directories.
     const shell = o.env.SHELL || (o.platform === "darwin" ? "/bin/zsh" : "/bin/sh");
     const out = await o.run(shell, ["-l", "-i", "-c", `printf '\\n${PATH_MARK}%s\\n' "$PATH"`], SHELL_TIMEOUT_MS);
-    return mergeDirs(pathOf(o.env), parseShellPath(out) ?? [], ":");
+    const dirs = parseShellPath(out);
+    return dirs && mergeDirs(pathOf(o.env), dirs, ":");
   } catch {
-    return [];
+    return undefined;
   }
 }
 
@@ -87,9 +92,13 @@ export class UserPath {
     return this.current;
   }
 
-  /** Reads the user's PATH again; true when the directories changed. */
+  /**
+   * Reads the user's PATH again; true when the directories changed. A read that fails keeps what the last one found:
+   * a hub that cannot start a shell (out of file descriptors, say) has not seen the CLIs move.
+   */
   async refresh(): Promise<boolean> {
     const next = await readUserPath(this.o);
+    if (next === undefined) return false;
     const changed = next.join("\n") !== this.current.join("\n");
     this.current = next;
     return changed;
