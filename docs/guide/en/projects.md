@@ -1,10 +1,10 @@
 ---
 title: Projects
 nav: Projects
-description: Agents working on the code of your git repositories (added from a folder picker or in the chat, archived when done), several tasks at once, each on its own branch in its own worktree; the Projects tab with a chat for each task, setup commands and what the first version does not do yet.
+description: Agents working on the code of your git repositories (added from a folder picker or in the chat, archived when done), several tasks at once, each on its own branch in its own worktree and through the project's workflow; tasks from the project's page, the Info panel, which agents may use a project, setup commands.
 ---
 
-A project is one of your git repositories that agents work on. Each task of a project gets its own branch and its own copy of the code (a git worktree), so several agents can work at once without getting in each other's way, and you look at each branch when it is ready. The **Projects** tab shows your projects, their tasks and, for each task, its chat.
+A project is one of your git repositories that agents work on. Each task of a project gets its own branch and its own copy of the code (a git worktree), so several agents can work at once without getting in each other's way. Each task goes through the project's [workflow](workflows.md): the code, then whatever the workflow adds (a review, the tests, a pull request, CI, a merge). The **Projects** tab shows your projects, their tasks and, for each task, its chat.
 
 ## Adding a project
 
@@ -24,11 +24,10 @@ Then tell the agent what the project needs, in your own words, and it sets it up
 
 - **setup**: commands that run once in each new worktree before the work starts, such as `npm ci`;
 - **run**: named commands of the project, such as `test` for `npm test`, listed with the project for agents;
-- **instructions** every task of the project gets ("run the tests before you commit");
-- the **lead** agent and the agents that take the project's tasks;
+- a **description** of what the project is, and its **working principles**: every task of the project gets both ("run the tests before you commit");
+- the **lead** agent and the agents with access to it (see [Who can use a project](#who-can-use-a-project));
+- its [workflows](workflows.md);
 - how many tasks work at once (1–10).
-
-The **New task** button on a project's page opens the lead's chat (or your default agent's) with the request typed, and the agent asks the rest.
 
 ### Setup commands ask first
 
@@ -40,7 +39,9 @@ The same goes for run commands: new or changed ones show a card with the exact c
 
 ## Tasks
 
-Ask for the change: "in the site project, fix the broken footer links". The agent starts a task: it works on its own branch (`piomio/<words from the title>-…`) in its own worktree on the project's computer and reports back in the chat where you asked. Two independent changes become two tasks that run side by side.
+Ask for the change: "in the site project, fix the broken footer links". The agent starts a task: it works on its own branch (`piomio/<words from the title>-…`) in its own worktree on the project's computer, goes through the project's default workflow (or the one you named: "…through Classic CI"), and reports back in the chat where you asked. Two independent changes become two tasks that run side by side.
+
+The project's page has the same at the top: write what should be done, pick the workflow and the agent if you want others than the default ones, and send. The task starts with no chat needed; its chat opens from its row.
 
 The **Projects** tab groups a project's tasks by what they need: **Needs you** first, then **Working**, **Queued** and **Done**. The column on the left lists each project's open tasks under it, each with the mark of the brain it thinks with (Claude Code, Codex, Kimi) and a dot when it needs you or is at work.
 
@@ -50,9 +51,17 @@ A task's agent works with its own brain (Claude Code, Codex, Kimi Code or anothe
 
 Write in the chat to steer it. Words you send while it works reach it in the middle of its turn. A task that asks you something moves to **Needs you** and reads **awaiting reply** until you answer.
 
-When the agent finishes, the task is **Done**: its result goes back to the chat where the task was started, and its work stays on its branch. Write to a finished task and it goes on, on the same branch.
+When the last stage of its workflow passes, the task is **Done**: its result goes back to the chat where the task was started. With the **Quick** workflow the work stays on its branch; a workflow that ships merges it and removes the branch and the worktree. Write to a finished task and it goes on. What happens when a stage fails is in [Workflows](workflows.md#when-a-stage-fails).
 
 The agent's tools go through the same checks as everywhere else in Piomio: auto mode or an approval card, as you have set it up.
+
+## Project info
+
+The **Info** button at the top of a project's page opens a panel on the right: the description, the working principles, the version, the repository's address, the stack, links and notes, the computer and folder, the base branch and how many of its tasks are at work, need you, are done or failed. Piomio reads the version (from `package.json`, `Cargo.toml`, `pyproject.toml` or the latest `v…` tag), the address and the stack from the repository each time the panel opens; what you set yourself wins. Change any of it there, or in the chat: "the site project is our marketing site on Astro", "add the staging link to the site project".
+
+## Who can use a project
+
+A project lists the agents that may use it: see it and its tasks, start tasks on it and change its workflows. A new project starts with your default agent (the assistant) and the agent that made it. To any other agent the project does not exist. Change the list in the chat: "let the developer agent work on the site project". Projects made before this version have no list and are open to every agent until you set one.
 
 ## Archive, restore, delete
 
@@ -64,8 +73,8 @@ An archived project leaves the list and waits under **Archive** at the bottom of
 
 In the chat: "archive the site project", "archive it and delete its branches", "bring the site project back", "delete the site project for good". Archiving and deleting show a card with the same words first.
 
-## What the first version does not do
+## What it does not do yet
 
-- There is no merge or pull request for project tasks yet: look at the branch yourself and merge it as you usually do.
+- Pull requests and CI work with GitHub only.
 - Projects work on Mac and Linux computers; a Windows computer is refused for now.
 - No "open in editor" yet: open the worktree's folder yourself.
