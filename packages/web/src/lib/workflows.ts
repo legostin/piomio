@@ -3,7 +3,7 @@
 // (immutable: each returns a new workflow) and its undo history. The checks themselves are shared with the hub
 // (@piomio/shared/workflows). Design: docs/superpowers/specs/2026-12-06-project-workflows-design.md.
 
-import { MAX_NODES, MAX_STAGES, nodeThinks, type JobRun, type JobStatus, type Workflow, type WorkflowNode, type WorkflowNodeKind, type WorkflowProblem, type WorkflowRun, type WorkflowStage } from "@piomio/shared/workflows";
+import { MAX_NODES, MAX_STAGES, nodeThinks, shipDefaults, type JobRun, type ShipStep, type JobStatus, type Workflow, type WorkflowNode, type WorkflowNodeKind, type WorkflowProblem, type WorkflowRun, type WorkflowStage } from "@piomio/shared/workflows";
 
 // ---------- how things stand ----------
 
@@ -110,7 +110,7 @@ export interface WorkflowDiff {
   changed: number;
 }
 
-const NODE_FIELDS: Array<keyof WorkflowNode> = ["kind", "title", "agent", "thinking", "prompt", "commands", "allowFailure", "onFail", "method"];
+const NODE_FIELDS: Array<keyof WorkflowNode> = ["kind", "title", "agent", "thinking", "prompt", "commands", "allowFailure", "onFail", "ship"];
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
 /** What `after` changes in `before`, node by node (by id). With no `before`, everything is added. */
@@ -194,20 +194,25 @@ const nodeIds = (w: Workflow) => w.stages.flatMap((s) => s.nodes.map((n) => n.id
 const stageIds = (w: Workflow) => w.stages.map((s) => s.id);
 const RUN_FIRST = ["test", "typecheck", "lint", "build"];
 
-/** A new node of a kind, with what it needs to be valid where that is known (a run node's project commands). */
-export function newNode(w: Workflow, kind: WorkflowNodeKind, project?: { run?: Record<string, string> }): WorkflowNode {
+export interface ProjectLike {
+  run?: Record<string, string>;
+  remote?: boolean;
+}
+
+/** A new node of a kind, with what it needs to be valid where that is known (a script's project commands, how to ship). */
+export function newNode(w: Workflow, kind: WorkflowNodeKind, project?: ProjectLike): WorkflowNode {
   const node: WorkflowNode = { id: uniqueId(nodeIds(w), kind), kind };
   if (kind === "run") {
     const run = project?.run ?? {};
     const pick = RUN_FIRST.find((k) => run[k]) ?? Object.keys(run)[0];
     node.commands = pick ? [pick] : [];
   }
-  if (kind === "merge") node.method = "squash";
+  if (kind === "ship") node.ship = shipDefaults(!!project?.remote);
   return node;
 }
 
 /** A new stage holding one new node, put at `at` (0 = first). */
-export function insertStage(w: Workflow, at: number, kind: WorkflowNodeKind, project?: { run?: Record<string, string> }): { workflow: Workflow; node: string } {
+export function insertStage(w: Workflow, at: number, kind: WorkflowNodeKind, project?: ProjectLike): { workflow: Workflow; node: string } {
   const node = newNode(w, kind, project);
   const stage: WorkflowStage = { id: uniqueId(stageIds(w), kind), nodes: [node] };
   const stages = [...w.stages];
@@ -216,7 +221,7 @@ export function insertStage(w: Workflow, at: number, kind: WorkflowNodeKind, pro
 }
 
 /** A new node in a stage, beside the ones there (they run in parallel). */
-export function insertNode(w: Workflow, stage: number, kind: WorkflowNodeKind, project?: { run?: Record<string, string> }): { workflow: Workflow; node: string } {
+export function insertNode(w: Workflow, stage: number, kind: WorkflowNodeKind, project?: ProjectLike): { workflow: Workflow; node: string } {
   const node = newNode(w, kind, project);
   return { workflow: { ...w, stages: w.stages.map((s, i) => (i === stage ? { ...s, nodes: [...s.nodes, node] } : s)) }, node: node.id };
 }
@@ -302,7 +307,7 @@ export function patchNode(w: Workflow, id: string, patch: Partial<WorkflowNode>)
         if (patch.kind && patch.kind !== n.kind) {
           if (!nodeThinks(patch.kind)) for (const k of ["agent", "thinking", "prompt"]) delete next[k];
           if (patch.kind !== "run") delete next.commands;
-          if (patch.kind !== "merge") delete next.method;
+          if (patch.kind !== "ship") delete next.ship;
         }
         return next as unknown as WorkflowNode;
       }),
@@ -357,12 +362,48 @@ export function cleanWorkflow(w: Workflow): Workflow {
 
 export const canAddStage = (w: Workflow): boolean => w.stages.length < MAX_STAGES;
 export const canAddNode = (s: WorkflowStage): boolean => s.nodes.length < MAX_NODES;
-/** pr, ci and merge stand alone in their stage: no parallel node beside them, and they join no stage with others. */
-export const aloneKind = (k: WorkflowNodeKind): boolean => k === "pr" || k === "ci" || k === "merge";
+/** Ship stands alone in its stage: no parallel node beside it, and it joins no stage with others. */
+export const aloneKind = (k: WorkflowNodeKind): boolean => k === "ship";
+
+/**
+ * A ship node's steps as its progress line shows them: the run's own once it reports them, else the ones its options
+ * mean (commit, then push and PR, CI, merge), each pending.
+ */
+export function shipSteps(node: WorkflowNode, job: JobRun | undefined, remote: boolean): ShipStep[] {
+  if (job?.steps?.length) return job.steps;
+  const o = node.ship ?? shipDefaults(remote);
+  const ids: ShipStep["id"][] = ["commit"];
+  if (o.pr) ids.push("push", "pr");
+  if (o.pr && o.waitCi) ids.push("ci");
+  if (o.merge) ids.push("merge");
+  return ids.map((id) => ({ id, status: "pending" }));
+}
 
 /** The problems that belong to a stage (its own, not its nodes'), or to one node. */
 export function problemsOf(list: readonly WorkflowProblem[], stage: string, node?: string): WorkflowProblem[] {
   return list.filter((p) => p.stage === stage && (node === undefined ? p.node === undefined : p.node === node));
+}
+
+// ---------- cost ----------
+
+/** "$0.42", "<$0.01", or "38k tok" when only tokens are known; undefined when nothing is. */
+export function formatCost(cost: JobRun["cost"] | undefined): string | undefined {
+  if (!cost) return undefined;
+  if (cost.usd !== undefined) return cost.usd > 0 && cost.usd < 0.01 ? "<$0.01" : "$" + cost.usd.toFixed(2);
+  if (cost.tokens !== undefined) return cost.tokens >= 1000 ? Math.round(cost.tokens / 1000) + "k tok" : cost.tokens + " tok";
+  return undefined;
+}
+
+/** A run's cost so far: dollars where known, tokens beside them. */
+export function totalCost(jobs: Record<string, JobRun> | undefined): JobRun["cost"] | undefined {
+  let usd: number | undefined;
+  let tokens: number | undefined;
+  for (const j of Object.values(jobs ?? {})) {
+    if (j.cost?.usd !== undefined) usd = (usd ?? 0) + j.cost.usd;
+    if (j.cost?.tokens !== undefined) tokens = (tokens ?? 0) + j.cost.tokens;
+  }
+  if (usd === undefined && tokens === undefined) return undefined;
+  return { ...(usd !== undefined ? { usd } : {}), ...(tokens !== undefined ? { tokens } : {}) };
 }
 
 // ---------- undo ----------

@@ -7,6 +7,8 @@ import {
   diffIsEmpty,
   diffWorkflows,
   failingLines,
+  formatCost,
+  totalCost,
   focusNode,
   historyOf,
   insertNode,
@@ -22,6 +24,7 @@ import {
   removeNode,
   removeStage,
   runPosition,
+  shipSteps,
   shortDuration,
   splitNode,
   stageStatus,
@@ -36,9 +39,9 @@ const classic: Workflow = {
   stages: [
     { id: "code", nodes: [{ id: "code", kind: "code", thinking: { brain: "claude-code", model: "opus", effort: "high" } }] },
     { id: "review", nodes: [{ id: "review", kind: "review", thinking: { brain: "codex" } }] },
-    { id: "pr", nodes: [{ id: "pr", kind: "pr" }] },
-    { id: "ci", nodes: [{ id: "ci", kind: "ci" }] },
-    { id: "merge", nodes: [{ id: "merge", kind: "merge", method: "squash" }] },
+    { id: "checks", nodes: [{ id: "checks", kind: "run", commands: ["test"] }] },
+    { id: "you", nodes: [{ id: "you", kind: "gate" }] },
+    { id: "ship", nodes: [{ id: "ship", kind: "ship", ship: { pr: true, waitCi: true, merge: true, method: "squash" } }] },
   ],
 };
 
@@ -77,11 +80,11 @@ describe("run position and focus", () => {
     expect(focusNode(r)).toBe("review");
   });
   it("a stopped run waits for the person", () => {
-    expect(runPosition(run({ at: 3, stopped: "CI timed out", jobs: { ci: { status: "pending", attempts: 1 } } })).status).toBe("waiting");
+    expect(runPosition(run({ at: 4, stopped: "CI timed out", jobs: { ship: { status: "pending", attempts: 1 } } })).status).toBe("waiting");
   });
   it("focuses the failed node over the current one", () => {
-    const r = run({ at: 3, jobs: { ci: { status: "failed", attempts: 1 }, merge: { status: "pending", attempts: 0 } } });
-    expect(focusNode(r)).toBe("ci");
+    const r = run({ at: 4, jobs: { checks: { status: "failed", attempts: 1 }, ship: { status: "pending", attempts: 0 } } });
+    expect(focusNode(r)).toBe("checks");
   });
   it("a finished run opens the code node", () => {
     const r = run({ at: 5 });
@@ -111,17 +114,17 @@ describe("diff of a proposal", () => {
       ...classic,
       stages: [
         { id: "code", nodes: [{ id: "code", kind: "code", thinking: { brain: "claude-code", model: "opus", effort: "xhigh" } }] },
-        { id: "checks", nodes: [{ id: "checks", kind: "run", commands: ["test"] }] },
+        { id: "lint", nodes: [{ id: "lint", kind: "run", commands: ["lint"] }] },
         { id: "review", nodes: [{ id: "review", kind: "review", thinking: { brain: "codex" } }, { id: "review-2", kind: "review" }] },
-        { id: "pr", nodes: [{ id: "pr", kind: "pr" }] },
-        { id: "merge", nodes: [{ id: "merge", kind: "merge", method: "squash" }] },
+        { id: "checks", nodes: [{ id: "checks", kind: "run", commands: ["test"] }] },
+        { id: "ship", nodes: [{ id: "ship", kind: "ship", ship: { pr: true, waitCi: true, merge: true, method: "squash" } }] },
       ],
     };
     const d = diffWorkflows(classic, after);
-    expect(d.stages.map((s) => `${s.stage.id}:${s.mark ?? "-"}`)).toEqual(["code:-", "checks:added", "review:-", "pr:-", "ci:removed", "merge:-"]);
+    expect(d.stages.map((s) => `${s.stage.id}:${s.mark ?? "-"}`)).toEqual(["code:-", "lint:added", "review:-", "checks:-", "you:removed", "ship:-"]);
     expect(d.stages[0].nodes[0]).toMatchObject({ mark: "changed", fields: ["thinking"] });
     expect(d.stages[2].nodes.map((n) => n.mark)).toEqual([undefined, "added"]);
-    expect(d.stages[4].nodes).toEqual([{ node: { id: "ci", kind: "ci" }, mark: "removed" }]);
+    expect(d.stages[4].nodes).toEqual([{ node: { id: "you", kind: "gate" }, mark: "removed" }]);
     expect([d.added, d.removed, d.changed]).toEqual([2, 1, 1]);
     expect(diffIsEmpty(d)).toBe(false);
   });
@@ -139,46 +142,59 @@ describe("diff of a proposal", () => {
   });
 });
 
+describe("ship steps", () => {
+  const ship = classic.stages[4].nodes[0];
+  it("are what its options mean until the run reports its own", () => {
+    expect(shipSteps(ship, undefined, true).map((s) => s.id)).toEqual(["commit", "push", "pr", "ci", "merge"]);
+    expect(shipSteps({ id: "s", kind: "ship" }, undefined, false).map((s) => s.id)).toEqual(["commit", "merge"]);
+    expect(shipSteps({ id: "s", kind: "ship", ship: { pr: true, waitCi: false, merge: false } }, undefined, true).map((s) => s.id)).toEqual(["commit", "push", "pr"]);
+    const steps = [{ id: "push" as const, status: "passed" as const }];
+    expect(shipSteps(ship, { status: "running", attempts: 1, steps }, true)).toBe(steps);
+  });
+});
+
 describe("builder edits", () => {
   it("makes ids the hub accepts and keeps them unique", () => {
     expect(uniqueId(["review"], "review")).toBe("review-2");
     expect(uniqueId(["review", "review-2"], "Review")).toBe("review-3");
-    expect(uniqueId([], "Ревью!")).toBe("step");
+    expect(uniqueId([], "\u0420\u0435\u0432\u044c\u044e!")).toBe("step");
     expect(uniqueId([], "x".repeat(40))).toHaveLength(28);
   });
   it("fills what a new node needs", () => {
     expect(newNode(classic, "run", { run: { dev: "npm run dev", test: "npm test" } })).toEqual({ id: "run", kind: "run", commands: ["test"] });
-    expect(newNode(classic, "merge")).toEqual({ id: "merge-2", kind: "merge", method: "squash" });
+    expect(newNode(classic, "ship", { remote: false })).toEqual({ id: "ship-2", kind: "ship", ship: { pr: false, waitCi: false, merge: true } });
+    expect(newNode(classic, "review")).toEqual({ id: "review-2", kind: "review" });
   });
   it("adds a stage between two and a parallel node in one", () => {
     const a = insertStage(classic, 1, "run", { run: { test: "npm test" } });
-    expect(a.workflow.stages.map((s) => s.id)).toEqual(["code", "run", "review", "pr", "ci", "merge"]);
+    expect(a.workflow.stages.map((s) => s.id)).toEqual(["code", "run", "review", "checks", "you", "ship"]);
     expect(a.node).toBe("run");
     const b = insertNode(a.workflow, 2, "review");
     expect(b.workflow.stages[2].nodes.map((n) => n.id)).toEqual(["review", "review-2"]);
     expect(validateWorkflow(b.workflow, { remote: true })).toEqual([]);
   });
   it("removes a node with its emptied stage and the onFail marks pointing there", () => {
-    const w = patchNode(classic, "ci", { onFail: "review" });
+    const w = patchNode(classic, "checks", { onFail: "review" });
     const out = removeNode(w, "review");
-    expect(out.stages.map((s) => s.id)).toEqual(["code", "pr", "ci", "merge"]);
-    expect(out.stages[2].nodes[0]).toEqual({ id: "ci", kind: "ci" });
+    expect(out.stages.map((s) => s.id)).toEqual(["code", "checks", "you", "ship"]);
+    expect(out.stages[1].nodes[0]).toEqual({ id: "checks", kind: "run", commands: ["test"] });
     expect(removeStage(classic, 0).stages).toHaveLength(4);
   });
   it("moves stages and nodes", () => {
-    expect(moveStage(classic, 1, 0).stages.map((s) => s.id)).toEqual(["review", "code", "pr", "ci", "merge"]);
+    expect(moveStage(classic, 1, 0).stages.map((s) => s.id)).toEqual(["review", "code", "checks", "you", "ship"]);
     const joined = moveNode(classic, "review", 0, 1);
     expect(joined.stages[0].nodes.map((n) => n.id)).toEqual(["code", "review"]);
     expect(joined.stages).toHaveLength(4);
     const split = splitNode(joined, "review", 1);
-    expect(split.stages.map((s) => s.nodes.map((n) => n.id).join("+"))).toEqual(["code", "review", "pr", "ci", "merge"]);
+    expect(split.stages.map((s) => s.nodes.map((n) => n.id).join("+"))).toEqual(["code", "review", "checks", "you", "ship"]);
     // A node alone in its stage moves with its stage.
-    expect(splitNode(classic, "merge", 0).stages[0].id).toBe("merge");
+    expect(splitNode(classic, "ship", 0).stages[0].id).toBe("ship");
   });
   it("patches nodes and stages; a kind change drops the old kind's fields", () => {
     const w = patchNode(classic, "review", { title: "Codex review", prompt: "" });
     expect(w.stages[1].nodes[0]).toEqual({ id: "review", kind: "review", title: "Codex review", thinking: { brain: "codex" } });
     expect(patchNode(classic, "review", { kind: "gate" }).stages[1].nodes[0]).toEqual({ id: "review", kind: "gate" });
+    expect(patchNode(classic, "ship", { kind: "run" }).stages[4].nodes[0]).toEqual({ id: "ship", kind: "run" });
     expect(patchStage(classic, 1, { title: "Eyes" }).stages[1].title).toBe("Eyes");
     expect(patchStage(patchStage(classic, 1, { title: "Eyes" }), 1, { title: " " }).stages[1]).not.toHaveProperty("title");
   });
@@ -213,5 +229,21 @@ describe("undo", () => {
     h = commit(h, 9);
     expect(h.future).toEqual([]);
     expect(undo(historyOf(0))).toEqual(historyOf(0));
+  });
+});
+
+describe("cost", () => {
+  it("reads dollars first, tokens otherwise, and adds a run up", () => {
+    expect(formatCost({ usd: 0.4166 })).toBe("$0.42");
+    expect(formatCost({ usd: 0.004, tokens: 900 })).toBe("<$0.01");
+    expect(formatCost({ tokens: 38_400 })).toBe("38k tok");
+    expect(formatCost(undefined)).toBeUndefined();
+    const jobs = {
+      a: { status: "passed" as const, attempts: 1, cost: { usd: 0.2, tokens: 1000 } },
+      b: { status: "passed" as const, attempts: 1, cost: { tokens: 500 } },
+      c: { status: "pending" as const, attempts: 0 },
+    };
+    expect(totalCost(jobs)).toEqual({ usd: 0.2, tokens: 1500 });
+    expect(totalCost({})).toBeUndefined();
   });
 });

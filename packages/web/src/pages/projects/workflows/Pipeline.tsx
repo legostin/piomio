@@ -4,12 +4,12 @@
 // the name, the brain and a status dot; a click opens the node). Timings and summaries show on hover.
 
 import { useEffect, useState } from "react";
-import type { JobRun, JobStatus, WorkflowNode, WorkflowStage } from "@piomio/shared/workflows";
+import type { ForgeKind, JobRun, JobStatus, ShipStep, WorkflowNode, WorkflowStage } from "@piomio/shared/workflows";
 import { nodeThinks } from "@piomio/shared/workflows";
-import { jobSeconds, jobStatus, shortDuration, stageStatus, type Mark } from "../../../lib/workflows";
+import { formatCost, jobSeconds, jobStatus, shipSteps, shortDuration, stageStatus, type Mark } from "../../../lib/workflows";
 import { cx } from "../../../components/ui";
 import { BrainMark } from "../BrainMark";
-import { brainId, KIND_ICON, nodeLabel, stageLabel, statusName } from "./kinds";
+import { brainId, KIND_ICON, nodeLabel, shipStepName, stageLabel, statusName } from "./kinds";
 
 const DOT: Record<JobStatus, string> = {
   pending: "bg-fg/20",
@@ -45,7 +45,7 @@ export function useNow(on: boolean, ms = 1000): number {
 export function nodeTip(n: WorkflowNode, job: JobRun | undefined, now: number): string {
   const s = job?.status ?? "pending";
   const sec = jobSeconds(job, now);
-  return [nodeLabel(n), statusName(s), sec !== undefined ? shortDuration(sec) : undefined, job?.summary].filter(Boolean).join(" · ");
+  return [nodeLabel(n), statusName(s), sec !== undefined ? shortDuration(sec) : undefined, formatCost(job?.cost), job?.summary].filter(Boolean).join(" · ");
 }
 
 const MARK_CHIP: Record<Mark, string> = {
@@ -75,20 +75,26 @@ interface StripProps {
   /** A proposal's diff: added, removed and changed nodes and stages. */
   marks?: Record<string, Mark>;
   stageMarks?: Record<string, Mark>;
+  /** The project has a GitHub remote (what a ship step's progress line lists before it runs). */
+  remote?: boolean;
+  forge?: ForgeKind;
   className?: string;
 }
 
 const GEOMETRY = {
   icons: { h: 24, gap: 4, stub: 6, link: 10, head: 0 },
   full: { h: 36, gap: 6, stub: 10, link: 18, head: 22 },
+  /** A run's chips carry a second line: the summary, or a ship step's progress. */
+  run: { h: 46, gap: 6, stub: 10, link: 18, head: 22 },
 } as const;
+const geometry = (size: StripSize, run: boolean) => GEOMETRY[size === "icons" ? "icons" : run ? "run" : "full"];
 
 export function PipelineStrip(props: StripProps) {
   const { stages, jobs, size } = props;
   const live = !!jobs && Object.values(jobs).some((j) => j.status === "running");
   const now = useNow(live && size !== "dots");
   if (size === "dots") return <Dots {...props} />;
-  const g = GEOMETRY[size];
+  const g = geometry(size, !!jobs);
   return (
     <div className={cx("flex items-start", props.className)} role="list">
       {stages.map((s, i) => {
@@ -110,8 +116,8 @@ export function PipelineStrip(props: StripProps) {
   );
 }
 
-function Column({ stage, index, jobs, at, size, selected, onSelect, marks, stageMarks, now }: StripProps & { stage: WorkflowStage; index: number; now: number }) {
-  const g = GEOMETRY[size as "icons" | "full"];
+function Column({ stage, index, jobs, at, size, selected, onSelect, marks, stageMarks, remote = true, forge, now }: StripProps & { stage: WorkflowStage; index: number; now: number }) {
+  const g = geometry(size, !!jobs);
   const many = stage.nodes.length > 1;
   const sm = stageMarks?.[stage.id];
   const current = at === index;
@@ -148,7 +154,7 @@ function Column({ stage, index, jobs, at, size, selected, onSelect, marks, stage
               </>
             )}
             {size === "full" ? (
-              <NodeChip node={n} job={jobs?.[n.id]} run={!!jobs} selected={selected === n.id} onSelect={onSelect} mark={marks?.[n.id]} now={now} fill={many} />
+              <NodeChip node={n} job={jobs?.[n.id]} run={!!jobs} selected={selected === n.id} onSelect={onSelect} mark={marks?.[n.id]} now={now} fill={many} remote={remote} forge={forge} />
             ) : (
               <NodeTile node={n} job={jobs?.[n.id]} run={!!jobs} mark={marks?.[n.id]} now={now} />
             )}
@@ -169,6 +175,8 @@ export function NodeChip({
   mark,
   now,
   fill,
+  remote = true,
+  forge,
 }: {
   node: WorkflowNode;
   job?: JobRun;
@@ -179,13 +187,17 @@ export function NodeChip({
   mark?: Mark;
   now: number;
   fill?: boolean;
+  remote?: boolean;
+  forge?: ForgeKind;
 }) {
   const Icon = KIND_ICON[node.kind];
   const status = job?.status ?? "pending";
   const brain = nodeThinks(node.kind) ? brainId(node.thinking?.brain) : undefined;
   const sec = run ? jobSeconds(job, now) : undefined;
+  const cost = formatCost(job?.cost);
   const cls = cx(
-    "node-chip flex h-9 max-w-[13rem] min-w-[6.5rem] items-center gap-2 rounded-lg border bg-surface px-2.5 text-left text-[12.5px] transition-[border-color,background-color,box-shadow] duration-200",
+    "node-chip flex max-w-[14rem] min-w-[7rem] items-center gap-2 rounded-lg border bg-surface px-2.5 text-left text-[12.5px] transition-[border-color,background-color,box-shadow] duration-200",
+    run ? "h-[46px]" : "h-9",
     fill && "w-full",
     mark ? MARK_CHIP[mark] : run ? (TONE_CHIP[status] ?? "border-hairline") : "border-hairline",
     selected && "border-fg/40 shadow-[0_0_0_3px_var(--hairline)]",
@@ -194,9 +206,19 @@ export function NodeChip({
   const body = (
     <>
       <Icon className={cx("size-3.5 shrink-0", run && status === "failed" ? "text-danger" : "text-muted")} aria-hidden />
-      <span className="node-label min-w-0 flex-1 truncate font-medium">{nodeLabel(node)}</span>
+      {run ? (
+        <span className="min-w-0 flex-1">
+          <span className="node-label block truncate leading-tight font-medium">{nodeLabel(node)}</span>
+          <span className="mt-0.5 block truncate text-[11px] leading-tight text-muted">
+            {node.kind === "ship" ? <ShipProgress steps={shipSteps(node, job, remote)} forge={forge} /> : (job?.summary ?? statusName(status))}
+          </span>
+        </span>
+      ) : (
+        <span className="node-label min-w-0 flex-1 truncate font-medium">{nodeLabel(node)}</span>
+      )}
       {brain && <BrainMark brain={brain} />}
       {run && sec !== undefined && (status === "running" || selected) && <span className="shrink-0 font-mono text-[10.5px] text-muted tabular-nums">{shortDuration(sec)}</span>}
+      {run && cost && status !== "running" && !selected && <span className="shrink-0 font-mono text-[10.5px] text-muted tabular-nums">{cost}</span>}
       {run && <StatusDot status={status} />}
     </>
   );
@@ -248,5 +270,29 @@ function Dots({ stages, jobs, at, className }: StripProps) {
         </span>
       ))}
     </span>
+  );
+}
+
+const GLYPH: Record<JobStatus, string> = { pending: "·", running: "●", passed: "✓", failed: "✗", waiting: "●", skipped: "–" };
+const GLYPH_TONE: Record<JobStatus, string> = {
+  pending: "text-muted/60",
+  running: "text-info animate-pulse",
+  passed: "text-success",
+  failed: "text-danger",
+  waiting: "text-warning",
+  skipped: "text-muted/60",
+};
+
+/** A ship step's progress in a line: "push ✓ · PR #41 ✓ · CI ● · merge ·". */
+export function ShipProgress({ steps, forge }: { steps: ShipStep[]; forge?: ForgeKind }) {
+  return (
+    <>
+      {steps.map((st, i) => (
+        <span key={st.id} className={cx(st.status === "pending" && "text-muted/70")}>
+          {i > 0 && <span className="text-muted/50"> · </span>}
+          {st.id === "pr" && st.summary ? st.summary : shipStepName(st.id, forge)} <span className={GLYPH_TONE[st.status]}>{GLYPH[st.status]}</span>
+        </span>
+      ))}
+    </>
   );
 }
