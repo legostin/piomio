@@ -98,6 +98,8 @@ export interface ToolResult {
     artifacts?: string[];
     status?: "awaiting_approval" | "denied";
     approvalId?: string;
+    /** A skill's script did run in this call (skill_run), stopped or not: the hub counts it as a use of the skill. */
+    ran?: boolean;
     /**
      * A plugin tool's cards for the reply (PluginContext.widgets.show): the hub turns each into a `widget` part of the
      * agent's message and drops them from the result the model reads. Kinds must be listed in contributes.widgets.

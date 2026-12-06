@@ -30,6 +30,7 @@ import { replicaVersionNote, UpdateError } from "../self-update.ts";
 import { isSetupStep, SETUP_STEPS } from "../setup.ts";
 import { sanitizeToolName } from "./registry.ts";
 import { checkSkillScript } from "../skill-scripts.ts";
+import { scheduleLine } from "../habits/hint.ts";
 import { checkSkillSave, deleteTaughtSkill, parseSkillSave, readSkillScript, saveTaughtSkill, skillSaveSummary, type SkillSave } from "../taught-skills.ts";
 import { hasSkill } from "../skills.ts";
 import { NATIVE_PERMISSION_TOOL } from "./native-permission.ts";
@@ -51,6 +52,7 @@ export const AGENT_SETTABLE = [
   "notifyRatePerHour",
   "brainConcurrency",
   "channelMirror",
+  "habits",
   "approvalMode",
   "voice",
   "transcription",
@@ -74,6 +76,8 @@ function isHubComputer(hub: Hub, name: string): boolean {
 const CARDS = new Set(["network_request", "secret_request", "plugin_setup", "agent_draft", "brain_login", "connect_device", "integration_connect"]);
 /** Tools that ask the person on a card of their own (what it installs, what it allows): no second card in front of it. */
 const OWN_CARD = new Set(["plugin_install", "permission_always", "skill_save", "agent_delete", "machine_commands", "agent_folder_add", "brain_connection_set", "secret_app"]);
+/** A change that only records the person's own no and gives the agent nothing: it runs after outside content too, with no card. */
+const NO_GUARD = new Set(["habit_dismiss"]);
 /**
  * The same by their full names: auto mode never decides for them (policy/auto.ts), the person always does.
  * group-tools.ts's group_delete, streams/tools.ts's stream_delete and feed-tools.ts's feed_delete too, and what gives
@@ -94,6 +98,7 @@ export const OWN_CARD_TOOLS: ReadonlySet<string> = new Set([
 /** Hub tools every agent sees (ToolGateway.visible): saving what the person taught is for whoever they showed it to. */
 export const HUB_TOOLS_FOR_EVERY_AGENT = [
   "hub_skill_save",
+  "hub_habit_dismiss",
   "hub_skill_delete",
   "hub_skills_list",
   "hub_skill_assign",
@@ -198,7 +203,7 @@ export function registerHubTools(hub: Hub): void {
     describe?: (input: any) => string,
   ) => {
     const writes = spec.effect !== "read";
-    const guarded = writes && !CARDS.has(spec.name) && !OWN_CARD.has(spec.name);
+    const guarded = writes && !CARDS.has(spec.name) && !OWN_CARD.has(spec.name) && !NO_GUARD.has(spec.name);
     const descriptor: ToolDescriptor = {
       ...(writes ? { availability: "interactive" as const } : {}),
       ...(guarded ? { askWhenTainted: true } : {}),
@@ -365,6 +370,7 @@ export function registerHubTools(hub: Hub): void {
         `Change hub settings when the user asks. Allowed keys: ${AGENT_SETTABLE.join(", ")}. ` +
         'Shapes: timezone "Europe/Berlin"; language "en"|"ru"; quietHours {enabled, start:"23:00", end:"08:00"}; digestTimes ["09:00","19:00"]; notifyRatePerHour number; brainConcurrency number; defaultAgent agent id; ' +
         "channelMirror true|false (the default agent's replies to messages typed in the web UI also go to Telegram); " +
+        "habits true|false (the hub notes what the person asks an agent for, so the agent can offer to keep a repeated job as a skill; false stops the notes and the offers); " +
         'approvalMode "ask" (the person answers every approval card: when they say "ask me everything") or "auto" (auto mode: a reviewer model decides instead of a card; turning it on shows the person a card); ' +
         'voice {voice: a voice id from hub_speech_status, speed: 0.5–2} (how the hub\'s local voice speaks); ' +
         'transcription {provider: "auto"|"openai"|"groq"|"local"|"off", model?} (speech to text for voice messages: "local" is the hub\'s own engine, see hub_speech_install); ' +
@@ -1732,6 +1738,9 @@ export function registerHubTools(hub: Hub): void {
         "Save a skill the person taught you by showing it in the browser or in an app on a Mac: after they showed a task with browser_teach or computer_teach and the recording arrived " +
         "(a note, and files in your workspace), once you retold the steps in a few lines and asked what was unclear; or to update a taught skill " +
         "after the person corrected it or showed a step again (pass replaces with its name: the old version and its pre-approvals are replaced). " +
+        "Also the way to keep a job the person asks for again and again (the [Habits] note before their request lists the earlier ones): pass `habit` with their ids; " +
+        "the hub checks that it is a repeat before the person is asked. When an errand or a teammate did the work, write the skill from that task's record; " +
+        "where the record does not show how, say what to produce and with which givens rather than inventing steps. " +
         "Also the way to keep a chain of tool calls the person wants again (a script you ran with code_execute that did the job): `script` is that " +
         "chain with `tools.*`, `instructions` say what it is for, what its input is and what to check, and `sites` may be left out. " +
         "The person sees an approval card with the skill and every pre-approval, and nothing is saved without their tap. " +
@@ -1793,6 +1802,11 @@ export function registerHubTools(hub: Hub): void {
           },
           replaces: { type: "string", description: "The name of the taught skill this one updates" },
           script: { type: "string", description: "The skill's script: export default async function (input, browser, tools) { … }; browser.* for pages, tools.<name>({…}) for your other tools" },
+          habit: {
+            type: "object",
+            properties: { entries: { type: "array", items: { type: "string" } } },
+            description: "For a skill made from the person's repeated requests: the ids from the [Habits] note of the requests you consider the same job, this request's among them (the hub counts only the ones named)",
+          },
         },
         ["name", "description", "instructions"],
       ),
@@ -1825,18 +1839,30 @@ export function registerHubTools(hub: Hub): void {
         const wrong = await checkSkillScript(skill.script);
         if (wrong !== undefined) return text(`Nothing was saved and nobody was asked, the script does not compile: ${wrong}`, true);
       }
+      // A skill for a repeated request: the hub counts the requests the agent named before the person is asked.
+      const repeat = skill.habit && !ctx.approved ? hub.habits.check(ctx.agentId, ctx.conversationId, skill.habit.entries) : undefined;
+      if (repeat && !repeat.ok) return text(`Nothing was saved and nobody was asked: ${repeat.why}`, true);
       const save = (via: string): ToolResult => {
         const holders = hub.skills.holders!;
         const had = skill.replaces ? holders.get(skill.replaces) : [];
         // Its computers as they are at the tap (the card may have waited): each gets the skill's rules.
         const on = skillComputers(skill);
         if ("error" in on) throw new Error(`Nothing was saved: ${on.error}`);
-        const saved = saveTaughtSkill(skill, check(), { skills: hub.skills, rules: hub.rules, skillsDir, agentId: ctx.agentId, machines: on.ids });
+        // The habit the card was shown for (the tap may come long after): the skill's file says where it came from.
+        // A card of the gateway's own (an agent whose every change asks) had none: the hub counts the requests now.
+        const habit = skill.habit
+          ? (hub.habits.offeredFor(ctx.agentId, skill.habit.entries) ?? hub.habits.approved(ctx.agentId, ctx.conversationId, skill.habit.entries))
+          : undefined;
+        const saved = saveTaughtSkill(skill, check(), { skills: hub.skills, rules: hub.rules, skillsDir, agentId: ctx.agentId, machines: on.ids, ...(habit ? { habit: habit.id } : {}) });
+        if (habit) hub.habits.saved(habit.id, skill.name);
+        // Its requests came at one time of day: the agent asks the person, once, whether to send it by itself.
+        const schedule = habit ? hub.habits.proposalFor(habit.id) : undefined;
         // A new skill is the one who learned it; an update keeps whoever had it (under its new name, when renamed).
         if (!skill.replaces) holders.set(skill.name, [ctx.agentId]);
         else if (skill.replaces !== skill.name) {
           holders.set(skill.replaces, []);
           holders.set(skill.name, had);
+          hub.habits.skillRenamed(skill.replaces, skill.name);
         }
         // A skill with apps belongs to the Mac it was taught on; an update keeps its computers (under its new name too).
         if (skill.replaces && skill.replaces !== skill.name) hub.skills.machines!.set(skill.replaces, []);
@@ -1862,11 +1888,12 @@ export function registerHubTools(hub: Hub): void {
         return text(
           `Saved the skill "${skill.name}" (${saved.dir}${saved.files.length ? `, with ${saved.files.join(", ")}` : ""}).${allowed}${bound} ` +
             `${whose} A trigger can run it on a schedule (trigger_create with skill "${skill.name}"). ` +
-            "Tell the person in a sentence.",
+            "Tell the person in a sentence." +
+            (schedule ? ` ${scheduleLine(schedule, skill.name)}` : ""),
         );
       };
       if (ctx.approved) return save("approved on its card");
-      const summary = skillSaveSummary(skill, hubLocale(), where.names);
+      const summary = skillSaveSummary(skill, hubLocale(), where.names, repeat?.ok ? hub.habits.asked(repeat.entries) : undefined);
       const approval = hub.approvals.create({
         sessionId: ctx.sessionId,
         conversationId: ctx.conversationId,
@@ -1878,6 +1905,7 @@ export function registerHubTools(hub: Hub): void {
         effect: "external",
         tainted: ctx.tainted,
       });
+      if (repeat?.ok) hub.habits.offered(ctx.agentId, ctx.conversationId, repeat.entries, approval.id);
       const outcome = await hub.approvals.wait(approval.id, hub.settings.get().approvalInlineWaitSec * 1000);
       if (outcome === "approved") {
         let r: ToolResult;
@@ -1907,6 +1935,25 @@ export function registerHubTools(hub: Hub): void {
 
   reg(
     {
+      name: "habit_dismiss",
+      effect: "local-write",
+      description:
+        "The person said no, in words, to keeping a repeated job as a skill: record it so it is never offered again. With a card waiting, the card is withdrawn. " +
+        "`entries`: the ids from the [Habits] note, when you had not called hub_skill_save yet.",
+      inputSchema: obj({ entries: { type: "array", items: { type: "string" }, description: "The requests' ids from the [Habits] note" } }),
+    },
+    (i, ctx) => {
+      const r = hub.habits.dismiss(ctx.agentId, ctx.conversationId, Array.isArray(i?.entries) ? i.entries : undefined);
+      if (!r.habit) return text("Nothing to record: there is no offer here to say no to. Name the requests' ids from the [Habits] note in `entries`.", true);
+      // Its card, if it still waits, goes: the person has answered.
+      if (r.approvalId) hub.approvals.expire(r.approvalId);
+      hub.audit.append(`agent:${ctx.agentId}`, "habit.dismiss", r.habit.id, {});
+      return text("Recorded: this will not be offered again.");
+    },
+  );
+
+  reg(
+    {
       name: "skill_delete",
       effect: "local-write",
       description:
@@ -1919,6 +1966,7 @@ export function registerHubTools(hub: Hub): void {
       const r = deleteTaughtSkill(name, { skills: hub.skills, rules: hub.rules });
       hub.skills.holders!.set(name, []);
       hub.skills.machines!.set(name, []);
+      hub.habits.skillGone(name);
       hub.bus.emit("skills.updated", {});
       hub.audit.append(`agent:${ctx.agentId}`, "skill.delete", name, { rules: r.rules });
       return text(`Deleted the skill "${name}"${r.rules ? ` and its ${r.rules} pre-approved click(s)` : ""}. Tell the person in a sentence.`);
@@ -1934,7 +1982,8 @@ export function registerHubTools(hub: Hub): void {
       effect: "read",
       description:
         'List the team\'s skills: name, description, where it comes from, whether the person taught it, who has it ("team" = every agent, or the ids of the agents it was given to), ' +
-        "and for a skill that belongs to computers (one taught in an app on a Mac) their names in `computers`: it works there only.",
+        "and for a skill that belongs to computers (one taught in an app on a Mac) their names in `computers`: it works there only; " +
+        "also how many times it was used and when last, whether it has gone unused for a month, and whether it was made from the person's repeated requests.",
       inputSchema: obj({}),
     },
     () => {
@@ -1948,6 +1997,7 @@ export function registerHubTools(hub: Hub): void {
           taught: s.taught,
           has: held.get(s.name) ?? "team",
           ...(bound.has(s.name) ? { computers: computerNames(bound.get(s.name)!) } : {}),
+          ...hub.habits.facts(s),
         })),
       );
     },
@@ -2257,6 +2307,7 @@ function validateSettings(p: Record<string, unknown>): string | undefined {
   }
   if ("digestTimes" in p && (!Array.isArray(p.digestTimes) || !p.digestTimes.every(hhmm))) return 'digestTimes must be a list of "HH:MM".';
   if ("channelMirror" in p && typeof p.channelMirror !== "boolean") return "channelMirror must be true or false.";
+  if ("habits" in p && typeof p.habits !== "boolean") return "habits must be true or false.";
   if ("approvalMode" in p && p.approvalMode !== "auto" && p.approvalMode !== "ask") return 'approvalMode must be "auto" or "ask".';
   if ("triggersAllowPrivateUrls" in p && typeof p.triggersAllowPrivateUrls !== "boolean") return "triggersAllowPrivateUrls must be true or false.";
   const timeout = TRIGGERS_WATCH_TIMEOUT;

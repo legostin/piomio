@@ -105,6 +105,7 @@ export default {
   "skills.allowApp": "Without asking: «{label}» in {app} on {machine}{amount}",
   "skills.worksIn": "works in {apps} on {machine}",
   "skills.withScript": "with a script that does its steps",
+  "skills.fromRequests": "From your requests: you asked for this {count, plural, one {# time} other {# times}}",
   "skills.delete": "Delete the skill «{name}» and what it may do without asking",
   "skills.assign": "Give the skill «{name}» only to {agents}",
   "skills.assignTeam": "Give the skill «{name}» to the whole team",

@@ -962,6 +962,11 @@ export default {
   "skills.wholeTeam": "Whole team",
   "skills.holdersHint": "Who has it: change it in the chat",
   "skills.askHolders": "I want to decide who has the skill “{name}”",
+  "skills.fromRequests": "From your requests, {date}",
+  "skills.used": "Used {count, plural, one {# time} other {# times}}, last {date}",
+  "skills.neverUsed": "Not used yet",
+  "skills.lastRunStopped": "The last run stopped",
+  "skills.unused": "Unused for a month",
 
   // settings
   "settings.general": "General",

@@ -962,6 +962,11 @@ export default {
   "skills.wholeTeam": "Вся команда",
   "skills.holdersHint": "У кого есть: поменять в чате",
   "skills.askHolders": "Хочу решить, у кого будет скилл «{name}»",
+  "skills.fromRequests": "Из ваших просьб, {date}",
+  "skills.used": "Использован {count, plural, one {# раз} few {# раза} many {# раз} other {# раза}}, последний раз {date}",
+  "skills.neverUsed": "Ещё не использовался",
+  "skills.lastRunStopped": "Последний запуск остановился",
+  "skills.unused": "Не используется месяц",
 
   // settings
   "settings.general": "Общие",
