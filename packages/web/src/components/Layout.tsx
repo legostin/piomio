@@ -7,7 +7,7 @@
 
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { Link, useLocation } from "wouter";
-import { Inbox, ListChecks, Menu, PanelRight, Search, Settings, X } from "lucide-react";
+import { FolderGit2, Inbox, ListChecks, Menu, PanelRight, Search, Settings, X } from "lucide-react";
 import { useStore } from "../lib/store";
 import { ACTIVE_STATUSES } from "../lib/format";
 import { agentForPath, chatForPath } from "../lib/team";
@@ -27,6 +27,7 @@ import { SettingsPanel } from "./SettingsPanel";
 import { AppUpdateButton, MachinesBlock } from "./MachinesBlock";
 import { OwlMark, type OwlMood } from "./OwlMark";
 import { TeamList } from "../pages/chat/TeamList";
+import { ProjectsColumn } from "../pages/projects/ProjectsColumn";
 import { t } from "../i18n";
 import { AppVersion } from "./AppVersion";
 
@@ -89,11 +90,27 @@ function Rail({ onNavigate }: { onNavigate?: () => void }) {
     else openPanel(section);
     onNavigate?.();
   };
+  // Projects is a mode of the app: the side column lists the projects instead of the team.
+  const [loc, navigate] = useLocation();
+  const projectsMode = loc === "/projects" || loc.startsWith("/projects/");
   return (
     <nav {...dragRegion(true)} className="flex w-[48px] shrink-0 flex-col items-center gap-1 pb-2.5">
       <div className="mb-1.5 hidden titlebar:block">
         <Brand />
       </div>
+      <button
+        type="button"
+        onClick={() => {
+          navigate(projectsMode ? "/" : "/projects");
+          onNavigate?.();
+        }}
+        aria-pressed={projectsMode}
+        aria-label={t("nav.projects")}
+        title={t("nav.projects")}
+        className={item(projectsMode)}
+      >
+        <FolderGit2 className="size-[18px]" />
+      </button>
       <button type="button" onClick={() => open(inboxOpen, "notifications")} aria-pressed={inboxOpen} aria-label={t("nav.notifications")} title={t("nav.notifications")} className={item(inboxOpen)}>
         <Inbox className="size-[18px]" />
         {!!s?.inboxUnread && (
@@ -173,8 +190,12 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const s = useStore(session);
   return (
     <>
-      <div className="min-h-0 flex-1">
-        <TeamList activeAgentId={agentForPath(loc, s?.defaultAgent)} activeConversationId={chatForPath(loc)} activeFeedId={feedForPath(loc)} onNavigate={onNavigate} />
+      <div className="flex min-h-0 flex-1 flex-col">
+        {loc === "/projects" || loc.startsWith("/projects/") ? (
+          <ProjectsColumn onNavigate={onNavigate} />
+        ) : (
+          <TeamList activeAgentId={agentForPath(loc, s?.defaultAgent)} activeConversationId={chatForPath(loc)} activeFeedId={feedForPath(loc)} onNavigate={onNavigate} />
+        )}
       </div>
       <div className="shrink-0 px-5 py-1"><AppVersion /></div>
       <MachinesBlock onNavigate={onNavigate} />

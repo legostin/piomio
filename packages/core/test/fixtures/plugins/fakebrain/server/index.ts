@@ -6,6 +6,7 @@
 // "CRASH" there breaks the turn off after a first word, the way a brain whose process died does.
 // Brain `fake` takes input into such a turn (steer): the turn then ends with "fake also heard: <its last line>";
 // `fake2` cannot steer, so the hub sends it as the next turn.
+// "WHERE?" answers with the folder the session works in.
 // "QUIET?" answers "[quiet]" (a quiet look with nothing to say).
 // "TIME?" answers with the turn's "[Now: …]" line (or "none"); a turn with files answers with their paths and the note.
 // "SELF?" answers with the last "[You now]" block the session got (or "none"); "INPUT?" with the rest of the turn's input.
@@ -168,6 +169,11 @@ export default {
                 else yield { type: "tool_result", id: e.result ?? "", output: e.output ?? "" };
               }
               yield { type: "text", delta: `${id} used its own tools` };
+              yield { type: "done", resumeToken: `${id}-resume` };
+              return;
+            }
+            if (lastLine(turn.text.replace(/\n+When you are done[^\n]*\s*$/, "")).endsWith("WHERE?")) {
+              yield { type: "text", delta: `${id} works in ${o.workspace}` };
               yield { type: "done", resumeToken: `${id}-resume` };
               return;
             }

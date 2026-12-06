@@ -23,6 +23,8 @@ describe("notification storage", () => {
     const old = openDb(file);
     // The schema before the Inbox: no kinds, no read state, no task delivery.
     old.exec(`
+      drop index tasks_project; alter table tasks drop column terminal_id; alter table tasks drop column worktree; alter table tasks drop column branch; alter table tasks drop column project_id; drop table projects;
+      drop table terminals;
       alter table invites drop column kind; drop table stream_items; drop table stream_chunks; drop table streams; drop table skill_machines;
       alter table tasks drop column script;
       drop index notifications_kind;
@@ -49,7 +51,7 @@ describe("notification storage", () => {
       alter table sessions drop column system_prompt;
       alter table tasks drop column rule;
       alter table tasks drop column progress; alter table tasks drop column progress_at; alter table tasks drop column owes_reply;
-      update schema_version set v = v - 22;`);
+      update schema_version set v = v - 24;`);
     const ins = old.prepare("insert into notifications(id, level, title, body, created_at, delivered_at) values (?,?,?,?,?,?)");
     ins.run("n1", "notify", "A", "a", "2026-10-30T10:00:00.000Z", "2026-10-30T10:00:01.000Z");
     ins.run("n2", "digest", "B", "b", "2026-10-30T11:00:00.000Z", null);

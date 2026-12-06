@@ -41,6 +41,8 @@ export const MAIN_TABLES: ReplTable[] = [
   { name: "conversations", pk: ["id"] },
   { name: "messages", pk: ["id"] },
   { name: "tasks", pk: ["id"] },
+  // Tasks name their project: every replica has them (terminals stay with the replica whose helper owns them).
+  { name: "projects", pk: ["id"] },
   { name: "sessions", pk: ["id"] },
   { name: "approvals", pk: ["id"] },
   { name: "rules", pk: ["id"] },

@@ -13,6 +13,7 @@ playwright-report/
 packages/web/public/shared/
 plugins/*/ui/dist/
 packages/tailnet/bin/
+packages/pty/bin/
 .claude/worktrees/
 .claude/settings.local.json
 packages/desktop/src-tauri/target/

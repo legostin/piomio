@@ -495,44 +495,9 @@ export function shownPath(p: string, home = homedir()): string {
   return within(p, home) && p !== home ? `~${sep}${relative(home, p)}` : p;
 }
 
-/** Credentials and private stores in a home folder that no agent's tool reads (relative to the home); machines.ts checks other computers' commands against them too. */
-export const PRIVATE = [
-  ".ssh",
-  ".gnupg",
-  ".aws",
-  ".azure",
-  ".kube",
-  ".docker",
-  ".netrc",
-  ".npmrc",
-  ".pypirc",
-  ".git-credentials",
-  ".password-store",
-  ".config/gh",
-  ".config/gcloud",
-  ".local/share/keyrings",
-  ".codex",
-  ".claude/.credentials.json",
-  ".claude.json",
-  "Library/Keychains",
-  "Library/Cookies",
-  "Library/Messages",
-  "Library/Mail",
-  "Library/Safari",
-  "Library/Application Support/Google/Chrome",
-  "Library/Application Support/Firefox",
-  "Library/Application Support/BraveSoftware",
-  "Library/Application Support/Microsoft Edge",
-  "Library/Application Support/Arc",
-  "Library/Application Support/1Password",
-  "Library/Application Support/com.apple.TCC",
-  "Library/Group Containers/group.com.apple.notes",
-];
+import { privateDirs } from "@piomio/shared/private-dirs";
+export { PRIVATE, privateDirs } from "@piomio/shared/private-dirs";
 
-/** The person's credentials and private stores in `home`, which no agent's tool reads. */
-export function privateDirs(home = homedir()): string[] {
-  return PRIVATE.map((p) => join(home, p));
-}
 
 /**
  * What a sandboxed brain may not read: the person's credentials and private stores, and the hub's data folder (its

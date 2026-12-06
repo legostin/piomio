@@ -123,12 +123,24 @@ export function capture(command: string, args: string[], env: Record<string, str
   });
 }
 
+/**
+ * A hub started inside a Claude Code session (`npm start` in its terminal, a hub an agent runs) carries that
+ * session's markers and its API route; an agent's Claude Code would take them for its own and run as a child of
+ * that session (no transcripts, "login expired", someone else's billing). Only then are they dropped: outside such a
+ * session CLAUDE_CODE_* and ANTHROPIC_BASE_URL are the person's own settings.
+ */
+function parentClaudeSession(k: string): boolean {
+  return k === "CLAUDECODE" || k === "ANTHROPIC_BASE_URL" || k === "CLAUDE_PID" || k === "CLAUDE_EFFORT" || k.startsWith("CLAUDE_CODE_") || k.startsWith("CLAUDE_AGENT_SDK_");
+}
+
 /** Environment for CLI children: drop hub/plugin secrets, then apply overrides. */
 export function childEnv(base: NodeJS.ProcessEnv, extra: Record<string, string | undefined>): Record<string, string> {
   const out: Record<string, string> = {};
+  const inClaudeSession = !!base.CLAUDECODE;
   for (const [k, v] of Object.entries(base)) {
     if (v === undefined) continue;
     if (k.startsWith("PIOMIO_")) continue;
+    if (inClaudeSession && parentClaudeSession(k)) continue;
     out[k] = v;
   }
   for (const [k, v] of Object.entries(extra)) if (v !== undefined) out[k] = v;

@@ -5,6 +5,7 @@ import { useSyncExternalStore } from "react";
 import type { AgentDef, Catalog, Conversation, GroupChat, Locale, MachineActivity, Message, Task, TeamMember, UiEvent, VaultState } from "@piomio/shared";
 import { api, ApiError, onUnauthorized, request, setCsrf } from "../lib/api";
 import { createStore, Emitter, type Store } from "../lib/store";
+import { onProjectEvent } from "./projects";
 import { HubSocket, type ConnectionState } from "../lib/socket";
 import { applyDelta, askSince, joinLatest, mergeChanges, newestChange, prependOlder, removeMessage, upsertMessage } from "../lib/messages";
 import { desktopTicketFrom } from "../lib/desktop";
@@ -514,6 +515,11 @@ function handleEvent(e: UiEvent): void {
       break;
     case "task.updated":
       tasks.set((list) => (list ? upsertById(list, e.data) : list));
+      if (e.data.projectId) onProjectEvent(e);
+      break;
+    case "project.updated":
+    case "terminal.updated":
+      onProjectEvent(e);
       break;
     case "machines.activity":
       machineActivity.set(e.data);
