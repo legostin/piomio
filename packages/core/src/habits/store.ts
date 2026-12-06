@@ -214,9 +214,14 @@ export class HabitStore {
     return rows.reverse().map(toEntry);
   }
 
+  /** A pass read the newest ungrouped entries: the older ones it had no room for are not read later either. */
+  seenBefore(at: string): void {
+    this.db.prepare("update habit_entries set seen = 1 where seen = 0 and open = 0 and at < ?").run(at);
+  }
+
   /** Is there an entry no grouping pass has read? */
   hasUnseen(): boolean {
-    return !!this.db.prepare("select 1 from habit_entries where seen = 0 limit 1").get();
+    return !!this.db.prepare("select 1 from habit_entries where seen = 0 and open = 0 limit 1").get();
   }
 
   // ---------- groups ----------

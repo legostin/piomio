@@ -62,8 +62,14 @@ describe("the journal's entries", () => {
     s.updateEntry("hq_2", { groupId: "hg_1" });
     expect(s.ungrouped(10).map((e) => e.id)).toEqual(["hq_b", "hq_1", "hq_3"]);
     expect(s.ungrouped(2).map((e) => e.id)).toEqual(["hq_1", "hq_3"]);
+    // A request whose turn is still running is not for a pass to read yet.
+    expect(s.hasUnseen()).toBe(false);
+    for (const id of ["hq_1", "hq_2", "hq_3", "hq_b"]) s.updateEntry(id, { open: false });
     expect(s.hasUnseen()).toBe(true);
-    for (const id of ["hq_1", "hq_2", "hq_3", "hq_b"]) s.updateEntry(id, { seen: true });
+    // The ones a pass had no room for: read or not, they are not asked about later.
+    s.seenBefore(iso(NOW - DAY));
+    expect(["hq_b", "hq_1", "hq_2", "hq_3"].map((id) => s.entry(id)!.seen)).toEqual([true, true, false, false]);
+    for (const id of ["hq_2", "hq_3"]) s.updateEntry(id, { seen: true });
     expect(s.hasUnseen()).toBe(false);
   });
 });

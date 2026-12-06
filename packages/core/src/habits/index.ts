@@ -9,9 +9,11 @@
 import { newId as sharedNewId, stems } from "@piomio/shared";
 import type { QuickModel } from "../bare-ask.ts";
 import type { Db } from "../db.ts";
+import { tx } from "../db.ts";
+import { answerList, GROUP_SAMPLE, GROUPING_SYSTEM, groupingPrompt, PASS_MAX_ENTRIES, PASS_MAX_GROUPS, readAnswer } from "./grouping.ts";
 import { HINT_GROUP_ENTRIES, HINT_MAX_ENTRIES, HINT_MAX_GROUPS, hintText } from "./hint.ts";
-import { alike, distinctAsks, ENTRY_TEXT_MAX, isRepeat, KEEP_DAYS, localParts, OFFER_GAP_DAYS, sameAsSample, scheduleProposal, type Proposal } from "./rules.ts";
-import { HabitStore, type Entry, type Habit } from "./store.ts";
+import { alike, distinctAsks, ENTRY_TEXT_MAX, isRepeat, KEEP_DAYS, localParts, OFFER_GAP_DAYS, PASS_GAP_HOURS, sameAsSample, scheduleProposal, type Proposal } from "./rules.ts";
+import { HabitStore, type Entry, type Group, type Habit } from "./store.ts";
 
 export { HabitStore } from "./store.ts";
 export type { Entry, Group, Habit, HabitStatus, SkillUse } from "./store.ts";
@@ -31,6 +33,8 @@ const SAVE_TOOL = "hub_skill_save";
 /** How many errand goals and skill names one entry keeps. */
 const GOALS_MAX = 8;
 const SKILLS_MAX = 8;
+/** How long a grouping pass waits for the quick model. */
+const PASS_TIMEOUT_MS = 2 * MINUTE_MS;
 /** The journal's old entries are thrown away at most this often. */
 const PURGE_EVERY_MS = HOUR_MS;
 
@@ -93,6 +97,8 @@ export class Habits {
   private readonly hinted = new Map<string, string>();
   /** The schedule question given with an open entry's hint: the same again for the turn's next brain, taken back if the turn fails. */
   private readonly proposed = new Map<string, { habitId: string; proposal: Proposal }>();
+  /** The grouping pass that is running: one at a time. */
+  private passing: Promise<"done" | "not-due" | "no-model" | "bad-answer"> | undefined;
 
   constructor(d: HabitsDeps) {
     this.d = d;
@@ -420,6 +426,87 @@ export class Habits {
     } catch {
       // As above.
     }
+    // The computer is on and has just answered: the time for the grouping, if it is due. Nothing waits for it.
+    void this.pass();
+  }
+
+  /**
+   * One grouping pass if it is due: the feature on, a quick model, a finished request no pass has read, and the last
+   * pass more than 20 hours ago. The quick model is asked which of the ungrouped requests are one job (grouping.ts);
+   * what it names and the hub accepts gets a group. "no-model": nobody could answer, the next request tries again.
+   * "bad-answer": the answer was not the JSON asked for; nothing changes and the next try is in 20 hours.
+   */
+  pass(): Promise<"done" | "not-due" | "no-model" | "bad-answer"> {
+    if (this.passing) return this.passing;
+    const run = this.runPass()
+      .catch(() => "not-due" as const)
+      .finally(() => {
+        if (this.passing === run) this.passing = undefined;
+      });
+    this.passing = run;
+    return run;
+  }
+
+  private async runPass(): Promise<"done" | "not-due" | "no-model" | "bad-answer"> {
+    const quick = this.d.quick;
+    if (!quick || !this.d.settings().habits || !this.store.hasUnseen()) return "not-due";
+    const last = this.store.passAt();
+    if (last && this.now().getTime() - Date.parse(last) <= PASS_GAP_HOURS * HOUR_MS) return "not-due";
+    const listed = this.store.ungrouped(PASS_MAX_ENTRIES).filter((e) => !e.open);
+    if (!listed.length) return "not-due";
+    const agents = [...new Set(listed.map((e) => e.agentId))];
+    const groups = agents
+      .flatMap((agentId) => {
+        const entries = this.store.entriesOf(agentId);
+        return this.store.groupsOf(agentId).map((g) => {
+          const mine = entries.filter((e) => e.groupId === g.id);
+          return { ...g, sample: mine.slice(-GROUP_SAMPLE).map((e) => e.text), newest: mine.at(-1)?.at ?? "" };
+        });
+      })
+      .filter((g) => g.sample.length)
+      .sort((a, b) => Date.parse(b.newest) - Date.parse(a.newest))
+      .slice(0, PASS_MAX_GROUPS);
+
+    let text: string;
+    try {
+      text = (await quick.ask(groupingPrompt(listed, groups), { system: GROUPING_SYSTEM, signal: AbortSignal.timeout(PASS_TIMEOUT_MS) })).text;
+    } catch {
+      return "no-model";
+    }
+
+    const at = this.now().toISOString();
+    if (!answerList(text)) {
+      this.store.setPassAt(at);
+      return "bad-answer";
+    }
+    // The journal as it is now: a request that got a group or left while the model thought is not touched.
+    const fresh = listed.map((e) => this.store.entry(e.id)).filter((e): e is Entry => !!e && !e.groupId);
+    const known = new Set(this.store.allGroups().map((g) => g.id));
+    const still: Group[] = groups.filter((g) => known.has(g.id)).map((g) => ({ id: g.id, agentId: g.agentId, label: g.label }));
+    const assignments = readAnswer(text, fresh, still);
+    const agentOf = new Map(fresh.map((e) => [e.id, e.agentId]));
+    tx(this.d.db, () => {
+      const made = new Map<string, string>();
+      for (const a of assignments) {
+        let groupId = a.groupId;
+        if (!groupId && a.newLabel) {
+          const agentId = agentOf.get(a.entryId)!;
+          const key = `${agentId}\n${a.newLabel}`;
+          groupId = made.get(key);
+          if (!groupId) {
+            groupId = this.newId("hg_");
+            this.store.addGroup({ id: groupId, agentId, label: a.newLabel });
+            made.set(key, groupId);
+          }
+        }
+        if (groupId) this.store.updateEntry(a.entryId, { groupId });
+      }
+      for (const e of listed) this.store.updateEntry(e.id, { seen: true });
+      // No room for the older ones: they are not asked about later either, or every request would start a pass.
+      this.store.seenBefore(listed[0].at);
+      this.store.setPassAt(at);
+    });
+    return "done";
   }
 
   deleteAgent(agentId: string): void {
