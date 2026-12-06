@@ -1,6 +1,7 @@
 // Message composer: Enter = send, Shift+Enter = newline (on the phone Return is a newline, the button sends), /command
 // autocomplete, @member autocomplete (group members; teammates in an agent's dialog), files from the paperclip, the clipboard or a drop on the chat
-// (uploaded at once, sent with the message), Stop while streaming (in a group: while members answer).
+// (uploaded at once, sent with the message; a long pasted text becomes a file too), Up in an empty field brings the
+// last message back, Stop while streaming (in a group: while members answer).
 // Inside the iOS app an empty field shows a hold-to-talk mic (the app's on-device dictation).
 // Plugins may wrap/replace it (chat.composer) and add buttons (chat.composerActions).
 
@@ -13,12 +14,15 @@ import { native, nativeErrorText, type NativeBridge } from "../../lib/native";
 import { applyCommand, filterCommands, sendsAtOnce, slashQuery, type CommandInfo } from "../../lib/commands";
 import { applyMention, filterMentions, mentionQuery, type MentionOption } from "../../lib/mentions";
 import { canSend, readyPaths } from "../../lib/attachments";
+import { caretShare, isLongPaste, lastOwnText } from "../../lib/composer";
 import { isStreaming } from "../../lib/messages";
 import { useStore } from "../../lib/store";
 import { agents, conversations, ensureAgents, groups, interrupt, sendMessage, useConversationMessages, useSelector, warmConversation } from "../../state/app";
 import { replies, clearReply } from "../../state/replies";
 import { toast } from "../../state/toast";
 import { addFiles, removeFiles, usePendingFiles } from "../../state/attachments";
+import { draftOf, keepDraft } from "../../state/drafts";
+import { noteTyping, stopTyping } from "../../state/typing";
 import { AttachmentChips } from "./AttachmentChips";
 import { AgentAvatar } from "../../components/AgentAvatar";
 import { cx } from "../../components/ui";
@@ -26,28 +30,6 @@ import { t } from "../../i18n";
 import { PluginBoundary } from "../../plugins/boundary";
 import { pickOverride } from "../../plugins/registry";
 import { ComposerActions, usePluginRegistry } from "../../plugins/slots";
-
-// Unsent text per conversation. Kept in sessionStorage too, so it survives the page reloading in the same tab
-// (the phone app reloads its chat page when it signs it in again, e.g. after the hub restarted).
-const DRAFTS_KEY = "ob.drafts";
-const drafts = new Map<string, string>();
-try {
-  for (const [id, text] of Object.entries(JSON.parse(sessionStorage.getItem(DRAFTS_KEY) ?? "{}") as Record<string, unknown>)) {
-    if (typeof text === "string") drafts.set(id, text);
-  }
-} catch {
-  /* no storage: drafts last until reload */
-}
-
-function keepDraft(conversationId: string, text: string): void {
-  if (text) drafts.set(conversationId, text);
-  else drafts.delete(conversationId);
-  try {
-    sessionStorage.setItem(DRAFTS_KEY, JSON.stringify(Object.fromEntries(drafts)));
-  } catch {
-    /* private mode or full: in memory only */
-  }
-}
 
 let commandsCache: { at: number; list: Promise<CommandInfo[]> } | undefined;
 function loadCommands(): Promise<CommandInfo[]> {
@@ -182,8 +164,8 @@ function MicButton({
       aria-pressed={held}
       title={t("composer.mic")}
       className={cx(
-        "mic-button inline-flex size-9 items-center justify-center rounded-full transition-transform duration-200",
-        held ? "scale-125 bg-danger text-white shadow-[0_0_0_6px_color-mix(in_srgb,var(--danger)_22%,transparent)]" : "candy",
+        "mic-button inline-flex size-8 items-center justify-center rounded-lg transition-transform duration-200",
+        held ? "bg-danger text-white shadow-[0_0_0_4px_color-mix(in_srgb,var(--danger)_20%,transparent)]" : "candy",
       )}
     >
       <Mic className={cx("size-[18px]", held && "animate-pulse")} />
@@ -199,7 +181,7 @@ export function DefaultComposer({ conversationId, placeholder }: { conversationI
   const groupRunning = useSelector(groups, (list) => !!list?.find((g) => g.conversationId === conversationId)?.running);
   const streaming = isStreaming(conv.messages) || groupRunning;
   const send = useSend(conversationId);
-  const [text, setText] = useState(() => drafts.get(conversationId) ?? "");
+  const [text, setText] = useState(() => draftOf(conversationId));
   const [busy, setBusy] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [commands, setCommands] = useState<CommandInfo[]>([]);
@@ -217,7 +199,7 @@ export function DefaultComposer({ conversationId, placeholder }: { conversationI
   const sendable = canSend(text, files);
 
   useEffect(() => {
-    setText(drafts.get(conversationId) ?? "");
+    setText(draftOf(conversationId));
   }, [conversationId]);
   useEffect(() => {
     keepDraft(conversationId, text);
@@ -230,6 +212,15 @@ export function DefaultComposer({ conversationId, placeholder }: { conversationI
   useEffect(() => {
     if (!streaming) setStopping(false);
   }, [streaming]);
+  useEffect(() => () => stopTyping(conversationId), [conversationId]);
+
+  /** The face in the header looks at where the words appear. */
+  const watched = (value: string, at: number) => {
+    const el = ta.current;
+    if (!el || mobileMode || !value) return;
+    const box = el.getBoundingClientRect();
+    noteTyping({ conversationId, x: box.left + caretShare(value, at, box.width) * box.width, y: box.top });
+  };
 
   // Auto-grow up to ~40% of the viewport.
   useLayoutEffect(() => {
@@ -316,18 +307,28 @@ export function DefaultComposer({ conversationId, placeholder }: { conversationI
     });
   };
 
-  // A screenshot or a copied file: attached; text that came with it is pasted as usual.
+  // A screenshot or a copied file: attached; text that came with it is pasted as usual. A long text (a log, a whole
+  // document) is attached as a file too, so the field keeps the person's own words.
   const onPaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
     const pasted = [...e.clipboardData.files];
-    if (!pasted.length) return;
-    if (!e.clipboardData.getData("text/plain")) e.preventDefault();
+    const words = e.clipboardData.getData("text/plain");
+    if (!pasted.length) {
+      if (!isLongPaste(words)) return;
+      e.preventDefault();
+      return addFiles(conversationId, [new File([words], t("composer.pastedText"), { type: "text/plain" })]);
+    }
+    if (!words) e.preventDefault();
     addFiles(conversationId, pasted);
   };
 
   const pick = (i: number) => (suggestions.length ? choose(suggestions[i]) : chooseMention(mentions[i]));
 
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === "Escape" && reply && !options) clearReply(conversationId);
+    // Handled here (preventDefault): the panels beside the chat stay open.
+    if (e.key === "Escape" && reply && !options) {
+      e.preventDefault();
+      clearReply(conversationId);
+    }
     if (e.nativeEvent.isComposing || e.keyCode === 229) return;
     if (options) {
       if (e.key === "ArrowDown") {
@@ -346,6 +347,17 @@ export function DefaultComposer({ conversationId, placeholder }: { conversationI
         e.preventDefault();
         return setDismissed(true);
       }
+    }
+    // Up in an empty field: the last message comes back, to correct and send again.
+    if (e.key === "ArrowUp" && !text && !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey) {
+      const again = lastOwnText(conv.messages);
+      if (again) {
+        e.preventDefault();
+        setText(again);
+        setCaret(again.length);
+        requestAnimationFrame(() => ta.current?.setSelectionRange(again.length, again.length));
+      }
+      return;
     }
     if (e.key === "Enter" && !e.shiftKey && (!mobileMode || e.metaKey)) {
       e.preventDefault();
@@ -398,7 +410,7 @@ export function DefaultComposer({ conversationId, placeholder }: { conversationI
                 className={cx("flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm", i === active ? "bg-accent-soft" : "")}
               >
                 {o.all ? (
-                  <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-surface-2 text-muted">
+                  <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-surface-2 text-muted">
                     <UsersRound className="size-3.5" />
                   </span>
                 ) : (
@@ -414,26 +426,27 @@ export function DefaultComposer({ conversationId, placeholder }: { conversationI
           })}
         </div>
       )}
-      <div className="composer-box rounded-[26px] border border-hairline bg-surface p-1.5 shadow-pop transition-[border-color,box-shadow] duration-200 focus-within:border-accent/50 focus-within:shadow-[var(--shadow-pop),0_0_0_4px_color-mix(in_srgb,var(--accent)_16%,transparent)]">
+      <div className="composer-box rounded-xl border border-border bg-surface p-1.5 shadow-[0_1px_3px_rgb(0_0_0/0.05)] transition-[border-color,box-shadow] duration-150 focus-within:border-muted/60 focus-within:shadow-[0_0_0_3px_color-mix(in_srgb,var(--fg)_7%,transparent)]">
         {reply && (
-          <div className="flex items-center gap-2 border-l-[3px] border-accent mx-3 my-2 pl-3" role="status">
+          <div className="flex items-center gap-2 border-l-2 border-muted/50 mx-3 my-2 pl-3" role="status">
             <div className="min-w-0 flex-1 text-sm">
               <div className="font-semibold text-accent-text">{t("message.replyingTo", { name: reply.author ?? t("message.you") })}</div>
               <div className="truncate text-muted">{reply.text}</div>
             </div>
-            <button type="button" aria-label={t("message.cancelReply")} title={t("message.cancelReply")} onClick={() => clearReply(conversationId)} className="inline-flex size-9 shrink-0 items-center justify-center rounded-full hover:bg-surface-2"><X className="size-4" /></button>
+            <button type="button" aria-label={t("message.cancelReply")} title={t("message.cancelReply")} onClick={() => clearReply(conversationId)} className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg hover:bg-surface-2"><X className="size-4" /></button>
           </div>
         )}
         {files.length > 0 && <AttachmentChips conversationId={conversationId} files={files} />}
-        <div className="flex items-end gap-1">
+        {/* A computer: the text on top, the tools in a row under it. A phone keeps one row. */}
+        <div className="flex flex-wrap items-end gap-x-1 mobile:flex-nowrap">
           <button
             type="button"
             onClick={() => picker.current?.click()}
             title={t("composer.attach")}
             aria-label={t("composer.attach")}
-            className="press inline-flex size-9 shrink-0 items-center justify-center rounded-full text-muted hover:bg-surface-2 hover:text-fg"
+            className="press order-2 inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-muted hover:bg-row-hover hover:text-fg mobile:order-none"
           >
-            <Paperclip className="size-[18px]" />
+            <Paperclip className="size-[17px]" />
           </button>
           <input
             ref={picker}
@@ -450,9 +463,11 @@ export function DefaultComposer({ conversationId, placeholder }: { conversationI
             rows={1}
             value={text}
             onChange={(e) => {
+              const at = e.target.selectionStart ?? e.target.value.length;
               setText(e.target.value);
-              setCaret(e.target.selectionStart ?? e.target.value.length);
+              setCaret(at);
               setMicNote(null);
+              watched(e.target.value, at);
             }}
             onSelect={(e) => setCaret(e.currentTarget.selectionStart ?? 0)}
             onKeyDown={onKeyDown}
@@ -460,9 +475,9 @@ export function DefaultComposer({ conversationId, placeholder }: { conversationI
             readOnly={listening}
             placeholder={listening ? t("composer.listening") : placeholder ? placeholder : isGroup ? t(mobileMode ? "composer.groupPlaceholderShort" : "composer.groupPlaceholder") : mobileMode ? t("composer.placeholderShort") : t("composer.placeholder")}
             aria-label={t("composer.message")}
-            className="max-h-[40vh] min-h-9 flex-1 resize-none overflow-hidden bg-transparent py-2 text-[15px] leading-relaxed outline-none focus-visible:outline-none placeholder:text-muted/80"
+            className="order-1 max-h-[40vh] min-h-9 flex-1 basis-full resize-none overflow-hidden bg-transparent px-2 pt-1.5 pb-1 text-[14px] leading-relaxed outline-none focus-visible:outline-none placeholder:text-muted/80 mobile:order-none mobile:basis-0 mobile:px-0 mobile:py-1.5"
           />
-          <div className="flex shrink-0 items-center gap-1 pb-0.5">
+          <div className="order-3 ml-auto flex shrink-0 items-center gap-1 mobile:order-none mobile:ml-0 mobile:pb-0.5">
             <ComposerActions conversationId={conversationId} />
             {native && showMic && (
               <MicButton
@@ -483,7 +498,7 @@ export function DefaultComposer({ conversationId, placeholder }: { conversationI
                 disabled={stopping}
                 title={t("composer.stop")}
                 aria-label={t("composer.stop")}
-                className="press animate-pop inline-flex size-9 items-center justify-center rounded-full bg-fg text-bg hover:opacity-90 disabled:opacity-50"
+                className="press animate-pop inline-flex size-8 items-center justify-center rounded-lg border border-border text-fg hover:bg-row-hover disabled:opacity-50"
               >
                 <Square className="size-3 fill-current" />
               </button>
@@ -496,8 +511,8 @@ export function DefaultComposer({ conversationId, placeholder }: { conversationI
                 title={t("composer.sendTitle")}
                 aria-label={t("composer.send")}
                 className={cx(
-                  "press inline-flex size-9 items-center justify-center rounded-full transition-[transform,background,color,box-shadow] duration-300",
-                  sendable && !busy ? "candy scale-100" : "scale-90 bg-surface-2 text-muted/70",
+                  "press inline-flex size-8 items-center justify-center rounded-lg transition-[background,color] duration-150",
+                  sendable && !busy ? "candy" : "bg-surface-2 text-muted/60",
                 )}
               >
                 <ArrowUp className="size-[18px]" strokeWidth={2.4} />

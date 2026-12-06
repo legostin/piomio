@@ -65,9 +65,9 @@ ${head}
   ${languageRedirectScript(base, languages)}
 </script>
 <style>
-  body { margin: 0; min-height: 100vh; display: grid; place-items: center; font-family: system-ui, sans-serif; background: #f7f4ef; color: #1c1814; }
-  @media (prefers-color-scheme: dark) { body { background: #12100e; color: #f4eee6; } }
-  a { color: #a35c00; font-weight: 600; margin: 0 .6rem; }
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; font-family: system-ui, sans-serif; background: #ffffff; color: #18181b; }
+  @media (prefers-color-scheme: dark) { body { background: #111113; color: #ededef; } a { color: #7aa7ff; } }
+  a { color: #2563eb; font-weight: 500; margin: 0 .6rem; }
 </style>
 </head>
 <body>

@@ -17,23 +17,23 @@ const TROUBLE = [1, 2, 3, 4, 5] as const;
 
 function Part({ id, title, children }: { id: string; title: string; children: ReactNode }) {
   return (
-    <section id={id} className="mt-16 scroll-mt-24 sm:mt-20">
-      <h2 className="font-display text-[clamp(1.6rem,3vw,2.2rem)] leading-[1.1] font-extrabold tracking-[-0.02em] text-balance">{title}</h2>
+    <section id={id} className="mt-14 scroll-mt-20 sm:mt-16">
+      <h2 className="text-[clamp(1.45rem,2.6vw,1.9rem)] leading-[1.12] font-semibold tracking-[-0.03em] text-balance">{title}</h2>
       {children}
     </section>
   );
 }
 
 function Steps({ children }: { children: ReactNode }) {
-  return <ol className="mt-8 flex flex-col gap-9">{children}</ol>;
+  return <ol className="mt-7 flex flex-col gap-8">{children}</ol>;
 }
 
 function Step({ n, title, text, code, more }: { n: number; title: string; text: string; code?: string; more?: string }) {
   return (
     <li className="flex gap-4">
-      <span className="grid size-8 shrink-0 place-items-center rounded-full bg-accent-soft font-display text-[14px] font-bold text-accent-text">{n}</span>
-      <div className="flex min-w-0 flex-1 flex-col gap-3.5 pt-0.5">
-        <h3 className="font-display text-[19px] leading-tight font-bold tracking-[-0.01em]">{title}</h3>
+      <span className="grid size-7 shrink-0 place-items-center rounded-md bg-surface-2 font-mono text-[12.5px] font-medium text-fg-2 edge">{n}</span>
+      <div className="flex min-w-0 flex-1 flex-col gap-3 pt-0.5">
+        <h3 className="text-[17.5px] leading-tight font-semibold tracking-[-0.02em]">{title}</h3>
         <p className="text-[16px] leading-relaxed text-fg-2 text-pretty">
           <Rich text={text} />
         </p>
@@ -51,8 +51,8 @@ function Step({ n, title, text, code, more }: { n: number; title: string; text: 
 function Commands({ title, rows }: { title: string; rows: Array<[string, MessageKey]> }) {
   const { t } = useI18n();
   return (
-    <div className="mt-10 rounded-[22px] bg-surface p-5 shadow-[var(--shadow)] sm:p-6">
-      <h3 className="text-[15px] font-semibold text-fg">
+    <div className="mt-9 rounded-2xl bg-surface p-4 edge sm:p-5">
+      <h3 className="text-[14.5px] font-semibold text-fg">
         <Rich text={title} />
       </h3>
       <dl className="mt-3 flex flex-col">
@@ -82,15 +82,15 @@ export function ServerGuide() {
   };
   const more: Partial<Record<string, MessageKey>> = { "hub.signin": "server.hub.signin.more", "hub.link": "server.hub.link.more" };
   const ways: Array<[string, ReactNode, MessageKey, MessageKey]> = [
-    ["#hub", <Server size={22} />, "server.way.hub.title", "server.way.hub.text"],
-    ["#computer", <Laptop size={22} />, "server.way.computer.title", "server.way.computer.text"],
+    ["#hub", <Server size={18} />, "server.way.hub.title", "server.way.hub.text"],
+    ["#computer", <Laptop size={18} />, "server.way.computer.title", "server.way.computer.text"],
   ];
   return (
-    <article className="mx-auto max-w-[52rem] px-4 pt-12 pb-24 sm:px-6 sm:pt-16">
+    <article className="mx-auto max-w-[52rem] px-4 pt-10 pb-20 sm:px-6 sm:pt-14">
       <header>
-        <p className="text-[13px] font-bold tracking-[0.14em] text-accent-text uppercase">{t("server.eyebrow")}</p>
-        <h1 className="mt-3 font-display text-[clamp(2.1rem,4.6vw,3.4rem)] leading-[1.04] font-extrabold tracking-[-0.025em] text-balance">{t("server.title")}</h1>
-        <p className="mt-5 text-[18px] leading-relaxed text-fg-2 text-pretty">{t("server.lead")}</p>
+        <p className="eyebrow">{t("server.eyebrow")}</p>
+        <h1 className="mt-3 text-[clamp(1.9rem,3.8vw,2.75rem)] leading-[1.06] font-semibold tracking-[-0.035em] text-balance">{t("server.title")}</h1>
+        <p className="mt-4 text-[17px] leading-relaxed text-fg-2 text-pretty">{t("server.lead")}</p>
         <p className="mt-4 text-[15px] leading-relaxed text-muted text-pretty">
           <Rich text={t("server.needs")} />
         </p>
@@ -98,9 +98,9 @@ export function ServerGuide() {
 
       <nav className="mt-10 grid gap-3 sm:grid-cols-2" aria-label={t("server.choose")}>
         {ways.map(([href, icon, title, text]) => (
-          <a key={href} href={href} className="group flex flex-col rounded-[22px] bg-surface p-5 shadow-[var(--shadow)] transition-transform hover:-translate-y-0.5 sm:p-6">
-            <span className="grid size-11 place-items-center rounded-2xl bg-accent-soft text-accent-text">{icon}</span>
-            <span className="mt-4 flex items-center gap-2 font-display text-[19px] font-bold tracking-[-0.01em]">
+          <a key={href} href={href} className="group flex flex-col rounded-2xl bg-surface p-5 edge transition-colors hover:bg-surface-2">
+            <span className="grid size-9 place-items-center rounded-lg bg-surface-2 text-fg edge">{icon}</span>
+            <span className="mt-4 flex items-center gap-2 text-[16.5px] font-semibold tracking-[-0.015em]">
               {t(title)}
               <ArrowRight size={16} className="text-muted transition-transform group-hover:translate-x-0.5" />
             </span>
@@ -151,7 +151,7 @@ export function ServerGuide() {
           <p>
             <Rich text={t("server.address.lead")} />
           </p>
-          <ul className="flex list-disc flex-col gap-2 pl-5 marker:text-accent">
+          <ul className="flex list-disc flex-col gap-2 pl-5 marker:text-muted">
             {(["http", "passkeys", "console"] as const).map((k) => (
               <li key={k}>
                 <Rich text={t(`server.address.${k}`)} />
@@ -172,16 +172,16 @@ export function ServerGuide() {
       </Part>
 
       <Part id="trouble" title={t("server.trouble.title")}>
-        <div className="mt-6 flex flex-col gap-2.5">
+        <div className="mt-6 flex flex-col gap-2">
           {TROUBLE.map((n) => (
-            <details key={n} className="group rounded-2xl bg-surface shadow-[var(--shadow)]">
-              <summary className="flex cursor-pointer list-none items-center gap-4 px-5 py-4 text-[16px] leading-snug font-semibold [&::-webkit-details-marker]:hidden">
+            <details key={n} className="group rounded-xl bg-surface edge">
+              <summary className="flex cursor-pointer list-none items-center gap-4 px-5 py-3.5 text-[15.5px] leading-snug font-medium [&::-webkit-details-marker]:hidden">
                 <span>
                   <Rich text={t(`server.trouble.q${n}`)} />
                 </span>
-                <ChevronDown size={18} className="ml-auto shrink-0 text-muted transition-transform group-open:rotate-180" />
+                <ChevronDown size={16} className="ml-auto shrink-0 text-muted transition-transform group-open:rotate-180" />
               </summary>
-              <p className="-mt-1 px-5 pb-5 text-[15.5px] leading-relaxed text-fg-2 text-pretty">
+              <p className="-mt-0.5 px-5 pb-4 text-[15px] leading-relaxed text-fg-2 text-pretty">
                 <Rich text={t(`server.trouble.a${n}`)} />
               </p>
             </details>

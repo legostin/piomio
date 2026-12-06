@@ -2,12 +2,12 @@
 // definition, its next reply runs on the new instructions, and after outside content the user approves it first.
 // Uses the scripted fake brain (test/fixtures/plugins/fakebrain): "CALL <tool> <json>", "PROMPT?".
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { mkdtempSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { freePort } from "@piomio/testkit";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hub, loadConfig } from "../src/index.ts";
-import { agentFromMarkdown, patchAgent } from "../src/agents.ts";
+import { agentFromMarkdown, agentToMarkdown, localizedAgent, patchAgent } from "../src/agents.ts";
 
 const fixtures = join(import.meta.dirname, "fixtures");
 
@@ -108,6 +108,27 @@ describe("an agent edits its own profile", () => {
     expect(hub.agents.get("lyapa")?.name).toBe("Ляпа");
   });
 
+  it("writes the requests its empty dialog offers, whole or not at all", async () => {
+    const starters = ["Поправь этот абзац", "Придумай заголовок для поста", "Сократи текст вдвое"];
+    expect(await say(`CALL profile_update ${JSON.stringify({ starters })}`, /^tool said:/)).toMatch(/Saved: starters/);
+    expect(hub.agents.get("lyapa")?.starters).toEqual(starters);
+    expect(JSON.parse((await say("CALL profile_update {}", /^tool said: \{/)).slice("tool said: ".length)).starters).toEqual(starters);
+    // The agent list the UI reads carries them.
+    expect(((await ok("GET", "/api/agents")) as any[]).find((a) => a.id === "lyapa").starters).toEqual(starters);
+
+    expect(await say(`CALL profile_update ${JSON.stringify({ starters: ["ok", "x".repeat(81)] })}`, /^tool said:/)).toMatch(/starters: at most 3 different requests/);
+    expect(await say(`CALL profile_update ${JSON.stringify({ starters: ["a", "b", "c", "d"] })}`, /^tool said:/)).toMatch(/starters: at most 3 different requests/);
+    expect(hub.agents.get("lyapa")?.starters).toEqual(starters);
+
+    // The form's way to the same field.
+    expect((await req("PUT", "/api/agents/lyapa", { starters: ["two\nlines"] })).status).toBe(400);
+    expect((await ok("PUT", "/api/agents/lyapa", { starters: [" Проверь запятые "] })).starters).toEqual(["Проверь запятые"]);
+    expect(hub.agents.get("lyapa")).toMatchObject({ name: "Ляпа", prompt: "Ты Ляпа, он пишет тексты." });
+
+    expect(await say('CALL profile_update {"starters":[]}', /^tool said:/)).toMatch(/Saved: starters/);
+    expect(hub.agents.get("lyapa")?.starters).toBeUndefined();
+  });
+
   it("after outside content, reads freely but changes only with the user's approval", async () => {
     for (const s of sessions()) hub.store.updateSession(s.id, { tainted: true });
     expect(await say("CALL profile_update {}", /^tool said: \{/)).toContain("Ляпа");
@@ -128,5 +149,78 @@ describe("an agent edits its own profile", () => {
     const ru = patchAgent(a, { description: "Пишет тексты", prompt: "Hello" }, "ru");
     expect(ru).toMatchObject({ name: "Writer", description: "Writes", prompt: "Hello", i18n: { ru: { name: "Писатель", description: "Пишет тексты" } } });
     expect(patchAgent(a, { description: "Writes texts" }, "en")).toMatchObject({ description: "Writes texts", i18n: { ru: { description: "Пишет" } } });
+  });
+
+  describe("starters", () => {
+    const file = [
+      "---",
+      "name: Writer",
+      "description: Writes",
+      'starters: ["Fix this paragraph", "Write a headline for my post", "Cut this text in half"]',
+      "i18n:",
+      "  ru:",
+      "    name: Писатель",
+      '    starters: ["Поправь этот абзац", "Придумай заголовок для поста", "Сократи текст вдвое"]',
+      "---",
+      "Hi",
+    ].join("\n");
+    const en = ["Fix this paragraph", "Write a headline for my post", "Cut this text in half"];
+    const ru = ["Поправь этот абзац", "Придумай заголовок для поста", "Сократи текст вдвое"];
+
+    it("are kept in the agent's file, in every language it has", () => {
+      const a = agentFromMarkdown("writer", file, "user");
+      expect(a.starters).toEqual(en);
+      expect(a.i18n?.ru?.starters).toEqual(ru);
+      const again = agentFromMarkdown("writer", agentToMarkdown(a), "user");
+      expect(again).toEqual(a);
+      // No starters, no field.
+      const plain = agentFromMarkdown("x", "---\nname: X\n---\nHi", "user");
+      expect(plain).not.toHaveProperty("starters");
+      expect(agentToMarkdown(plain)).not.toContain("starters");
+    });
+
+    it("that do not fit are left out of a file instead of failing the agent", () => {
+      const long = "x".repeat(81);
+      const a = agentFromMarkdown("x", `---\nname: X\nstarters:\n  - "  One  "\n  - ""\n  - ${long}\n  - "two\\nlines"\n  - 5\n  - Two\n  - Three\n  - Four\ni18n:\n  ru:\n    starters: [${long}]\n---\nHi`, "user");
+      expect(a).toMatchObject({ name: "X", prompt: "Hi", starters: ["One", "Two", "Three"] });
+      expect(a.i18n?.ru).toEqual({});
+      expect(agentFromMarkdown("x", "---\nname: X\nstarters: Find flights\n---\nHi", "user")).not.toHaveProperty("starters");
+      // Written out the same way, whatever the object held.
+      expect(agentFromMarkdown("x", agentToMarkdown({ ...a, starters: ["One", long, ""] }), "user").starters).toEqual(["One"]);
+    });
+
+    it("reach the UI in its language, the definition's own where there is no translation", () => {
+      const a = agentFromMarkdown("writer", file, "user");
+      expect(localizedAgent(a, "ru")).toMatchObject({ name: "Писатель", description: "Writes", starters: ru });
+      expect(localizedAgent(a, "en").starters).toEqual(en);
+      const half = agentFromMarkdown("writer", file.replace(/\n {4}starters: .*/, ""), "user");
+      expect(localizedAgent(half, "ru")).toMatchObject({ name: "Писатель", starters: en });
+    });
+
+    it("are edited in the reader's language and taken away in every language", () => {
+      const a = agentFromMarkdown("writer", file, "user");
+      const edited = patchAgent(a, { starters: [" Найди опечатки ", "x".repeat(81)] }, "ru");
+      expect(edited).toMatchObject({ starters: en, i18n: { ru: { name: "Писатель", starters: ["Найди опечатки"] } } });
+      expect(patchAgent(a, { starters: ["Find typos"] }, "en")).toMatchObject({ starters: ["Find typos"], i18n: { ru: { starters: ru } } });
+      // Untouched by a patch of something else.
+      expect(patchAgent(a, { prompt: "Hello" }, "ru")).toMatchObject({ prompt: "Hello", starters: en, i18n: { ru: { starters: ru } } });
+      const none = patchAgent(a, { starters: [] }, "ru");
+      expect(none).not.toHaveProperty("starters");
+      expect(none.i18n).toEqual({ ru: { name: "Писатель" } });
+      expect(agentToMarkdown(none)).not.toContain("starters");
+    });
+
+    it("come with every agent the hub ships, in English and Russian (the always-on companion has none)", () => {
+      const root = join(import.meta.dirname, "../../..");
+      const dirs = [join(root, "agents"), ...readdirSync(join(root, "plugins")).map((p) => join(root, "plugins", p, "agents"))].filter((d) => existsSync(d));
+      const shipped = dirs.flatMap((d) => readdirSync(d).filter((f) => f.endsWith(".md")).map((f) => agentFromMarkdown(f.slice(0, -3), readFileSync(join(d, f), "utf8"), "builtin")));
+      expect(shipped.map((a) => a.id)).toEqual(expect.arrayContaining(["assistant", "researcher"]));
+      for (const a of shipped) {
+        if (a.companion) continue;
+        expect(a.starters, a.id).toHaveLength(3);
+        expect(a.i18n?.ru?.starters, a.id).toHaveLength(3);
+        for (const s of a.i18n!.ru!.starters!) expect(s, a.id).toMatch(/[а-яё]/i);
+      }
+    });
   });
 });

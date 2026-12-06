@@ -60,7 +60,7 @@ export function Picture({ src: full, alt, fit, className, failed }: { src: strin
 
 function SingleImage({ item, onOpen }: { item: Shown; onOpen: () => void }) {
   return (
-    <figure className="inline-flex max-w-full flex-col overflow-hidden rounded-[22px] border border-hairline bg-surface shadow-card sm:max-w-md">
+    <figure className="inline-flex max-w-full flex-col overflow-hidden rounded-xl border border-hairline bg-surface shadow-card sm:max-w-md">
       <PictureGate src={item.url} className="m-2">
         {(src, failed) => (
           <button type="button" data-media-key={item.key} onClick={onOpen} aria-label={item.alt || item.caption || t("message.images.open")} className="group block cursor-zoom-in overflow-hidden outline-none focus-visible:ring-2 focus-visible:ring-accent">
@@ -96,7 +96,7 @@ function Carousel({ items, onOpen }: { items: Shown[]; onOpen: (i: number) => vo
                     data-media-key={it.key}
                     onClick={() => onOpen(i)}
                     aria-label={it.alt || it.caption || t("message.images.open")}
-                    className="group block w-full cursor-zoom-in overflow-hidden rounded-[20px] border border-hairline bg-surface shadow-card outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                    className="group block w-full cursor-zoom-in overflow-hidden rounded-xl border border-hairline bg-surface shadow-card outline-none focus-visible:ring-2 focus-visible:ring-accent"
                   >
                     <Picture src={src} alt={it.alt ?? it.caption ?? ""} fit="cover" failed={failed} className="aspect-[4/3] w-full transition-transform duration-300 ease-out group-hover:scale-[1.015]" />
                   </button>

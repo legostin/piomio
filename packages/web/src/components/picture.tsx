@@ -34,7 +34,7 @@ export function HeldPicture({ url, onShow, className }: { url: string; onShow: (
     <span className={cx("my-1 inline-flex max-w-full items-center gap-2 rounded-xl border border-dashed border-border px-3 py-2 text-[13px] text-muted", className)} title={t("message.images.heldHint", { host })}>
       <ImageOff className="size-4 shrink-0" />
       <span className="min-w-0 truncate">{t("message.images.held", { host })}</span>
-      <button type="button" onClick={onShow} className="shrink-0 font-medium text-accent-text hover:underline">
+      <button type="button" onClick={onShow} className="shrink-0 font-medium text-link hover:underline">
         {t("message.images.show")}
       </button>
     </span>

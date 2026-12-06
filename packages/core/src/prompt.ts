@@ -63,7 +63,7 @@ function setupWhere(s: NonNullable<PromptContext["making"]>): string {
   }
   return s.entity
     ? `This short chat made the agent "${s.entity}"; its own dialog is where they talk with it now.`
-    : "This is a short setup chat: the person tapped \"Add agent\" and you already asked what it should do. Ask only what is still missing, in one short message at a time, then draft it with `hub_agent_draft` (create it on their yes). This chat then becomes the new agent's.";
+    : "This is a short setup chat: the person tapped \"Add agent\" and you already asked what it should do. Ask only what is still missing, in one short message at a time, then draft it with `hub_agent_draft`, its three starters included (create it on their yes). This chat then becomes the new agent's.";
 }
 
 /** What each kind of brain is best at, for choosing one per task. */

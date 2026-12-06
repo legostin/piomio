@@ -44,12 +44,12 @@ function FirstRunScreen({ agentId, apiKeys, children }: { agentId: string; apiKe
   return (
     <div className="flex min-h-dvh justify-center overflow-y-auto bg-bg px-4 py-10">
       <div className="my-auto flex w-full max-w-lg flex-col items-center gap-6">
-        <div className="animate-zoom hero-halo flex size-32 items-center justify-center rounded-3xl bg-surface-2/70">
-          <AgentAvatar avatar={agent?.avatar} id={agentId} name={agent?.name ?? ""} size={88} />
+        <div className="animate-zoom flex items-center justify-center">
+          <AgentAvatar avatar={agent?.avatar} id={agentId} name={agent?.name ?? ""} size={56} />
         </div>
         <div className="text-center">
-          <h1 className="font-display text-[26px] leading-tight font-semibold">{t("firstRun.title")}</h1>
-          <p className="mx-auto mt-2 max-w-md text-[15px] leading-relaxed text-muted">{t(apiKeys ? "firstRun.intro" : "firstRun.introPlans")}</p>
+          <h1 className="text-[22px] leading-tight font-semibold tracking-[-0.03em]">{t("firstRun.title")}</h1>
+          <p className="mx-auto mt-2 max-w-md text-[14px] leading-relaxed text-muted">{t(apiKeys ? "firstRun.intro" : "firstRun.introPlans")}</p>
         </div>
         {children}
       </div>

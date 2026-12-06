@@ -35,7 +35,7 @@ export function PostCard({ post }: { post: FeedPost }) {
   // Held by the hub (its address could carry data out) or gone: the post goes on without it.
   const [noImg, setNoImg] = useState(false);
   return (
-    <article className="overflow-hidden rounded-[22px] border border-hairline bg-surface shadow-card">
+    <article className="overflow-hidden rounded-xl border border-hairline bg-surface shadow-card">
       {img && !noImg && (
         <a href={post.url ?? post.image} target="_blank" rel="noopener noreferrer" className="group block overflow-hidden">
           <QuietImg src={img} alt="" loading="lazy" onFail={() => setNoImg(true)} className="aspect-[16/9] w-full bg-surface-2 object-cover transition-transform duration-500 ease-out group-hover:scale-[1.02]" />
@@ -145,7 +145,7 @@ export function ChannelPage({ id }: { id: string }) {
         <div className="mx-auto w-full max-w-xl px-4 pt-3 pb-12">
           {!page && <Loading />}
           {page && running && (
-            <div className="animate-in mx-auto mt-2 flex w-fit items-center gap-2 rounded-full bg-accent-soft px-3.5 py-1.5 text-[13px] font-medium text-accent-text">
+            <div className="animate-in mx-auto mt-2 flex w-fit items-center gap-2 rounded-lg bg-accent-soft px-3.5 py-1.5 text-[13px] font-medium text-accent-text">
               <span className="live-dot size-2 rounded-full" />
               {page.posts.length ? t("channel.gathering") : t("channel.gatheringFirst")}
             </div>

@@ -38,7 +38,7 @@ Notes with this list".
   then tells you it is waiting. How long it waits is the **Agent wait while you are in the app** setting.
 - **A locked Mac stays locked.** The agent says the Mac is locked and waits for you.
 
-On the Mac itself, a small dot with the agent's name shows where it last acted, when that window is in view.
+On the Mac itself, a small amber arrow with the agent's name shows where it last acted, when that window is in view.
 
 ## What agents cannot do
 

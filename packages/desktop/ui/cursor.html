@@ -1,23 +1,34 @@
 <!doctype html>
-<!-- An agent's cursor beside the control it just used (src-tauri/src/computer/cursor.rs): a small click-through
-     window with the agent's name, gone after a few seconds. The app puts the name in. -->
+<!-- An agent's pointer on the control it just used (src-tauri/src/computer/cursor.rs): a small click-through window
+     with an arrow, its tip on the spot, and the agent's name beside it; gone after a few seconds. The app puts the
+     name in and says which side has room for it ("fx": left of the arrow, "fy": above it). Sizes match cursor.rs. -->
 <html lang="en">
   <head>
     <meta charset="utf-8" />
     <title>Piomio</title>
     <style>
       html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; }
-      #dot { position: fixed; left: 2px; top: 2px; width: 14px; height: 14px; border-radius: 50%; background: #f5a524; border: 2px solid #fff; box-shadow: 0 1px 6px rgba(0, 0, 0, 0.35); box-sizing: border-box; }
+      /* The arrow's tip is at (3, 3) of its box: (5, 5) in the window, or 19px from the far edge when flipped. */
+      #tip { position: fixed; left: 2px; top: 2px; width: 20px; height: 20px; overflow: visible; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.35)); }
+      #tip path { fill: #f59e0b; stroke: #f59e0b; stroke-width: 1; stroke-linejoin: round; }
+      #tip path:first-child { fill: #fff; stroke: #fff; stroke-width: 3.2; }
       #name {
-        position: fixed; left: 20px; top: 8px; max-width: 150px; padding: 3px 9px; border-radius: 999px; background: #f5a524; color: #1c1300;
-        font: 600 12px/1.3 -apple-system, BlinkMacSystemFont, sans-serif; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-        box-shadow: 0 1px 6px rgba(0, 0, 0, 0.25);
+        position: fixed; left: 15px; top: 18px; max-width: 156px; padding: 2px 7px; border-radius: 6px; background: #18181b; color: #fff;
+        font: 600 11px/16px -apple-system, BlinkMacSystemFont, sans-serif; letter-spacing: 0.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+        box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.16), 0 2px 8px rgba(0, 0, 0, 0.28);
       }
       #name:empty { display: none; }
+      .fx #tip { left: auto; right: 2px; }
+      .fx #name { left: auto; right: 22px; }
+      .fy #tip { top: auto; bottom: 2px; }
+      .fy #name { top: auto; bottom: 25px; }
     </style>
   </head>
   <body>
-    <div id="dot"></div>
+    <svg id="tip" viewBox="0 0 20 20" aria-hidden="true">
+      <path d="M3 3 16.6 8.6 10.7 10.7 8.6 16.6Z" />
+      <path d="M3 3 16.6 8.6 10.7 10.7 8.6 16.6Z" />
+    </svg>
     <div id="name"></div>
   </body>
 </html>

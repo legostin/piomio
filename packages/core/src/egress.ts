@@ -504,6 +504,10 @@ export class EgressProxy {
           client.end(`HTTP/1.1 502 ${reason}\r\nContent-Type: text/plain\r\nContent-Length: ${Buffer.byteLength(body)}\r\nConnection: close\r\n\r\n${body}`);
         });
         client.on("close", () => upstream.destroy());
+        // The server ended first: once what it sent has reached the client, close the client too. Unpiped, the client is
+        // paused, and whatever it still says (a TLS close_notify answering the server's) would sit unread: its end is
+        // never seen and the socket never closed, one file descriptor more for every such tunnel.
+        upstream.on("close", () => client.end(() => client.destroy()));
       } catch (e) {
         client.off("data", hold);
         this.logRefusal(token, host, e);

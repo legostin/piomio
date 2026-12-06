@@ -38,7 +38,7 @@ export function AgentProfileCard({ agentId }: { agentId: string }) {
   };
 
   return (
-    <div className="w-full max-w-xl rounded-[22px] border border-hairline bg-surface p-4 shadow-card">
+    <div className="w-full max-w-xl rounded-xl border border-hairline bg-surface p-4 shadow-card">
       <div className="mb-3 text-xs font-medium text-muted">{t("agentProfile.title")}</div>
       <div className="flex items-start gap-3">
         <AgentAvatar avatar={avatar} id={agent.id} name={agent.name} size={56} />

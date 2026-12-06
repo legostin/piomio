@@ -88,7 +88,7 @@ To stop a task, say "stop that", or press **Cancel** on the task's page. **Stop*
 
 ## The Tasks page
 
-**Tasks** at the bottom of the sidebar shows how many tasks are active. The page lists everything agents work on, newest first:
+**Tasks** in the strip of icons along the left edge carries a dot while tasks are active (its hint says how many). The page lists everything agents work on, newest first:
 
 - **Work**: your requests, delegated work and messages between agents;
 - **Channels**: every run of a channel's editor (see [Channels](channels.md));
@@ -240,7 +240,7 @@ Below the **Acts** initiative, a background run can only read and suggest (see [
 
 ## The Inbox
 
-**Inbox** at the bottom of the sidebar, with the number of unread items, collects what came in for you: reports, notifications, questions and digests.
+**Inbox** in the strip of icons along the left edge, with the number of unread items, collects what came in for you: reports, notifications, questions and digests.
 
 - At the top: **Digest at 19:00 · 3 items** and **Collect now**, which has the assistant write the digest right away.
 - **Waiting for you**: unread questions, and approvals waiting in the security console.

@@ -1,9 +1,13 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <!-- The 0_0 mark on Apple's icon grid (824 of 1024, radius 185), so it sits like other Dock icons. -->
+  <!-- The "io" mark on Apple's icon grid (824 of 1024, radius 185), so it sits like other Dock icons. -->
+  <defs>
+    <linearGradient id="t" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#26262a"/><stop offset="1" stop-color="#0c0c0d"/></linearGradient>
+  </defs>
   <g transform="translate(6.25 6.25) scale(0.8047)">
-    <rect width="64" height="64" rx="14.4" fill="#000"/>
-    <rect x="11.5" y="17" width="15" height="24" rx="7.5" fill="none" stroke="#fff" stroke-width="4.5"/>
-    <rect x="37.5" y="17" width="15" height="24" rx="7.5" fill="none" stroke="#fff" stroke-width="4.5"/>
-    <rect x="26" y="42.5" width="12" height="4.5" rx="1.5" fill="#fff"/>
+    <rect width="64" height="64" rx="14.4" fill="url(#t)"/>
+    <g fill="#fff">
+      <rect x="12.5" y="19" width="9" height="26" rx="4.5"/>
+      <path fill-rule="evenodd" d="M38.5 19a13 13 0 1 1 0 26 13 13 0 0 1 0-26zm0 8.5a4.5 4.5 0 1 0 0 9 4.5 4.5 0 0 0 0-9z"/>
+    </g>
   </g>
 </svg>

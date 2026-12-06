@@ -1341,6 +1341,7 @@ export class Hub {
         avatar: d.avatar,
         brains: d.brains,
         ...(d.initiative !== undefined ? { initiative: d.initiative } : {}),
+        ...(d.starters ? { starters: d.starters } : {}),
         source: "user",
       },
       actor,

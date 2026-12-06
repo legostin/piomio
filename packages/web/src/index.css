@@ -7,7 +7,7 @@
    lib/desktop.ts. `titlebar:` utilities make room for them. */
 @custom-variant titlebar (&:where(.owl-titlebar, .owl-titlebar *));
 
-/* window.rs positions the traffic lights 34pt down. Reserve their full height plus clearance.
+/* window.rs centres the traffic lights 27.5pt down. Reserve their full height plus clearance.
    Panels cover this strip themselves; moving a fixed overlay's top would expose the chat behind it.
    applyDesktopDocument removes owl-titlebar in native fullscreen. iOS keeps its own safe-area insets. */
 :root {
@@ -28,6 +28,10 @@ html.owl-titlebar #root {
   flex: 0 0 auto;
   background: var(--bg);
 }
+/* Over a dimmed window (the command palette): only the place the window is dragged from, nothing painted. */
+.window-titlebar.is-clear {
+  background: transparent;
+}
 /* A translating/scaling/fading panel briefly exposes underlying content at the window's top edge. */
 .owl-titlebar .window-overlay {
   animation: none;
@@ -40,153 +44,165 @@ html.owl-titlebar #root {
 }
 
 /*
- * Piomio's look, "Amber": warm ink and paper, and one light in it, the owl's amber eyes. Amber is what is yours and
- * what is alive: your messages, the button that sends, an agent at work, what is unread. Everything else stays quiet.
- * Three layers of paper: the canvas (the sidebar sits on it), the sheet (the conversation), and cards and bubbles on
- * the sheet. Light by default, dark via prefers-color-scheme.
+ * Piomio's look, "Graphite": a working tool. Neutral greys, hairlines instead of shadows, small dense type, and
+ * near-black ink for what you press. One spark is left of the owl's eyes: amber (--live) marks what is alive right
+ * now (an agent at work, text arriving, what is unread) and nothing else. Status colours (green, red, blue) say
+ * status only.
+ * Three layers: the canvas (the sidebar sits on it), the sheet (the conversation), and cards on the sheet.
+ * Light by default, dark via prefers-color-scheme.
  *
- * Type: Onest for the interface (Latin and Cyrillic drawn as one family), Unbounded for the few display moments
- * (the wordmark, page titles, empty states). Both SIL OFL, bundled (assets/fonts): the hub works offline.
+ * Type: Geist for the interface and Geist Mono for what is technical (times, ids, models, code), Latin and Cyrillic
+ * drawn as one family. Both SIL OFL, bundled (assets/fonts): the hub works offline.
  */
 @font-face {
-  font-family: "Onest Variable";
+  font-family: "Geist Variable";
   font-style: normal;
   font-display: swap;
   font-weight: 100 900;
-  src: url("./assets/fonts/onest-cyrillic-ext-wght-normal.woff2") format("woff2-variations");
+  src: url("./assets/fonts/geist-cyrillic-ext-wght-normal.woff2") format("woff2-variations");
   unicode-range: U+0460-052F, U+1C80-1C8A, U+20B4, U+2DE0-2DFF, U+A640-A69F, U+FE2E-FE2F;
 }
 @font-face {
-  font-family: "Onest Variable";
+  font-family: "Geist Variable";
   font-style: normal;
   font-display: swap;
   font-weight: 100 900;
-  src: url("./assets/fonts/onest-cyrillic-wght-normal.woff2") format("woff2-variations");
+  src: url("./assets/fonts/geist-cyrillic-wght-normal.woff2") format("woff2-variations");
   unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
 }
 @font-face {
-  font-family: "Onest Variable";
+  font-family: "Geist Variable";
   font-style: normal;
   font-display: swap;
   font-weight: 100 900;
-  src: url("./assets/fonts/onest-latin-ext-wght-normal.woff2") format("woff2-variations");
+  src: url("./assets/fonts/geist-latin-ext-wght-normal.woff2") format("woff2-variations");
   unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
 }
 @font-face {
-  font-family: "Onest Variable";
+  font-family: "Geist Variable";
   font-style: normal;
   font-display: swap;
   font-weight: 100 900;
-  src: url("./assets/fonts/onest-latin-wght-normal.woff2") format("woff2-variations");
+  src: url("./assets/fonts/geist-latin-wght-normal.woff2") format("woff2-variations");
   unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 @font-face {
-  font-family: "Unbounded Variable";
+  font-family: "Geist Mono Variable";
   font-style: normal;
   font-display: swap;
-  font-weight: 200 900;
-  src: url("./assets/fonts/unbounded-cyrillic-ext-wght-normal.woff2") format("woff2-variations");
+  font-weight: 100 900;
+  src: url("./assets/fonts/geist-mono-cyrillic-ext-wght-normal.woff2") format("woff2-variations");
   unicode-range: U+0460-052F, U+1C80-1C8A, U+20B4, U+2DE0-2DFF, U+A640-A69F, U+FE2E-FE2F;
 }
 @font-face {
-  font-family: "Unbounded Variable";
+  font-family: "Geist Mono Variable";
   font-style: normal;
   font-display: swap;
-  font-weight: 200 900;
-  src: url("./assets/fonts/unbounded-cyrillic-wght-normal.woff2") format("woff2-variations");
+  font-weight: 100 900;
+  src: url("./assets/fonts/geist-mono-cyrillic-wght-normal.woff2") format("woff2-variations");
   unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
 }
 @font-face {
-  font-family: "Unbounded Variable";
+  font-family: "Geist Mono Variable";
   font-style: normal;
   font-display: swap;
-  font-weight: 200 900;
-  src: url("./assets/fonts/unbounded-latin-ext-wght-normal.woff2") format("woff2-variations");
+  font-weight: 100 900;
+  src: url("./assets/fonts/geist-mono-latin-ext-wght-normal.woff2") format("woff2-variations");
   unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
 }
 @font-face {
-  font-family: "Unbounded Variable";
+  font-family: "Geist Mono Variable";
   font-style: normal;
   font-display: swap;
-  font-weight: 200 900;
-  src: url("./assets/fonts/unbounded-latin-wght-normal.woff2") format("woff2-variations");
+  font-weight: 100 900;
+  src: url("./assets/fonts/geist-mono-latin-wght-normal.woff2") format("woff2-variations");
   unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 
 :root {
-  /* Paper: the canvas under the sidebar, the sheet of the conversation, cards and bubbles on it. */
-  --canvas: #ece7e0;
-  --bg: #f7f4ef;
+  /* Greys: the canvas under the sidebar, the sheet of the conversation, cards and fills on it. */
+  --canvas: #f4f4f5;
+  --bg: #ffffff;
   --surface: #ffffff;
-  --surface-2: #f1ece5;
-  --surface-3: #e5ded4;
-  --fg: #1c1814;
-  --muted: #7b7369;
-  --border: #e4ddd3;
-  --hairline: rgb(70 50 20 / 0.09);
-  /* Amber, the one light. --accent-text is the amber that reads as text on paper. */
-  --accent: #f4a11a;
-  --accent-fg: #2b1a03;
-  --accent-soft: #fff0d0;
-  --accent-text: #a35c00;
-  --candy-top: #ffd56b;
-  --candy-bottom: #ffad29;
-  --candy-glow: rgb(245 158 11 / 0.42);
-  --success: #1c8a4b;
-  --success-soft: #e2f4e8;
-  --warning: #cf5d0c;
-  --warning-soft: #fdebdc;
-  --danger: #d33a2c;
-  --danger-soft: #fce5e1;
-  --info: #2d6ae3;
-  --info-soft: #e4ecfd;
-  --user-bubble: #ffc43d;
-  --user-bubble-fg: #2b1a03;
-  --code-bg: #f4efe8;
+  --surface-2: #f4f4f5;
+  --surface-3: #e8e8eb;
+  --fg: #18181b;
+  --muted: #71717a;
+  --border: #e4e4e7;
+  --hairline: rgb(0 0 0 / 0.08);
+  /* Ink: what you press and what is selected. --accent-text is ink that reads as text. */
+  --accent: #18181b;
+  --accent-fg: #ffffff;
+  --accent-soft: #ececef;
+  --accent-text: #18181b;
+  /* The one spark: what is alive now. --live-text is the amber that reads as text. */
+  --live: #f59e0b;
+  --live-fg: #2b1a03;
+  --live-text: #b45309;
+  --link: #2563eb;
+  --success: #16803c;
+  --success-soft: #e7f5ec;
+  --warning: #b45309;
+  --warning-soft: #fdf1df;
+  --danger: #d1242f;
+  --danger-soft: #fdeaea;
+  --info: #2563eb;
+  --info-soft: #e8effd;
+  --user-bubble: #f0f0f2;
+  --user-bubble-fg: #18181b;
+  --code-bg: #f6f6f7;
   /* Elevation: e1 for what sits on the sheet, pop for what floats over it, sheet for the sheet on the canvas. */
-  --shadow: 0 1px 1px rgb(70 45 10 / 0.04), 0 2px 6px -2px rgb(70 45 10 / 0.07), 0 10px 24px -14px rgb(70 45 10 / 0.12);
-  --shadow-pop: 0 1px 2px rgb(70 45 10 / 0.06), 0 12px 32px -8px rgb(70 45 10 / 0.18), 0 32px 64px -24px rgb(70 45 10 / 0.18);
-  --shadow-sheet: 0 0 0 1px rgb(70 50 20 / 0.06), 0 1px 3px rgb(70 45 10 / 0.05), 0 16px 40px -24px rgb(70 45 10 / 0.18);
-  --glass: rgb(247 244 239 / 0.78);
-  /* Motion: things arrive with a little spring and leave quickly. */
+  --shadow: 0 1px 2px rgb(0 0 0 / 0.04);
+  --shadow-pop: 0 0 0 1px rgb(0 0 0 / 0.06), 0 2px 6px rgb(0 0 0 / 0.06), 0 12px 32px -8px rgb(0 0 0 / 0.16);
+  --shadow-sheet: 0 0 0 1px rgb(0 0 0 / 0.07), 0 1px 3px rgb(0 0 0 / 0.04);
+  --glass: rgb(255 255 255 / 0.82);
+  --scrim: rgb(0 0 0 / 0.28);
+  /* A row on the canvas (the sidebar): pointed at, and the open one. */
+  --row-hover: #ebebee;
+  --row-active: #e4e4e8;
+  /* Motion: quick and plain. */
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
-  --ease-spring: cubic-bezier(0.34, 1.4, 0.64, 1);
+  --ease-spring: cubic-bezier(0.3, 1.15, 0.5, 1);
   color-scheme: light;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --canvas: #090807;
-    --bg: #12100e;
-    --surface: #1d1a17;
-    --surface-2: #26221e;
-    --surface-3: #332d27;
-    --fg: #f4eee6;
-    --muted: #a0968a;
-    --border: #2c2722;
-    --hairline: rgb(255 235 205 / 0.075);
-    --accent: #ffb52e;
-    --accent-fg: #241602;
-    --accent-soft: #382910;
-    --accent-text: #ffc857;
-    --candy-top: #ffd061;
-    --candy-bottom: #f7a01c;
-    --candy-glow: rgb(255 176 32 / 0.34);
-    --success: #4cd787;
-    --success-soft: #142a1d;
-    --warning: #ff9447;
-    --warning-soft: #3a2213;
-    --danger: #ff6a58;
-    --danger-soft: #3b1814;
-    --info: #7ea8ff;
-    --info-soft: #182440;
-    --user-bubble: #ffbe3a;
-    --user-bubble-fg: #241602;
-    --code-bg: #0e0c0a;
-    --shadow: 0 1px 0 rgb(255 240 220 / 0.03) inset, 0 1px 2px rgb(0 0 0 / 0.45), 0 10px 28px -14px rgb(0 0 0 / 0.7);
-    --shadow-pop: 0 0 0 1px rgb(255 240 220 / 0.06), 0 16px 40px -8px rgb(0 0 0 / 0.7), 0 40px 80px -24px rgb(0 0 0 / 0.6);
-    --shadow-sheet: 0 0 0 1px rgb(255 240 220 / 0.06), 0 20px 50px -24px rgb(0 0 0 / 0.9);
-    --glass: rgb(18 16 14 / 0.74);
+    --canvas: #0b0b0c;
+    --bg: #111113;
+    --surface: #18181a;
+    --surface-2: #1e1e21;
+    --surface-3: #2a2a2e;
+    --fg: #ededef;
+    --muted: #8e8e97;
+    --border: #27272b;
+    --hairline: rgb(255 255 255 / 0.08);
+    --accent: #ededef;
+    --accent-fg: #111113;
+    --accent-soft: #27272b;
+    --accent-text: #ededef;
+    --live: #fbbf24;
+    --live-fg: #241602;
+    --live-text: #fbbf24;
+    --link: #7aa7ff;
+    --success: #4ac27a;
+    --success-soft: #12261a;
+    --warning: #f0a04b;
+    --warning-soft: #2e2012;
+    --danger: #f2685f;
+    --danger-soft: #331715;
+    --info: #7aa7ff;
+    --info-soft: #162038;
+    --user-bubble: #232326;
+    --user-bubble-fg: #ededef;
+    --code-bg: #0c0c0d;
+    --shadow: 0 1px 2px rgb(0 0 0 / 0.4);
+    --shadow-pop: 0 0 0 1px rgb(255 255 255 / 0.08), 0 12px 32px -8px rgb(0 0 0 / 0.7), 0 32px 64px -24px rgb(0 0 0 / 0.6);
+    --shadow-sheet: 0 0 0 1px rgb(255 255 255 / 0.07);
+    --glass: rgb(17 17 19 / 0.8);
+    --scrim: rgb(0 0 0 / 0.5);
+    --row-hover: #161618;
+    --row-active: #1f1f22;
     color-scheme: dark;
   }
 }
@@ -205,6 +221,13 @@ html.owl-titlebar #root {
   --color-accent-fg: var(--accent-fg);
   --color-accent-soft: var(--accent-soft);
   --color-accent-text: var(--accent-text);
+  --color-live: var(--live);
+  --color-live-fg: var(--live-fg);
+  --color-live-text: var(--live-text);
+  --color-link: var(--link);
+  --color-scrim: var(--scrim);
+  --color-row-hover: var(--row-hover);
+  --color-row-active: var(--row-active);
   --color-success: var(--success);
   --color-success-soft: var(--success-soft);
   --color-warning: var(--warning);
@@ -219,14 +242,15 @@ html.owl-titlebar #root {
   --shadow-card: var(--shadow);
   --shadow-pop: var(--shadow-pop);
   --shadow-sheet: var(--shadow-sheet);
-  --font-sans: "Onest Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", sans-serif, "Apple Color Emoji", "Segoe UI Emoji";
-  --font-display: "Unbounded Variable", "Onest Variable", ui-sans-serif, system-ui, sans-serif;
-  --font-mono: ui-monospace, SFMono-Regular, "Cascadia Code", "JetBrains Mono", Menlo, Consolas, "Liberation Mono", monospace;
-  /* Softer corners everywhere: nothing in Piomio is sharp. */
-  --radius-lg: 0.625rem;
-  --radius-xl: 0.875rem;
-  --radius-2xl: 1.25rem;
-  --radius-3xl: 1.75rem;
+  --font-sans: "Geist Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", sans-serif, "Apple Color Emoji", "Segoe UI Emoji";
+  --font-display: var(--font-sans);
+  --font-mono: "Geist Mono Variable", ui-monospace, SFMono-Regular, "Cascadia Code", "JetBrains Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  /* Corners: small and even, a tool's. */
+  --radius-md: 0.375rem;
+  --radius-lg: 0.5rem;
+  --radius-xl: 0.625rem;
+  --radius-2xl: 0.75rem;
+  --radius-3xl: 1rem;
   --ease-out: var(--ease-out);
 }
 
@@ -237,11 +261,18 @@ html.owl-titlebar #root {
     height: 100%;
   }
 
+  /* A tool's density: everything sized in rem sits a step tighter than the browser's default. The phone's chat page
+     keeps 16px (iOS zooms into smaller fields). */
+  html:not(.owl-mobile) {
+    font-size: 15px;
+  }
+
   body {
     background: var(--canvas);
     color: var(--fg);
     font-family: var(--font-sans);
-    font-feature-settings: "cv11", "ss01";
+    font-feature-settings: normal;
+    letter-spacing: -0.006em;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     text-rendering: optimizeLegibility;
@@ -249,7 +280,7 @@ html.owl-titlebar #root {
   }
 
   ::selection {
-    background: color-mix(in srgb, var(--accent) 38%, transparent);
+    background: color-mix(in srgb, var(--info) 24%, transparent);
   }
 
   * {
@@ -258,7 +289,7 @@ html.owl-titlebar #root {
   }
 
   :focus-visible {
-    outline: 2px solid var(--accent);
+    outline: 2px solid color-mix(in srgb, var(--info) 70%, transparent);
     outline-offset: 2px;
   }
 
@@ -274,70 +305,97 @@ html.owl-titlebar #root {
     padding-bottom: env(safe-area-inset-bottom);
   }
 
-  /* Display type: the wordmark, page titles, empty states. */
+  /* Display type: page titles and empty states. The same face, set tighter. */
   .font-display {
     font-family: var(--font-display);
     letter-spacing: -0.02em;
-    font-feature-settings: normal;
   }
 
-  /* Amber candy: the one strong thing on a screen (send, the main button, your bubble). A soft top light and a glow. */
+  /* The primary thing on a screen (send, the main button): solid ink. The class keeps its old name. */
   .candy {
-    background: linear-gradient(180deg, var(--candy-top), var(--candy-bottom));
+    background: var(--accent);
     color: var(--accent-fg);
-    box-shadow:
-      inset 0 1px 0 rgb(255 255 255 / 0.55),
-      inset 0 -1px 0 rgb(150 80 0 / 0.14),
-      0 1px 2px rgb(150 80 0 / 0.16),
-      0 6px 16px -6px var(--candy-glow);
   }
   .candy:where(:hover:not(:disabled)) {
-    filter: brightness(1.04) saturate(1.05);
+    background: color-mix(in srgb, var(--accent) 86%, var(--bg));
   }
 
-  /* Pressing things: they give a little under the finger. */
+  /* Pressing things: a quick change of colour, and the least give under the finger. */
   .press {
     transition:
-      transform 0.16s var(--ease-out),
-      background-color 0.16s,
-      color 0.16s,
-      box-shadow 0.2s,
-      opacity 0.16s,
-      filter 0.16s;
+      transform 0.12s var(--ease-out),
+      background-color 0.12s,
+      color 0.12s,
+      border-color 0.12s,
+      box-shadow 0.15s,
+      opacity 0.12s;
   }
   .press:where(:active:not(:disabled)) {
-    transform: scale(0.96);
+    transform: scale(0.985);
   }
 
-  /* Glass for chrome that floats over content (top bars, the composer's dock, menus). */
+  /* Chrome that floats over content (top bars, the composer's dock, menus). */
   .glass {
     background: var(--glass);
-    -webkit-backdrop-filter: saturate(1.6) blur(18px);
-    backdrop-filter: saturate(1.6) blur(18px);
+    -webkit-backdrop-filter: saturate(1.4) blur(16px);
+    backdrop-filter: saturate(1.4) blur(16px);
+  }
+
+  /* Something in progress, said in words ("Working…"): grey text with a light passing over it. */
+  @keyframes owl-shimmer {
+    from {
+      background-position: 100% 0;
+    }
+    to {
+      background-position: -100% 0;
+    }
+  }
+  .text-working {
+    color: var(--muted);
+    background: linear-gradient(90deg, var(--muted) 0%, var(--muted) 35%, var(--fg) 50%, var(--muted) 65%, var(--muted) 100%);
+    background-size: 200% 100%;
+    -webkit-background-clip: text;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
+    animation: owl-shimmer 2.2s linear infinite;
   }
 
   /* ---------- messages ---------- */
 
-  /* Your message: amber, with its tail at the bottom right. */
-  .bubble-user {
-    background: linear-gradient(170deg, var(--candy-top), var(--candy-bottom) 140%);
-    color: var(--user-bubble-fg);
-    border-radius: 1.25rem 1.25rem 0.375rem 1.25rem;
-    box-shadow:
-      inset 0 1px 0 rgb(255 255 255 / 0.5),
-      0 1px 2px rgb(150 80 0 / 0.12),
-      0 8px 20px -12px var(--candy-glow);
+  /* Your message: a quiet grey block on the right. */
+  /* Reply: shown when the message is under the pointer (always on touch screens, where nothing hovers). */
+@media (hover: hover) {
+  .msg-reply {
+    opacity: 0;
+    transition: opacity 0.12s;
   }
-  .bubble-user.is-grouped {
-    border-radius: 1.25rem 0.375rem 0.375rem 1.25rem;
+  [data-message-id]:hover .msg-reply,
+  .msg-reply:focus-visible {
+    opacity: 1;
+  }
+  .bubble-user .msg-reply {
+    position: absolute;
+    right: 100%;
+    bottom: 0.125rem;
+    margin: 0 0.375rem 0 0;
+  }
+}
+.msg-reply {
+  font-family: var(--font-sans);
+}
+
+.bubble-user {
+    background: var(--user-bubble);
+    color: var(--user-bubble-fg);
+    border-radius: 0.875rem;
   }
 
-  /* An agent's words: paper on the sheet, tail at the top left on the first of a run. Cards sit under them bare. */
+  /* An agent's words: plain text on the sheet, no bubble. Cards sit under them. */
   .msg-parts {
     display: flex;
     flex-direction: column;
     align-items: flex-start;
-    gap: 0.375rem;
+    gap: 0.5rem;
   }
   .msg-parts > * {
     max-width: 100%;
@@ -350,25 +408,12 @@ html.owl-titlebar #root {
   .msg-bubble {
     width: fit-content;
     max-width: 100%;
-    background: var(--surface);
-    border: 1px solid var(--hairline);
-    border-radius: 0.375rem 1.25rem 1.25rem 1.25rem;
-    padding: 0.5rem 0.875rem;
-    box-shadow: 0 1px 2px rgb(70 45 10 / 0.05);
-  }
-  /* In a grouped message no bubble has the tail, wherever its words come among the parts (so not `:first-child`). */
-  .is-grouped .msg-parts > .md {
-    border-top-left-radius: 1.25rem;
-  }
-  .msg-parts > .md + .md,
-  .msg-parts > .md ~ .md {
-    border-top-left-radius: 1.25rem;
   }
 
   /* Markdown content inside messages. */
   .md {
     overflow-wrap: anywhere;
-    line-height: 1.55;
+    line-height: 1.6;
   }
   .md > :first-child {
     margin-top: 0;
@@ -403,15 +448,15 @@ html.owl-titlebar #root {
     accent-color: var(--accent);
   }
   .md strong {
-    font-weight: 620;
+    font-weight: 600;
   }
   .md h1,
   .md h2,
   .md h3,
   .md h4 {
-    font-weight: 650;
+    font-weight: 600;
     line-height: 1.3;
-    letter-spacing: -0.01em;
+    letter-spacing: -0.015em;
     margin: 1em 0 0.4em;
   }
   .md h1 {
@@ -424,10 +469,10 @@ html.owl-titlebar #root {
     font-size: 1.06em;
   }
   .md a {
-    color: var(--accent-text);
+    color: var(--link);
     text-decoration: underline;
-    text-decoration-color: color-mix(in srgb, var(--accent-text) 40%, transparent);
-    text-decoration-thickness: 1.5px;
+    text-decoration-color: color-mix(in srgb, var(--link) 35%, transparent);
+    text-decoration-thickness: 1px;
     text-underline-offset: 3px;
     transition: text-decoration-color 0.15s;
   }
@@ -439,7 +484,7 @@ html.owl-titlebar #root {
     font-size: 0.86em;
     background: var(--code-bg);
     border: 1px solid var(--hairline);
-    border-radius: 6px;
+    border-radius: 5px;
     padding: 0.08em 0.35em;
   }
   .md pre {
@@ -448,7 +493,7 @@ html.owl-titlebar #root {
     line-height: 1.55;
     background: var(--code-bg);
     border: 1px solid var(--hairline);
-    border-radius: 12px;
+    border-radius: 8px;
     padding: 0.8em 1em;
     overflow-x: auto;
   }
@@ -459,7 +504,7 @@ html.owl-titlebar #root {
     font-size: 1em;
   }
   .md blockquote {
-    border-left: 3px solid var(--accent);
+    border-left: 2px solid var(--surface-3);
     padding-left: 0.9em;
     color: var(--muted);
   }
@@ -470,7 +515,7 @@ html.owl-titlebar #root {
     border-spacing: 0;
     font-size: 0.92em;
     border: 1px solid var(--border);
-    border-radius: 12px;
+    border-radius: 8px;
     width: fit-content;
     max-width: 100%;
   }
@@ -497,7 +542,7 @@ html.owl-titlebar #root {
     border-top: 1px solid var(--border);
     margin: 1em 0;
   }
-  /* The user's own message on its amber bubble: everything takes the bubble's text colour. */
+  /* The user's own message on its bubble: everything takes the bubble's text colour. */
   .md-bubble a,
   .md-bubble blockquote {
     color: inherit;
@@ -530,24 +575,56 @@ html.owl-titlebar #root {
     align-items: center;
     gap: 0.25rem;
     margin: 0 0.125rem;
-    border-radius: 6px;
-    background: color-mix(in srgb, currentColor 14%, transparent);
+    border-radius: 5px;
+    background: color-mix(in srgb, currentColor 10%, transparent);
     padding: 0 0.375rem;
     font-family: var(--font-mono);
     font-size: 13px;
   }
 
   /* The day between messages: a quiet chip in the middle. */
+  /* A new day in a chat: its name between two hairlines. */
+  .day-sep {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+  }
+  .day-sep::before,
+  .day-sep::after {
+    content: "";
+    flex: 1;
+    height: 1px;
+    background: var(--hairline);
+  }
   .day-chip {
-    font-size: 12px;
-    font-weight: 550;
+    font-size: 11.5px;
+    font-weight: 500;
     color: var(--muted);
-    background: color-mix(in srgb, var(--surface-2) 80%, transparent);
-    border-radius: 999px;
-    padding: 0.2rem 0.7rem;
   }
 
-  /* Typing: three amber dots that roll like a wave. */
+  /* Where the unread begins in a dialog: a line in the colour of what is live, its word at the right end. */
+  .new-sep {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    margin-block: -0.35rem;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--live);
+  }
+  .new-sep::before {
+    content: "";
+    flex: 1;
+    height: 1px;
+    background: color-mix(in srgb, var(--live) 55%, transparent);
+  }
+
+  /* Icons: a little lighter than the set's default line, so they sit with the text. */
+  .lucide[stroke-width="2"] {
+    stroke-width: 1.75;
+  }
+
+  /* Typing: three dots that roll like a wave. */
   @keyframes owl-wave {
     0%,
     60%,
@@ -561,7 +638,7 @@ html.owl-titlebar #root {
     }
   }
   .typing-dot {
-    background: linear-gradient(180deg, var(--candy-top), var(--candy-bottom));
+    background: var(--muted);
     animation: owl-wave 1.2s infinite var(--ease-out);
   }
   .typing-dot:nth-child(2) {
@@ -582,7 +659,7 @@ html.owl-titlebar #root {
     }
   }
   .reply-flash {
-    border-radius: 1.25rem;
+    border-radius: 0.5rem;
     animation: owl-flash 1.6s ease-out;
   }
 
@@ -595,12 +672,11 @@ html.owl-titlebar #root {
   .stream-caret:empty::after {
     content: "";
     display: inline-block;
-    width: 0.5em;
-    height: 0.5em;
+    width: 0.45em;
+    height: 0.45em;
     margin-left: 0.3em;
     border-radius: 999px;
-    background: linear-gradient(180deg, var(--candy-top), var(--candy-bottom));
-    box-shadow: 0 0 10px var(--candy-glow);
+    background: var(--live);
     vertical-align: 0.05em;
     animation: owl-caret 1s steps(1) infinite;
   }
@@ -610,7 +686,7 @@ html.owl-titlebar #root {
   @keyframes owl-in {
     from {
       opacity: 0;
-      transform: translateY(8px);
+      transform: translateY(4px);
     }
     to {
       opacity: 1;
@@ -618,14 +694,14 @@ html.owl-titlebar #root {
     }
   }
   .animate-in {
-    animation: owl-in 0.32s var(--ease-out);
+    animation: owl-in 0.2s var(--ease-out);
   }
 
   /* Your message pops out of the composer: from below, a touch small, with a little spring. */
   @keyframes owl-send {
     from {
       opacity: 0;
-      transform: translateY(14px) scale(0.92);
+      transform: translateY(6px);
     }
     to {
       opacity: 1;
@@ -634,7 +710,7 @@ html.owl-titlebar #root {
   }
   .animate-send {
     transform-origin: bottom right;
-    animation: owl-send 0.42s var(--ease-spring);
+    animation: owl-send 0.22s var(--ease-out);
   }
 
   @keyframes owl-fade {
@@ -649,26 +725,26 @@ html.owl-titlebar #root {
   @keyframes owl-zoom {
     from {
       opacity: 0;
-      transform: scale(0.95) translateY(4px);
+      transform: scale(0.98) translateY(2px);
     }
   }
   .animate-zoom {
-    animation: owl-zoom 0.28s var(--ease-spring);
+    animation: owl-zoom 0.16s var(--ease-out);
   }
 
   @keyframes owl-slide {
     from {
       opacity: 0;
-      transform: translateX(24px);
+      transform: translateX(12px);
     }
   }
   .animate-slide {
-    animation: owl-slide 0.34s var(--ease-out);
+    animation: owl-slide 0.22s var(--ease-out);
   }
 
   @keyframes owl-pop {
     0% {
-      transform: scale(0.6);
+      transform: scale(0.9);
       opacity: 0;
     }
     100% {
@@ -677,23 +753,21 @@ html.owl-titlebar #root {
     }
   }
   .animate-pop {
-    animation: owl-pop 0.32s var(--ease-spring);
+    animation: owl-pop 0.18s var(--ease-out);
   }
 
-  /* Something going on: a soft amber pulse (a running task, a channel gathering). */
+  /* Something going on: the amber dot, breathing (a running task, a channel gathering). */
   @keyframes owl-breathe {
     0%,
     100% {
       opacity: 1;
-      box-shadow: 0 0 0 0 var(--candy-glow);
     }
     50% {
-      opacity: 0.75;
-      box-shadow: 0 0 0 4px transparent;
+      opacity: 0.45;
     }
   }
   .live-dot {
-    background: linear-gradient(180deg, var(--candy-top), var(--candy-bottom));
+    background: var(--live);
     animation: owl-breathe 1.8s ease-in-out infinite;
   }
 
@@ -727,6 +801,13 @@ html.owl-titlebar #root {
   }
   .owl-avatar:hover .owl-eye {
     animation: owl-blink-once 0.36s ease-in-out;
+  }
+  /* The face in a dialog's header: its eyes follow what the person types, and it blinks twice when its reply lands. */
+  .owl-gaze {
+    transition: transform 0.22s var(--ease-out);
+  }
+  .owl-blinks .owl-eye {
+    animation: owl-blink-once 0.36s ease-in-out 2;
   }
   /* At work: it looks around and blinks, and glows in its own colour. */
   @keyframes owl-look {
@@ -773,7 +854,7 @@ html.owl-titlebar #root {
       filter: drop-shadow(0 0 0 transparent);
     }
     50% {
-      filter: drop-shadow(0 0 5px var(--glow, var(--candy-glow)));
+      filter: none;
     }
   }
   .owl-alive {
@@ -791,7 +872,7 @@ html.owl-titlebar #root {
   }
   .owl-fly {
     animation: owl-fly 4.8s ease-in-out infinite;
-    filter: drop-shadow(0 7px 5px rgb(70 45 10 / 0.16));
+    filter: drop-shadow(0 3px 3px rgb(0 0 0 / 0.12));
   }
   .owl-alive .owl-pupil {
     animation: owl-look 3.6s var(--ease-out) infinite;
@@ -828,19 +909,9 @@ html.owl-titlebar #root {
     transform: scaleY(0.12);
   }
 
-  /* The empty chat: the agent, big, with a soft halo of its colour. */
+  /* The empty chat's agent and empty states' glyphs: no halo any more; the class stays for its callers. */
   .hero-halo {
     position: relative;
-    isolation: isolate;
-  }
-  .hero-halo::before {
-    content: "";
-    position: absolute;
-    inset: -40%;
-    z-index: -1;
-    border-radius: 999px;
-    background: radial-gradient(closest-side, var(--halo, var(--candy-glow)), transparent);
-    opacity: 0.55;
   }
 
   @media (prefers-reduced-motion: reduce) {
@@ -856,12 +927,16 @@ html.owl-titlebar #root {
     .owl-alive .owl-eye,
     .owl-alive .owl-smile,
     .owl-mark .owl-eye,
+    .owl-blinks .owl-eye,
     .typing-dot,
     .live-dot {
       animation: none;
     }
     .press:active {
       transform: none;
+    }
+    .owl-gaze {
+      transform: none !important;
     }
   }
 }
@@ -874,16 +949,16 @@ html.owl-titlebar #root {
   outline: none;
 }
 .owl-map .leaflet-tile-pane {
-  filter: sepia(0.18) saturate(0.7) contrast(1.02) brightness(1.02);
+  filter: saturate(0.6) contrast(1.02) brightness(1.02);
 }
 @media (prefers-color-scheme: dark) {
   .owl-map .leaflet-tile-pane {
-    filter: invert(1) hue-rotate(180deg) brightness(0.9) contrast(0.88) saturate(0.45) sepia(0.12);
+    filter: invert(1) hue-rotate(180deg) brightness(0.9) contrast(0.88) saturate(0.4);
   }
 }
 .owl-map .leaflet-bar {
   border: 1px solid var(--hairline);
-  border-radius: 12px;
+  border-radius: 8px;
   box-shadow: var(--shadow);
   overflow: hidden;
 }
@@ -910,7 +985,7 @@ html.owl-titlebar #root {
 .owl-map .leaflet-control-attribution a {
   color: var(--muted);
 }
-/* Places: a round candy badge in the symbol's colour (--marker) with a white glyph or the stop's number; the list
+/* Places: a round flat badge in the symbol's colour (--marker) with a white glyph or the stop's number; the list
    under the map uses the small one. "user" is a blue dot with a soft pulse. */
 .owl-map .owl-marker-wrap {
   background: none;
@@ -923,15 +998,13 @@ html.owl-titlebar #root {
   width: 30px;
   height: 30px;
   border-radius: 9999px;
-  background:
-    radial-gradient(120% 90% at 30% 15%, rgb(255 255 255 / 0.35), transparent 55%),
-    var(--marker, #1f2937);
+  background: var(--marker, #1f2937);
   color: #fff;
   border: 2px solid #fff;
   box-shadow:
     0 2px 6px rgb(0 0 0 / 0.28),
     0 0 0 1px rgb(0 0 0 / 0.05);
-  transition: transform 0.25s var(--ease-spring);
+  transition: transform 0.15s var(--ease-out);
 }
 .owl-marker-sm {
   width: 24px;
@@ -984,9 +1057,9 @@ html.owl-titlebar #root {
 html.owl-map-full .chat-dock {
   display: none;
 }
-/* Routes: a light casing under an amber-to-ink line, dashed for transit (drawn straight between the stops). */
+/* Routes: a light casing under a blue line, dashed for transit (drawn straight between the stops). */
 .owl-map path.owl-route {
-  stroke: #e8890c;
+  stroke: #2563eb;
   stroke-opacity: 0.95;
   stroke-linecap: round;
   stroke-linejoin: round;
@@ -1002,10 +1075,10 @@ html.owl-map-full .chat-dock {
 }
 @media (prefers-color-scheme: dark) {
   .owl-map path.owl-route {
-    stroke: #ffb52e;
+    stroke: #7aa7ff;
   }
   .owl-map path.owl-route-casing {
-    stroke: #12100e;
+    stroke: #111113;
   }
 }
 .owl-map .owl-map-label {
@@ -1014,7 +1087,7 @@ html.owl-map-full .chat-dock {
   border: 1px solid var(--hairline);
   border-radius: 999px;
   box-shadow: var(--shadow);
-  font: 600 12px/1.3 var(--font-sans);
+  font: 500 12px/1.3 var(--font-sans);
   padding: 3px 9px;
 }
 .owl-map .leaflet-tooltip-top.owl-map-label::before {
@@ -1023,19 +1096,18 @@ html.owl-map-full .chat-dock {
 
 /*
  * The iOS app's chat page (/m/chat/:id in a WKWebView, html.owl-mobile). Unlayered, so these win over utilities;
- * nothing here applies to the desktop UI. The same paper as the app's own screens (Theme.swift), under its glass
- * header; the system font, as in the rest of the app.
+ * nothing here applies to the desktop UI. One flat background, as on the app's own screens (Theme.swift), under its
+ * glass header; the system font, as in the rest of the app.
  */
 html.owl-mobile {
-  --canvas: #f7f4ef;
-  --muted: #857c71;
+  --canvas: #ffffff;
 }
 
 @media (prefers-color-scheme: dark) {
   html.owl-mobile {
-    --canvas: #0d0b0a;
-    --bg: #0d0b0a;
-    --surface: #1b1815;
+    --canvas: #0b0b0c;
+    --bg: #0b0b0c;
+    --surface: #18181a;
   }
 }
 

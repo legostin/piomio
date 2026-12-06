@@ -82,9 +82,9 @@ function DialogInner({
         if (closeOnBackdrop && downOnBackdrop.current && e.target === ref.current) onClose();
       }}
       className={cx(
-        "fixed inset-x-0 bottom-0 top-auto m-0 flex max-h-[92dvh] w-full max-w-none flex-col overflow-hidden rounded-t-2xl border border-line bg-surface p-0 text-fg shadow-2xl",
+        "fixed inset-x-0 bottom-0 top-auto m-0 flex max-h-[92dvh] w-full max-w-none flex-col overflow-hidden rounded-t-2xl border border-line bg-surface p-0 text-fg shadow-pop",
         "sm:inset-0 sm:m-auto sm:h-fit sm:max-h-[88dvh] sm:rounded-xl",
-        "backdrop:bg-slate-950/55 backdrop:backdrop-blur-[2px] owl-in",
+        "backdrop:bg-scrim owl-in",
         width,
       )}
     >
@@ -204,7 +204,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
             key={item.id}
             role={item.tone === "error" ? "alert" : "status"}
             className={cx(
-              "owl-in pointer-events-auto flex w-full max-w-sm items-start gap-2.5 rounded-lg border bg-surface px-3 py-2.5 text-sm text-fg shadow-lg",
+              "owl-in pointer-events-auto flex w-full max-w-sm items-start gap-2.5 rounded-lg border bg-surface px-3 py-2.5 text-sm text-fg shadow-pop",
               item.tone === "error" ? "border-danger-line" : item.tone === "ok" ? "border-ok-line" : "border-line",
             )}
           >

@@ -86,7 +86,7 @@ function Report({ report }: { report: SpendReport }) {
     <>
       <section className="rounded-2xl border border-hairline bg-surface p-4 shadow-card">
         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-          <span className="font-display text-3xl font-semibold tabular-nums">{money(report.total)}</span>
+          <span className="text-3xl font-semibold tabular-nums">{money(report.total)}</span>
           <span className="text-sm text-muted">{t("spend.turns", { n: report.total.turns })}</span>
         </div>
         <Breakdown totals={report.total} />
@@ -171,7 +171,7 @@ function ThreadRow({ th, first, agentName, avatar }: { th: SpendThread; first: b
         </div>
         <div className="mt-1 flex flex-wrap gap-1">
           {th.models.map((m) => (
-            <span key={`${m.model} ${m.effort ?? ""}`} className="rounded-full bg-surface-2 px-2 py-0.5 text-[11px] text-muted" title={formatUsd(m.usd)}>
+            <span key={`${m.model} ${m.effort ?? ""}`} className="rounded-md bg-surface-2 px-2 py-0.5 text-[11px] text-muted" title={formatUsd(m.usd)}>
               {m.model === "unknown" ? t("spend.modelUnknown") : m.effort ? t("thinking.modelEffort", { model: modelLabel(m.model), effort: effortName(m.effort) }) : modelLabel(m.model)}
             </span>
           ))}
