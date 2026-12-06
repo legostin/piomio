@@ -220,6 +220,9 @@ describe("link cards", () => {
     // Open Graph still wins; broken JSON is skipped.
     expect(parseLinkPreview(`<meta property="og:image" content="/og.jpg"><script type="application/ld+json">{oops</script>${ld({ "@type": "Product", image: "/ld.jpg" })}`, url).image).toBe("https://shop.example.com/og.jpg");
     expect(parseLinkPreview(`<script type="application/ld+json">{oops</script><div itemscope itemtype="https://schema.org/Product"><img itemprop="image" src="/micro.jpg"></div>`, url).image).toBe("https://shop.example.com/micro.jpg");
+    // A logo outside the product's scope is not its picture.
+    expect(parseLinkPreview(`<div itemscope itemtype="https://schema.org/Organization"><img itemprop="image" src="/logo.png"></div><div itemscope itemtype="http://schema.org/Product"><meta itemprop="name" content="Brush"><img itemprop="image" src="/p.jpg"></div>`, url).image).toBe("https://shop.example.com/p.jpg");
+    expect(parseLinkPreview(`<img itemprop="image" src="/logo.png">`, url).image).toBeUndefined();
     expect(parseLinkPreview(`<head><link rel="image_src" href="https://cdn.example.com/src.jpg"></head>`, url).image).toBe("https://cdn.example.com/src.jpg");
     expect(parseLinkPreview(ld({ "@type": "Product", image: "javascript:alert(1)" }), url).image).toBeUndefined();
   });

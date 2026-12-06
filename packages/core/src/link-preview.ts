@@ -178,8 +178,11 @@ export function productPicture(html: string, base: URL): string | undefined {
     const img = absolute(productImage(data), base);
     if (img) return img;
   }
+  // Microdata: only inside the product's scope (from its itemtype on), so a shop's logo in the header is not taken.
+  const scope = html.search(/itemtype\s*=\s*["']?https?:\/\/schema\.org\/(?:Product|ProductGroup|IndividualProduct|ProductModel)\b/i);
+  const product = scope < 0 ? "" : html.slice(scope);
   for (const name of ["meta", "link", "img"]) {
-    for (const tag of tags(html, name)) {
+    for (const tag of tags(product, name)) {
       const a = attrs(tag);
       if ((a.itemprop ?? "").toLowerCase().split(/\s+/).includes("image")) {
         const img = absolute(a.content ?? a.href ?? a.src, base);
