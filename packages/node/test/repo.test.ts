@@ -208,4 +208,31 @@ describe("a workflow's steps on a node", () => {
     expect(await s.peer.call("repo.info", { repo: code, base: "main" })).toMatchObject({ baseBranch: "main", lastCommit: { subject: "first" } });
     await expect(s.peer.call("repo.info", { repo: s.root })).rejects.toThrow(/outside/);
   });
+
+  it("a node of another computer's project: the hub's own clone under projects, its worktree, catching up, going", async () => {
+    const s = setup(false);
+    const { code, wt, origin } = await project(s);
+    await s.peer.call("repo.push", { worktree: wt, branch: "piomio/x-0003" });
+    await expect(s.peer.call("repo.remoteUrl", { repo: code })).resolves.toEqual({ url: origin });
+    await expect(s.peer.call("repo.remoteUrl", { repo: s.root })).rejects.toThrow(/outside/);
+    const mirror = join(s.ws, "projects", "p2", ".mirror");
+    const away = join(s.ws, "projects", "p2", "t9");
+    // Only under the projects folder, only a task's branch, never a transport that runs commands, never a path git
+    // would read outside where projects may work.
+    await expect(s.peer.call("repo.away", { url: origin, mirror: join(s.root, "code", "m"), worktree: away, branch: "piomio/x-0003" })).rejects.toThrow(/outside/);
+    await expect(s.peer.call("repo.away", { url: "https://example.invalid/x.git", mirror, worktree: away, branch: "main" })).rejects.toThrow(/piomio/);
+    await expect(s.peer.call("repo.away", { url: "ext::sh -c touch% /tmp/x", mirror, worktree: away, branch: "piomio/x-0003" })).rejects.toThrow(/address/);
+    await expect(s.peer.call("repo.away", { url: "/etc", mirror, worktree: away, branch: "piomio/x-0003" })).rejects.toThrow(/outside/);
+    const allowed = setup(false, { projectRepos: [origin] });
+    await expect(allowed.peer.call("repo.away", { url: origin, mirror: join(allowed.ws, "projects", "p2", ".mirror"), worktree: join(allowed.ws, "projects", "p2", "t9"), branch: "piomio/x-0003" })).resolves.toMatchObject({ created: true });
+    expect(git(join(allowed.ws, "projects", "p2", "t9"), "rev-parse", "HEAD")).toBe(git(wt, "rev-parse", "HEAD"));
+    // A network address is fetched with this computer's own sign-in; here the origin is a path the person allowed.
+    await expect(s.peer.call("repo.catchUp", { worktree: wt, branch: "piomio/x-0003" })).resolves.toEqual({ head: git(wt, "rev-parse", "HEAD") });
+    await expect(s.peer.call("repo.catchUp", { worktree: code, branch: "piomio/x-0003" })).rejects.toThrow();
+    const amirror = join(allowed.ws, "projects", "p2", ".mirror");
+    const aaway = join(allowed.ws, "projects", "p2", "t9");
+    await expect(allowed.peer.call("repo.awayRemove", { mirror: amirror, worktree: aaway, branch: "piomio/x-0003" })).resolves.toEqual({});
+    expect(existsSync(aaway)).toBe(false);
+    expect(existsSync(amirror)).toBe(true);
+  });
 });
