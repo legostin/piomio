@@ -505,6 +505,18 @@ describe("a project's workflows, description, facts and agents", () => {
     expect(new ProjectStore(s.db).get(p.id)?.workflows?.[0].stages[1].nodes[0]).toEqual({ id: "checks", kind: "run", commands: ["test"] });
   });
 
+  it("a node's computer is kept by its id; the project's own is no computer of its own; an unknown one is refused", async () => {
+    const s = setup();
+    const p = await s.projects.create({ name: "Site", machine: "local", path: s.dir });
+    const on = (machine: string) => ({ ...ship(), stages: [ship().stages[0], { id: "checks", nodes: [{ id: "checks", kind: "run", commands: ["test"], machine }] }] });
+    // No remote: a node elsewhere has no way to get the code.
+    expect(() => s.projects.saveWorkflow(p.id, on("PC"))).toThrow(expect.objectContaining({ key: "workflow.invalid", params: { problems: expect.stringContaining("remote") } }));
+    s.db.prepare("update projects set remote = 1 where id = ?").run(p.id);
+    expect(s.projects.saveWorkflow(p.id, on("PC")).workflows![0].stages[1].nodes[0].machine).toBe("mach_pc");
+    expect(s.projects.saveWorkflow(p.id, on("local"), { id: "classic-ci" }).workflows![0].stages[1].nodes[0]).not.toHaveProperty("machine");
+    expect(() => s.projects.saveWorkflow(p.id, on("Nowhere"))).toThrow(expect.objectContaining({ key: "agents.folder.computer" }));
+  });
+
   it("description and facts change with update; facts keep only known fields", async () => {
     const s = setup();
     const p = await s.projects.create({ name: "Site", machine: "local", path: s.dir });

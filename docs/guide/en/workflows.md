@@ -77,6 +77,19 @@ The ship node works on the project's computer with the GitHub command line, `gh`
 
 A workflow you set up is your say-so for the push, pull request and merge in it. A task that read something from outside (a web page, an email, a webhook) asks on a card before it pushes or merges.
 
+## Where a node runs
+
+A node runs on the project's computer unless it names another one of yours: "run the tests on the Linux server", "review on the Mac". The code gets there through the repository's remote, so this needs one (a workflow with such a node cannot be saved without it).
+
+- Before the node starts, the task's branch is pushed from where the work was last done (what was left uncommitted there is committed first).
+- On that computer Piomio keeps its own copy of the project, cloned once with that computer's own git sign-in and fetched after, and makes a worktree of it on the task's branch. The project's setup runs in it the first time, as in any new worktree.
+- The node works there: a code, review or agent node's agent thinks on that computer, a script runs there, a ship node pushes and opens the pull request from there.
+- After it, its work is committed and pushed back, and the next node fetches it. The project's own worktree takes it only as a fast-forward: if the branch there has commits of its own that were never pushed, the node fails and says so.
+- While that computer is offline, the node waits for it and says so.
+- When the task ends (done, cancelled or its project archived), its worktree on the other computer is removed. Piomio's copy of the project stays there for the next task.
+
+In the chat: "run the tests of the site workflow on the Linux server".
+
 ## What each node spent
 
 Each code, review or agent node keeps what its brain spent: tokens and cost, and for the code node all of its rounds together. See [Spend](spend.md) for how Piomio counts it.

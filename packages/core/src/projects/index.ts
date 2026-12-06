@@ -541,6 +541,14 @@ export class Projects {
   saveWorkflow(id: string, raw: unknown, o: { id?: string } = {}): Project {
     const p = this.must(id);
     const w = cleanWorkflow(raw);
+    // A node's computer by its id (a name is fine to give); the project's own is no computer of its own.
+    for (const n of w.stages.flatMap((s) => s.nodes)) {
+      if (!n.machine) continue;
+      if (!this.known(n.machine)) throw new LocalizedError("agents.folder.computer", { computer: n.machine }, 400);
+      const m = this.nodeMachine(p, n.machine);
+      if (m === p.machine) delete n.machine;
+      else n.machine = m;
+    }
     const problems = validateWorkflow(w, { remote: p.remote, machine: p.machine });
     if (problems.length) throw new LocalizedError("workflow.invalid", { problems: problemsText(problems) }, 400);
     const list = [...(p.workflows ?? [])];
