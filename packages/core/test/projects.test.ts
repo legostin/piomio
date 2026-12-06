@@ -2,7 +2,7 @@
 // person approved that exact list and only in the sandbox.
 import { describe, expect, it } from "vitest";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { MachineInfo, Project, Task } from "@piomio/shared";
@@ -353,6 +353,34 @@ describe("archiving a project", () => {
     expect(existsSync(w.worktree)).toBe(true);
     expect(git(s.dir, "branch", "--list", w.branch)).toContain(w.branch);
     expect(s.events.at(-1)).toMatchObject({ id: p.id, archivedAt: a.archivedAt });
+  });
+
+  it("archive with files is archived first: files that cannot go are said, and the project stays archived", async () => {
+    const s = setup({
+      call: async (_m, method) => {
+        if (method === "repo.detect") return { root: "/home/me/code/app", baseBranch: "main", remote: false, dirty: false };
+        if (method === "repo.branches") return [{ branch: "piomio/stuck-1", exists: true, merged: false }];
+        if (method === "repo.worktreeRemove") throw new Error("/home/me/code/app is outside the allowed folders");
+        return {};
+      },
+    });
+    const p = await s.projects.create({ machine: "mach_pc", path: "/home/me/code/app" });
+    s.db
+      .prepare("insert into tasks(id, agent_id, conversation_id, title, goal, created_by, status, project_id, branch, worktree, created_at, updated_at) values ('task_dddd4444', 'dev', 'c', 'Stuck', 'g', 'user', 'done', ?, 'piomio/stuck-1', '/home/me/piomio/projects/x/task_dddd4444', '2026-12-06', '2026-12-06')")
+      .run(p.id);
+    await expect(s.projects.archive(p.id, { removeFiles: true })).rejects.toMatchObject({ key: "projects.filesLeft" });
+    expect(s.projects.get(p.id)?.archivedAt).toBeTruthy();
+  });
+
+  it("delete goes through when the repository is gone, and the task copies Piomio made go with it", async () => {
+    const s = setup();
+    const p = await s.projects.create({ machine: "local", path: s.dir });
+    const w = await workedTask(s, p, "task_eeee5555", "Orphan", "done", true);
+    await s.projects.archive(p.id, { removeFiles: false });
+    rmSync(s.dir, { recursive: true, force: true });
+    await s.projects.delete(p.id, { forgetFolder: false });
+    expect(s.projects.get(p.id)).toBeUndefined();
+    expect(existsSync(w.worktree)).toBe(false);
   });
 
   it("archive with files removes worktrees and unmerged branches, and only Piomio's", async () => {

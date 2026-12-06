@@ -199,6 +199,16 @@ describe("project tasks (integration)", () => {
     expect(hub.runner.sessionWorkspace({ agentId: "assistant", taskId: t.id, conversationId: t.conversationId, brainRef: "claude-code@local" })).not.toBe(worktree);
   });
 
+  it("a task of an archived project is not retried, and one queued as it was archived starts nowhere", async () => {
+    const other = await hub.projects.create({ name: "Frozen", machine: "local", path: repo() });
+    const t = hub.runner.createTask({ agentId: "assistant", title: "Queued", goal: "hello", background: false, createdBy: "user", projectId: other.id });
+    (hub.projects as any).store.put({ ...hub.projects.get(other.id)!, archivedAt: "2026-12-06T00:00:00.000Z" });
+    const done = await ended(t.id);
+    expect(done.status).not.toBe("done");
+    expect(hub.store.getTask(t.id)?.worktree).toBeUndefined();
+    expect(() => hub.runner.retryTask(t.id)).toThrow(expect.objectContaining({ key: "projects.archived" }));
+  });
+
   it("a task cannot be created in an archived project; restored, it can", async () => {
     const other = await hub.projects.create({ name: "Shelved", machine: "local", path: repo() });
     await hub.projects.archive(other.id, { removeFiles: false });

@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, it } from "vitest";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PolicyStore, defaultPolicy, normalizePolicy } from "../src/policy.ts";
@@ -138,6 +138,19 @@ describe("project repositories allowed with the person's yes", () => {
     const home = join(userHome, ".piomio-node");
     const store = new PolicyStore(home, { userHome });
     for (const p of [userHome, root, "/", home, join(home, "x")]) expect(() => store.setProjectRepo(p, true), p).toThrow(/too wide|own folder/);
+    expect(store.get().projectRepos).toEqual([]);
+  });
+
+  it("refuses credential folders (inside them or holding them) and system folders", () => {
+    const userHome = join(root, "user-secret-repos");
+    mkdirSync(join(userHome, ".ssh"), { recursive: true });
+    mkdirSync(join(userHome, "dotfiles"), { recursive: true });
+    symlinkSync(join(userHome, ".ssh"), join(userHome, "dotfiles", "keys"));
+    const store = new PolicyStore(join(root, "home-secret-repos"), { userHome });
+    for (const p of [join(userHome, ".ssh"), join(userHome, ".ssh", "x"), join(userHome, "Library"), join(userHome, "dotfiles", "keys")]) {
+      expect(() => store.setProjectRepo(p, true), p).toThrow(/credentials/);
+    }
+    for (const p of ["/etc", "/usr/local/lib"]) expect(() => store.setProjectRepo(p, true), p).toThrow(/system folder/);
     expect(store.get().projectRepos).toEqual([]);
   });
 

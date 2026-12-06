@@ -249,6 +249,42 @@ describe("project tasks in a terminal (integration)", () => {
     expect(get(t.id).status).toBe("running");
   });
 
+  it("after a reboot (the helper lost the CLI) a task that waits gets its Claude Code back, resumed, with no words", async () => {
+    const t = get(task.id);
+    await hook(t, "Stop", {});
+    expect(get(t.id).status).toBe("waiting_input");
+    const opened = pty.opened.length;
+    await hub.stop();
+    // The computer restarted: piomio-pty starts empty.
+    pty.sessions.clear();
+    await boot();
+    const back = await until(() => get(t.id).terminalId !== t.terminalId && hub.terminals.get(get(t.id).terminalId!)?.status === "running" && get(t.id), "its terminal back");
+    expect(pty.opened.length).toBe(opened + 1);
+    const o = pty.opened.at(-1)!;
+    expect(o.sid).toBe(back.terminalId);
+    expect(o.argv.slice(-2)).toEqual(["--resume", "cli-123"]);
+    expect(o.cwd).toBe(back.worktree);
+    // Nothing was said to it: the task still waits for the person.
+    await sleep(500);
+    expect(get(t.id).status).toBe("waiting_input");
+    expect(typed(back.terminalId!)).toEqual([]);
+  });
+
+  it("a CLI the person closed is not brought back by a restart", async () => {
+    const t = get(task.id);
+    pty.exit(t.terminalId!, 0);
+    await until(() => get(t.id).question?.match(/exited/i), "the task to wait");
+    const opened = pty.opened.length;
+    await hub.stop();
+    await boot();
+    await sleep(1500);
+    expect(pty.opened.length).toBe(opened);
+    expect(hub.terminals.get(get(t.id).terminalId!)?.status).toBe("exited");
+    // The person's words start it again, for the tests after this one.
+    await hub.runner.userMessage(t.conversationId, "Back to it");
+    await until(() => get(t.id).terminalId !== t.terminalId && hub.terminals.get(get(t.id).terminalId!)?.status === "running", "its terminal again");
+  });
+
   it("words for a task whose computer is out of reach wait, and are typed once it is back", async () => {
     const t = get(task.id);
     const opened = pty.opened.length;
@@ -279,6 +315,21 @@ describe("project tasks in a terminal (integration)", () => {
     expect((await close(t.terminalId!)).status).toBe(400);
     expect(hub.terminals.get(t.terminalId!)?.status).not.toBe("exited");
     expect((await close("nope")).status).toBe(404);
+  });
+
+  it("archiving ends the project's shell tabs, and an archived project opens no new one", async () => {
+    hub.settings.update({ hubCommands: true });
+    const other = await hub.projects.create({ name: "Shells", machine: "local", path: repo() });
+    const t0 = hub.runner.createTask({ agentId: "dev", title: "With a shell", goal: "Work on it", background: false, createdBy: "user", projectId: other.id });
+    const t = await until(() => get(t0.id).terminalId && get(t0.id).worktree && get(t0.id), "its terminal");
+    const base = `http://127.0.0.1:${hub.config.port}`;
+    const { token, session } = hub.auth.createSession("main");
+    const headers = { cookie: `piomio_session=${token}`, origin: base, "x-csrf": session.csrf, "content-type": "application/json" };
+    const open = () => fetch(`${base}/api/terminals`, { method: "POST", headers, body: JSON.stringify({ taskId: t.id }) });
+    const shell = (await (await open()).json()) as { id: string };
+    await hub.projects.archive(other.id, { removeFiles: false });
+    await until(() => hub.terminals.get(shell.id)?.status === "exited", "the shell to end");
+    expect((await open()).status).toBe(409);
   });
 
   it("archiving with its files stops the task's CLI before its worktree goes", async () => {

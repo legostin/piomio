@@ -64,23 +64,26 @@ export function registerProjectTools(hub: Hub): void {
     const lines: string[] = [];
     if (c.needsAllow) lines.push(tr("projects.createAllowApproval", { name, computer, path: c.path, allowed: c.needsAllow.allowed.join(", ") || "—" }));
     if (c.kind === "init") {
-      const files = c.preview.capped ? tr("projects.filesMany", { n: c.preview.files }) : tr("projects.files", { n: c.preview.files });
-      lines.push(tr("projects.createInitApproval", { name, computer, path: c.path, files, size: size(c.preview.bytes, locale) }));
+      // A capped walk counted only part of the folder: both numbers are a floor.
+      const capped = c.preview.capped;
+      const files = capped ? tr("projects.filesMany", { n: new Intl.NumberFormat(locale).format(c.preview.files) }) : tr("projects.files", { n: c.preview.files });
+      const bytes = capped ? tr("projects.sizeAtLeast", { size: size(c.preview.bytes, locale) }) : size(c.preview.bytes, locale);
+      lines.push(tr("projects.createInitApproval", { name, computer, path: c.path, files, size: bytes }));
     }
     if (!lines.length && c.kind === "repo") lines.push(tr("projects.createApproval", { name, computer, path: c.root, base: c.baseBranch || "?" }));
     return lines.join("\n\n");
   };
   /**
-   * A folder outside a paired computer's allowed ones goes in only on the person's tap on its own card: never on a
-   * standing rule or the "you asked" rule. A card tapped after the call returned comes back here as an approved call
-   * of the card's input (with allowFolder): it counts only while that very card is approved and not yet carried out.
+   * Allowing a folder on a paired computer, and making a folder a repository, go ahead only on the person's tap on this
+   * tool's own card, which says so: never on a standing rule, the "you asked" rule or a generic card (a strict profile's).
+   * A card tapped after the call returned comes back here as an approved call of the card's input: it counts only while
+   * a card with that input and this very wording (rebuilt from a fresh check) is approved and not yet carried out.
    */
-  const tappedAllow = (ctx: ToolCallContext, i: Record<string, unknown>, path: string): boolean => {
-    if (i.allowFolder !== path) return false;
+  const tappedOwn = (ctx: ToolCallContext, i: Record<string, unknown>, summary: string): boolean => {
     const rows = hub.db
-      .prepare("select input from approvals where session_id = ? and tool = 'project_create' and status = 'approved' and resolved_via <> 'request' and auto is null")
-      .all(ctx.sessionId) as Array<{ input: string }>;
-    return rows.some((r) => JSON.stringify(JSON.parse(r.input)) === JSON.stringify(i));
+      .prepare("select input, summary from approvals where session_id = ? and tool = 'project_create' and status = 'approved' and resolved_via <> 'request' and auto is null")
+      .all(ctx.sessionId) as Array<{ input: string; summary: string }>;
+    return rows.some((r) => r.summary === summary && JSON.stringify(JSON.parse(r.input)) === JSON.stringify(i));
   };
 
   reg(
@@ -116,8 +119,11 @@ export function registerProjectTools(hub: Hub): void {
             "If it needs commands in a new worktree before work (installing dependencies), set them with project_update setup (the person approves the list). Tell the person in a sentence.",
         );
       };
-      if (ctx.approved && (!c.needsAllow || tappedAllow(ctx, i, c.path))) return make();
-      const k = await card(ctx, "project_create", c.needsAllow ? { ...o, allowFolder: c.path } : i, addCard(o.name || c.name, c));
+      const input = c.needsAllow ? { ...o, allowFolder: c.path } : o;
+      const summary = addCard(o.name || c.name, c);
+      const own = c.needsAllow || c.kind === "init";
+      if (ctx.approved && (!own || (JSON.stringify(i) === JSON.stringify(input) && tappedOwn(ctx, i, summary)))) return make();
+      const k = await card(ctx, "project_create", input, summary);
       if (k.outcome === "approved") {
         const r = await make().catch((e) => text(errorText(e), true));
         hub.approvals.markExecuted(k.id, r);

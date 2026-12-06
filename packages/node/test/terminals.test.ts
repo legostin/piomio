@@ -278,6 +278,15 @@ describe("project repositories on a node", () => {
     await expect(s.peer.call("repo.preview", { path: "/" })).rejects.toThrow(/outside/);
   });
 
+  it("repo.preview of a folder inside a repository reports that repository, not a folder to make one", async () => {
+    const s = setup(false);
+    const site = join(realpathSync(s.root), "code", "big");
+    mkdirSync(join(site, "sub"), { recursive: true });
+    git(site, "init", "-q", "-b", "main");
+    writeFileSync(join(site, "sub", "a.txt"), "a");
+    expect(await s.peer.call("repo.preview", { path: join(site, "sub") })).toMatchObject({ path: site, repo: true });
+  });
+
   it("repo.init makes a repository only in the allowed folders or the allowed project repositories", async () => {
     const s = setup(false);
     const plain = join(s.root, "code", "plain");

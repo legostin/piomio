@@ -3,7 +3,7 @@
 // through the node's repo.* RPCs for a paired one. A project's setup commands run once in each new worktree, only
 // after the person approved that exact list, and only in the sandbox (sandbox-run.ts / the node's sandbox.run).
 
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, isAbsolute } from "node:path";
 import type { FolderCheck, Locale, MachineInfo, Project, Task } from "@piomio/shared";
@@ -281,7 +281,7 @@ export class Projects {
       if ("error" in root) return refused(machine, new LocalizedError(`agents.folder.${root.code}`, root.params, 400), found.root);
     }
     if (found && !found.empty) return { machine, path: folder.path, name: basename(target), kind: "repo", root: found.root, baseBranch: found.baseBranch };
-    return { machine, path: target, name: basename(target), kind: "init", preview: folderPreview(target) };
+    return { machine, path: target, name: basename(target), kind: "init", preview: await folderPreview(target) };
   }
 
   private async examineThere(machine: string, asked: string, refused: (m: string, e: LocalizedError, path?: string) => Checked): Promise<Checked> {
@@ -511,12 +511,17 @@ export class Projects {
   async archive(id: string, o: { removeFiles: boolean }): Promise<Project> {
     const p = this.must(id);
     if (o.removeFiles && !(await this.archiveSummary(id)).reachable) throw new LocalizedError("projects.offline", { computer: this.computerName(p.machine) }, 409);
-    await this.h.stopTasks?.(id);
-    if (o.removeFiles) await this.removeFiles(p);
+    // Archived first: no task starts in it while its work stops and its files go.
     const now = nowIso();
-    const a = { ...this.must(id), archivedAt: p.archivedAt ?? now, updatedAt: now };
+    const a = { ...p, archivedAt: p.archivedAt ?? now, updatedAt: now };
     this.store.put(a);
-    return this.emit(a);
+    this.emit(a);
+    await this.h.stopTasks?.(id);
+    if (o.removeFiles) {
+      const left = await this.removeFiles(a);
+      if (left.length) throw new LocalizedError("projects.filesLeft", { n: left.length }, 500);
+    }
+    return a;
   }
 
   restore(id: string): Project {
@@ -540,6 +545,7 @@ export class Projects {
     const offline = () => new LocalizedError("projects.offline", { computer: this.computerName(p.machine) }, 409);
     const forget = o.forgetFolder && !this.isLocal(p) && (this.h.info(p.machine)?.projectRepos ?? []).includes(p.path);
     if (!reachable && (forget || this.taskRows(id).some((r) => r.worktree))) throw offline();
+    // Best effort: a repository the person deleted or took back leaves nothing to keep the project for.
     if (reachable) await this.removeFiles(p);
     if (forget) await this.h.setProjectRepo!(p.machine, p.path, false);
     this.h.db.prepare("update tasks set project_id = null, worktree = null where project_id = ?").run(id);
@@ -547,8 +553,11 @@ export class Projects {
     this.h.bus.emit("project.removed", { id });
   }
 
-  /** Each task's worktree and branch, unmerged work included (the person ticked it, or deletes the project). */
-  private async removeFiles(p: Project): Promise<void> {
+  /**
+   * Each task's worktree and branch, unmerged work included (the person ticked it, or deletes the project). A task copy
+   * on the hub's own computer that git cannot remove (its repository gone) is deleted as a folder. What could not go.
+   */
+  private async removeFiles(p: Project): Promise<string[]> {
     const failed: string[] = [];
     for (const r of this.taskRows(p.id)) {
       if (!r.worktree && !r.branch) continue;
@@ -558,9 +567,15 @@ export class Projects {
         else await this.h.call(p.machine, "repo.worktreeRemove", rm, 120_000);
         this.h.db.prepare("update tasks set worktree = null where id = ?").run(r.id);
       } catch (e) {
+        const own = this.isLocal(p) ? this.where(r, p) : undefined;
+        if (own && (r.worktree ?? own) === own && !existsSync(p.path)) {
+          rmSync(own, { recursive: true, force: true });
+          this.h.db.prepare("update tasks set worktree = null where id = ?").run(r.id);
+          continue;
+        }
         failed.push(`${r.id}: ${(e as Error).message}`);
       }
     }
-    if (failed.length) throw new Error(`Some of the project's files could not be removed: ${failed.join("; ")}`);
+    return failed;
   }
 }

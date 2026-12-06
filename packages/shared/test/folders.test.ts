@@ -29,7 +29,7 @@ describe("listFolders", () => {
 });
 
 describe("folderPreview", () => {
-  it("counts files and bytes, skipping node_modules and .git", () => {
+  it("counts files and bytes, skipping node_modules and .git", async () => {
     const root = place();
     writeFileSync(join(root, "a.txt"), "12345");
     mkdirSync(join(root, "src"));
@@ -39,14 +39,37 @@ describe("folderPreview", () => {
     mkdirSync(join(root, ".git"));
     writeFileSync(join(root, ".git", "HEAD"), "ref");
     writeFileSync(join(root, ".env"), "SECRET=1");
-    expect(folderPreview(root)).toEqual({ files: 2, bytes: 8, capped: false });
+    expect(await folderPreview(root)).toEqual({ files: 2, bytes: 8, capped: false });
   });
 
-  it("stops at maxEntries and says so", () => {
+  it("stops at maxEntries and says so", async () => {
     const root = place();
     for (let i = 0; i < 50; i++) writeFileSync(join(root, `f${i}.txt`), "x");
-    const r = folderPreview(root, { maxEntries: 10 });
+    const r = await folderPreview(root, { maxEntries: 10 });
     expect(r.capped).toBe(true);
     expect(r.files).toBeLessThanOrEqual(10);
+  });
+
+  it("stops at its deadline and says so", async () => {
+    const root = place();
+    for (let i = 0; i < 20; i++) mkdirSync(join(root, `d${i}`));
+    const r = await folderPreview(root, { deadlineMs: 0 });
+    expect(r.capped).toBe(true);
+  });
+
+  it("lets the rest of the process run while it walks a big tree", async () => {
+    const root = place();
+    for (let i = 0; i < 30; i++) {
+      mkdirSync(join(root, `d${i}`));
+      for (let j = 0; j < 30; j++) writeFileSync(join(root, `d${i}`, `f${j}`), "x");
+    }
+    let ticks = 0;
+    const timer = setInterval(() => ticks++, 0);
+    const walk = folderPreview(root);
+    expect(walk).toBeInstanceOf(Promise);
+    const r = await walk;
+    clearInterval(timer);
+    expect(r).toEqual({ files: 900, bytes: 900, capped: false });
+    expect(ticks).toBeGreaterThan(0);
   });
 });

@@ -133,6 +133,7 @@ export default {
   "projects.add.repoLine": "Git-репозиторий · задачи ветвятся от {base}",
   "projects.add.files": "{n, plural, one {# файл} few {# файла} many {# файлов} other {# файла}}",
   "projects.add.filesMany": "больше {n} файлов",
+  "projects.add.sizeAtLeast": "не меньше {size}",
   "projects.add.initLine": "Это пока не git-репозиторий. Piomio сделает его репозиторием: git init и первый коммит — {files} ({size}). Ваши файлы останутся как есть.",
   "projects.add.allowLine": "На {computer} Piomio может работать только в {allowed}. Разрешить задачам проектов работать в этой папке? Только в ней: агенты не получат другого доступа.",
   "projects.add.already": "Это уже проект «{name}»",

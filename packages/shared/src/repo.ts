@@ -33,6 +33,12 @@ function safeRef(name: string): void {
 }
 
 /** `empty`: a repository with no commit yet (git init only): it gets its first commit before it can be a project. */
+/** The root of the repository `path` is in (it or a folder above it), or undefined outside one. */
+export async function repoRoot(path: string): Promise<string | undefined> {
+  const top = await git(path, ["rev-parse", "--show-toplevel"], { ok: [128] });
+  return top.code === 0 && line(top.out) ? realpathSync(line(top.out)) : undefined;
+}
+
 export async function repoDetect(path: string): Promise<{ root: string; baseBranch: string; remote: boolean; dirty: boolean; empty: boolean }> {
   if (!existsSync(path)) throw new Error(`${path} does not exist`);
   const top = await git(path, ["rev-parse", "--show-toplevel"], { ok: [128] });

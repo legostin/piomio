@@ -1,9 +1,10 @@
 // Local policy: the machine owner (not the hub) decides which folders, commands and brains are available.
 // ~/.piomio-node/policy.json is created with safe defaults on first run and re-read whenever it changes.
 
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, join, parse, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, parse, resolve, sep } from "node:path";
+import { privateDirs, SYSTEM_DIRS } from "@piomio/shared/private-dirs";
 import { ensureHome, policyFile, UserError } from "./home.ts";
 import { t } from "./messages.ts";
 
@@ -144,6 +145,18 @@ export function normalizePolicy(raw: any, userHome = homedir()): Policy {
 }
 
 /** Holds the current policy; re-reads the file when its mtime/size changes. A broken edit keeps the last good policy. */
+/** The real path: links followed in the part that exists, the rest as given. */
+const realOr = (p: string): string => {
+  try {
+    return realpathSync(p);
+  } catch {
+    const up = dirname(p);
+    return up === p ? p : join(realOr(up), basename(p));
+  }
+};
+/** `p` is `dir` or inside it. */
+const within = (p: string, dir: string): boolean => p === dir || p.startsWith(dir.endsWith(sep) ? dir : dir + sep);
+
 export class PolicyStore {
   readonly file: string;
   readonly userHome: string;
@@ -234,7 +247,8 @@ export class PolicyStore {
   /**
    * A repository the person allowed for the hub's projects (with their yes on the hub), or taken back. Only that list
    * changes in the file. Refused when the owner keeps permissions here, and for this computer's home or anything above
-   * it and for piomio-node's own folder.
+   * it, piomio-node's own folder, the person's credential folders (inside one or holding one, links followed) and
+   * system folders.
    */
   setProjectRepo(path: string, on: boolean): Policy {
     const current = this.get();
@@ -244,6 +258,11 @@ export class PolicyStore {
     if (on) {
       if (abs === own || abs.startsWith(own + sep)) throw new Error(`${abs} is piomio-node's own folder`);
       if (abs === parse(abs).root || this.userHome === abs || this.userHome.startsWith(abs + sep)) throw new Error(`${abs} is too wide: name the project's own folder`);
+      const real = realOr(abs);
+      const home = realOr(this.userHome);
+      const secret = privateDirs(home).map(realOr).find((d) => within(real, d) || within(d, real));
+      if (secret) throw new Error(`${abs} holds the person's credentials (${secret}), which no agent opens`);
+      if (SYSTEM_DIRS.some((d) => within(real, d) && !within(real, home))) throw new Error(`${abs} is a system folder, not a project`);
     }
     const raw = JSON.parse(readFileSync(this.file, "utf8"));
     const list: string[] = (Array.isArray(raw.projectRepos) ? raw.projectRepos : []).filter((p: unknown): p is string => typeof p === "string");

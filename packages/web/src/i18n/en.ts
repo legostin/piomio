@@ -133,6 +133,7 @@ export default {
   "projects.add.repoLine": "Git repository · tasks branch from {base}",
   "projects.add.files": "{n, plural, one {# file} other {# files}}",
   "projects.add.filesMany": "over {n} files",
+  "projects.add.sizeAtLeast": "at least {size}",
   "projects.add.initLine": "Not a git repository yet. Piomio will make it one: git init and a first commit of {files} ({size}). Your files stay as they are.",
   "projects.add.allowLine": "Piomio may work only in {allowed} on {computer}. Allow project tasks to use this folder there? Only this folder: agents get no other access.",
   "projects.add.already": "Already the project “{name}”",

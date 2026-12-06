@@ -57,7 +57,7 @@ Claude Code's tool use goes through the same checks as everywhere else in Piomio
 
 If Claude Code stops on a question on its own screen before it starts (whether to trust the folder, a sign-in), the task moves to **Needs you** and you get a notification: open its terminal and answer there.
 
-If Claude Code exits (you closed it or it stopped), the task waits for you. Write to it, and Claude Code starts again where it was. After a hub restart, a task whose terminal is still running keeps going.
+If Claude Code exits (you closed it or it stopped), the task waits for you. Write to it, and Claude Code starts again where it was. After a hub restart, a task whose terminal is still running keeps going. When the computer itself restarted, a task that was waiting for you gets its Claude Code back in its terminal, resumed where it was, and still waits for you; one that was at work goes on from where it stopped.
 
 ## Shell tabs
 
@@ -75,7 +75,7 @@ A shell tab is named by its command (`dev`) or "Shell", and closes with its **×
 
 ## Archive, restore, delete
 
-A project you are done with goes to the archive from its **⋯** (on its row in the column, or at the top of its page; a right click or a long press on the row opens the same menu). The confirmation says how many of its tasks at work will stop, and offers **Also delete what Piomio made for it**: each task's copy of the code (its worktree) and its `piomio/…` branch. It also says how many of those branches hold work not merged into the base branch: tick the box and that work is lost. The box is off by default; without it nothing on disk changes. Archiving and deleting never touch your repository itself. If the project's computer is offline, the box stays off until it is back.
+A project you are done with goes to the archive from its **⋯** (on its row in the column, or at the top of its page; a right click or a long press on the row opens the same menu). The confirmation says how many of its tasks at work will stop (its shell tabs close too), and offers **Also delete what Piomio made for it**: each task's copy of the code (its worktree) and its `piomio/…` branch. It also says how many of those branches hold work not merged into the base branch: tick the box and that work is lost. The box is off by default; without it nothing on disk changes. Archiving and deleting never touch your repository itself. If the project's computer is offline, the box stays off until it is back.
 
 An archived project leaves the list and waits under **Archive** at the bottom of the column. Its page opens read only, with **Restore** and **Delete**: it takes no new tasks and no new shell tabs until you restore it. Restoring brings it back as it was (files deleted when you archived it stay deleted).
 

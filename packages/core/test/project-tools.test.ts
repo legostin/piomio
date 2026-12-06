@@ -118,6 +118,59 @@ describe("project tools", () => {
     }
   });
 
+  it("the init card of a huge folder says the count and size are only a floor", async () => {
+    const check: FolderCheck = { machine: "local", path: "/Users/me/media", name: "media", kind: "init", preview: { files: 95_000, bytes: 50e9, capped: true } };
+    const checkSpy = vi.spyOn(hub.projects, "check").mockResolvedValue(check);
+    try {
+      const made = call("project_create", { name: "Media", path: "/Users/me/media" });
+      const card = await until(() => pending("project_create"), "the init card");
+      expect(card.summary).toContain("more than 95,000 files");
+      expect(card.summary).toMatch(/at least 50 GB/);
+      hub.approvals.resolve(card.id, "deny", { via: "web" });
+      await made;
+    } finally {
+      checkSpy.mockRestore();
+    }
+  });
+
+  it("a tapped card that was not the tool's own (a strict profile's generic one) never allows a folder", async () => {
+    const check: FolderCheck = { machine: "mach_pc", path: "/home/me/other/app", name: "app", kind: "repo", root: "/home/me/other/app", baseBranch: "", needsAllow: { computer: "mach_pc", allowed: ["/home/me/piomio-workspace"] } };
+    const checkSpy = vi.spyOn(hub.projects, "check").mockResolvedValue(check);
+    const created: unknown[] = [];
+    const createSpy = vi.spyOn(hub.projects, "create").mockImplementation(async (o) => {
+      created.push(o);
+      return { id: "prj_y", name: "App", machine: "mach_pc", path: "/home/me/other/app", baseBranch: "main", remote: false, setup: [], run: {}, maxParallel: 3, createdAt: "", updatedAt: "" } as Project;
+    });
+    try {
+      const conversationId = hub.store.agentConversation("assistant").id;
+      const generic = hub.approvals.create({ sessionId: session, conversationId, agentId: "assistant", tool: "project_create", input: { name: "App", path: "/home/me/other/app", machine: "mach_pc", allowFolder: "/home/me/other/app" }, summary: "Make “App” a project", effect: "local-write", tainted: false });
+      hub.approvals.resolve(generic.id, "approve", { via: "web" });
+      const own = await until(() => pending("project_create"), "the tool's own allow card");
+      expect(own.summary).toContain("only this folder");
+      expect(created).toEqual([]);
+    } finally {
+      checkSpy.mockRestore();
+      createSpy.mockRestore();
+      for (const a of hub.approvals.list(["pending"])) hub.approvals.resolve(a.id, "deny", { via: "web" });
+    }
+  });
+
+  it("a tapped card that was not the tool's own never makes a plain folder a repository", async () => {
+    const plain = join(realpathSync(mkdtempSync(join(tmpdir(), "owl-ptool-"))), "drafts");
+    mkdirSync(plain);
+    writeFileSync(join(plain, "a.md"), "hello");
+    const conversationId = hub.store.agentConversation("assistant").id;
+    const generic = hub.approvals.create({ sessionId: session, conversationId, agentId: "assistant", tool: "project_create", input: { name: "Drafts", path: plain }, summary: "Make “Drafts” a project", effect: "local-write", tainted: false });
+    hub.approvals.resolve(generic.id, "approve", { via: "web" });
+    try {
+      const own = await until(() => pending("project_create"), "the tool's own init card");
+      expect(own.summary).toContain("git init");
+      expect(existsSync(join(plain, ".git"))).toBe(false);
+    } finally {
+      for (const a of hub.approvals.list(["pending"])) hub.approvals.resolve(a.id, "deny", { via: "web" });
+    }
+  });
+
   it("project_archive asks on a card and archives with removeFiles; project_restore brings it back", async () => {
     const dir = repo();
     const p = await hub.projects.create({ name: "Shelf", machine: "local", path: dir });

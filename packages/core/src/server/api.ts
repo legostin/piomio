@@ -417,6 +417,7 @@ export async function registerApi(api: FastifyInstance, hub: Hub, opts: ApiOptio
     const task = typeof b.taskId === "string" ? hub.store.getTask(b.taskId) : undefined;
     const p = task?.projectId ? hub.projects.get(task.projectId) : undefined;
     if (!task || !p || !task.worktree) throw new HttpError(404, "task.notFound");
+    if (p.archivedAt) throw new HttpError(409, "projects.archived", { name: p.name });
     const run = typeof b.command === "string" && b.command ? p.run[b.command] : undefined;
     if (b.command && run === undefined) throw new HttpError(400, "projects.bad");
     const argv = run ? ["/bin/sh", "-lc", run] : ["/bin/sh", "-c", 'exec "${SHELL:-/bin/sh}" -l'];

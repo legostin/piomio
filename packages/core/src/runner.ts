@@ -244,6 +244,9 @@ interface ActiveTurn {
 }
 
 /** Tasks still going: what the starter's turns list as open. */
+/** A terminal its helper no longer had (its computer restarted): it did not end on its own or by the person. */
+const lostTerminal = (t: TerminalInfo): boolean => t.status === "exited" && t.exitCode === -1;
+
 const OPEN_TASK: TaskStatus[] = ["queued", "running", "waiting_approval", "waiting_input", "paused", "interrupted"];
 /** How much of what the person wrote in a finished task's thread its starter is told. */
 const ADDED_CHARS = 1000;
@@ -413,6 +416,8 @@ export class SessionRunner {
       }
       this.d.store.updateTask(t.id, { status: "queued" });
     }
+    // A task that waits for the person, whose CLI went with a computer restart: its Claude Code comes back as it was.
+    for (const t of this.d.store.listTasks({ status: ["waiting_input"] })) if (t.projectId && t.terminalId) void this.restoreTerminal(t).catch(() => {});
     this.timer = setInterval(() => {
       this.scheduleTasks();
       this.tidyErrands();
@@ -1102,6 +1107,9 @@ export class SessionRunner {
    * are gone and their turns ended, so nothing writes there while the project's files are removed. How many stopped.
    */
   async stopProjectTasks(projectId: string): Promise<number> {
+    // Its shell tabs (a dev server from a run command) end too.
+    const terminals = this.d.terminals?.();
+    for (const s of terminals?.list({ projectId }) ?? []) if (s.kind === "shell" && s.status !== "exited") await terminals!.kill(s.id).catch(() => {});
     const open = this.d.store.db
       .prepare("select id from tasks where project_id = ? and status in ('queued', 'running', 'paused', 'waiting_approval', 'waiting_input', 'interrupted')")
       .all(projectId) as Array<{ id: string }>;
@@ -1166,6 +1174,8 @@ export class SessionRunner {
   retryTask(id: string): Task | undefined {
     const t = this.d.store.getTask(id);
     if (!t) return undefined;
+    const project = t.projectId ? this.d.projects?.()?.get(t.projectId) : undefined;
+    if (project) this.d.projects!()!.assertActive(project);
     this.waiting.delete(id);
     const r = this.d.store.updateTask(id, { status: "queued", error: undefined, resumeAt: undefined });
     setImmediate(() => this.scheduleTasks());
@@ -1351,6 +1361,7 @@ export class SessionRunner {
       const project = projects?.get(fresh.projectId);
       try {
         if (!projects || !project) throw new LocalizedError("projects.notFound");
+        projects.assertActive(project);
         const w = await projects.prepareWorktree(fresh, project);
         Object.assign(fresh, { branch: w.branch, worktree: w.worktree });
         this.d.store.updateTask(fresh.id, { branch: w.branch, worktree: w.worktree });
@@ -2558,7 +2569,40 @@ export class SessionRunner {
     if (!this.started || this.stopped || term.status !== "exited" || !term.taskId) return;
     const task = this.d.store.getTask(term.taskId);
     if (!task || task.terminalId !== term.id || !["running", "waiting_approval", "waiting_input"].includes(task.status)) return;
+    // Lost with its helper (the computer restarted) while it waited: back as it was, with nothing said to it.
+    if (task.status === "waiting_input" && lostTerminal(term)) {
+      void this.restoreTerminal(task).catch(() => {});
+      return;
+    }
     this.d.store.updateTask(task.id, { status: "waiting_input", question: t("project.cliExited") });
+  }
+
+  private restoring = new Set<string>();
+
+  /**
+   * A waiting task's Claude Code that went with its helper (a restart of its computer, not the person closing it)
+   * starts again from its own session with no words: its terminal shows the conversation, and the task still waits.
+   */
+  private async restoreTerminal(task: Task): Promise<void> {
+    const terms = this.d.terminals?.();
+    const was = task.terminalId ? terms?.get(task.terminalId) : undefined;
+    if (!terms || !was || !lostTerminal(was) || this.restoring.has(task.id)) return;
+    const resume = terms.cliSession(was.id);
+    const conv = this.d.store.getConversation(task.conversationId);
+    const agent = this.d.agents.get(task.agentId);
+    if (!resume || !conv || !agent) return;
+    this.restoring.add(task.id);
+    try {
+      await this.enqueue(conv.id, async () => {
+        const now = this.d.store.getTask(task.id);
+        if (this.stopped || !now || now.status !== "waiting_input" || now.terminalId !== was.id) return;
+        const ref = this.terminalBrain(now, agent);
+        if (!ref) return;
+        await this.openSession(conv, agent, ref, now, this.d.store.activeSession(conv.id, agent.id), undefined, undefined, { prompt: "", resume });
+      });
+    } finally {
+      this.restoring.delete(task.id);
+    }
   }
 
   /**

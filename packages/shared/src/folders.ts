@@ -3,6 +3,7 @@
 // Names only, never file contents; no recursion beyond the preview's bounded walk.
 
 import { lstatSync, readdirSync, realpathSync } from "node:fs";
+import { lstat, readdir, realpath } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
 /** What a folder made a repository ignores when it has no .gitignore of its own (heavy or secret). */
@@ -44,18 +45,24 @@ export function listFolders(path: string): FolderList {
   return { path: real, ...(parent !== real ? { parent } : {}), entries };
 }
 
-/** How many files (and bytes) a first commit would take, roughly: the default ignores apply; capped for huge trees. */
-export function folderPreview(path: string, o: { maxEntries?: number } = {}): { files: number; bytes: number; capped: boolean } {
+/**
+ * How many files (and bytes) a first commit would take, roughly: the default ignores apply. Asynchronous, so the
+ * process it runs in (the hub, a node) keeps answering; capped for huge trees and slow disks (`capped`: at least
+ * that many files and bytes).
+ */
+export async function folderPreview(path: string, o: { maxEntries?: number; deadlineMs?: number } = {}): Promise<{ files: number; bytes: number; capped: boolean }> {
   const max = o.maxEntries ?? 100_000;
+  const until = Date.now() + (o.deadlineMs ?? 2_000);
   let files = 0;
   let bytes = 0;
   let seen = 0;
-  const stack = [realpathSync(path)];
+  const stack = [await realpath(path)];
   while (stack.length) {
+    if (Date.now() >= until) return { files, bytes, capped: true };
     const dir = stack.pop()!;
     let list;
     try {
-      list = readdirSync(dir, { withFileTypes: true });
+      list = await readdir(dir, { withFileTypes: true });
     } catch {
       continue;
     }
@@ -66,7 +73,7 @@ export function folderPreview(path: string, o: { maxEntries?: number } = {}): { 
       } else if (d.isFile() && !skipFile(d.name)) {
         files++;
         try {
-          bytes += lstatSync(join(dir, d.name)).size;
+          bytes += (await lstat(join(dir, d.name))).size;
         } catch {}
       }
     }

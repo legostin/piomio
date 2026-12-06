@@ -6,7 +6,7 @@ import { existsSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { privateDirs } from "@piomio/shared/private-dirs";
-import { branchesState, initRepo, repoCommit, repoDetect, repoStatus, worktreeAdd, worktreeRemove } from "@piomio/shared/repo";
+import { branchesState, initRepo, repoCommit, repoDetect, repoRoot, repoStatus, worktreeAdd, worktreeRemove } from "@piomio/shared/repo";
 import { folderPreview, listFolders } from "@piomio/shared/folders";
 import type { RpcPeer } from "@piomio/shared";
 import type { PtyLike } from "@piomio/shared/pty";
@@ -177,7 +177,10 @@ export class NodeTerminals {
     peer.handle("repo.folders", async (p: any) => listFolders(this.pickerPath(p?.path)));
     peer.handle("repo.preview", async (p: any) => {
       const path = this.pickerPath(p?.path);
-      return { ...folderPreview(path), path, repo: existsSync(join(path, ".git")) };
+      // A folder inside a repository is that repository (its root has to be one the picker reaches too).
+      const root = await repoRoot(path);
+      if (root) return { files: 0, bytes: 0, capped: false, path: this.pickerPath(root), repo: true };
+      return { ...(await folderPreview(path)), path, repo: false };
     });
     // A plain folder made a repository, after the person's yes on the hub: only where projects may work.
     peer.handle("repo.init", async (p: any) => initRepo(this.repoPath(p?.path)));
