@@ -4,7 +4,7 @@
 import { taskBrains, taskPlacement } from "./task-routing.ts";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { isAbsolute, join, relative, sep } from "node:path";
 import type { AgentDef, Approval, BrainEvent, BrainSessionOptions, ImageItem, BrainTurn, Conversation, Machine, Message, MessagePart, Project, OutboundMedia, OutboundMessage, SecretRequest, Task, TaskStatus, ThinkingChoice, ToolResult, WorkKind, WorkRule } from "@piomio/shared";
 import { replyText, replyContext, bound, brainSpeed, brainsFor, expandBrains, formatBrainRef, goalLimit, GOAL_ROUNDS, newId, nowIso, onMachine, onMachines, parseBrainRef, resolveThinking, RpcCodes, RpcError, sameBrain, taskThinking, thinkingFor, truncate, workKind } from "@piomio/shared";
 import { cardBrief, cardCaption } from "./cards.ts";
@@ -406,7 +406,9 @@ export class SessionRunner {
           kind: "stage",
           projectId: parent.projectId,
           branch: parent.branch,
-          worktree: parent.worktree,
+          // A node on another computer than the project's: that computer, the task's worktree there.
+          worktree: o.worktree ?? parent.worktree,
+          ...(o.machineId ? { machineId: o.machineId } : {}),
           ...(o.thinking ? { thinking: o.thinking } : {}),
           ...(parent.tainted ? { tainted: true } : {}),
         }),
@@ -1110,7 +1112,8 @@ export class SessionRunner {
     const project = t.projectId ? this.d.projects?.()?.get(t.projectId) : undefined;
     if (t.projectId && !project) throw new LocalizedError("projects.notFound", undefined, 404);
     if (project) this.d.projects!()!.assertActive(project);
-    const task = this.d.store.createTask({ ...t, ...(t.tainted ? { tainted: true } : {}), ...(project ? { machineId: project.machine } : {}) });
+    // A project's task runs on the project's computer; a workflow node's may run on the one the node names.
+    const task = this.d.store.createTask({ ...t, ...(t.tainted ? { tainted: true } : {}), ...(project ? { machineId: t.kind === "stage" && t.machineId ? t.machineId : project.machine } : {}) });
     this.d.store.addMessage({ conversationId: task.conversationId, role: "user", parts: [{ type: "text", text: t.goal }], status: "complete", ...(t.from ? { agentId: t.from } : {}) });
     this.d.audit.append(t.createdBy === "user" ? "user" : `agent:${t.agentId}`, "task.create", task.id, { title: t.title, background: t.background, triggerId: t.triggerId });
     setImmediate(() => this.scheduleTasks());
@@ -1156,12 +1159,14 @@ export class SessionRunner {
     this.interrupt(t.conversationId);
     const r = this.d.store.updateTask(id, { status: "cancelled" });
     // A workflow's node tasks go with their task; a node task cancelled on its own turns its node red.
-    if (t.flow) for (const c of this.stageTasks(t.id)) this.cancel(c.id, { keepWorktree: true });
+    const nodes = t.flow ? this.stageTasks(t.id).map((c) => this.cancel(c.id, { keepWorktree: true }).stopped) : [];
     if (t.kind === "stage") {
       this.flows.stageTaskCancelled(t.id);
       return { task: r, stopped: this.stopWork(t) };
     }
-    const stopped = !t.projectId ? Promise.resolve() : o.keepWorktree || !t.worktree ? this.stopWork(t) : this.dropWorktree(t);
+    const own = !t.projectId ? Promise.resolve() : o.keepWorktree || !t.worktree ? this.stopWork(t) : this.dropWorktree(t);
+    // Its worktrees on other computers go once nothing works in them (workflow nodes there).
+    const stopped = !t.flow ? own : Promise.all([own, ...nodes]).then(() => this.flows.leave(t.id));
     return { task: r, stopped };
   }
 
@@ -1223,14 +1228,33 @@ export class SessionRunner {
     }
   }
 
+  /**
+   * Where a project task works now: its computer and worktree there. The project's, unless a workflow node runs it on
+   * another computer (a node task's own machine and worktree; the task's own turns in its worktree there, flow.away).
+   */
+  private placeOf(task: Task, p: Project): { machine: string; worktree: string } {
+    const machine = task.machineId ?? p.machine;
+    const away = task.kind !== "stage" && machine !== p.machine ? task.flow?.away?.[machine] : undefined;
+    return { machine, worktree: away ?? task.worktree! };
+  }
+
   /** The project a task's session works in, when its worktree is on the computer the session's brain runs on. */
   private projectOf(task: Task | undefined, brainMachine: string) {
     if (!task?.projectId || !task.worktree) return undefined;
     const projects = this.d.projects?.();
     const p = projects?.get(task.projectId);
     if (!projects || !p) return undefined;
-    const here = brainMachine === "local" ? projects.isLocal(p) : (this.d.canonicalMachine?.(brainMachine) ?? brainMachine) === p.machine;
+    const at = this.placeOf(task, p).machine;
+    const here = brainMachine === "local" ? projects.isLocal({ machine: at }) : (this.d.canonicalMachine?.(brainMachine) ?? brainMachine) === at;
     return here ? p : undefined;
+  }
+
+  /** A project task's worktree on a paired computer as the node knows it: under its workspaces root. */
+  private nodeWorkspace(task: Task, p: Project): string {
+    const at = this.placeOf(task, p);
+    const root = this.d.machines?.().find((m) => m.id === at.machine)?.info?.workspacesRoot;
+    const rel = root ? relative(root, at.worktree) : "";
+    return rel && !rel.startsWith("..") && !isAbsolute(rel) ? rel.split(sep).join("/") : `projects/${p.id}/${task.id}`;
   }
 
   /** A project task's (or a workflow node's) "## Project" block. */
@@ -1239,10 +1263,10 @@ export class SessionRunner {
     const name = (id: string) => this.d.agents.get(id)?.name ?? id;
     return {
       name: project.name,
-      computer: this.computerName(project.machine),
+      computer: this.computerName(task.worktree ? this.placeOf(task, project).machine : project.machine),
       branch: task.branch ?? "",
       base: project.baseBranch,
-      worktree: task.worktree ?? "",
+      worktree: task.worktree ? this.placeOf(task, project).worktree : "",
       ...(project.instructions ? { instructions: project.instructions } : {}),
       ...(project.description ? { description: project.description } : {}),
       ...(flowOf && flowOf.workflowId !== "quick"
@@ -2489,7 +2513,8 @@ export class SessionRunner {
   sessionWorkspace(s: { agentId: string; taskId?: string; conversationId: string; brainRef?: string }): string {
     const task = s.taskId ? this.d.store.getTask(s.taskId) : undefined;
     const ref = s.brainRef ? parseBrainRef(s.brainRef).machineId : "local";
-    if (task?.worktree && this.projectOf(task, ref)) return task.worktree;
+    const p = this.projectOf(task, ref);
+    if (task?.worktree && p) return this.placeOf(task, p).worktree;
     return this.workspacePath(s);
   }
 
@@ -2708,7 +2733,7 @@ export class SessionRunner {
     // their own folders.
     const project = this.projectOf(task, ref.machineId);
     const workspace = project
-      ? local ? task!.worktree! : `projects/${project.id}/${task!.id}`
+      ? local ? this.placeOf(task!, project).worktree : this.nodeWorkspace(task!, project)
       : local ? this.workspacePath(row) : `${agent.id}/${this.workspaceKey(row)}`;
     if (local && !project) mkdirSync(workspace, { recursive: true });
     const skills = this.d.skills.forAgent(agent, task?.skill);

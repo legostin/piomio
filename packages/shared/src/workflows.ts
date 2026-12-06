@@ -123,6 +123,15 @@ export interface WorkflowRun {
   pr?: { number: number; url: string };
   /** Why it stopped and waits for the person. */
   stopped?: string;
+  /**
+   * The computer whose copy of the branch has the newest work (default: the project's). A node elsewhere gets it
+   * through the remote: pushed from here, fetched there.
+   */
+  head?: string;
+  /** The task's worktrees of the hub's own clones on other computers than the project's, by computer (they go when the task ends). */
+  away?: Record<string, string>;
+  /** The current stage's code is on its way to the computers its nodes run on. */
+  moving?: boolean;
 }
 
 /** Where a repository's pull requests and CI live. */

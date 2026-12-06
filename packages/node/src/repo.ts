@@ -6,7 +6,7 @@ import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { privateDirs } from "@piomio/shared/private-dirs";
-import { branchesState, initRepo, repoCommit, repoDetect, repoRoot, repoStatus, worktreeAdd, worktreeRemove } from "@piomio/shared/repo";
+import { awayRemove, awayWorktree, branchesState, fetchableUrl, initRepo, remoteUrl, repoCommit, repoDetect, repoRoot, repoStatus, worktreeAdd, worktreeCatchUp, worktreeRemove } from "@piomio/shared/repo";
 import { folderPreview, listFolders } from "@piomio/shared/folders";
 import { deleteRemoteBranch, LOG_TAIL, repoDiff, repoHead, repoInfo, repoMerge, repoPush, tail } from "@piomio/shared/repo-flow";
 import { forgeFor } from "@piomio/shared/forges";
@@ -155,8 +155,10 @@ export class NodeRepo {
     }));
     peer.handle("repo.merge", async (p: any) => {
       const method = p?.method === "merge" || p?.method === "rebase" ? p.method : "squash";
+      const pr = p?.pr !== undefined && p?.pr !== null;
       return repoMerge({
-        repo: this.repoPath(p?.repo),
+        // A pull request merges on its forge: the repository may be the hub's own clone of it (a node of another computer's project).
+        repo: pr ? this.cwd(p?.repo) : this.repoPath(p?.repo),
         worktree: this.worktree(p?.worktree),
         branch: ref(p?.branch, true),
         base: ref(p?.base),
@@ -173,6 +175,22 @@ export class NodeRepo {
     });
     peer.handle("repo.diff", async (p: any) => repoDiff({ worktree: this.worktree(p?.worktree), base: ref(p?.base) }));
     peer.handle("repo.head", async (p: any) => ({ head: await repoHead(this.worktree(p?.worktree)) }));
+    // A workflow node of another computer's project runs here: the hub's own clone of the project under the projects
+    // folder (cloned from the remote's address with this computer's own git sign-in, fetched after) and the task's
+    // worktree of it; the project's own worktree catches up with what such a node pushed.
+    peer.handle("repo.remoteUrl", async (p: any) => ({ url: await remoteUrl(this.repoPath(p?.repo)) }));
+    peer.handle("repo.away", async (p: any) => {
+      const url = typeof p?.url === "string" ? p.url.trim() : "";
+      if (!fetchableUrl(url)) throw new Error("repo.away: not a remote address git may fetch from");
+      // A path on this computer is a repository projects may use, nothing else git would read.
+      const local = url.startsWith("/") || /^file:\/\//i.test(url);
+      return awayWorktree({ mirror: this.worktree(p?.mirror), url: local ? this.repoPath(url.replace(/^file:\/\//i, "")) : url, worktree: this.worktree(p?.worktree), branch: ref(p?.branch, true) });
+    });
+    peer.handle("repo.catchUp", async (p: any) => worktreeCatchUp({ worktree: this.worktree(p?.worktree), branch: ref(p?.branch, true) }));
+    peer.handle("repo.awayRemove", async (p: any) => {
+      await awayRemove({ mirror: this.worktree(p?.mirror), worktree: this.worktree(p?.worktree), branch: ref(p?.branch, true) });
+      return {};
+    });
     peer.handle("repo.info", async (p: any) => repoInfo({ repo: this.repoPath(p?.repo), ...(p?.base !== undefined ? { base: ref(p.base) } : {}) }));
   }
 }

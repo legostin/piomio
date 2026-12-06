@@ -1,12 +1,16 @@
 // Project workflows end to end (projects/workflow.ts + runner.ts): a task goes code → run → review → ship on a real
 // temporary repository with a bare `origin`, the fake brain as every agent and the fake `gh` on PATH. The review sends
 // it back once, CI fails once, and in the end the PR is merged, the task is done and its worktree is gone.
+// Then nodes on another computer ("box": a paired computer whose repo.* the node's own NodeRepo answers, its brain the
+// fake plugin's): the code goes there through the remote and comes back, and a branch that went apart stops the flow.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { execFile, execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Message, Project, Workflow } from "@piomio/shared";
+import type { Message, Project, RpcPeer, Workflow } from "@piomio/shared";
+import type { SandboxRunSpec } from "@piomio/shared/sandbox-run";
+import { defaultPolicy, NodeRepo } from "@piomio/node";
 import { fakeGh, freePort, type FakeGh } from "@piomio/testkit";
 import { Hub, loadConfig } from "../src/index.ts";
 
@@ -192,4 +196,208 @@ describe("a project task through its workflow (integration)", () => {
     expect((await e.update(trig.id, { project: null })).project).toBeUndefined();
     await hub.runner.flows.act(t.id, "finish");
   }, 60_000);
+});
+
+/** Runs a sandboxed command for real in its folder (no isolation in the test). */
+const shRun = (spec: SandboxRunSpec) =>
+  new Promise<{ code: number; output: string; timedOut: boolean; violations: string[] }>((resolve) =>
+    execFile("sh", ["-c", spec.command], { cwd: spec.cwd, encoding: "utf8" }, (e, out, err) =>
+      resolve({ code: e ? (typeof (e as { code?: unknown }).code === "number" ? ((e as { code: number }).code) : 1) : 0, output: `${out}${err}`, timedOut: false, violations: [] }),
+    ),
+  );
+
+const ACROSS: Workflow = {
+  id: "",
+  name: "Across computers",
+  maxRounds: 2,
+  stages: [
+    { id: "code", nodes: [{ id: "code", kind: "code" }] },
+    { id: "build", nodes: [{ id: "build", kind: "run", commands: ["build"], machine: "mach_box" }] },
+    { id: "review", nodes: [{ id: "review", kind: "review", machine: "mach_box" }] },
+    { id: "ship", nodes: [{ id: "ship", kind: "ship", ship: { pr: true, waitCi: false, merge: false } }] },
+  ],
+};
+
+describe("workflow nodes on another computer (integration)", () => {
+  let hub: Hub;
+  let site: { dir: string; origin: string };
+  let project: Project;
+  let gh: FakeGh;
+  let restore: () => void;
+  let boxWs: string;
+  /** What box's sandbox ran, and where. */
+  const boxRuns: SandboxRunSpec[] = [];
+  /** A command on box that does more than run there (a test's way to act at that moment). */
+  const onBox = new Map<string, () => void>();
+
+  const task = (id: string) => hub.store.getTask(id)!;
+
+  /** box comes online: repo.* and sandbox.run answered by the node's own NodeRepo, brains by the fake plugin. */
+  const connect = () => {
+    const fake = (hub.brains as any).pluginBrains.get("fake").peer as RpcPeer;
+    const handlers = new Map<string, (p: any) => unknown>();
+    const boxRoot = join(boxWs, "..");
+    const repo = new NodeRepo({
+      policy: () => ({ ...defaultPolicy(boxRoot), allowedDirs: [join(boxRoot, "code")], workspacesRoot: boxWs, projectRepos: [site.origin] }),
+      home: boxRoot,
+      guard: {},
+      log: () => {},
+      sandboxRun: async (spec) => {
+        boxRuns.push(spec);
+        onBox.get(spec.command)?.();
+        return shRun(spec);
+      },
+    });
+    repo.register({ handle: (m: string, h: (p: any) => unknown) => void handlers.set(m, h) } as any);
+    const peer = {
+      get closed() {
+        return false;
+      },
+      request: (method: string, params: unknown, o?: { timeoutMs?: number }) => {
+        const h = handlers.get(method);
+        return h ? Promise.resolve().then(() => h(params)) : fake.request(method, params, o);
+      },
+      notify: (method: string, params: unknown) => fake.notify(method, params),
+      handle() {},
+      handleAny() {},
+      onNotification() {},
+      onClose() {},
+      close() {},
+    } as unknown as RpcPeer;
+    (hub.machines as any).peers.set("mach_box", peer);
+    hub.brains.registerMachine("mach_box", "box", fake, [{ id: "fake", label: "Fake" }]);
+  };
+  const disconnect = () => {
+    (hub.machines as any).peers.delete("mach_box");
+    hub.brains.unregisterMachine("mach_box");
+  };
+
+  beforeAll(async () => {
+    gh = fakeGh();
+    restore = gh.install();
+    const [port, consolePort, egressPort] = [await freePort(), await freePort(), await freePort()];
+    const config = loadConfig(
+      { PIOMIO_PORT: String(port), PIOMIO_DEVICES: "0", PIOMIO_CONSOLE_PORT: String(consolePort), PIOMIO_EGRESS_PORT: String(egressPort), TZ: "UTC" },
+      { dataDir: mkdtempSync(join(tmpdir(), "owl-flow-away-")), builtinPluginsDirs: [join(fixtures, "plugins")], builtinAgentsDir: join(fixtures, "agents") },
+    );
+    hub = new Hub(config);
+    await hub.start();
+    await until(() => hub.brains.has("fake@local"), "the fake brain");
+    hub.runner.flows.configure({ pollMs: 50, noChecksMs: 200, machinePollMs: 50 });
+    hub.projects.useSandbox(shRun);
+    site = repo();
+    const box = realpathSync(mkdtempSync(join(tmpdir(), "owl-box-")));
+    boxWs = join(box, "ws");
+    mkdirSync(join(box, "code"), { recursive: true });
+    mkdirSync(boxWs, { recursive: true });
+    hub.db
+      .prepare("insert into machines(id, name, public_key, info, created_at) values (?,?,?,?,?)")
+      .run("mach_box", "box", "x", JSON.stringify({ hostname: "box", os: "darwin", clis: [], workspacesRoot: boxWs }), new Date().toISOString());
+    connect();
+    project = await hub.projects.create({ name: "Site", machine: "local", path: site.dir, agents: ["assistant"] });
+    project = hub.projects.update(project.id, { run: { build: "pwd > where.txt && echo built > out.txt", check: "true" } });
+  }, 60_000);
+
+  afterAll(async () => {
+    await hub?.stop();
+    restore?.();
+  });
+
+  it("code here → run on box → review on box → ship here: box's commit reaches the branch, box's worktree goes", async () => {
+    project = hub.projects.saveWorkflow(project.id, ACROSS);
+    const t = hub.runner.createTask({ agentId: "assistant", title: "Build elsewhere", goal: "Make the build. VERDICTS pass", background: true, createdBy: "user", projectId: project.id, flow: hub.runner.flows.runFor(project, "Across computers") as any });
+    const done = await until(() => ["done", "failed", "cancelled", "waiting_input"].includes(task(t.id).status) && task(t.id), "the task to end", 60_000);
+    expect(done.status, JSON.stringify(done.flow, null, 1)).toBe("done");
+    const f = done.flow!;
+    expect([f.jobs.code.status, f.jobs.build.status, f.jobs.review.status, f.jobs.ship.status]).toEqual(["passed", "passed", "passed", "passed"]);
+
+    // The run node ran in box's worktree: the hub's own clone of the project there, a worktree of it for this task.
+    const away = join(realpathSync(boxWs), "projects", project.id, t.id);
+    const build = boxRuns.find((r) => r.command.startsWith("pwd"))!;
+    expect(build.cwd).toBe(away);
+    expect(existsSync(join(boxWs, "projects", project.id, ".mirror", ".git"))).toBe(true);
+
+    // The review ran on box, in that worktree.
+    const review = hub.store.projectTasks(project.id).find((x) => x.kind === "stage" && x.parentTaskId === t.id)!;
+    expect(review.machineId).toBe("mach_box");
+    expect(review.worktree).toBe(away);
+    const sessions = hub.db.prepare("select brain_ref from sessions where task_id = ?").all(review.id) as Array<{ brain_ref: string }>;
+    expect(sessions.map((x) => x.brain_ref)).toEqual(["fake@mach_box"]);
+
+    // What box made is on the task's branch here and on origin (the ship pushed it with the PR).
+    expect(readFileSync(join(done.worktree!, "where.txt"), "utf8").trim()).toBe(away);
+    expect(readFileSync(join(done.worktree!, "out.txt"), "utf8").trim()).toBe("built");
+    expect(git(site.origin, "show", `${done.branch}:out.txt`)).toBe("built");
+    expect(gh.state().prs).toHaveLength(1);
+
+    // The task is over: its worktree on box is gone (the clone stays for the next task).
+    await until(() => !existsSync(away) && !task(t.id).flow?.away && task(t.id), "box's worktree to go");
+  }, 90_000);
+
+  it("a code node on box: the task's own turns think there, in its worktree there", async () => {
+    project = hub.projects.saveWorkflow(project.id, {
+      name: "Code on box",
+      maxRounds: 1,
+      stages: [
+        { id: "code", nodes: [{ id: "code", kind: "code", machine: "box" }] },
+        { id: "ship", nodes: [{ id: "ship", kind: "ship", ship: { pr: true, waitCi: false, merge: false } }] },
+      ],
+    });
+    const t = hub.runner.createTask({ agentId: "assistant", title: "Code there", goal: "Write it there.", background: true, createdBy: "user", projectId: project.id, flow: hub.runner.flows.runFor(project, "Code on box") as any });
+    const done = await until(() => ["done", "failed", "cancelled", "waiting_input"].includes(task(t.id).status) && task(t.id), "the task to end", 60_000);
+    expect(done.status, JSON.stringify(done.flow, null, 1)).toBe("done");
+    expect(done.machineId).toBe("mach_box");
+    const sessions = hub.db.prepare("select brain_ref from sessions where task_id = ?").all(t.id) as Array<{ brain_ref: string }>;
+    expect(sessions.map((x) => x.brain_ref)).toEqual(["fake@mach_box"]);
+    const away = join(realpathSync(boxWs), "projects", project.id, t.id);
+    await until(() => !existsSync(away) && !task(t.id).flow?.away && task(t.id), "box's worktree to go");
+  }, 90_000);
+
+  it("waits while box is offline and says so, then goes on", async () => {
+    project = hub.projects.saveWorkflow(project.id, {
+      name: "Check on box",
+      maxRounds: 1,
+      stages: [
+        { id: "code", nodes: [{ id: "code", kind: "code" }] },
+        { id: "check", nodes: [{ id: "check", kind: "run", commands: ["check"], machine: "mach_box" }] },
+      ],
+    });
+    disconnect();
+    const t = hub.runner.createTask({ agentId: "assistant", title: "Check later", goal: "Nothing to do.", background: true, createdBy: "user", projectId: project.id, flow: hub.runner.flows.runFor(project, "Check on box") as any });
+    const waiting = await until(() => task(t.id).flow?.jobs.check?.status === "running" && /Waiting/.test(task(t.id).flow!.jobs.check.summary ?? "") && task(t.id), "the node to wait");
+    expect(waiting.flow!.jobs.check.summary).toMatch(/Waiting for box/);
+    connect();
+    const done = await until(() => task(t.id).status === "done" && task(t.id), "the task to end", 30_000);
+    expect(done.flow!.jobs.check.status).toBe("passed");
+  }, 60_000);
+
+  it("a branch that went apart from the remote's stops the next node with why", async () => {
+    project = hub.projects.saveWorkflow(project.id, {
+      name: "Apart",
+      maxRounds: 2,
+      stages: [
+        { id: "code", nodes: [{ id: "code", kind: "code" }] },
+        { id: "there", nodes: [{ id: "there", kind: "run", commands: ["echo there > there.txt"], machine: "mach_box" }] },
+        { id: "here", nodes: [{ id: "here", kind: "run", commands: ["check"], onFail: "stop" }] },
+      ],
+    });
+    let id = "";
+    // While box works, someone commits on the branch here and never pushes it.
+    onBox.set("echo there > there.txt", () => {
+      const home = task(id).worktree!;
+      writeFileSync(join(home, "here.txt"), "here\n");
+      git(home, "add", "-A");
+      git(home, "-c", "user.email=t@example.com", "-c", "user.name=T", "commit", "-q", "-m", "here, unpushed");
+    });
+    const t = hub.runner.createTask({ agentId: "assistant", title: "Apart", goal: "Nothing to do.", background: true, createdBy: "user", projectId: project.id, flow: hub.runner.flows.runFor(project, "Apart") as any });
+    id = t.id;
+    const stopped = await until(() => ["waiting_input", "done", "failed"].includes(task(t.id).status) && task(t.id).flow?.jobs.here?.status === "failed" && task(t.id), "the flow to stop", 60_000);
+    expect(stopped.flow!.jobs.there.status).toBe("passed");
+    expect(stopped.flow!.jobs.here.summary).toMatch(/cannot fast-forward/);
+    expect(stopped.flow!.jobs.here.summary).toContain(stopped.branch!);
+    // The work here was not touched.
+    expect(existsSync(join(stopped.worktree!, "here.txt"))).toBe(true);
+    expect(existsSync(join(stopped.worktree!, "there.txt"))).toBe(false);
+    await hub.runner.flows.act(t.id, "finish");
+  }, 90_000);
 });

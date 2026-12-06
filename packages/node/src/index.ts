@@ -13,3 +13,4 @@ export { pair, PairError } from "./pair.ts";
 export { createNodeDaemon, type NodeDaemon, type NodeDaemonOptions } from "./daemon.ts";
 export { machineInfo, osName, consoleLogger, silentLogger, type Logger } from "./info.ts";
 export { AppLink } from "./app-link.ts";
+export { NodeRepo, type RepoOptions } from "./repo.ts";
