@@ -13,7 +13,7 @@ import { t } from "../i18n";
 import { Icon } from "./icon";
 import { cx, EmbeddedPage, IconButton } from "./ui";
 import { GROUPS, SECTIONS, sectionDef, takenBySection, type PanelSection } from "./nav";
-import { AgentsPage } from "../pages/Agents";
+import { AgentsPage } from "../pages/agents/AgentsPage";
 import { BrainsPage } from "../pages/Brains";
 import { PluginsPage } from "../pages/Plugins";
 import { MachinesPage } from "../pages/Machines";
