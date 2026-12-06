@@ -83,6 +83,14 @@ export function recordSpend(db: Db, e: SpendEntry, now: Date = new Date()): void
 }
 
 /** Where a period starts: midnight today in `tz`, or 7 or 30 days back. */
+/** What one conversation spent since `since` (ISO; all of it when unset): a workflow node's cost (JobRun.cost). */
+export function conversationSpend(db: Db, conversationId: string, since?: string): { usd?: number; tokens?: number } {
+  const r = db
+    .prepare("select coalesce(sum(input + cache_read + cache_write + output), 0) as tokens, sum(usd) as usd from spend where conversation_id = ? and at >= ?")
+    .get(conversationId, since ?? "") as { tokens: number; usd: number | null };
+  return { ...(r.tokens ? { tokens: r.tokens } : {}), ...(r.usd ? { usd: Math.round(r.usd * 1e6) / 1e6 } : {}) };
+}
+
 export function periodStart(period: SpendPeriod, tz: string, now: Date = new Date()): Date {
   if (period === "7d") return new Date(now.getTime() - 7 * DAY_MS);
   if (period === "30d") return new Date(now.getTime() - 30 * DAY_MS);

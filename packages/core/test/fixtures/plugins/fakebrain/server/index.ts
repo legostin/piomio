@@ -7,6 +7,7 @@
 // Brain `fake` takes input into such a turn (steer): the turn then ends with "fake also heard: <its last line>";
 // `fake2` cannot steer, so the hub sends it as the next turn.
 // "WHERE?" answers with the folder the session works in.
+// "USAGE_EVERY_TURN" anywhere in a turn reports 100 input and 10 output tokens costing $0.01 before it answers.
 // "VERDICTS <v1,v2,…>" anywhere in a workflow review's turn ("You review the change") calls workflow_verdict with the
 // next verdict of that list (the last repeats); elsewhere (the coder's turns) it is just words.
 // "QUIET?" answers "[quiet]" (a quiet look with nothing to say).
@@ -93,6 +94,7 @@ export default {
               rest = rest.slice(self.length);
             }
             const turn = { ...raw, text: rest };
+            if (turn.text.includes("USAGE_EVERY_TURN")) yield { type: "usage", inputTokens: 100, outputTokens: 10, costUsd: 0.01 };
             if (lastLine(turn.text) === "SELF?") {
               yield { type: "text", delta: `${id} self: ${selves.get(o.sessionId) ?? "none"}` };
               yield { type: "done", resumeToken: `${id}-resume` };

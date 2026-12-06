@@ -99,7 +99,7 @@ describe("a project task through its workflow (integration)", () => {
 
   it("code → run → review (changes, then pass) → ship (CI red once, then green) → merged, done, worktree gone", async () => {
     const main = hub.store.agentConversation("assistant");
-    await hub.runner.userMessage(main.id, 'CALL project_task_create {"project":"Site","title":"Rename the button","goal":"Rename the header button. VERDICTS changes,pass"}');
+    await hub.runner.userMessage(main.id, 'CALL project_task_create {"project":"Site","title":"Rename the button","goal":"Rename the header button. VERDICTS changes,pass USAGE_EVERY_TURN"}');
     const t = await until(() => hub.store.projectTasks(project.id).find((x) => x.title === "Rename the button" && x.kind !== "stage"), "the project task");
     expect(t.flow?.name).toBe("Code, test, review, ship");
     const worktree = await until(() => task(t.id).worktree, "its worktree");
@@ -121,6 +121,10 @@ describe("a project task through its workflow (integration)", () => {
       ["merge", "passed"],
     ]);
     expect(f.pr).toEqual({ number: 41, url: "https://github.com/me/site/pull/41" });
+    // What each agent node spent, from the spend rows: the coder's first turn (the goal), the three reviews.
+    expect(f.jobs.code.cost).toEqual({ usd: 0.01, tokens: 110 });
+    expect(f.jobs.review.cost).toEqual({ usd: 0.03, tokens: 330 });
+    expect(f.jobs.make.cost).toBeUndefined();
 
     // One PR, reused on the second pass, merged with squash at the head that passed.
     const s = gh.state();

@@ -37,7 +37,7 @@ import { previewOf } from "./policy/previews.ts";
 import { DEFAULT_BRAIN_EGRESS } from "./settings.ts";
 import { briefingNote, buildSystemPrompt, dispatchBrief, goalPrompt, taskEnding, type PromptContext } from "./prompt.ts";
 import { fingerprint, lifePlan, nextBase, type LifePlan } from "./session-life.ts";
-import { recordSpend } from "./spend.ts";
+import { conversationSpend, recordSpend } from "./spend.ts";
 import { humanFailure } from "./notifier.ts";
 import { agentName } from "./agents.ts";
 import { hubLocale, LocalizedError, t } from "./i18n.ts";
@@ -394,6 +394,7 @@ export class SessionRunner {
       reportDone: (task) => this.reportTaskDone(task),
       notifyStopped: async (task, question) =>
         void await this.d.notifier.notify({ level: "notify", title: t("workflow.stoppedTitle", { title: task.title }), body: question, agentId: task.agentId, taskId: task.id }),
+      spent: (conversationId, since) => conversationSpend(this.d.store.db, conversationId, since),
     });
     this.rules = new WorkRules(deps.settings, () => deps.bus.emit("settings.updated", { keys: ["workRules"] }));
     deps.approvals.onDeferredApproved = (a) => this.onDeferredApproved(a);

@@ -49,6 +49,8 @@ export interface FlowHost {
   reportDone(task: Task): Promise<void>;
   /** The task stopped on a failure (or waits at a gate): the person hears. */
   notifyStopped(task: Task, question: string): Promise<void>;
+  /** What a conversation spent since then (spend rows): a node's cost. Unset: nodes carry no cost. */
+  spent?(conversationId: string, since?: string): { usd?: number; tokens?: number };
 }
 
 export interface FlowOptions {
@@ -70,6 +72,13 @@ const firstLine = (s: string, n = 200): string => {
   const l = s.trim().split("\n").find((x) => x.trim())?.trim() ?? "";
   return l.length > n ? `${l.slice(0, n - 1)}…` : l;
 };
+/** A node's cost so far plus what it spent now. */
+function addCost(a: JobRun["cost"], b: { usd?: number; tokens?: number } | undefined): JobRun["cost"] {
+  if (!b || (!b.usd && !b.tokens)) return a;
+  const usd = (a?.usd ?? 0) + (b.usd ?? 0);
+  const tokens = (a?.tokens ?? 0) + (b.tokens ?? 0);
+  return { ...(usd ? { usd: Math.round(usd * 1e6) / 1e6 } : {}), ...(tokens ? { tokens } : {}) };
+}
 const head = (s: string, n: number): string => (s.length > n ? `${s.slice(0, n)}…` : s);
 const tailOf = (s: string, n: number): string => (s.length > n ? `…${s.slice(-n)}` : s);
 
@@ -237,7 +246,8 @@ export class WorkflowEngine {
       }
       const verdict = job.verdict;
       const failed = verdict === "fail" || verdict === "changes";
-      f.jobs[code.id] = { ...job, status: failed ? "failed" : "passed", endedAt: nowIso(), summary: firstLine(said) || t("workflow.done"), log: head(said, FAILURE_LOG) };
+      const cost = addCost(job.cost, this.h.spent?.(task.conversationId, job.startedAt));
+      f.jobs[code.id] = { ...job, status: failed ? "failed" : "passed", endedAt: nowIso(), summary: firstLine(said) || t("workflow.done"), log: head(said, FAILURE_LOG), ...(cost ? { cost } : {}) };
       const now = this.save(task, f, { result: said || task.result, status: "running" });
       this.advance(now);
     });
@@ -251,7 +261,8 @@ export class WorkflowEngine {
       if (!task || !f || f.at >= f.stages.length) return;
       const code = f.stages[f.at].nodes.find((n) => n.kind === "code");
       if (!code || f.jobs[code.id]?.status !== "running") return;
-      f.jobs[code.id] = { ...f.jobs[code.id], status: "failed", endedAt: nowIso(), summary: firstLine(error) };
+      const cost = addCost(f.jobs[code.id].cost, this.h.spent?.(task.conversationId, f.jobs[code.id].startedAt));
+      f.jobs[code.id] = { ...f.jobs[code.id], status: "failed", endedAt: nowIso(), summary: firstLine(error), ...(cost ? { cost } : {}) };
       this.save(task, f);
     });
   }
@@ -278,6 +289,8 @@ export class WorkflowEngine {
       else if (job.verdict) out = { status: "failed", summary: job.summary || firstLine(said), log: head([job.log, said].filter(Boolean).join("\n\n"), FAILURE_LOG), verdict: job.verdict };
       else if (node.kind === "review") out = { status: "failed", summary: t("workflow.noVerdict"), log: head(said, FAILURE_LOG) };
       else out = { status: "passed", summary: firstLine(said) || t("workflow.done"), log: head(said, FAILURE_LOG) };
+      const cost = addCost(job.cost, this.h.spent?.(child.conversationId));
+      if (cost) f.jobs[id] = { ...f.jobs[id], cost };
       this.apply(task, f, id, out);
     });
   }
@@ -322,7 +335,7 @@ export class WorkflowEngine {
     for (const n of stage.nodes) {
       const was = f.jobs[n.id] ?? { status: "pending", attempts: 0 };
       if (was.status === "passed" || was.status === "skipped") continue;
-      f.jobs[n.id] = { status: n.kind === "gate" ? "waiting" : "running", attempts: was.attempts + 1, startedAt: nowIso() };
+      f.jobs[n.id] = { status: n.kind === "gate" ? "waiting" : "running", attempts: was.attempts + 1, startedAt: nowIso(), ...(was.cost ? { cost: was.cost } : {}) };
       start.push(n);
     }
     const code = stage.nodes.find((n) => n.kind === "code" && start.includes(n));
@@ -491,7 +504,8 @@ export class WorkflowEngine {
       for (const n of f.stages[i].nodes) {
         const j = f.jobs[n.id];
         if (j?.taskId && j.status === "running") this.cancelChild(j.taskId);
-        f.jobs[n.id] = { status: "pending", attempts: j?.attempts ?? 0 };
+        // What the node spent stays with it across rounds.
+        f.jobs[n.id] = { status: "pending", attempts: j?.attempts ?? 0, ...(j?.cost ? { cost: j.cost } : {}) };
       }
     }
     f.round++;
