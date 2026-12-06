@@ -264,4 +264,20 @@ describe("project tasks in a terminal (integration)", () => {
     await until(() => typed(t.terminalId!).some((w) => w.includes("Check the links too")), "the words once it is back");
     expect(typed(t.terminalId!).filter((w) => w.includes("Check the links too")).length).toBe(1);
   });
+
+  it("closing a shell tab ends its shell; the agent's terminal is not closed that way", async () => {
+    hub.settings.update({ hubCommands: true });
+    const base = `http://127.0.0.1:${hub.config.port}`;
+    const { token, session } = hub.auth.createSession("main");
+    const headers = { cookie: `piomio_session=${token}`, origin: base, "x-csrf": session.csrf, "content-type": "application/json" };
+    const t = get(task.id);
+    const shell = (await (await fetch(`${base}/api/terminals`, { method: "POST", headers, body: JSON.stringify({ taskId: t.id }) })).json()) as { id: string; kind: string };
+    expect(shell.kind).toBe("shell");
+    const close = (id: string) => fetch(`${base}/api/terminals/${encodeURIComponent(id)}`, { method: "DELETE", headers, body: "{}" });
+    expect((await close(shell.id)).status).toBe(200);
+    await until(() => hub.terminals.get(shell.id)?.status === "exited", "the shell to end");
+    expect((await close(t.terminalId!)).status).toBe(400);
+    expect(hub.terminals.get(t.terminalId!)?.status).not.toBe("exited");
+    expect((await close("nope")).status).toBe(404);
+  });
 });

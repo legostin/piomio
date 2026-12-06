@@ -1,6 +1,7 @@
 // View preferences of this browser (not hub settings), kept in localStorage.
 
 import { createStore } from "../lib/store";
+import { FONT_DEFAULT } from "../lib/terminal-keys";
 
 const DETAILS = "ob.chat.details";
 
@@ -58,6 +59,29 @@ export function setMachinesOpen(on: boolean): void {
   machinesOpen.set(on);
   try {
     localStorage.setItem(MACHINES, on ? "1" : "0");
+  } catch {
+    /* private mode: the choice lasts until reload */
+  }
+}
+
+const TERMINAL_FONT = "ob.terminal.fontSize";
+
+function readFont(): number {
+  try {
+    const n = Number(localStorage.getItem(TERMINAL_FONT));
+    return Number.isFinite(n) && n >= 10 && n <= 24 ? n : FONT_DEFAULT;
+  } catch {
+    return FONT_DEFAULT;
+  }
+}
+
+/** The terminals' text size on this device (⌘= / ⌘- / ⌘0 in a terminal). */
+export const terminalFontSize = createStore<number>(readFont());
+
+export function setTerminalFontSize(n: number): void {
+  terminalFontSize.set(n);
+  try {
+    localStorage.setItem(TERMINAL_FONT, String(n));
   } catch {
     /* private mode: the choice lasts until reload */
   }

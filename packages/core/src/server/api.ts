@@ -381,6 +381,14 @@ export async function registerApi(api: FastifyInstance, hub: Hub, opts: ApiOptio
     const argv = run ? ["/bin/sh", "-lc", run] : ["/bin/sh", "-c", 'exec "${SHELL:-/bin/sh}" -l'];
     return hub.terminals.open({ machine: p.machine, kind: "shell", argv, cwd: task.worktree, env: {}, title: b.command || task.title, taskId: task.id, projectId: p.id });
   });
+  // Closing a shell tab ends its shell. An agent's CLI is not closed from a tab: it ends with its task.
+  api.delete("/api/terminals/:id", async (req) => {
+    const term = hub.terminals.get((req.params as any).id);
+    if (!term) throw new HttpError(404, "task.notFound");
+    if (term.kind !== "shell") throw new HttpError(400, "projects.bad");
+    await hub.terminals.kill(term.id);
+    return { ok: true };
+  });
 
   // ----- tasks -----
   api.get("/api/tasks", async (req) => {

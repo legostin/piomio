@@ -51,6 +51,16 @@ If Claude Code exits (you closed it or it stopped), the task waits for you. Writ
 
 The **+** next to a task's views opens a shell in the task's worktree: a plain shell, or one of the project's run commands (`dev`, `test`…). Shell tabs follow the commands switch of the project's computer: ask in the chat, "allow commands on this computer" for the hub's own computer or "allow commands on LEGOSTIN-PC" for a connected one, and say yes on the card (see [Machines and other computers](machines.md)). With commands off, a line in place of **+** says so.
 
+A shell tab is named by its command (`dev`) or "Shell", and closes with its **×**, which ends what runs there. A shell that ended stays open so you can read its last output, with **Start again** at the bottom.
+
+### In any terminal
+
+- The terminal follows the app's light or dark theme.
+- The line under it shows whether it runs, on which computer and on which branch.
+- **⌘F** (Ctrl+Shift+F elsewhere) finds text in the output; **⌘K** (Ctrl+Shift+K) clears the screen; **⌘=**, **⌘-** and **⌘0** change the text size on this device.
+- Scrolled up while output keeps coming, a **New output** button takes you back down.
+- In the desktop app: **⌘T** opens a shell, **⌘W** closes it, **⌘1**–**⌘9** and **⌘⇧[** / **⌘⇧]** switch between the task's tabs (Ctrl+Shift+T, Ctrl+Shift+W, Ctrl+1–9 and Ctrl+PageUp / PageDown on Windows and Linux).
+
 ## What the first version does not do
 
 - There is no merge, pull request or "done" for project tasks yet: look at the branch yourself and merge it as you usually do.
