@@ -23,7 +23,7 @@ describe.skipIf(!supported)("sandboxRun", () => {
   it("writes inside cwd", async () => {
     const p = place();
     const r = await sandboxRun({ command: "echo built > out.txt && echo done", cwd: p.cwd, allowWrite: [p.cwd], denyRead: [], timeoutMs: 30_000 });
-    expect(r.code).toBe(0);
+    expect(r.code, r.output).toBe(0);
     expect(r.output).toContain("done");
     expect(readFileSync(join(p.cwd, "out.txt"), "utf8").trim()).toBe("built");
   });
@@ -40,7 +40,7 @@ describe.skipIf(!supported)("sandboxRun", () => {
     const p = place();
     const started = Date.now();
     const r = await sandboxRun({ command: "sleep 30 & sleep 30; echo never", cwd: p.cwd, allowWrite: [p.cwd], denyRead: [], timeoutMs: 1_500 });
-    expect(r.timedOut).toBe(true);
+    expect(r.timedOut, r.output).toBe(true);
     expect(r.output).not.toContain("never");
     expect(Date.now() - started).toBeLessThan(15_000);
   });
