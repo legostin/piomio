@@ -10,7 +10,6 @@ import type { FolderCheck, Locale, MachineInfo, Project, ProjectMeta, ShipOption
 import { newId, nowIso, parseThinkingChoice, RpcCodes, validateWorkflow, WORKFLOW_NODE_KINDS } from "@piomio/shared";
 import type { Check, MergeMethod, PullRequest, RepoInfo } from "@piomio/shared/repo-flow";
 import { deleteRemoteBranch, LOG_TAIL, repoDiff, repoHead, repoInfo, repoMerge, repoPush, tail } from "@piomio/shared/repo-flow";
-import { forgeFor, SUPPORTED_FORGES } from "@piomio/shared/forges";
 import { folderPreview, listFolders, type FolderList } from "@piomio/shared/folders";
 import { branchesState, initRepo, repoCommit, repoDetect, worktreeAdd, worktreeRemove } from "@piomio/shared/repo";
 import type { SandboxRunResult, SandboxRunSpec } from "@piomio/shared/sandbox-run";
@@ -21,6 +20,7 @@ import { checkLocalFolder } from "../agent-folders.ts";
 import { expandHome, privateDirs, within } from "../native-permissions.ts";
 import { LocalizedError, t, tFor } from "../i18n.ts";
 import { ProjectStore } from "./store.ts";
+import { cleanForgeToken, ProjectForges } from "./forges.ts";
 import { branchFor, cacheDir, cacheEnv, setupHash, worktreePath } from "./worktrees.ts";
 
 export { branchFor, setupHash, worktreePath } from "./worktrees.ts";
@@ -77,6 +77,8 @@ export interface ProjectHost {
   stopTasks?(projectId: string): Promise<number>;
   /** A repository a paired computer lets the hub's projects use (its policy's projectRepos), after the person's yes. */
   setProjectRepo?(machine: string, path: string, on: boolean): Promise<void>;
+  /** A vault item's fields for the hub itself: a forge's token (projects/forges.ts), never sent to a computer. */
+  vaultFields?(id: string): Record<string, string>;
 }
 
 /** Task statuses that are still at work (archiving a project stops them). */
@@ -127,6 +129,8 @@ export function cleanMeta(v: unknown): ProjectMeta {
   if (o.repoUrl !== undefined && o.repoUrl !== "" && !repoUrl) throw bad("meta");
   if (repoUrl) out.repoUrl = repoUrl;
   if (o.forge === "github" || o.forge === "gitlab" || o.forge === "bitbucket") out.forge = o.forge;
+  const forgeToken = cleanForgeToken(o.forgeToken);
+  if (forgeToken) out.forgeToken = forgeToken;
   if (Array.isArray(o.stack)) out.stack = o.stack.flatMap((x) => (str(x, 40) ? [str(x, 40)!] : [])).slice(0, 20);
   if (Array.isArray(o.links)) {
     out.links = o.links.slice(0, 20).flatMap((l) => {
@@ -285,10 +289,13 @@ function cleanPatch(patch: Patch): Patch {
 export class Projects {
   private readonly h: ProjectHost;
   private readonly store: ProjectStore;
+  /** Where each project's pull requests go (projects/forges.ts). */
+  readonly forges: ProjectForges;
 
   constructor(h: ProjectHost) {
     this.h = h;
     this.store = new ProjectStore(h.db);
+    this.forges = new ProjectForges({ detect: (p) => this.detect(p), vaultFields: h.vaultFields });
   }
 
   get(id: string): Project | undefined {
@@ -525,6 +532,7 @@ export class Projects {
     if (p.instructions === "") delete p.instructions;
     if (p.description === "") delete p.description;
     if (p.meta && !Object.keys(p.meta).length) delete p.meta;
+    if (patch.meta !== undefined) this.forges.forget(id);
     this.store.put(p);
     return this.emit(p);
   }
@@ -617,41 +625,43 @@ export class Projects {
     await this.there(p, () => repoPush(o), "repo.push", o);
   }
 
-  /** Where the project's pull requests live (default GitHub); one not supported yet is refused in the person's words. */
+  /** Where the project's pull requests live (projects/forges.ts); one not supported yet is refused in the person's words. */
   private forge(p: Project) {
-    const kind = p.meta?.forge ?? "github";
-    if (!SUPPORTED_FORGES.includes(kind)) throw new LocalizedError("workflow.forge.unsupported", { forge: kind });
-    return forgeFor(kind);
+    return this.forges.of(p);
   }
 
   async prView(task: Pick<Task, "worktree">, p: Project, pr: string | number): Promise<PullRequest | undefined> {
-    const f = this.forge(p);
+    const f = await this.forge(p);
     const o = { worktree: task.worktree!, pr, forge: f.kind };
-    if (this.isLocal(p)) return f.prView(o);
+    if (f.onHub || this.isLocal(p)) return f.prView(o);
     return (await this.there<{ pr: PullRequest | null }>(p, async () => ({ pr: null }), "repo.prView", o)).pr ?? undefined;
   }
 
   async prCreate(task: Pick<Task, "worktree" | "branch">, p: Project, o: { title: string; body: string }): Promise<PullRequest & { created: boolean }> {
-    const f = this.forge(p);
+    const f = await this.forge(p);
     const a = { worktree: task.worktree!, base: p.baseBranch, branch: task.branch!, title: o.title, body: o.body, forge: f.kind };
+    if (f.onHub) return f.prCreate(a);
     return this.there(p, () => f.prCreate(a), "repo.prCreate", a);
   }
 
   async prChecks(task: Pick<Task, "worktree">, p: Project, pr: number): Promise<{ checks: Check[]; none?: true }> {
-    const f = this.forge(p);
+    const f = await this.forge(p);
     const o = { worktree: task.worktree!, pr, forge: f.kind };
+    if (f.onHub) return f.prChecks(o);
     return this.there(p, () => f.prChecks(o), "repo.prChecks", o);
   }
 
   async ciLog(task: Pick<Task, "worktree">, p: Project, runs: string[]): Promise<string> {
-    const f = this.forge(p);
+    const f = await this.forge(p);
     const o = { worktree: task.worktree!, runs, forge: f.kind };
-    if (this.isLocal(p)) return f.ciLog(o);
+    if (f.onHub || this.isLocal(p)) return f.ciLog(o);
     return (await this.there<{ log: string }>(p, async () => ({ log: "" }), "repo.ciLog", o, 300_000)).log;
   }
 
   async merge(task: Pick<Task, "worktree" | "branch">, p: Project, o: { method?: MergeMethod; pr?: number; head?: string; message?: string }): Promise<{ merged: true; commit?: string; already?: true }> {
-    const a = { repo: p.path, worktree: task.worktree!, branch: task.branch!, base: p.baseBranch, ...o, ...(o.pr ? { forge: this.forge(p).kind } : {}) };
+    const f = o.pr ? await this.forge(p) : undefined;
+    if (f?.onHub) return f.merge({ worktree: task.worktree!, pr: o.pr!, method: o.method ?? "squash", ...(o.head ? { head: o.head } : {}) });
+    const a = { repo: p.path, worktree: task.worktree!, branch: task.branch!, base: p.baseBranch, ...o, ...(f ? { forge: f.kind } : {}) };
     return this.there(p, () => repoMerge(a), "repo.merge", a);
   }
 

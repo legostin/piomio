@@ -301,7 +301,7 @@ export function registerProjectTools(hub: Hub): void {
       effect: "local-write",
       availability: "interactive",
       description:
-        "Change a project: its name, `description` (what it is, a few lines: every task of it reads it), `meta` (facts: version, repoUrl, stack, links [{label,url}], notes {key: text}, forge github|gitlab|bitbucket; give the whole object), `setup` (commands run once in each new worktree before work, like [\"npm ci\"]; they run sandboxed: writing only in the worktree, network only to package registries), `run` (named commands like {\"dev\": \"npm run dev\"}), `instructions` every task of it gets, its `lead` agent, the `agents` that take its tasks, `maxParallel` (tasks at work at once, 1–10). " +
+        "Change a project: its name, `description` (what it is, a few lines: every task of it reads it), `meta` (facts: version, repoUrl, stack, links [{label,url}], notes {key: text}, forge github|gitlab|bitbucket (detected from the remote when unset), forgeToken: for Bitbucket only, the vault reference of the person's Bitbucket token as vault://<id> (never the token itself; ask for a missing one with hub_secret_request); give the whole object), `setup` (commands run once in each new worktree before work, like [\"npm ci\"]; they run sandboxed: writing only in the worktree, network only to package registries), `run` (named commands like {\"dev\": \"npm run dev\"}), `instructions` every task of it gets, its `lead` agent, the `agents` that take its tasks, `maxParallel` (tasks at work at once, 1–10). " +
         "`instructions` are the project's working principles. `agents`: the agents with access (they see the project, its tasks and workflows, and start tasks; others get \"no such project\"). " +
         "A new or changed setup list, and new or changed run commands, ask the person on a card showing the exact commands; the rest changes at once. Fields left out stay. Workflows change with project_workflow_save.",
       inputSchema: {
@@ -313,7 +313,7 @@ export function registerProjectTools(hub: Hub): void {
           run: { type: "object", additionalProperties: { type: "string" } },
           instructions: { type: "string", description: "Working principles every task of it follows" },
           description: { type: "string", description: "What the project is, in a few lines" },
-          meta: { type: "object", description: "Facts: version, repoUrl, stack [], links [{label,url}], notes {}, forge" },
+          meta: { type: "object", description: "Facts: version, repoUrl, stack [], links [{label,url}], notes {}, forge, forgeToken (vault://<id>)" },
           lead: { type: "string", description: "Agent id" },
           agents: { type: "array", items: { type: "string" }, description: "Agent ids" },
           maxParallel: { type: "number" },

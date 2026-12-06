@@ -556,14 +556,22 @@ describe("a project's workflows, description, facts and agents", () => {
     expect(await s.projects.prView(t, p, "piomio/a-0001")).toBeUndefined();
     await s.projects.push(t, p);
     expect(await s.projects.detect(p)).toEqual({ stack: ["Go"] });
-    // A forge not supported yet is refused before anything runs there.
+    // GitLab runs there too (glab); Bitbucket never goes to the computer: the hub calls its API with the vault's token.
     const gitlab = s.projects.update(p.id, { meta: { forge: "gitlab" } });
-    await expect(s.projects.prView(t, gitlab, 41)).rejects.toMatchObject({ key: "workflow.forge.unsupported", params: { forge: "gitlab" } });
+    expect(await s.projects.prView(t, gitlab, 41)).toBeUndefined();
+    const bitbucket = s.projects.update(p.id, { meta: { forge: "bitbucket", repoUrl: "https://bitbucket.org/team/app" } });
+    await expect(s.projects.prView(t, bitbucket, 41)).rejects.toThrow(/bitbucket unavailable \(token\)/);
     expect(s.calls.filter((c) => c.method !== "repo.detect").map((c) => [c.method, c.params])).toEqual([
       ["repo.run", { worktree: t.worktree, commands: ["npm test"], allowWrite: [t.worktree, "/home/me/piomio/projects/x/.cache"], env: expect.any(Object), timeoutMs: 30 * 60_000 }],
+      // No forge set: the remote's host decides (none known here: GitHub).
+      ["repo.info", { repo: "/home/me/code/app", base: "main" }],
       ["repo.prView", { worktree: t.worktree, pr: "piomio/a-0001", forge: "github" }],
       ["repo.push", { worktree: t.worktree, branch: "piomio/a-0001" }],
       ["repo.info", { repo: "/home/me/code/app", base: "main" }],
+      ["repo.prView", { worktree: t.worktree, pr: 41, forge: "gitlab" }],
     ]);
+    // The forge's token is kept only as a vault reference.
+    expect(s.projects.update(p.id, { meta: { forge: "bitbucket", forgeToken: " vault://bb_token#token " } }).meta).toEqual({ forge: "bitbucket", forgeToken: "vault://bb_token#token" });
+    expect(() => s.projects.update(p.id, { meta: { forge: "bitbucket", forgeToken: "ATBBsecret123" } })).toThrow(expect.objectContaining({ key: "projects.forgeTokenRef" }));
   });
 });
