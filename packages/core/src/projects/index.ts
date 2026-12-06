@@ -9,11 +9,12 @@ import type { MachineInfo, Project, Task } from "@piomio/shared";
 import { newId, nowIso } from "@piomio/shared";
 import { repoCommit, repoDetect, worktreeAdd, worktreeRemove } from "@piomio/shared/repo";
 import type { SandboxRunResult, SandboxRunSpec } from "@piomio/shared/sandbox-run";
+import { sandboxUnavailableReason } from "@piomio/shared/sandbox-run";
 import type { Db } from "../db.ts";
 import type { EventBus } from "../bus.ts";
 import { checkLocalFolder } from "../agent-folders.ts";
 import { privateDirs } from "../native-permissions.ts";
-import { LocalizedError } from "../i18n.ts";
+import { LocalizedError, t } from "../i18n.ts";
 import { ProjectStore } from "./store.ts";
 import { branchFor, cacheDir, cacheEnv, setupHash, worktreePath } from "./worktrees.ts";
 
@@ -236,19 +237,23 @@ export class Projects {
   }
 
   /** The task's branch from the base and its worktree, then the setup (when approved). */
-  async prepareWorktree(task: Pick<Task, "id" | "title">, p: Project): Promise<{ worktree: string; branch: string; setupOutput?: string }> {
+  /**
+   * `setupOutput` is for the agent; `setupProblem` (localized) is for the person when the project's computer cannot
+   * run its setup's sandbox at all: why, and what to change there.
+   */
+  async prepareWorktree(task: Pick<Task, "id" | "title">, p: Project): Promise<{ worktree: string; branch: string; setupOutput?: string; setupProblem?: string }> {
     const worktree = this.where(task, p);
     const branch = branchFor(task);
     const add = { repo: p.path, path: worktree, branch, base: p.baseBranch };
     if (this.isLocal(p)) await worktreeAdd(add);
     else await this.h.call(p.machine, "repo.worktreeAdd", add, 120_000);
-    const setupOutput = await this.setup(p, worktree);
-    return { worktree, branch, ...(setupOutput ? { setupOutput } : {}) };
+    const s = await this.setup(p, worktree);
+    return { worktree, branch, ...(s?.output ? { setupOutput: s.output } : {}), ...(s?.problem ? { setupProblem: s.problem } : {}) };
   }
 
-  private async setup(p: Project, worktree: string): Promise<string | undefined> {
+  private async setup(p: Project, worktree: string): Promise<{ output: string; problem?: string } | undefined> {
     if (!p.setup.length) return undefined;
-    if (!this.setupApproved(p)) return "Setup not run: the person has not approved its commands yet (project_update puts them on a card).";
+    if (!this.setupApproved(p)) return { output: "Setup not run: the person has not approved its commands yet (project_update puts them on a card)." };
     const local = this.isLocal(p);
     const cache = cacheDir(worktree);
     if (local) mkdirSync(cache, { recursive: true });
@@ -266,13 +271,19 @@ export class Projects {
       if (local) r = await (this.h.sandboxRun ?? (await import("@piomio/shared/sandbox-run")).sandboxRun)(spec);
       else r = await this.h.call<SandboxRunResult>(p.machine, "sandbox.run", spec, SETUP_TIMEOUT_MS + 60_000);
     } catch (e) {
-      return `Setup could not run: ${(e as Error).message}`;
+      const message = (e as Error).message;
+      const why = sandboxUnavailableReason(message);
+      if (!why) return { output: `Setup could not run: ${message}` };
+      return {
+        output: `Setup could not run: ${message}. The person has been told in this task's chat why and what to change on that computer; go on without the setup.`,
+        problem: t(`projects.sandbox.${why}`, { name: p.name, computer: this.computerName(p.machine) }),
+      };
     }
     const tail = r.output.length > 4000 ? `…${r.output.slice(-4000)}` : r.output;
-    if (r.code === 0) return `Setup done (${p.setup.join(" && ")}):\n${tail}`;
-    if (r.timedOut) return `Setup timed out after ${SETUP_TIMEOUT_MS / 60_000} min:\n${tail}`;
+    if (r.code === 0) return { output: `Setup done (${p.setup.join(" && ")}):\n${tail}` };
+    if (r.timedOut) return { output: `Setup timed out after ${SETUP_TIMEOUT_MS / 60_000} min:\n${tail}` };
     const blocked = r.violations.length ? `\nThe sandbox blocked: ${r.violations.slice(0, 5).join("; ")}` : "";
-    return `Setup failed (exit ${r.code}):\n${tail}${blocked}`;
+    return { output: `Setup failed (exit ${r.code}):\n${tail}${blocked}` };
   }
 
   /** The task's worktree goes; its branch too when asked and merged. */

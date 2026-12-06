@@ -7,7 +7,7 @@ import type { AddressInfo } from "node:net";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { sandboxRun } from "../src/sandbox-run.ts";
+import { sandboxRun, sandboxUnavailableReason } from "../src/sandbox-run.ts";
 
 const supported = process.platform === "darwin" || process.platform === "linux";
 // The sandbox's seccomp layer makes a user namespace inside bubblewrap's. Some Linux hosts refuse that whatever their
@@ -86,8 +86,9 @@ describe.skipIf(!supported)("sandboxRun", () => {
   it.skipIf(nests)("a host that refuses the sandbox's namespaces never runs the command", async () => {
     const p = place();
     const marker = join(p.cwd, "ran.txt");
-    const r = await sandboxRun({ command: `echo ran > ${marker}`, cwd: p.cwd, allowWrite: [p.cwd], denyRead: [], timeoutMs: 30_000 });
-    expect(r.code).not.toBe(0);
+    await expect(sandboxRun({ command: `echo ran > ${marker}`, cwd: p.cwd, allowWrite: [p.cwd], denyRead: [], timeoutMs: 30_000 })).rejects.toThrow(
+      /sandbox unavailable \((namespaces|missing)\)/,
+    );
     expect(existsSync(marker)).toBe(false);
   });
 
@@ -98,5 +99,15 @@ describe.skipIf(!supported)("sandboxRun", () => {
       sandboxRun({ command: `echo ran > ${marker}`, cwd: p.cwd, allowWrite: [p.cwd], denyRead: [], timeoutMs: 10_000 }, { available: () => false }),
     ).rejects.toThrow(/sandbox unavailable/);
     expect(existsSync(marker)).toBe(false);
+  });
+});
+
+describe("why the sandbox is unavailable", () => {
+  it("is read from the message, which crosses from a computer to the hub as text", () => {
+    expect(sandboxUnavailableReason("sandbox unavailable (missing): socat not installed")).toBe("missing");
+    expect(sandboxUnavailableReason("Error: sandbox unavailable (namespaces): apply-seccomp: …")).toBe("namespaces");
+    expect(sandboxUnavailableReason("sandbox unavailable (platform): win32 is not supported")).toBe("platform");
+    expect(sandboxUnavailableReason("sandbox unavailable (off): turned off")).toBe("off");
+    expect(sandboxUnavailableReason("the node went away")).toBeUndefined();
   });
 });
