@@ -11,6 +11,11 @@ export interface Line {
   hoursAgo: number;
 }
 
+export interface DemoSkill {
+  name: string;
+  description: string;
+}
+
 export interface Cast {
   person: string;
   /** `starters`: the three requests an agent's empty dialog offers (AgentDef.starters). */
@@ -155,6 +160,8 @@ export interface Content {
   };
   /** The catalog as the demo hub lists it (logos are added by the world). */
   integrations: IntegrationView[];
+  /** The Skills page: the first was made from the person's requests, the last has gone unused (routes.ts gives them their facts). */
+  skills: [DemoSkill, DemoSkill, DemoSkill];
   chapters: {
     morning: MorningText;
     mail: MailText;

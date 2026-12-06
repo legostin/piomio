@@ -23,6 +23,7 @@ import { attachmentDisposition, HttpError, safeFile, sendFile } from "./http.ts"
 import { folderFor } from "../agent-folders.ts";
 import { StreamError } from "../streams/store.ts";
 import { UpdateError } from "../self-update.ts";
+import { AwakeError } from "../keep-awake.ts";
 import { imageFileName, MediaError, parseImageUrl } from "../media.ts";
 import { entryRef, googleScopes, listCatalog, listIntegrations, logoFile } from "../integrations.ts";
 import { callbackParams } from "../connections.ts";
@@ -241,7 +242,7 @@ export async function registerApi(api: FastifyInstance, hub: Hub, opts: ApiOptio
     const { approval, fresh } = hub.approvals.requestNetworkRetry(id);
     if (fresh) {
       try {
-        await hub.runner.userMessage(approval.conversationId, tFor(requestLocale(req))("network.retryMessage", { host: approval.ask!.host!, port: approval.ask!.port ?? 443 }), { channel: opts.kind === "device" ? "app" : "web" });
+        await hub.runner.userMessage(approval.conversationId, tFor(requestLocale(req))("network.retryMessage", { host: approval.ask!.host!, port: approval.ask!.port ?? 443 }), { channel: opts.kind === "device" ? "app" : "web", byHub: true });
       } catch (e) { hub.approvals.networkRetryFailed(id); throw e; }
     }
     return reply.code(202).send({ requested: true });
@@ -668,7 +669,7 @@ export async function registerApi(api: FastifyInstance, hub: Hub, opts: ApiOptio
   // no model (the trigger form's switch asks).
   api.get("/api/skills", async () => {
     const held = hub.skills.holders?.all() ?? new Map<string, string[]>();
-    return hub.skills.list().map((s) => ({ ...s, agents: held.get(s.name) ?? [], script: s.taught && readSkillScript(s) !== undefined }));
+    return hub.skills.list().map((s) => ({ ...s, agents: held.get(s.name) ?? [], script: s.taught && readSkillScript(s) !== undefined, ...hub.habits.facts(s) }));
   });
   // Who has a skill, set by the person on an agent's page (the chat has hub_skill_assign): the whole new list, [] = the whole team.
   api.put("/api/skills/:name/agents", async (req) => {
@@ -738,6 +739,18 @@ export async function registerApi(api: FastifyInstance, hub: Hub, opts: ApiOptio
       return await hub.updates.update((req.params as { id: string }).id);
     } catch (e) {
       if (e instanceof UpdateError) throw new HttpError(409, `update.${e.reason}`, { version: e.version ?? "" });
+      throw e;
+    }
+  });
+  // The cup on a machine's row: keep it from sleeping for some minutes ({ minutes }), until turned off ({}), or not ({ off: true }).
+  api.post("/api/machines/:id/awake", async (req) => {
+    const b = (req.body ?? {}) as { minutes?: unknown; off?: unknown };
+    const minutes = b.off === true ? false : b.minutes === undefined || b.minutes === null ? undefined : Number(b.minutes);
+    if (typeof minutes === "number" && !(minutes > 0 && minutes <= 7 * 24 * 60)) throw new HttpError(400, "awake.badMinutes");
+    try {
+      return { awake: (await hub.keepAwake.set((req.params as { id: string }).id, minutes)) ?? null };
+    } catch (e) {
+      if (e instanceof AwakeError) throw e.reason === "notFound" ? new HttpError(404, "machine.notFound") : new HttpError(409, `awake.${e.reason}`, { detail: e.message });
       throw e;
     }
   });

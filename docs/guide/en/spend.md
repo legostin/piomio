@@ -16,7 +16,7 @@ Ask the default agent: "what ate my limit today?", "which task cost the most thi
 
 - the total, the number of turns and a bar of the tokens by kind: **Cache read**, **Cache write**, **Fresh input** and **Output**;
 - **Conversations and tasks**, the one that spent most first: its agent, each model it thought with and at what effort, the dollars and turns, the cache reads and writes, the output and **context now**. A task opens its page; a dialog or a group chat opens the chat;
-- the hub's own quick model on its own line: **Auto mode's reviewer** and the **Quick model** that checks triggers and writes summaries;
+- the hub's own quick model on its own line: **Auto mode's reviewer** and the **Quick model** that checks triggers and writes summaries. The same line holds the grouping of your reworded requests (see [A skill for what you ask again](agents.md#a-skill-for-what-you-ask-again)): one question at most once in 20 hours, only after a request of yours, and it reads your own words only;
 - **By agent and by model**, folded until you open it.
 
 **Ask in chat** sends the same question to the default agent.

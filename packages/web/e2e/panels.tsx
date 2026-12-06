@@ -32,6 +32,7 @@ agents.set([]);
 groups.set([]);
 if (params.get("panel") === "library") openLibrary("assistant");
 if (params.get("panel") === "settings") openPanel();
+if (params.get("panel") === "agents") openPanel("agents");
 if (params.get("panel") === "agent") {
   agents.set([{ id: "assistant", name: "Assistant", description: "Answers, plans and hands work to the team", prompt: "", brains: [], initiative: 1, tools: ["*"], skills: [], policyProfile: "default", budget: { backgroundRunsPerDay: 30 }, source: "builtin" }]);
   editAgent("assistant");
@@ -60,7 +61,7 @@ function Fixture() {
     <div style={{ position: "fixed", inset: 0, background: "#ff00ff" }}>Underlying chat must stay covered</div>
     {params.get("panel") === "library" && <LibrarySheet />}
     {params.get("panel") === "page" && open && <PageViewer page={page} conversationId="fixture" onClose={() => setOpen(false)} />}
-    {["settings", "agent"].includes(params.get("panel") ?? "") && <SettingsPanel />}
+    {["settings", "agents", "agent"].includes(params.get("panel") ?? "") && <SettingsPanel />}
     {params.get("panel") === "modal" && <Modal open={open} title="Connection card" onClose={() => setOpen(false)}><div style={{ height: "150vh" }}>Tall card</div></Modal>}
     {params.get("panel") === "plugin" && <div style={{ position: "relative", display: "flex", height: "100dvh", justifyContent: "flex-end" }}><RightPane open={open} onClose={() => setOpen(false)} /></div>}
     {params.get("panel") === "live" && <LiveViewWindow />}

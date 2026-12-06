@@ -97,6 +97,8 @@ export interface ToolResult {
     artifacts?: string[];
     status?: "awaiting_approval" | "denied";
     approvalId?: string;
+    /** A skill's script did run in this call (skill_run), stopped or not: the hub counts it as a use of the skill. */
+    ran?: boolean;
     /**
      * A plugin tool's cards for the reply (PluginContext.widgets.show): the hub turns each into a `widget` part of the
      * agent's message and drops them from the result the model reads. Kinds must be listed in contributes.widgets.
@@ -1440,6 +1442,10 @@ export interface MachineActivity {
   update?: string;
   /** That update is under way. */
   updating?: boolean;
+  /** Kept from sleeping (the cup): until `until` (ms since the epoch), or until turned off when it has none. */
+  awake?: { until?: number };
+  /** The cup can be offered: the hub's computer on a known system, or a machine online. */
+  canAwake?: boolean;
 }
 
 // ---------- Machines: brain setup, keys and spend (docs/superpowers/specs/2026-10-30-cluster-design.md) ----------
