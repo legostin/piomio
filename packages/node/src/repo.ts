@@ -8,7 +8,12 @@ import { join } from "node:path";
 import { privateDirs } from "@piomio/shared/private-dirs";
 import { branchesState, initRepo, repoCommit, repoDetect, repoRoot, repoStatus, worktreeAdd, worktreeRemove } from "@piomio/shared/repo";
 import { folderPreview, listFolders } from "@piomio/shared/folders";
-import { ciLog, deleteRemoteBranch, LOG_TAIL, prChecks, prCreate, prView, repoDiff, repoHead, repoInfo, repoMerge, repoPush, tail } from "@piomio/shared/repo-flow";
+import { deleteRemoteBranch, LOG_TAIL, repoDiff, repoHead, repoInfo, repoMerge, repoPush, tail } from "@piomio/shared/repo-flow";
+import { forgeFor } from "@piomio/shared/forges";
+import type { ForgeKind } from "@piomio/shared";
+
+/** The forge the hub names for a project (default GitHub); one that is not supported yet is refused. */
+const forge = (v: unknown) => forgeFor(v === "gitlab" || v === "bitbucket" || v === "github" ? (v as ForgeKind) : undefined);
 import type { RpcPeer } from "@piomio/shared";
 import type { SandboxRunResult, SandboxRunSpec } from "@piomio/shared/sandbox-run";
 import { resolveAllowedPath, type GuardOptions } from "./guard.ts";
@@ -139,14 +144,14 @@ export class NodeRepo {
     peer.handle("repo.push", async (p: any) => repoPush({ worktree: this.worktree(p?.worktree), branch: ref(p?.branch, true) }));
     peer.handle("repo.prView", async (p: any) => {
       const pr = typeof p?.pr === "number" ? prNumber(p.pr) : ref(p?.pr, true);
-      return { pr: (await prView({ worktree: this.worktree(p?.worktree), pr })) ?? null };
+      return { pr: (await forge(p?.forge).prView({ worktree: this.worktree(p?.worktree), pr })) ?? null };
     });
     peer.handle("repo.prCreate", async (p: any) =>
-      prCreate({ worktree: this.worktree(p?.worktree), base: ref(p?.base), branch: ref(p?.branch, true), title: text(p?.title, 300, "title"), body: text(p?.body ?? "", 60_000, "body") }),
+      forge(p?.forge).prCreate({ worktree: this.worktree(p?.worktree), base: ref(p?.base), branch: ref(p?.branch, true), title: text(p?.title, 300, "title"), body: text(p?.body ?? "", 60_000, "body") }),
     );
-    peer.handle("repo.prChecks", async (p: any) => prChecks({ worktree: this.worktree(p?.worktree), pr: prNumber(p?.pr) }));
+    peer.handle("repo.prChecks", async (p: any) => forge(p?.forge).prChecks({ worktree: this.worktree(p?.worktree), pr: prNumber(p?.pr) }));
     peer.handle("repo.ciLog", async (p: any) => ({
-      log: await ciLog({ worktree: this.worktree(p?.worktree), runs: (Array.isArray(p?.runs) ? p.runs : []).filter((r: unknown): r is string => typeof r === "string") }),
+      log: await forge(p?.forge).ciLog({ worktree: this.worktree(p?.worktree), runs: (Array.isArray(p?.runs) ? p.runs : []).filter((r: unknown): r is string => typeof r === "string") }),
     }));
     peer.handle("repo.merge", async (p: any) => {
       const method = p?.method === "merge" || p?.method === "rebase" ? p.method : "squash";
@@ -156,6 +161,7 @@ export class NodeRepo {
         branch: ref(p?.branch, true),
         base: ref(p?.base),
         method,
+        forge: forge(p?.forge).kind,
         ...(p?.pr !== undefined && p?.pr !== null ? { pr: prNumber(p.pr) } : {}),
         ...(typeof p?.head === "string" ? { head: p.head } : {}),
         ...(typeof p?.message === "string" ? { message: text(p.message, 5000, "message") } : {}),

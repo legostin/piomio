@@ -556,9 +556,12 @@ describe("a project's workflows, description, facts and agents", () => {
     expect(await s.projects.prView(t, p, "piomio/a-0001")).toBeUndefined();
     await s.projects.push(t, p);
     expect(await s.projects.detect(p)).toEqual({ stack: ["Go"] });
+    // A forge not supported yet is refused before anything runs there.
+    const gitlab = s.projects.update(p.id, { meta: { forge: "gitlab" } });
+    await expect(s.projects.prView(t, gitlab, 41)).rejects.toMatchObject({ key: "workflow.forge.unsupported", params: { forge: "gitlab" } });
     expect(s.calls.filter((c) => c.method !== "repo.detect").map((c) => [c.method, c.params])).toEqual([
       ["repo.run", { worktree: t.worktree, commands: ["npm test"], allowWrite: [t.worktree, "/home/me/piomio/projects/x/.cache"], env: expect.any(Object), timeoutMs: 30 * 60_000 }],
-      ["repo.prView", { worktree: t.worktree, pr: "piomio/a-0001" }],
+      ["repo.prView", { worktree: t.worktree, pr: "piomio/a-0001", forge: "github" }],
       ["repo.push", { worktree: t.worktree, branch: "piomio/a-0001" }],
       ["repo.info", { repo: "/home/me/code/app", base: "main" }],
     ]);

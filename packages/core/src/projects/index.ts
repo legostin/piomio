@@ -9,7 +9,8 @@ import { basename, isAbsolute } from "node:path";
 import type { FolderCheck, Locale, MachineInfo, Project, ProjectMeta, ShipOptions, Task, Workflow, WorkflowNode, WorkflowStage } from "@piomio/shared";
 import { newId, nowIso, parseThinkingChoice, RpcCodes, validateWorkflow, WORKFLOW_NODE_KINDS } from "@piomio/shared";
 import type { Check, MergeMethod, PullRequest, RepoInfo } from "@piomio/shared/repo-flow";
-import { ciLog, deleteRemoteBranch, LOG_TAIL, prChecks, prCreate, prView, repoDiff, repoHead, repoInfo, repoMerge, repoPush, tail } from "@piomio/shared/repo-flow";
+import { deleteRemoteBranch, LOG_TAIL, repoDiff, repoHead, repoInfo, repoMerge, repoPush, tail } from "@piomio/shared/repo-flow";
+import { forgeFor, SUPPORTED_FORGES } from "@piomio/shared/forges";
 import { folderPreview, listFolders, type FolderList } from "@piomio/shared/folders";
 import { branchesState, initRepo, repoCommit, repoDetect, worktreeAdd, worktreeRemove } from "@piomio/shared/repo";
 import type { SandboxRunResult, SandboxRunSpec } from "@piomio/shared/sandbox-run";
@@ -125,6 +126,7 @@ export function cleanMeta(v: unknown): ProjectMeta {
   const repoUrl = httpUrl(o.repoUrl);
   if (o.repoUrl !== undefined && o.repoUrl !== "" && !repoUrl) throw bad("meta");
   if (repoUrl) out.repoUrl = repoUrl;
+  if (o.forge === "github" || o.forge === "gitlab" || o.forge === "bitbucket") out.forge = o.forge;
   if (Array.isArray(o.stack)) out.stack = o.stack.flatMap((x) => (str(x, 40) ? [str(x, 40)!] : [])).slice(0, 20);
   if (Array.isArray(o.links)) {
     out.links = o.links.slice(0, 20).flatMap((l) => {
@@ -168,6 +170,7 @@ export function cleanWorkflow(v: unknown): Workflow {
       ...(commands?.length ? { commands } : kind === "run" ? { commands: [] } : {}),
       ...(x.allowFailure === true ? { allowFailure: true } : {}),
       ...(str(x.onFail, 40) ? { onFail: str(x.onFail, 40) } : {}),
+      ...(str(x.machine, 80) ? { machine: str(x.machine, 80) } : {}),
       ...(kind === "ship" && x.ship && typeof x.ship === "object" ? { ship: cleanShip(x.ship as Record<string, unknown>) } : {}),
     };
   };
@@ -221,6 +224,7 @@ export function problemsText(problems: ReturnType<typeof validateWorkflow>): str
     twoWriters: "two nodes that change files (code/agent) in one stage",
     alone: "a ship node needs a stage of its own",
     twoShips: "a workflow ships once: one ship node at most",
+    machineNeedsRemote: "a node on another computer than the project's needs the repository's remote",
     needsPr: "a ship node that waits for CI needs pr: true",
     noRemote: "the repository has no remote: a ship node cannot open a PR or wait for CI (it can merge locally)",
     noCommands: "a run node has no commands",
@@ -537,7 +541,7 @@ export class Projects {
   saveWorkflow(id: string, raw: unknown, o: { id?: string } = {}): Project {
     const p = this.must(id);
     const w = cleanWorkflow(raw);
-    const problems = validateWorkflow(w, { remote: p.remote });
+    const problems = validateWorkflow(w, { remote: p.remote, machine: p.machine });
     if (problems.length) throw new LocalizedError("workflow.invalid", { problems: problemsText(problems) }, 400);
     const list = [...(p.workflows ?? [])];
     const wantId = o.id ?? w.id;
@@ -613,30 +617,41 @@ export class Projects {
     await this.there(p, () => repoPush(o), "repo.push", o);
   }
 
+  /** Where the project's pull requests live (default GitHub); one not supported yet is refused in the person's words. */
+  private forge(p: Project) {
+    const kind = p.meta?.forge ?? "github";
+    if (!SUPPORTED_FORGES.includes(kind)) throw new LocalizedError("workflow.forge.unsupported", { forge: kind });
+    return forgeFor(kind);
+  }
+
   async prView(task: Pick<Task, "worktree">, p: Project, pr: string | number): Promise<PullRequest | undefined> {
-    const o = { worktree: task.worktree!, pr };
-    if (this.isLocal(p)) return prView(o);
+    const f = this.forge(p);
+    const o = { worktree: task.worktree!, pr, forge: f.kind };
+    if (this.isLocal(p)) return f.prView(o);
     return (await this.there<{ pr: PullRequest | null }>(p, async () => ({ pr: null }), "repo.prView", o)).pr ?? undefined;
   }
 
   async prCreate(task: Pick<Task, "worktree" | "branch">, p: Project, o: { title: string; body: string }): Promise<PullRequest & { created: boolean }> {
-    const a = { worktree: task.worktree!, base: p.baseBranch, branch: task.branch!, title: o.title, body: o.body };
-    return this.there(p, () => prCreate(a), "repo.prCreate", a);
+    const f = this.forge(p);
+    const a = { worktree: task.worktree!, base: p.baseBranch, branch: task.branch!, title: o.title, body: o.body, forge: f.kind };
+    return this.there(p, () => f.prCreate(a), "repo.prCreate", a);
   }
 
   async prChecks(task: Pick<Task, "worktree">, p: Project, pr: number): Promise<{ checks: Check[]; none?: true }> {
-    const o = { worktree: task.worktree!, pr };
-    return this.there(p, () => prChecks(o), "repo.prChecks", o);
+    const f = this.forge(p);
+    const o = { worktree: task.worktree!, pr, forge: f.kind };
+    return this.there(p, () => f.prChecks(o), "repo.prChecks", o);
   }
 
   async ciLog(task: Pick<Task, "worktree">, p: Project, runs: string[]): Promise<string> {
-    const o = { worktree: task.worktree!, runs };
-    if (this.isLocal(p)) return ciLog(o);
+    const f = this.forge(p);
+    const o = { worktree: task.worktree!, runs, forge: f.kind };
+    if (this.isLocal(p)) return f.ciLog(o);
     return (await this.there<{ log: string }>(p, async () => ({ log: "" }), "repo.ciLog", o, 300_000)).log;
   }
 
   async merge(task: Pick<Task, "worktree" | "branch">, p: Project, o: { method?: MergeMethod; pr?: number; head?: string; message?: string }): Promise<{ merged: true; commit?: string; already?: true }> {
-    const a = { repo: p.path, worktree: task.worktree!, branch: task.branch!, base: p.baseBranch, ...o };
+    const a = { repo: p.path, worktree: task.worktree!, branch: task.branch!, base: p.baseBranch, ...o, ...(o.pr ? { forge: this.forge(p).kind } : {}) };
     return this.there(p, () => repoMerge(a), "repo.merge", a);
   }
 
@@ -735,10 +750,10 @@ export class Projects {
   }
 
   /** The task's worktree goes; its branch too when asked and merged. */
-  async removeWorktree(task: Pick<Task, "projectId" | "worktree" | "branch">, o: { deleteBranch: boolean }): Promise<void> {
+  async removeWorktree(task: Pick<Task, "projectId" | "worktree" | "branch">, o: { deleteBranch: boolean; force?: boolean }): Promise<void> {
     if (!task.projectId || !task.worktree || !task.branch) return;
     const p = this.must(task.projectId);
-    const rm = { repo: p.path, path: task.worktree, branch: task.branch, deleteBranch: o.deleteBranch };
+    const rm = { repo: p.path, path: task.worktree, branch: task.branch, deleteBranch: o.deleteBranch, ...(o.force ? { force: true } : {}) };
     if (this.isLocal(p)) await worktreeRemove(rm);
     else await this.h.call(p.machine, "repo.worktreeRemove", rm, 120_000);
   }

@@ -24,6 +24,7 @@
     "./sandbox-run": "./src/sandbox-run.ts",
     "./repo": "./src/repo.ts",
     "./repo-flow": "./src/repo-flow.ts",
+    "./forges": "./src/forges/index.ts",
     "./workflows": "./src/workflows.ts",
     "./workflow-templates": "./src/workflow-templates.ts",
     "./folders": "./src/folders.ts"

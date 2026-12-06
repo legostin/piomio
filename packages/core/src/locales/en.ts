@@ -45,6 +45,7 @@ export default {
   "projects.notProjectTask": "This task is not a project’s task",
   "workflow.invalid": "The workflow cannot be saved:\n{problems}",
   "workflow.notFound": "No such workflow in this project",
+  "workflow.forge.unsupported": "Pull requests on {forge} are not supported yet: only GitHub for now",
 
   // auth
   "auth.required": "Sign-in required",

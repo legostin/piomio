@@ -44,6 +44,7 @@ export default {
   "projects.notProjectTask": "Это задача не из проекта",
   "workflow.invalid": "Воркфлоу нельзя сохранить:\n{problems}",
   "workflow.notFound": "В этом проекте нет такого воркфлоу",
+  "workflow.forge.unsupported": "Pull request’ы на {forge} пока не поддерживаются: сейчас только GitHub",
 
   // auth
   "auth.required": "Требуется вход",

@@ -1,0 +1,38 @@
+// What a workflow's ship node needs from the place a repository's pull requests and CI live (a "forge"): GitHub now
+// (github.ts, through gh); GitLab (glab) and Bitbucket (its REST API) plug in here without the engine changing.
+
+import type { ForgeKind } from "../workflows.ts";
+
+export type MergeMethod = "merge" | "squash" | "rebase";
+
+export interface PullRequest {
+  number: number;
+  url: string;
+  state: "OPEN" | "CLOSED" | "MERGED";
+  /** The commit the pull request's branch is at. */
+  headRefOid?: string;
+  mergedAt?: string;
+}
+
+export interface Check {
+  name: string;
+  /** pass, fail, pending, skipping or cancel. */
+  bucket: string;
+  state?: string;
+  link?: string;
+  workflow?: string;
+}
+
+/** Every call runs in the task's worktree on the repository's computer. */
+export interface Forge {
+  kind: ForgeKind;
+  /** By number or branch; undefined when there is none. */
+  prView(o: { worktree: string; pr: string | number }): Promise<PullRequest | undefined>;
+  /** From the branch into the base; an open one for the branch is reused (`created: false`). */
+  prCreate(o: { worktree: string; base: string; branch: string; title: string; body: string }): Promise<PullRequest & { created: boolean }>;
+  /** `none`: nothing reported yet. */
+  prChecks(o: { worktree: string; pr: number }): Promise<{ checks: Check[]; none?: true }>;
+  /** The failing runs' logs, their end. */
+  ciLog(o: { worktree: string; runs: string[] }): Promise<string>;
+  merge(o: { worktree: string; pr: number; method: MergeMethod; head?: string }): Promise<{ merged: true; already?: true }>;
+}
