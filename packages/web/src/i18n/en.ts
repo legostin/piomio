@@ -153,6 +153,7 @@ export default {
   "projects.group.queued": "Queued",
   "projects.group.done": "Done",
   "projects.tab.terminal": "Terminal",
+  "projects.viewMode": "View",
   "projects.tab.chat": "Chat",
   "projects.shell": "Open a shell",
   "projects.plainShell": "Shell",

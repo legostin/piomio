@@ -149,9 +149,11 @@ export function ProjectTaskPage({ projectId, taskId }: { projectId: string; task
         <Badge tone={st.tone}>{st.label}</Badge>
       </TopBar>
       <div className="flex h-10 shrink-0 items-center border-b border-hairline px-2">
-        <div role="tablist" className="flex min-w-0 items-center gap-1 overflow-x-auto">
-          {task.terminalId && tabButton("terminal", t("projects.tab.terminal"), agentTerm?.status)}
-          {tabButton("chat", t("projects.tab.chat"))}
+        {task.terminalId ? (
+          <ViewSwitch shown={shown} onPick={setTab} dot={dotOf(agentTerm?.status)} />
+        ) : null}
+        <div role="tablist" className={cx("flex min-w-0 items-center gap-1 overflow-x-auto", task.terminalId && shells.length > 0 && "ml-2 border-l border-hairline pl-2")}>
+          {!task.terminalId && tabButton("chat", t("projects.tab.chat"))}
           {shells.map((x) => tabButton(x.id, labels[x.id] ?? x.title, x.status, true))}
         </div>
         {task.worktree &&
@@ -202,6 +204,40 @@ export function ProjectTaskPage({ projectId, taskId }: { projectId: string; task
           />
         )}
       </div>
+    </div>
+  );
+}
+
+/**
+ * The agent's two views of one session, as a switch: its terminal or its chat. The thumb slides to the one shown; with
+ * a shell tab open, neither is lit and a tap comes back.
+ */
+function ViewSwitch({ shown, onPick, dot }: { shown: string; onPick: (v: "terminal" | "chat") => void; dot?: string }) {
+  const on = shown === "terminal" || shown === "chat";
+  const option = (v: "terminal" | "chat", label: string) => (
+    <button
+      type="button"
+      role="radio"
+      aria-checked={shown === v}
+      onClick={() => onPick(v)}
+      className={cx("press relative z-10 flex h-6 items-center justify-center gap-1.5 rounded-md px-3 text-[13px] transition-colors", shown === v ? "font-medium text-fg" : "text-muted hover:text-fg")}
+    >
+      {v === "terminal" && dot && <span className={cx("size-1.5 rounded-full", dot)} />}
+      {label}
+    </button>
+  );
+  return (
+    <div role="radiogroup" aria-label={t("projects.viewMode")} className="relative grid h-7 shrink-0 grid-cols-2 rounded-lg bg-surface-2 p-0.5">
+      <span
+        aria-hidden
+        className={cx(
+          "absolute top-0.5 bottom-0.5 left-0.5 w-[calc(50%-2px)] rounded-md bg-surface shadow-sm ring-1 ring-black/5 transition-[transform,opacity] duration-200 ease-out",
+          shown === "chat" && "translate-x-full",
+          !on && "opacity-0",
+        )}
+      />
+      {option("terminal", t("projects.tab.terminal"))}
+      {option("chat", t("projects.tab.chat"))}
     </div>
   );
 }
