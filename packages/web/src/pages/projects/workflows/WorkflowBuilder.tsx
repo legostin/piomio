@@ -1,6 +1,7 @@
 // The workflow builder: a full-height sheet over the project. Stages run left to right as columns of step cards (the
-// steps of a stage run at once); "+" between stages adds a stage, "+" under a stage a parallel step; a click on a
-// step opens it on the right. Steps and stages move by drag, by the arrows, or Alt+arrows on a focused step. Problems
+// steps of a stage run at once); "+" between stages adds a stage, "+" under a stage a parallel step — each a step the
+// person describes in words, its doer picked from them and shown as a badge they can switch; a click on a step opens
+// it on the right. Steps and stages move by drag, by the arrows, or Alt+arrows on a focused step. Problems
 // show where they are, as the hub would refuse them. On top, "Describe a change": the person's words become a
 // proposal the hub's quick model makes, shown as a diff to apply or discard; "Edit in chat" takes the same words to
 // the project's agent instead (the interface law: the chat can do all of it). Undo with ⌘Z inside the sheet.
@@ -30,7 +31,6 @@ import {
   redo,
   removeNode,
   removeStage,
-  shipSteps,
   splitNode,
   undo,
   type History,
@@ -47,7 +47,9 @@ import { Button, cx, IconButton, Modal, Spinner } from "../../../components/ui";
 import { WindowTitlebar } from "../../../components/WindowTitlebar";
 import { BrainMark } from "../BrainMark";
 import { typeInChat } from "../type-in-chat";
-import { brainId, FAMILIES, FAMILY_ICON, FAMILY_KIND, familyHint, familyName, KIND_ICON, kindHint, kindName, forgeOf, nodeLabel, shipStepName, stageLabel, type Family } from "./kinds";
+import { brainId, KIND_ICON, kindHint, kindName, stageLabel, stepBadge, WHO, whoName } from "./kinds";
+import { StepComposer } from "./StepComposer";
+import { stepWords, switchKind } from "../../../lib/step-words";
 import { NodeInspector, WorkflowSettings, type Move } from "./NodeInspector";
 import { PipelineStrip } from "./Pipeline";
 import { problemText, problemWhere } from "./problems";
@@ -65,7 +67,9 @@ export function WorkflowBuilder({ project, initial, onClose }: { project: Projec
   const [h, setH] = useState<History<Workflow>>(() => historyOf(initial));
   const w = h.present;
   const [selected, setSelected] = useState<string>();
-  const [menu, setMenu] = useState<{ anchor: MenuAnchor; items: MenuItem[] }>();
+  const [menu, setMenu] = useState<{ anchor: MenuAnchor; items: MenuItem[]; label: string }>();
+  /** Where a new step goes while the person says what it does. */
+  const [adding, setAdding] = useState<{ anchor: MenuAnchor; stage: number; parallel: boolean }>();
   const [drag, setDrag] = useState<Drag>();
   const [saving, setSaving] = useState(false);
   const [confirm, setConfirm] = useState<"delete" | "close">();
@@ -88,7 +92,7 @@ export function WorkflowBuilder({ project, initial, onClose }: { project: Projec
   // Escape closes (asking first about unsaved changes); ⌘Z / ⇧⌘Z undo and redo outside text fields.
   useEffect(() => {
     const onKey = (e: globalThis.KeyboardEvent) => {
-      if (menu || confirm) return;
+      if (menu || adding || confirm) return;
       const typing = e.target instanceof HTMLElement && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName);
       if (e.key === "Escape" && !typing) {
         e.preventDefault();
@@ -105,43 +109,36 @@ export function WorkflowBuilder({ project, initial, onClose }: { project: Projec
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [menu, confirm, proposal, selected]);
+  }, [menu, adding, confirm, proposal, selected]);
 
   useEffect(() => panel.current?.focus(), []);
 
-  const addMenu = (anchor: MenuAnchor, families: Family[], pick: (k: WorkflowNodeKind) => void, writes = false) =>
+  // One ship per workflow, alone in its stage.
+  const shipped = w.stages.some((st) => st.nodes.some((n) => n.kind === "ship"));
+  const addStageAt = (at: number, anchor: MenuAnchor) => setAdding({ anchor, stage: at, parallel: false });
+  const addParallel = (stage: number, anchor: MenuAnchor) => setAdding({ anchor, stage, parallel: true });
+  const addStep = (seed: Omit<WorkflowNode, "id">) => {
+    if (!adding) return;
+    const { kind, ...rest } = seed;
+    const r = adding.parallel ? insertNode(w, adding.stage, kind, project, rest) : insertStage(w, adding.stage, kind, project, rest);
+    edit(r.workflow);
+    setSelected(r.node);
+    setAdding(undefined);
+  };
+
+  /** The card's badge: who does the step, switched from a menu. */
+  const switchMenu = (node: WorkflowNode, anchor: MenuAnchor) => {
+    const st = w.stages.find((x) => x.nodes.some((n) => n.id === node.id))!;
+    const writerBeside = st.nodes.some((n) => n.id !== node.id && nodeWrites(n.kind));
+    const otherShip = w.stages.some((x) => x.nodes.some((n) => n.id !== node.id && n.kind === "ship"));
     setMenu({
       anchor,
-      items: families.map((f) => {
-        const Icon = FAMILY_ICON[f];
-        // Beside a step that changes the work, a new agent reviews (one writer per stage).
-        const kind = f === "agent" && writes ? "review" : FAMILY_KIND[f];
-        return { id: f, label: familyName(f), hint: familyHint(f), icon: <Icon className="size-4" />, onSelect: () => pick(kind) };
+      label: t("workflow.step.switch"),
+      items: WHO.filter((k) => k !== node.kind && !(nodeWrites(k) && writerBeside) && !(k === "ship" && (st.nodes.length > 1 || otherShip))).map((k) => {
+        const Icon = KIND_ICON[k];
+        return { id: k, label: whoName(k), hint: kindHint(k), icon: <Icon className="size-4" />, onSelect: () => edit((x) => patchNode(x, node.id, switchKind(node, k, project))) };
       }),
     });
-
-  // One ship per workflow: once it has one, the menu offers none.
-  const shipped = w.stages.some((st) => st.nodes.some((n) => n.kind === "ship"));
-  const addStageAt = (at: number, anchor: MenuAnchor) =>
-    addMenu(anchor, shipped ? FAMILIES.filter((f) => f !== "ship") : FAMILIES, (k) => {
-      const r = insertStage(w, at, k, project);
-      edit(r.workflow);
-      setSelected(r.node);
-    });
-
-  const addParallel = (stage: number, anchor: MenuAnchor) => {
-    const st = w.stages[stage];
-    const writes = st.nodes.some((n) => nodeWrites(n.kind));
-    addMenu(
-      anchor,
-      FAMILIES.filter((f) => !aloneKind(FAMILY_KIND[f])),
-      (k) => {
-        const r = insertNode(w, stage, k, project);
-        edit(r.workflow);
-        setSelected(r.node);
-      },
-      writes,
-    );
   };
 
   const moves = (id: string): Move => {
@@ -375,6 +372,7 @@ export function WorkflowBuilder({ project, initial, onClose }: { project: Projec
                         selected={selected}
                         drag={drag}
                         onSelect={setSelected}
+                        onSwitch={switchMenu}
                         onTitle={(title) => edit(patchStage(w, i, { title }), `stage:${st.id}`)}
                         onMove={(to) => edit(moveStage(w, i, to))}
                         onRemove={() => {
@@ -423,7 +421,20 @@ export function WorkflowBuilder({ project, initial, onClose }: { project: Projec
           )}
         </div>
       </div>
-      {menu && <ContextMenu anchor={menu.anchor} items={menu.items} label={t("workflow.builder.addTitle")} onClose={() => setMenu(undefined)} />}
+      {menu && <ContextMenu anchor={menu.anchor} items={menu.items} label={menu.label} onClose={() => setMenu(undefined)} />}
+      {adding && (
+        <StepComposer
+          anchor={adding.anchor}
+          project={project}
+          place={
+            adding.parallel
+              ? { writerBeside: w.stages[adding.stage]?.nodes.some((n) => nodeWrites(n.kind)), shipAllowed: false }
+              : { shipAllowed: !shipped }
+          }
+          onAdd={addStep}
+          onClose={() => setAdding(undefined)}
+        />
+      )}
       <Modal
         open={confirm === "delete"}
         onClose={() => setConfirm(undefined)}
@@ -514,6 +525,7 @@ function StageColumn({
   selected,
   drag,
   onSelect,
+  onSwitch,
   onTitle,
   onMove,
   onRemove,
@@ -533,6 +545,7 @@ function StageColumn({
   selected?: string;
   drag?: Drag;
   onSelect: (id: string) => void;
+  onSwitch: (node: WorkflowNode, anchor: MenuAnchor) => void;
   onTitle: (title: string) => void;
   onMove: (to: number) => void;
   onRemove: () => void;
@@ -607,6 +620,7 @@ function StageColumn({
             selected={selected === n.id}
             dragging={drag?.kind === "node" && drag.id === n.id}
             onSelect={() => onSelect(n.id)}
+            onSwitch={(a) => onSwitch(n, a)}
             onKey={(e) => onCardKey(e, n.id)}
             onDragStart={(e) => {
               e.stopPropagation();
@@ -649,22 +663,17 @@ function StageButton({ label, onClick, disabled, danger, children }: { label: st
   );
 }
 
-/** What a step does, in a line under its name: who and how it thinks, its commands, how it ships. */
-function useDetail(n: WorkflowNode, project: Project): string {
+/** Beside the badge: the agent when one is named, its effort, and whether it may fail. */
+function useExtra(n: WorkflowNode): string {
   const team = useStore(agents);
   const parts: string[] = [];
   if (nodeThinks(n.kind)) {
-    const agent = n.agent ? (team?.find((a) => a.id === n.agent)?.name ?? n.agent) : undefined;
-    if (agent) parts.push(agent);
-    if (n.thinking?.model) parts.push(n.thinking.model);
+    if (n.agent) parts.push(team?.find((a) => a.id === n.agent)?.name ?? n.agent);
     if (n.thinking?.effort) parts.push(effortName(n.thinking.effort));
-    if (!parts.length) parts.push(n.thinking?.brain ? "" : t("workflow.node.agentsChoice"));
   }
-  if (n.kind === "run") parts.push((n.commands ?? []).join(" · ") || t("workflow.node.noCommands"));
-  if (n.kind === "ship") parts.push(shipSteps(n, undefined, project.remote).map((s) => shipStepName(s.id, forgeOf(project))).join(" → "));
+  if (n.kind === "run" && !n.commands?.length) parts.push(t("workflow.node.noCommands"));
   if (n.allowFailure) parts.push(t("workflow.node.mayFail"));
-  const line = parts.filter(Boolean).join(" · ");
-  return line || (n.title ? kindName(n.kind) : "");
+  return parts.join(" · ");
 }
 
 function NodeCard({
@@ -673,6 +682,7 @@ function NodeCard({
   selected,
   dragging,
   onSelect,
+  onSwitch,
   onKey,
   onDragStart,
   onDragEnd,
@@ -684,6 +694,7 @@ function NodeCard({
   selected: boolean;
   dragging: boolean;
   onSelect: () => void;
+  onSwitch: (anchor: MenuAnchor) => void;
   onKey: (e: KeyboardEvent) => void;
   onDragStart: (e: DragEvent) => void;
   onDragEnd: () => void;
@@ -692,11 +703,15 @@ function NodeCard({
   project: Project;
 }) {
   const Icon = KIND_ICON[node.kind];
-  const detail = useDetail(node, project);
   const machines = useStore(machineActivity);
   const elsewhere = node.machine && node.machine !== project.machine ? (machines?.find((m) => m.id === node.machine)?.name ?? node.machine) : undefined;
-  const prompt = nodeThinks(node.kind) ? node.prompt?.trim() : undefined;
+  // The step's words lead; a named agent step keeps its name on top and its instruction under it.
+  const words = stepWords(node);
+  const named = nodeThinks(node.kind) && node.title?.trim();
+  const head = named || words || kindName(node.kind);
+  const under = named ? words : "";
   const brain = nodeThinks(node.kind) ? brainId(node.thinking?.brain) : undefined;
+  const extra = useExtra(node);
   const bad = problems.length > 0;
   return (
     <div
@@ -724,17 +739,28 @@ function NodeCard({
         dragging && "opacity-40",
       )}
     >
-      <div className="flex items-center gap-2.5">
-        <span className={cx("flex size-7 shrink-0 items-center justify-center rounded-lg", bad ? "bg-danger-soft text-danger" : "bg-surface-2 text-fg/80")}>
-          <Icon className="size-4" />
-        </span>
-        <div className="min-w-0 flex-1">
-          <div className="truncate text-[13px] leading-tight font-medium">{nodeLabel(node)}</div>
-          {detail && <div className="mt-0.5 truncate text-[11.5px] leading-tight text-muted">{detail}</div>}
-        </div>
-        {brain && <BrainMark brain={brain} className="size-4" />}
+      <div className={cx("line-clamp-3 text-[13px] leading-snug", words || named ? "font-medium" : "text-muted")}>{head}</div>
+      {under && <p className="mt-1 line-clamp-2 text-[12px] leading-snug text-fg/70">{under}</p>}
+      <div className="mt-2 flex min-w-0 items-center gap-1.5">
+        <button
+          type="button"
+          title={t("workflow.step.switch")}
+          onClick={(e) => {
+            e.stopPropagation();
+            const r = e.currentTarget.getBoundingClientRect();
+            onSwitch({ box: { left: r.left, top: r.top, right: r.left + 240, bottom: r.bottom } });
+          }}
+          className={cx(
+            "press inline-flex min-w-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[11.5px] hover:bg-surface-3 hover:text-fg",
+            bad ? "bg-danger-soft text-danger" : "bg-surface-2 text-muted",
+          )}
+        >
+          <Icon className="size-3 shrink-0" />
+          <span className="truncate">{stepBadge(node, project)}</span>
+        </button>
+        {brain && <BrainMark brain={brain} className="size-3.5 shrink-0" />}
+        {extra && <span className="truncate text-[11px] text-muted">{extra}</span>}
       </div>
-      {prompt && <p className="mt-2 line-clamp-3 text-[12px] leading-snug text-fg/75">{prompt}</p>}
       {elsewhere && (
         <div className="mt-2 flex items-center gap-1 text-[11px] text-muted">
           <Monitor className="size-3 shrink-0" />

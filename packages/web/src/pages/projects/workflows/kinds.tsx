@@ -43,8 +43,50 @@ export const requestLong = (f: ForgeKind | undefined): string => t(`workflow.for
 export const ciName = (f: ForgeKind | undefined): string => t(`workflow.forge.ci.${f ?? "github"}`);
 export const shipStepName = (s: ShipStepId, forge?: ForgeKind): string => (s === "pr" ? requestShort(forge) : s === "ci" ? ciName(forge) : t(`workflow.ship.step.${s}`));
 
-/** A node by the person's name for it, else its kind's. */
-export const nodeLabel = (n: WorkflowNode): string => n.title?.trim() || kindName(n.kind);
+/** A node by the person's name for it, else an agent's instruction (its first line), else its kind's name. */
+export function nodeLabel(n: WorkflowNode): string {
+  const title = n.title?.trim();
+  if (title) return title;
+  const line = n.prompt?.trim().split("\n")[0];
+  if (line && (n.kind === "agent" || n.kind === "review" || n.kind === "code")) return line.length > 48 ? `${line.slice(0, 47).trimEnd()}…` : line;
+  return kindName(n.kind);
+}
+
+/** Who does a step, as the builder offers to switch it: an agent in its three roles, a script, the person, delivery. */
+export const WHO: WorkflowNodeKind[] = ["agent", "code", "review", "run", "gate", "ship"];
+export const whoName = (k: WorkflowNodeKind): string => t(`workflow.who.${k}`);
+
+/** Brains by their product names (not translated). */
+const BRAIN_NAMES: Record<string, string> = { "claude-code": "Claude Code", codex: "Codex", kimi: "Kimi" };
+const modelName = (m: string): string => m.charAt(0).toUpperCase() + m.slice(1);
+
+/**
+ * A step's badge on its card — who does it, in a few words: "agent · Opus", "script · npm test", "delivery · PR → CI →
+ * merge", "you decide".
+ */
+export function stepBadge(n: WorkflowNode, project: { remote: boolean; run?: Record<string, string>; meta?: { forge?: ForgeKind } }): string {
+  const with_ = (head: string, detail?: string) => (detail ? `${head} · ${detail}` : head);
+  switch (n.kind) {
+    case "run": {
+      const c = n.commands ?? [];
+      const first = c[0] ? (project.run?.[c[0]] ?? c[0]) : undefined;
+      return with_(t("workflow.badge.script"), first && (c.length > 1 ? `${first} +${c.length - 1}` : first));
+    }
+    case "ship": {
+      const o = n.ship ?? { pr: project.remote, waitCi: project.remote, merge: true };
+      const forge = forgeOf(project);
+      const steps = [o.pr ? shipStepName("pr", forge) : shipStepName("commit"), o.pr && o.waitCi ? shipStepName("ci", forge) : "", o.merge ? shipStepName("merge") : ""].filter(Boolean);
+      return with_(t("workflow.badge.ship"), steps.join(" → "));
+    }
+    case "gate":
+      return t("workflow.badge.gate");
+    default: {
+      const th = n.thinking;
+      const brain = brainId(th?.brain);
+      return with_(t("workflow.badge.agent"), th?.model ? modelName(th.model) : brain ? (BRAIN_NAMES[brain] ?? brain) : undefined);
+    }
+  }
+}
 
 /** A stage by its name, else its one node's, else its nodes' joined. */
 export function stageLabel(s: WorkflowStage): string {

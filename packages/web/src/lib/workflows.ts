@@ -200,7 +200,7 @@ export interface ProjectLike {
 }
 
 /** A new node of a kind, with what it needs to be valid where that is known (a script's project commands, how to ship). */
-export function newNode(w: Workflow, kind: WorkflowNodeKind, project?: ProjectLike): WorkflowNode {
+export function newNode(w: Workflow, kind: WorkflowNodeKind, project?: ProjectLike, seed: Partial<Omit<WorkflowNode, "id" | "kind">> = {}): WorkflowNode {
   const node: WorkflowNode = { id: uniqueId(nodeIds(w), kind), kind };
   if (kind === "run") {
     const run = project?.run ?? {};
@@ -208,12 +208,13 @@ export function newNode(w: Workflow, kind: WorkflowNodeKind, project?: ProjectLi
     node.commands = pick ? [pick] : [];
   }
   if (kind === "ship") node.ship = shipDefaults(!!project?.remote);
-  return node;
+  // What the person's words already settled (lib/step-words.ts): their instruction or name, commands, brain, delivery.
+  return { ...node, ...seed };
 }
 
 /** A new stage holding one new node, put at `at` (0 = first). */
-export function insertStage(w: Workflow, at: number, kind: WorkflowNodeKind, project?: ProjectLike): { workflow: Workflow; node: string } {
-  const node = newNode(w, kind, project);
+export function insertStage(w: Workflow, at: number, kind: WorkflowNodeKind, project?: ProjectLike, seed?: Partial<Omit<WorkflowNode, "id" | "kind">>): { workflow: Workflow; node: string } {
+  const node = newNode(w, kind, project, seed);
   const stage: WorkflowStage = { id: uniqueId(stageIds(w), kind), nodes: [node] };
   const stages = [...w.stages];
   stages.splice(Math.max(0, Math.min(at, stages.length)), 0, stage);
@@ -221,8 +222,8 @@ export function insertStage(w: Workflow, at: number, kind: WorkflowNodeKind, pro
 }
 
 /** A new node in a stage, beside the ones there (they run in parallel). */
-export function insertNode(w: Workflow, stage: number, kind: WorkflowNodeKind, project?: ProjectLike): { workflow: Workflow; node: string } {
-  const node = newNode(w, kind, project);
+export function insertNode(w: Workflow, stage: number, kind: WorkflowNodeKind, project?: ProjectLike, seed?: Partial<Omit<WorkflowNode, "id" | "kind">>): { workflow: Workflow; node: string } {
+  const node = newNode(w, kind, project, seed);
   return { workflow: { ...w, stages: w.stages.map((s, i) => (i === stage ? { ...s, nodes: [...s.nodes, node] } : s)) }, node: node.id };
 }
 

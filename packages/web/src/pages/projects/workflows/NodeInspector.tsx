@@ -1,16 +1,18 @@
-// The builder's right pane: one step set up (kind, name, agent, brain/model/effort, instructions, commands, may
-// fail, where a failure goes, how to merge, where it stands), or, with no step picked, the workflow's own settings.
+// The builder's right pane: one step set up — what it does in the person's words, who does it (switchable), and that
+// one's settings under it (agent, brain/model/effort; commands; how it delivers; where it runs, may fail, where a
+// failure goes, where it stands) — or, with no step picked, the workflow's own settings.
 
 import { useEffect, useState, type ReactNode } from "react";
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Columns3, Plus, Trash2, X } from "lucide-react";
 import type { Project } from "@piomio/shared";
-import { MAX_ROUNDS, nodeThinks, nodeWrites, shipDefaults, type ShipOptions, type Workflow, type WorkflowNode, type WorkflowProblem } from "@piomio/shared/workflows";
+import { MAX_ROUNDS, nodeThinks, nodeWrites, shipDefaults, type ShipOptions, type Workflow, type WorkflowNode, type WorkflowNodeKind, type WorkflowProblem } from "@piomio/shared/workflows";
+import { switchKind } from "../../../lib/step-words";
 import { useStore } from "../../../lib/store";
 import { agents, ensureAgents, ensureMachineActivity, machineActivity, session } from "../../../state/app";
 import { ensureThinking, effortName, thinking } from "../../../state/thinking";
-import { cx, Field, IconButton, Input, Segmented, Select, Textarea, Toggle } from "../../../components/ui";
+import { cx, Field, IconButton, Input, Select, Textarea, Toggle } from "../../../components/ui";
 import { BrainMark } from "../BrainMark";
-import { AGENT_EXAMPLES, brainId, ciName, forgeOf, requestLong, exampleJob, FAMILIES, FAMILY_ICON, FAMILY_KIND, familyName, familyOf, kindHint, kindName, roleName, ROLES, stageLabel, type Family, type Role } from "./kinds";
+import { AGENT_EXAMPLES, brainId, ciName, forgeOf, requestLong, exampleJob, KIND_ICON, kindHint, kindName, stageLabel, WHO, whoName, type Role } from "./kinds";
 import { problemText } from "./problems";
 import { t } from "../../../i18n";
 
@@ -69,8 +71,7 @@ export function NodeInspector({
   const allowed = (team ?? []).filter((a) => !project.agents?.length || project.agents.includes(a.id));
   const thinkingAgent = node.agent ?? project.lead ?? s?.defaultAgent;
   const brains = useBrainOptions(thinkingAgent);
-  const family = familyOf(node.kind);
-  const Icon = FAMILY_ICON[family];
+  const Icon = KIND_ICON[node.kind];
   const th = node.thinking ?? {};
   const brain = brains.find((b) => b.id === brainId(th.brain));
   const setThinking = (patch: Partial<NonNullable<WorkflowNode["thinking"]>>) => {
@@ -82,6 +83,10 @@ export function NodeInspector({
   const writers = stage.nodes.filter((n) => n.id !== node.id && nodeWrites(n.kind)).length;
   const id = `node-${node.id}`;
 
+  const otherShip = workflow.stages.some((st) => st.nodes.some((n) => n.id !== node.id && n.kind === "ship"));
+  const thinks = nodeThinks(node.kind);
+  const words = thinks ? (node.prompt ?? "") : (node.title ?? "");
+
   return (
     <div className="flex flex-col gap-5">
       <div className="flex items-start gap-3">
@@ -90,14 +95,14 @@ export function NodeInspector({
         </span>
         <div className="min-w-0 flex-1">
           <Select
-            aria-label={t("workflow.node.family")}
-            value={family}
-            onChange={(e) => onPatch({ kind: FAMILY_KIND[e.target.value as Family] === "agent" && writers > 0 ? "review" : FAMILY_KIND[e.target.value as Family], ...(e.target.value === "ship" ? { ship: shipDefaults(project.remote) } : {}) })}
+            aria-label={t("workflow.step.who")}
+            value={node.kind}
+            onChange={(e) => onPatch(switchKind(node, e.target.value as WorkflowNodeKind, project))}
             className="h-8 border-transparent bg-transparent px-0 text-[14px] font-semibold hover:border-border hover:px-2 focus:px-2"
           >
-            {FAMILIES.map((f) => (
-              <option key={f} value={f} disabled={f === "ship" && stage.nodes.length > 1}>
-                {familyName(f)}
+            {WHO.map((k) => (
+              <option key={k} value={k} disabled={k !== node.kind && ((nodeWrites(k) && writers > 0) || (k === "ship" && (stage.nodes.length > 1 || otherShip)))}>
+                {whoName(k)}
               </option>
             ))}
           </Select>
@@ -108,16 +113,6 @@ export function NodeInspector({
         </IconButton>
       </div>
 
-      {family === "agent" && (
-        <Segmented<Role>
-          compact
-          className="w-full"
-          value={node.kind as Role}
-          onChange={(r) => onPatch({ kind: r })}
-          options={ROLES.map((r) => ({ value: r, label: roleName(r), title: nodeWrites(r) && writers > 0 ? t("workflow.node.oneWriter") : kindHint(r) }))}
-        />
-      )}
-
       {problems.length > 0 && (
         <div className="flex flex-col gap-1 rounded-lg bg-danger-soft px-3 py-2 text-[12.5px] text-danger">
           {problems.map((p, i) => (
@@ -126,19 +121,19 @@ export function NodeInspector({
         </div>
       )}
 
+      <Field label={t("workflow.step.words")} hint={thinks ? t("workflow.step.wordsHint") : undefined}>
+        <Textarea
+          rows={thinks ? 5 : 2}
+          autoFocus={!words}
+          value={words}
+          placeholder={thinks ? t(`workflow.node.promptPlaceholder.${node.kind as Role}`) : t("workflow.step.placeholder")}
+          onChange={(e) => onPatch(thinks ? { prompt: e.target.value } : { title: e.target.value }, `words:${node.id}`)}
+          className={cx("text-[13.5px]", thinks && "min-h-28")}
+        />
+      </Field>
 
-      {nodeThinks(node.kind) && (
+      {thinks && (
         <>
-          <Field label={t("workflow.node.prompt")} hint={t("workflow.node.promptHint")}>
-            <Textarea
-              rows={6}
-              autoFocus={!node.prompt}
-              value={node.prompt ?? ""}
-              placeholder={t(`workflow.node.promptPlaceholder.${node.kind as Role}`)}
-              onChange={(e) => onPatch({ prompt: e.target.value }, `prompt:${node.id}`)}
-              className="min-h-32 text-[13.5px]"
-            />
-          </Field>
           {!node.prompt?.trim() && node.kind === "agent" && (
             <div className="-mt-3 flex flex-col gap-1">
               <span className="text-[11.5px] text-muted">{t("workflow.node.examples")}</span>
@@ -211,9 +206,11 @@ export function NodeInspector({
         </>
       )}
 
-      <Field label={t("workflow.node.title")}>
-        <Input id={`${id}-title`} value={node.title ?? ""} placeholder={kindName(node.kind)} onChange={(e) => onPatch({ title: e.target.value }, `title:${node.id}`)} />
-      </Field>
+      {thinks && (
+        <Field label={t("workflow.node.title")}>
+          <Input id={`${id}-title`} value={node.title ?? ""} placeholder={kindName(node.kind)} onChange={(e) => onPatch({ title: e.target.value }, `title:${node.id}`)} />
+        </Field>
+      )}
 
       {node.kind === "run" && <Commands project={project} value={node.commands ?? []} onChange={(commands) => onPatch({ commands })} />}
 
