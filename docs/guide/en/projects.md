@@ -24,6 +24,8 @@ The **New task** button on a project's page opens the lead's chat (or your defau
 
 A new or changed setup list shows a card with the exact commands, and they run only after your yes. They run sandboxed: they can write only inside the task's worktree, can't read your credentials, and reach only package registries over the network. On a connected computer they get no network in this version, and on a connected Linux computer they don't run yet: install the dependencies there yourself once. Running a command that is not on the list needs a new card.
 
+On a Linux server the sandbox needs `bubblewrap`, `socat` and `ripgrep`. The installer adds them when it runs as root on a system with `apt`; elsewhere install them yourself once.
+
 The same goes for run commands: new or changed ones show a card with the exact commands, because a shell tab runs them as you, outside the sandbox. The **+** menu shows each command under its name.
 
 ## Tasks

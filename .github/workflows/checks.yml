@@ -85,6 +85,12 @@ jobs:
         run: node scripts/release-version.mjs
       # The browser plugin's tests drive Playwright's Chromium, with the system libraries it needs.
       - run: npx playwright install --with-deps chromium
+      # Project commands run under @anthropic-ai/sandbox-runtime: on Linux it needs bubblewrap, socat and ripgrep, and
+      # Ubuntu 24.04 lets a program make the user namespaces bubblewrap needs only when that is allowed.
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends bubblewrap socat ripgrep
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       # The terminal helper (packages/pty, Go): its own tests, and the binary the terminal tests start.
       - uses: actions/setup-go@v5
         with:
