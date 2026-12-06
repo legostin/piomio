@@ -50,6 +50,7 @@ export const AGENT_SETTABLE = [
   "notifyRatePerHour",
   "brainConcurrency",
   "channelMirror",
+  "habits",
   "approvalMode",
   "voice",
   "transcription",
@@ -311,6 +312,7 @@ export function registerHubTools(hub: Hub): void {
         `Change hub settings when the user asks. Allowed keys: ${AGENT_SETTABLE.join(", ")}. ` +
         'Shapes: timezone "Europe/Berlin"; language "en"|"ru"; quietHours {enabled, start:"23:00", end:"08:00"}; digestTimes ["09:00","19:00"]; notifyRatePerHour number; brainConcurrency number; defaultAgent agent id; ' +
         "channelMirror true|false (the default agent's replies to messages typed in the web UI also go to Telegram); " +
+        "habits true|false (the hub notes what the person asks an agent for, so the agent can offer to keep a repeated job as a skill; false stops the notes and the offers); " +
         'approvalMode "ask" (the person answers every approval card: when they say "ask me everything") or "auto" (auto mode: a reviewer model decides instead of a card; turning it on shows the person a card); ' +
         'voice {voice: a voice id from hub_speech_status, speed: 0.5–2} (how the hub\'s local voice speaks); ' +
         'transcription {provider: "auto"|"openai"|"groq"|"local"|"off", model?} (speech to text for voice messages: "local" is the hub\'s own engine, see hub_speech_install); ' +
@@ -2125,6 +2127,7 @@ function validateSettings(p: Record<string, unknown>): string | undefined {
   }
   if ("digestTimes" in p && (!Array.isArray(p.digestTimes) || !p.digestTimes.every(hhmm))) return 'digestTimes must be a list of "HH:MM".';
   if ("channelMirror" in p && typeof p.channelMirror !== "boolean") return "channelMirror must be true or false.";
+  if ("habits" in p && typeof p.habits !== "boolean") return "habits must be true or false.";
   if ("approvalMode" in p && p.approvalMode !== "auto" && p.approvalMode !== "ask") return 'approvalMode must be "auto" or "ask".';
   if ("triggersAllowPrivateUrls" in p && typeof p.triggersAllowPrivateUrls !== "boolean") return "triggersAllowPrivateUrls must be true or false.";
   const timeout = TRIGGERS_WATCH_TIMEOUT;

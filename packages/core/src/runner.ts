@@ -59,6 +59,7 @@ import { brainOfModel, NO_RULE, parseRuleAnswer, ruleChoice, ruled, ruleLine, ru
 import type { QuickModel } from "./bare-ask.ts";
 import { heardParts, type HeardPrefix } from "./speech/interruption.ts";
 import { runSkillScript } from "./skill-scripts.ts";
+import type { Habits } from "./habits/index.ts";
 import { readSkillScript } from "./taught-skills.ts";
 import { SCRIPT_BRAIN, SCRIPT_RUN_MARK, scriptHandover, scriptMissing, scriptNoteIn, scriptStarted, scriptValue, scriptWaiting, scriptWords } from "./script-runs.ts";
 
@@ -94,6 +95,8 @@ export interface RunnerDeps {
   here?: () => string;
   /** The quick model that says which of the team's work rules a task falls under, before its first run (work-rules.ts). */
   quick?: QuickModel;
+  /** The journal of the person's requests (habits/index.ts): told when a dialog's turn is over and when a script ran with no model. */
+  habits?: Pick<Habits, "turnEnded" | "used">;
   /** The kinds of brain the brain plugins and the computers offer: one of those not connected now may come back. */
   brainKinds?: () => string[];
   /** The hub's own computer's graphics cards (set by the hub once it has read them). */
@@ -151,6 +154,11 @@ interface TurnOpts {
   replyTo?: { messageId: string; text: string };
   /** The input is the user's own words (not a system note): plugins may learn from it (turn.context). */
   fromUser?: boolean;
+  /**
+   * Just what the person typed or said in this input, without what the hub put around it (the message they answered,
+   * a channel's note, a command's expansion). Absent when the words are not theirs: a tapped button, a picked card.
+   */
+  words?: string;
   /** A look the agent takes on its own (tellQuietly): its reply shows only if it has something to say. */
   quiet?: boolean;
 }
@@ -159,6 +167,8 @@ interface TurnOpts {
 interface Pending {
   messageId: string;
   prompt: string;
+  /** TurnOpts.words of this message. */
+  words?: string;
   attachments: AttachmentPart[];
   replyChannel?: string;
   quote?: string;
@@ -477,6 +487,9 @@ export class SessionRunner {
     const voiceContext = this.voiceContext.get(conversationId);
     this.voiceContext.delete(conversationId);
     const prompt = [replyPart ? replyContext(replyPart) : undefined, opts.context?.trim(), voiceContext, note ? `${expanded}\n\n${note}` : expanded].filter(Boolean).join("\n");
+    // The person's own words, when that is what the message is: not a tapped button or a picked card, not a message
+    // that came with a note of the hub's or a channel's (it may be forwarded), not a command.
+    const own = opts.choice === undefined && !opts.context && expanded === hooked.payload.text && hooked.payload.text.trim() ? { words: hooked.payload.text } : {};
     // From the web UI: the user's words travel with a mirrored reply, so the phone shows the exchange.
     const fromWeb = !opts.channel || opts.channel === WEB_CHANNEL;
     const files = attachments.length ? { attachments } : {};
@@ -496,7 +509,7 @@ export class SessionRunner {
       const previous = this.inputs.get(conversationId) ?? Promise.resolve();
       const input = previous.then(async () => {
         const files: Pick<TurnOpts, "attachments" | "speech"> = attachments.length ? await this.transcribeParts(msg.id, attachments) : {};
-        if (await this.steerInto(conversationId, prompt, { ...reply, ...files, fromUser: true })) {
+        if (await this.steerInto(conversationId, prompt, { ...reply, ...files, ...own, fromUser: true })) {
           this.inputStatus(msg.id, "steered");
           if (task) this.added.get(task.id)?.push(truncate(quote, ADDED_CHARS));
           return;
@@ -505,13 +518,13 @@ export class SessionRunner {
         if (task) {
           const mode = await this.wakeTask(task, prompt, { ...reply, ...files, fromUser: true, inputMessageIds: [msg.id] });
           if (mode === "cancelled") this.inputStatus(msg.id, "failed");
-        } else this.queueUserTurn(conv, { messageId: msg.id, prompt, attachments: files.attachments ?? [], ...reply });
+        } else this.queueUserTurn(conv, { messageId: msg.id, prompt, attachments: files.attachments ?? [], ...own, ...reply });
       }).catch(() => { this.inputStatus(msg.id, "failed"); });
       this.inputs.set(conversationId, input);
       void input.finally(() => { if (this.inputs.get(conversationId) === input) this.inputs.delete(conversationId); });
       return this.d.store.getMessage(msg.id) ?? msg;
     }
-    this.queueUserTurn(conv, { messageId: msg.id, prompt, attachments, ...reply });
+    this.queueUserTurn(conv, { messageId: msg.id, prompt, attachments, ...own, ...reply });
     return msg;
   }
 
@@ -546,9 +559,11 @@ export class SessionRunner {
         Object.assign(speech, files.speech);
       }
       const quote = batch.flatMap((b) => (b.quote ? [b.quote] : [])).join("\n");
+      const words = batch.flatMap((b) => (b.words ? [b.words] : [])).join("\n");
       return this.runTurn(conv, batch.map((b) => b.prompt).join("\n\n"), {
         inputMessageIds: batch.map((b) => b.messageId),
         fromUser: true,
+        ...(words ? { words } : {}),
         replyChannel: batch[0].replyChannel,
         ...(quote ? { quote } : {}),
         ...(attachments.length ? { attachments, speech } : {}),
@@ -557,7 +572,7 @@ export class SessionRunner {
   }
 
   /** More input for the turn running in the conversation: true when its brain took it (the reply goes on there). */
-  private async steerInto(conversationId: string, text: string, opts: Pick<TurnOpts, "replyChannel" | "attachments" | "speech" | "taint" | "fromUser"> = {}): Promise<boolean> {
+  private async steerInto(conversationId: string, text: string, opts: Pick<TurnOpts, "replyChannel" | "attachments" | "speech" | "taint" | "fromUser" | "words"> = {}): Promise<boolean> {
     const a = this.activeTurns.get(conversationId);
     if (!a || a.stopped) return false;
     // Outside content joining the turn marks its session before the brain can read it.
@@ -572,6 +587,7 @@ export class SessionRunner {
     }
     if (!(await a.handle.steer(this.turnInput(a.row, text, opts)).catch(() => false))) {
       if (a.voiceInterrupted) {
+        this.d.habits?.turnEnded(conversationId, true);
         a.stopped = true;
         void a.handle.interrupt();
       }
@@ -946,6 +962,7 @@ export class SessionRunner {
     if (!a || !owns) return { mode: "idle" };
     a.voiceInterrupted = true;
     if (opts.thinking || parseBrainRef(a.handle.ref).brainId === "claude-code") return { mode: "steer" };
+    this.d.habits?.turnEnded(conversationId, true);
     a.stopped = true;
     void a.handle.interrupt();
     return { mode: "interrupted" };
@@ -958,6 +975,8 @@ export class SessionRunner {
     }
     const a = this.activeTurns.get(conversationId);
     if (a) {
+      // The person's stop: the request the turn was answering was not done (habits do not count it).
+      this.d.habits?.turnEnded(conversationId, true);
       this.d.egress.cancelRequests(`brain:${a.row.id}`);
       void a.handle.interrupt();
     }
@@ -1310,6 +1329,7 @@ export class SessionRunner {
     });
     // The hub stopped leading under the script: nothing more is written here, and the leader finds the run cut off.
     if (this.stopped) return undefined;
+    this.d.habits?.used(name, !run.ok);
     this.d.audit.append(`agent:${agent.id}`, "skill.script.run", name, {
       ok: run.ok,
       calls: run.trace.length,
@@ -2715,13 +2735,18 @@ export class SessionRunner {
     if (conv.kind === "group" && this.d.groupArchived?.(conv.id)) return { text: "", awaitingApproval: false };
     for (const id of opts.inputMessageIds ?? []) this.inputStatus(id, "started", true);
     this.setTurning(conv.id, 1);
+    let failed = true;
     try {
-      return await this.turn(conv, prompt, opts);
+      const r = await this.turn(conv, prompt, opts);
+      failed = !!r.error || !!r.broken;
+      return r;
     } catch (error) {
       for (const id of opts.inputMessageIds ?? []) this.inputStatus(id, "failed", true);
       throw error;
     } finally {
       this.setTurning(conv.id, -1);
+      // The person's request this turn answered is over (habits journal it: one request, one turn).
+      if (conv.kind === "main") this.d.habits?.turnEnded(conv.id, failed);
     }
   }
 
@@ -2755,11 +2780,11 @@ export class SessionRunner {
   }
 
   /** Blocks plugins add before a turn's input (turn.context hook), or undefined. Never fails the turn. */
-  private async turnContext(row: SessionRow, conv: Conversation, agent: AgentDef, task: Task | undefined, prompt: string, opts: Pick<TurnOpts, "fromUser">): Promise<string | undefined> {
+  private async turnContext(row: SessionRow, conv: Conversation, agent: AgentDef, task: Task | undefined, prompt: string, opts: Pick<TurnOpts, "fromUser" | "words">): Promise<string | undefined> {
     try {
       const r = await this.d.hooks.run(
         "turn.context",
-        { sessionId: row.id, agentId: agent.id, conversationId: conv.id, taskId: task?.id, background: !!task?.background, text: prompt, fromUser: !!opts.fromUser },
+        { sessionId: row.id, agentId: agent.id, conversationId: conv.id, taskId: task?.id, background: !!task?.background, text: prompt, fromUser: !!opts.fromUser, ...(opts.fromUser && opts.words ? { words: opts.words } : {}) },
         (p) => p,
       );
       const blocks = r.results.map((x) => (typeof x?.context === "string" ? x.context.trim() : "")).filter(Boolean);
