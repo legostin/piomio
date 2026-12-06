@@ -102,6 +102,10 @@ describe("ship nodes on GitLab and Bitbucket (integration)", () => {
     expect(done.flow!.jobs.code.attempts).toBe(2);
     expect(done.flow!.pr).toEqual({ number: 7, url: "https://gitlab.example.com/team/site/-/merge_requests/7" });
     expect(done.flow!.jobs.ship.steps?.map((s) => s.status)).toEqual(["passed", "passed", "passed", "passed", "passed"]);
+    // GitLab's words and places: "MR !7", its pipelines tab.
+    expect(done.flow!.jobs.ship.summary).toBe("MR !7 merged");
+    expect(done.flow!.jobs.ship.links).toEqual([{ label: "MR !7", url: "https://gitlab.example.com/team/site/-/merge_requests/7" }]);
+    expect(done.flow!.jobs.ship.steps?.find((x) => x.id === "ci")?.url).toBe("https://gitlab.example.com/team/site/-/merge_requests/7/pipelines");
     const s = glab.state();
     expect(s.mrs).toHaveLength(1);
     expect(s.mrs![0]).toMatchObject({ state: "merged", mergedWith: expect.arrayContaining(["--squash"]) });

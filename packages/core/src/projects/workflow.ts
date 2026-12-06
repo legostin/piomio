@@ -10,7 +10,7 @@
 import type { Approval, JobRun, JobStatus, Project, ShipOptions, ShipStep, ShipStepId, Task, ThinkingChoice, Workflow, WorkflowNode, WorkflowRun, WorkflowStage } from "@piomio/shared";
 import { nowIso, QUICK_WORKFLOW, reworkStage, shipDefaults, startRun, workflowFor } from "@piomio/shared";
 import { ghUnavailableReason, runIdsOf, type Check } from "@piomio/shared/repo-flow";
-import { forgeUnavailableReason } from "@piomio/shared/forges";
+import { checksUrl, forgeUnavailableReason, reviewLabel } from "@piomio/shared/forges";
 import type { Store } from "../store.ts";
 import type { ApprovalService } from "../approvals.ts";
 import type { AuditLog } from "../audit.ts";
@@ -640,27 +640,27 @@ export class WorkflowEngine {
         const body = [task.goal.trim(), task.result?.trim() ? `---\n${head(task.result.trim(), 4000)}` : "", "_Made with Piomio._"].filter(Boolean).join("\n\n");
         const made = await projects.prCreate(task, p, { title: task.title, body });
         pr = { number: made.number, url: made.url };
-        await set("pr", { status: "passed", summary: t("workflow.ship.pr", { number: made.number }), url: made.url }, { pr });
+        await set("pr", { status: "passed", summary: t("workflow.ship.pr", { pr: reviewLabel(made) }), url: made.url }, { pr });
       }
       let headSha: string | undefined;
       if (o.pr && o.waitCi && pr) {
         at = "ci";
-        await set("ci", { status: "running", summary: t("workflow.ship.ciPending"), url: `${pr.url}/checks` });
+        await set("ci", { status: "running", summary: t("workflow.ship.ciPending"), url: checksUrl(pr) });
         const ci = await this.waitCi(taskId, n.id, attempt, task, p, pr.number);
         if (!ci) return; // stopped meanwhile
         headSha = ci.head;
         if (ci.failed) {
           await set("ci", { status: "failed", summary: ci.summary });
-          return this.done(taskId, n.id, attempt, { status: "failed", summary: ci.summary, log: ci.log, steps: [...steps], links: [{ label: `PR #${pr.number}`, url: pr.url }] });
+          return this.done(taskId, n.id, attempt, { status: "failed", summary: ci.summary, log: ci.log, steps: [...steps], links: [{ label: reviewLabel(pr), url: pr.url }] });
         }
         await set("ci", { status: "passed", summary: ci.summary });
       }
-      let summary = pr ? t("workflow.ship.pr", { number: pr.number }) : steps[0].summary!;
+      let summary = pr ? t("workflow.ship.pr", { pr: reviewLabel(pr) }) : steps[0].summary!;
       if (o.merge) {
         at = "merge";
         await set("merge", { status: "running" });
         const m = await projects.merge(task, p, { method: o.method ?? "squash", ...(pr ? { pr: pr.number } : {}), ...(headSha ? { head: headSha } : {}), message: task.title });
-        summary = pr ? t("workflow.ship.merged", { number: pr.number }) : t("workflow.ship.mergedLocal", { base: p.baseBranch });
+        summary = pr ? t("workflow.ship.merged", { pr: reviewLabel(pr) }) : t("workflow.ship.mergedLocal", { base: p.baseBranch });
         await set("merge", { status: "passed", summary: m.commit ? `${summary} (${m.commit.slice(0, 8)})` : summary });
         // What Piomio made for the task goes once its work is in the base.
         if (pr) await projects.deleteRemote(task, p);
@@ -669,7 +669,7 @@ export class WorkflowEngine {
           (e) => this.h.audit.append("core", "project.worktree.keep", task.id, { error: (e as Error).message }),
         );
       }
-      await this.done(taskId, n.id, attempt, { status: "passed", summary, steps: [...steps], ...(pr ? { links: [{ label: `PR #${pr.number}`, url: pr.url }] } : {}) });
+      await this.done(taskId, n.id, attempt, { status: "passed", summary, steps: [...steps], ...(pr ? { links: [{ label: reviewLabel(pr), url: pr.url }] } : {}) });
     } catch (e) {
       const why = this.why(e, p);
       await set(at, { status: "failed", summary: why });

@@ -10,6 +10,7 @@ import { worktreeAdd } from "../src/repo.ts";
 import { repoPush } from "../src/repo-flow.ts";
 import { runIdsOf } from "../src/forges/github.ts";
 import { gitlab } from "../src/forges/gitlab.ts";
+import { checksUrl, reviewLabel } from "../src/forges/index.ts";
 import { bitbucket, bitbucketRepoOf } from "../src/forges/bitbucket.ts";
 import { forgeFor, forgeUnavailableReason, hubForge, SUPPORTED_FORGES } from "../src/forges/index.ts";
 
@@ -229,5 +230,21 @@ describe("forges", () => {
       const noRepo = await bitbucket({ token: "t", apiBase: api.url }).prView({ worktree: "", pr: 3 }).catch((e: Error) => e.message);
       expect(forgeUnavailableReason(String(noRepo))).toBe("bitbucket.repo");
     });
+  });
+});
+
+describe("how a pull request is named and where its checks are", () => {
+  it("GitLab says MR !n and points at the pipelines; GitHub PR #n and its checks; Bitbucket PR #n and the request itself", () => {
+    const gl = { number: 12, url: "https://gitlab.com/me/site/-/merge_requests/12" };
+    const gh = { number: 41, url: "https://github.com/me/site/pull/41" };
+    const bb = { number: 7, url: "https://bitbucket.org/me/site/pull-requests/7" };
+    expect(reviewLabel(gl)).toBe("MR !12");
+    expect(reviewLabel(gh)).toBe("PR #41");
+    expect(reviewLabel(bb)).toBe("PR #7");
+    expect(checksUrl(gl)).toBe("https://gitlab.com/me/site/-/merge_requests/12/pipelines");
+    expect(checksUrl(gh)).toBe("https://github.com/me/site/pull/41/checks");
+    expect(checksUrl(bb)).toBe("https://bitbucket.org/me/site/pull-requests/7");
+    // Your own GitLab is told apart by the merge-request path, not the host.
+    expect(reviewLabel({ number: 3, url: "https://git.example.com/a/b/-/merge_requests/3" })).toBe("MR !3");
   });
 });

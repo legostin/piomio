@@ -46,3 +46,17 @@ export function forgeUnavailableReason(message: string): string | undefined {
   const m = /\b(glab|bitbucket) unavailable \((missing|auth|token|repo)\)/.exec(message);
   return m ? `${m[1]}.${m[2]}` : undefined;
 }
+
+const isMergeRequest = (url: string) => /\/-\/merge_requests\/\d+/.test(url);
+
+/** How the person reads a pull request's name: GitLab's "MR !12", everyone else's "PR #41". */
+export function reviewLabel(pr: { number: number; url: string }): string {
+  return isMergeRequest(pr.url) ? `MR !${pr.number}` : `PR #${pr.number}`;
+}
+
+/** Where a pull request's checks are seen: GitHub's checks tab, GitLab's pipelines tab, else the request itself. */
+export function checksUrl(pr: { url: string }): string {
+  if (isMergeRequest(pr.url)) return `${pr.url}/pipelines`;
+  if (/\/pull\/\d+\/?$/.test(pr.url)) return `${pr.url}/checks`;
+  return pr.url;
+}
