@@ -235,6 +235,9 @@ export class View {
       const screen = (params: Record<string, unknown>) => this.engine.call(s.machine, "screen.act", { person: true, ...params });
       // What they do in the app is a step for the agent's next result. Not with the whole screen: that is every app's.
       const note = s.screen ? undefined : this.teaching;
+      // In an app of a kind the person opened by a switch, only where they clicked is kept, as the Mac's own recording
+      // does there (Keeps::Clicks): a password typed into a terminal is plain typing.
+      const typed = s.kind ? undefined : note;
       const at = this.engine.now();
       const target = (e: ComputerElement | undefined): ComputerTarget | undefined => (e ? { role: e.role, name: e.name, ...(e.secure ? { secure: true as const } : {}) } : undefined);
       switch (m.event) {
@@ -258,7 +261,7 @@ export class View {
           if (s.screen) await screen({ action: "drag", x, y, toX, toY });
           else await act({ kind: "drag", x, y, toX, toY });
           const [a, b] = [target(from), target(to)];
-          note?.took(s, { kind: "drag", at, ...(a ? { from: a } : {}), ...(b ? { to: b } : {}) });
+          typed?.took(s, { kind: "drag", at, ...(a ? { from: a } : {}), ...(b ? { to: b } : {}) });
           this.fields.delete(s);
           break;
         }
@@ -268,7 +271,7 @@ export class View {
           if (!dx && !dy) return;
           if (s.screen) await screen({ action: "scroll", ...(point ? { x, y } : {}), dx, dy });
           else await act({ kind: "scroll", ...(point ? { x, y } : {}), dx, dy });
-          note?.took(s, { kind: "scroll", at, count: 1 });
+          typed?.took(s, { kind: "scroll", at, count: 1 });
           break;
         }
         case "key": {
@@ -276,7 +279,7 @@ export class View {
           if (!keys) return;
           if (s.screen) await screen({ action: "key", keys });
           else await act({ kind: "key", keys });
-          note?.took(s, { kind: "key", at, keys, count: 1 });
+          typed?.took(s, { kind: "key", at, keys, count: 1 });
           // The keyboard may have moved to another field.
           if (/(?:^|\+)(?:tab|enter|return|esc|escape)$/.test(keys)) this.fields.delete(s);
           break;
@@ -288,7 +291,7 @@ export class View {
           else await act({ kind: "type", text: t });
           // A value only where the click said which field it is, and never a password field's.
           const field = this.fields.get(s);
-          note?.took(s, field ? (field.secure ? { kind: "type", at, target: field, secret: true } : { kind: "type", at, target: field, value: t }) : { kind: "type", at, target: SOME_FIELD });
+          typed?.took(s, field ? (field.secure ? { kind: "type", at, target: field, secret: true } : { kind: "type", at, target: field, value: t }) : { kind: "type", at, target: SOME_FIELD });
           break;
         }
       }

@@ -126,6 +126,26 @@ describe("computer_access", () => {
     expect(r.fake.calls).not.toContain("limits.get");
   });
 
+  it("keeps only clicks of what the person does from the live view in an opened app: a password typed into a terminal is plain typing", async () => {
+    const r = await inTerminal();
+    r.view.onMessage({ type: "watch", on: true, id: "v1" });
+    await expect.poll(() => r.engine.sessions.get("s1")!.frame, { timeout: 3_000 }).toBeTruthy();
+    r.fake.acts.length = 0;
+    r.view.onMessage({ type: "control", session: "s1", on: true });
+    const input = (event: string, more: Record<string, unknown>) => r.view.onMessage({ type: "input", session: "s1", event, ...more });
+    input("click", { x: 0.5, y: 0.5 });
+    input("text", { text: "hunter2-secret" });
+    input("key", { keys: "h" });
+    input("wheel", { x: 0.5, y: 0.5, dy: 3 });
+    await expect.poll(() => r.fake.acts.filter((a) => a.method === "act").length, { timeout: 3_000 }).toBe(4);
+    r.view.onMessage({ type: "control", session: "s1", on: false });
+    const snap = await r.tool("snapshot");
+    const hint = snap.slice(snap.indexOf("While you waited"));
+    expect(hint).toMatch(/^While you waited, the person did this in Terminal .*\n1\. Clicked /);
+    expect(hint).not.toContain("hunter2");
+    expect(hint).not.toMatch(/Typed|Pressed|Scrolled/);
+  });
+
   it("takes an agent out of a terminal the person closes again", async () => {
     const r = await inTerminal();
     await access(r, "terminals", false);
