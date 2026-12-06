@@ -1,6 +1,7 @@
 // The text the hub adds before a request of the person that may be a repeat (habits/index.ts decides when). English
 // and not translated: it is for the model. It shows the person's own words and the labels made from them, never an
 // errand's goal: an agent that read a hostile page could word a goal oddly, and that must not shape an offer.
+import type { Proposal } from "./rules.ts";
 import type { Entry } from "./store.ts";
 
 /** How many earlier requests and how many groups one hint lists, and how long it may be. */
@@ -24,6 +25,8 @@ export interface HintInput {
   skill?: string;
   /** The skill was made from requests like this one (else: an earlier alike request was done with it). */
   made?: boolean;
+  /** With a skill: its requests come at one time of day, and the person was not asked about a schedule yet. */
+  schedule?: Proposal;
   timezone: string;
 }
 
@@ -34,6 +37,17 @@ const OFFER =
   "(also when an errand brings it back) add one line in their language offering to keep it as a skill, and call hub_skill_save with habit " +
   "{entries: [the ids you mean, this request's too]}. The hub counts them and refuses when it is not a repeat yet. If it is not the same job, say nothing about this. " +
   "If the person says no in words, call hub_habit_dismiss.";
+
+/**
+ * What the agent is told when a habit's requests come at one time of day: to ask the person once, with buttons. The
+ * hub makes no trigger; the agent does, after their yes.
+ */
+export function scheduleLine(p: Proposal, skill: string): string {
+  return (
+    `The person asked for this around ${p.time} on ${p.days === "weekdays" ? "weekdays" : "every day"}: ask them once, with show_choices, whether to send it by itself at that time. ` +
+    `On yes: trigger_create {name, kind: "schedule", cron: "${p.cron}", skill: "${skill}", prompt: to do the skill and give the result here}. On no, leave it.`
+  );
+}
 
 function when(at: string, timeZone: string): string {
   const parts = (zone: string) =>
@@ -60,9 +74,10 @@ function line(e: Entry, timezone: string, max: number): string {
 export function hintText(i: HintInput): string {
   if (i.skill) {
     const how = `If this is that job, do it with the skill through the hub: skill_load ${i.skill}, or skill_run ${i.skill} when it has a script.`;
-    return i.made
+    const head = i.made
       ? `[Habits] You have the skill "${i.skill}", made from requests like this one. ${how}`
       : `[Habits] An earlier request like this one was done with your skill "${i.skill}". ${how}`;
+    return i.schedule ? `${head}\n${scheduleLine(i.schedule, i.skill)}` : head;
   }
   const entries = i.entries.slice(-HINT_MAX_ENTRIES).map((e) => `- ${line(e, i.timezone, LINE_TEXT_MAX)}`);
   const groups = i.groups.slice(0, HINT_MAX_GROUPS).map(

@@ -10,7 +10,7 @@ import { newId as sharedNewId, stems } from "@piomio/shared";
 import type { QuickModel } from "../bare-ask.ts";
 import type { Db } from "../db.ts";
 import { HINT_GROUP_ENTRIES, HINT_MAX_ENTRIES, HINT_MAX_GROUPS, hintText } from "./hint.ts";
-import { alike, distinctAsks, ENTRY_TEXT_MAX, isRepeat, KEEP_DAYS, localParts, OFFER_GAP_DAYS, sameAsSample } from "./rules.ts";
+import { alike, distinctAsks, ENTRY_TEXT_MAX, isRepeat, KEEP_DAYS, localParts, OFFER_GAP_DAYS, sameAsSample, scheduleProposal, type Proposal } from "./rules.ts";
 import { HabitStore, type Entry, type Habit } from "./store.ts";
 
 export { HabitStore } from "./store.ts";
@@ -91,6 +91,8 @@ export class Habits {
   private purgedAt = 0;
   /** The hint given for an open entry: words that join its turn do not bring the same lines again. */
   private readonly hinted = new Map<string, string>();
+  /** The schedule question given with an open entry's hint: the same again for the turn's next brain, taken back if the turn fails. */
+  private readonly proposed = new Map<string, { habitId: string; proposal: Proposal }>();
 
   constructor(d: HabitsDeps) {
     this.d = d;
@@ -182,7 +184,10 @@ export class Habits {
     const timezone = this.d.settings().timezone;
     const c = this.candidates(current);
     if (c.refused) return undefined;
-    if (c.skill) return hintText({ entries: [], groups: [], skill: c.skill, made: !!c.skillHabit, timezone });
+    if (c.skill) {
+      const schedule = c.skillHabit ? this.proposalWith(current.id, c.skillHabit.id) : undefined;
+      return hintText({ entries: [], groups: [], skill: c.skill, made: !!c.skillHabit, ...(schedule ? { schedule } : {}), timezone });
+    }
     // The requests found are listed only when, with this one, they are a repeat: an offer could follow.
     const entries = isRepeat([...c.entries, current]) ? c.entries : [];
     if (!entries.length && !c.groups.length) return undefined;
@@ -271,6 +276,33 @@ export class Habits {
     } catch {
       // The skill is saved all the same.
     }
+  }
+
+  /**
+   * The schedule to ask the person about for a saved habit, once: from the times of its requests and of the requests
+   * done with its skill (rules.ts scheduleProposal). Giving it marks the question asked; while the rule does not hold
+   * nothing is marked, and it may hold later.
+   */
+  proposalFor(habitId: string): Proposal | undefined {
+    try {
+      const h = this.store.habit(habitId);
+      if (!h || h.status !== "saved" || !h.skill || h.scheduleAsked) return undefined;
+      const skill = h.skill;
+      const proposal = scheduleProposal(this.store.entriesOf(h.agentId).filter((e) => !e.failed && (e.habitId === h.id || e.skills.includes(skill))));
+      if (proposal) this.store.updateHabit(h.id, { scheduleAsked: true });
+      return proposal;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** The schedule question for the hint of an open entry: what that entry's turn was given before, else a new one. */
+  private proposalWith(entryId: string, habitId: string): Proposal | undefined {
+    const given = this.proposed.get(entryId);
+    if (given) return given.habitId === habitId ? given.proposal : undefined;
+    const proposal = this.proposalFor(habitId);
+    if (proposal) this.proposed.set(entryId, { habitId, proposal });
+    return proposal;
   }
 
   /** approval.resolved of a save card: a no ends the habit for good; a card that expired stays an offer made. */
@@ -375,6 +407,10 @@ export class Habits {
       if (open) {
         this.store.updateEntry(open.id, { open: false, failed });
         this.hinted.delete(open.id);
+        // A turn that failed never put the schedule question to the person: it is not used up.
+        const given = this.proposed.get(open.id);
+        this.proposed.delete(open.id);
+        if (given && failed) this.store.updateHabit(given.habitId, { scheduleAsked: false });
       }
       const t = this.now().getTime();
       if (t - this.purgedAt >= PURGE_EVERY_MS) {

@@ -30,6 +30,7 @@ import { replicaVersionNote, UpdateError } from "../self-update.ts";
 import { isSetupStep, SETUP_STEPS } from "../setup.ts";
 import { sanitizeToolName } from "./registry.ts";
 import { checkSkillScript } from "../skill-scripts.ts";
+import { scheduleLine } from "../habits/hint.ts";
 import { checkSkillSave, deleteTaughtSkill, parseSkillSave, readSkillScript, saveTaughtSkill, skillSaveSummary, type SkillSave } from "../taught-skills.ts";
 import { hasSkill } from "../skills.ts";
 import { NATIVE_PERMISSION_TOOL } from "./native-permission.ts";
@@ -1715,6 +1716,8 @@ export function registerHubTools(hub: Hub): void {
         const habit = skill.habit ? hub.habits.offeredFor(ctx.agentId, skill.habit.entries) : undefined;
         const saved = saveTaughtSkill(skill, check(), { skills: hub.skills, rules: hub.rules, skillsDir, agentId: ctx.agentId, machines: on.ids, ...(habit ? { habit: habit.id } : {}) });
         if (habit) hub.habits.saved(habit.id, skill.name);
+        // Its requests came at one time of day: the agent asks the person, once, whether to send it by itself.
+        const schedule = habit ? hub.habits.proposalFor(habit.id) : undefined;
         // A new skill is the one who learned it; an update keeps whoever had it (under its new name, when renamed).
         if (!skill.replaces) holders.set(skill.name, [ctx.agentId]);
         else if (skill.replaces !== skill.name) {
@@ -1745,7 +1748,8 @@ export function registerHubTools(hub: Hub): void {
         return text(
           `Saved the skill "${skill.name}" (${saved.dir}${saved.files.length ? `, with ${saved.files.join(", ")}` : ""}).${allowed}${bound} ` +
             `${whose} A trigger can run it on a schedule (trigger_create with skill "${skill.name}"). ` +
-            "Tell the person in a sentence.",
+            "Tell the person in a sentence." +
+            (schedule ? ` ${scheduleLine(schedule, skill.name)}` : ""),
         );
       };
       if (ctx.approved) return save("approved on its card");
