@@ -1245,6 +1245,37 @@ export function registerHubTools(hub: Hub): void {
     },
   );
 
+  reg(
+    {
+      name: "keep_awake",
+      effect: "local-write",
+      description:
+        "Keep a computer from sleeping (like Amphetamine or caffeinate): for some minutes, until turned off, or let it sleep again. " +
+        "\"local\" (the default) is the hub's own computer; a paired machine by id or name. The display stays on too. " +
+        "The cup on the machine's row in the machines block does the same and shows the time left. Use it when the person asks, " +
+        "or before long work that must not stop overnight (say so).",
+      inputSchema: obj({
+        machine: { type: "string", description: '"local" for the hub\'s computer, else a machine\'s id or name' },
+        minutes: { type: "number", description: "How long; leave out to keep it awake until turned off" },
+        off: { type: "boolean", description: "true: let it sleep again" },
+      }),
+    },
+    async (i) => {
+      const asked = String(i.machine ?? "").trim() || "local";
+      const local = isHubComputer(hub, asked) || hub.machines.canonical(hub.machines.find(asked)?.id ?? "") === hub.here();
+      const id = local ? "local" : asked;
+      const name = local ? hub.machines.localName() : (hub.machines.find(asked)?.name ?? asked);
+      const minutes = i.off === true ? false : typeof i.minutes === "number" ? i.minutes : undefined;
+      try {
+        const s = await hub.keepAwake.set(id, minutes);
+        if (!s) return text(`${name} may sleep again.`);
+        return text(s.until ? `${name} stays awake until ${new Date(s.until).toISOString()} (${Math.round((s.until - Date.now()) / 60_000)} min).` : `${name} stays awake until it is turned off.`);
+      } catch (e) {
+        return text(e instanceof Error ? e.message : String(e), true);
+      }
+    },
+  );
+
   // ---------- the cluster: hub replicas ----------
 
   reg(

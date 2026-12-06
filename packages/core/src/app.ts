@@ -76,6 +76,7 @@ import { OwnNode } from "./own-node.ts";
 import { AppLink } from "@piomio/node";
 import { Computers } from "./computers.ts";
 import { MachineActivityFeed } from "./activity.ts";
+import { KeepAwakeHub } from "./keep-awake.ts";
 import { DeviceRegistry } from "./devices.ts";
 import { InviteRegistry } from "./invites.ts";
 import { deviceTls, type DeviceTls } from "./devices-tls.ts";
@@ -216,6 +217,8 @@ export class Hub {
   activity: MachineActivityFeed;
   /** Updates on the person's button: this hub's on a server install, and the machines' (self-update.ts). */
   updates: HubUpdates;
+  /** The machines block's cup: computers kept from sleeping. */
+  keepAwake: KeepAwakeHub;
   /** What cli.ts found of an update in progress before the database opened (settleBeforeStart). */
   startState: StartState = {};
   /** Phones paired with the hub (the Piomio app) and the device port they talk to. */
@@ -424,6 +427,8 @@ export class Hub {
       selfName: () => (this.cluster.identity && this.cluster.replicaPeers().length ? this.cluster.identity.name : undefined),
     });
     this.activity.updates = this.updates;
+    this.keepAwake = new KeepAwakeHub({ dataDir: config.dataDir, bus: this.bus, machines: this.machines });
+    this.activity.awake = this.keepAwake;
     this.bus.on("machine.updated", (m: { id?: string; info?: MachineInfo } | undefined) => m?.id && this.updates.machineChanged(m.id, m.info));
     // The same computer paired again: what named its removed record follows it.
     this.bus.on("machine.replaced", (e: { from: string; to: string }) => this.machineReplaced(e.from, e.to));
@@ -1896,6 +1901,7 @@ export class Hub {
     this.stopping = true;
     for (const t of this.timers) clearInterval(t);
     this.updates.stop();
+    this.keepAwake.close();
     this.arrivals.stop();
     await this.cluster.stop();
     await this.ownNode.stop();
