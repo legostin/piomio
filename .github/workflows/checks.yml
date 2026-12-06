@@ -96,14 +96,6 @@ jobs:
           ls /etc/apparmor.d | grep -i bwrap || true
           bwrap --unshare-pid --unshare-user --cap-drop ALL --ro-bind / / --proc /proc true
           bwrap --unshare-user --cap-drop ALL --ro-bind / / --proc /proc unshare -U -r true && echo 'nested user namespace: ok' || echo 'nested user namespace: refused'
-      # The terminal helper (packages/pty, Go): its own tests, and the binary the terminal tests start.
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: packages/pty/go.mod
-          cache-dependency-path: packages/pty/go.sum
-      - run: go test ./...
-        working-directory: packages/pty
-      - run: npm run build:pty
       - run: |
           sysctl kernel.apparmor_restrict_unprivileged_userns
           npm test

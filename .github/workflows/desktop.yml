@@ -50,7 +50,7 @@ jobs:
         with:
           node-version: 24
           cache: npm
-      # The hub's Tailscale node (packages/tailnet) and terminal helper (packages/pty) are Go; staging builds them.
+      # The hub's Tailscale node (packages/tailnet) is Go; staging builds it for the installer's architectures.
       - uses: actions/setup-go@v5
         with:
           go-version-file: packages/tailnet/go.mod
@@ -184,7 +184,6 @@ jobs:
             dist/linux/piomio-*-linux-*.tar.gz
             dist/linux/piomio-*-linux-*.tar.gz.sha256
             dist/linux/piomio-*-linux-*.tar.gz.sig
-            dist/linux/piomio-pty-*-linux-*
           if-no-files-found: ignore
 
   macos:
@@ -202,7 +201,7 @@ jobs:
         with:
           node-version: 24
           cache: npm
-      # The hub's Tailscale node (packages/tailnet) and terminal helper (packages/pty) are Go; staging builds them.
+      # The hub's Tailscale node (packages/tailnet) is Go; staging builds it for the installer's architectures.
       - uses: actions/setup-go@v5
         with:
           go-version-file: packages/tailnet/go.mod
@@ -275,7 +274,6 @@ jobs:
           codesign -dv "$app" 2>&1 | grep -Eq 'flags=0x[0-9a-f]+\([^)]*runtime'
           for arch in arm64 x64; do
             codesign -dv "$app/Contents/Resources/app/packages/tailnet/bin/darwin-$arch/piomio-tailnet" 2>&1 | grep -q "TeamIdentifier=$APPLE_TEAM_ID"
-            codesign -dv "$app/Contents/Resources/app/packages/pty/bin/darwin-$arch/piomio-pty" 2>&1 | grep -q "TeamIdentifier=$APPLE_TEAM_ID"
           done
           codesign -dv "$dmg" 2>&1 | grep -q "TeamIdentifier=$APPLE_TEAM_ID"
           if [ "$NOTARIZED" = true ]; then
