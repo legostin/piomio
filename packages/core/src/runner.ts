@@ -417,6 +417,7 @@ export class SessionRunner {
       notifyStopped: async (task, question) =>
         void await this.d.notifier.notify({ level: "notify", title: t("workflow.stoppedTitle", { title: task.title }), body: question, agentId: task.agentId, taskId: task.id }),
       spent: (conversationId, since) => conversationSpend(this.d.store.db, conversationId, since),
+      tainted: (task) => this.flowTainted(task),
     });
     this.rules = new WorkRules(deps.settings, () => deps.bus.emit("settings.updated", { keys: ["workRules"] }));
     deps.approvals.onDeferredApproved = (a) => this.onDeferredApproved(a);
@@ -1941,6 +1942,16 @@ export class SessionRunner {
   }
 
   /** The task (or thread) was started or messaged with outside content, or read some itself. */
+  /** A workflow task's work read outside content: the task or its session, or one of its stage tasks or theirs. */
+  private flowTainted(task: Task): boolean {
+    if (this.carriesTaint(task)) return true;
+    const kids = this.d.store.db.prepare("select id from tasks where parent_task_id = ? and kind = 'stage'").all(task.id) as Array<{ id: string }>;
+    return kids.some((k) => {
+      const c = this.d.store.getTask(k.id);
+      return !!c && this.carriesTaint(c);
+    });
+  }
+
   private carriesTaint(task: Task): boolean {
     return !!(this.d.store.getTask(task.id) ?? task).tainted || !!this.d.store.activeSession(task.conversationId, task.agentId)?.tainted;
   }

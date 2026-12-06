@@ -160,6 +160,33 @@ describe("a project task through its workflow (integration)", () => {
     expect(git(site.origin, "branch", "--list", done.branch!)).toBe("");
   }, 90_000);
 
+  it("an agent moves a task past the person's say (approve, skip, finish) only on the person's own words; tainted work asks before it ships", async () => {
+    project = hub.projects.saveWorkflow(project.id, { name: "Gate then commit", maxRounds: 2, stages: [{ id: "code", nodes: [{ id: "code", kind: "code" }] }, { id: "you", nodes: [{ id: "you", kind: "gate" }] }, { id: "ship", nodes: [{ id: "ship", kind: "ship", ship: { pr: false, waitCi: false, merge: false } }] }] });
+    const main = hub.store.agentConversation("assistant");
+    await hub.runner.userMessage(main.id, 'CALL project_task_create {"project":"Site","title":"Gated","workflow":"Gate then commit","goal":"Touch the readme."}');
+    const t = await until(() => hub.store.projectTasks(project.id).find((x) => x.title === "Gated"), "the gated task");
+    await until(() => task(t.id).flow?.jobs.you?.status === "waiting" && task(t.id), "the gate");
+    const session = hub.store.createSession({ conversationId: main.id, agentId: "assistant", brainRef: "fake@local", background: false }).row.id;
+    const call = (input: unknown) => hub.gateway.call(session, "project_task_flow", input);
+    for (const action of ["approve", "skip", "finish"]) {
+      const r = await call({ task: t.id, action });
+      expect(r.isError, action).toBe(true);
+      expect(task(t.id).flow?.jobs.you?.status).toBe("waiting");
+    }
+    // The work read a web page meanwhile (its session, not the task, carries that).
+    const own = hub.store.activeSession(t.conversationId, t.agentId)!;
+    hub.store.updateSession(own.id, { tainted: true });
+    hub.store.addMessage({ conversationId: main.id, role: "user", parts: [{ type: "text", text: "Looks good, approve the gated task" }], status: "complete" });
+    const ok = await call({ task: t.id, action: "approve", asked: "approve the gated task" });
+    expect(ok.isError, JSON.stringify(ok)).toBeFalsy();
+    const waiting = await until(() => task(t.id).flow?.jobs.ship?.status === "waiting" && task(t.id), "the ship card");
+    expect(waiting.flow!.jobs.ship.approvalId).toBeTruthy();
+    // The card is the person's: the agent's approve does not answer it.
+    expect((await call({ task: t.id, action: "approve", asked: "approve the gated task" })).isError).toBe(true);
+    expect(hub.approvals.get(waiting.flow!.jobs.ship.approvalId!)?.status).toBe("pending");
+    await hub.runner.flows.act(t.id, "finish");
+  }, 60_000);
+
   it("a task without a workflow takes no flow actions and no verdicts", async () => {
     const plain = hub.runner.createTask({ agentId: "assistant", title: "Plain", goal: "hello", background: false, createdBy: "user" });
     await expect(hub.runner.flows.act(plain.id, "finish")).rejects.toThrow();
@@ -352,6 +379,22 @@ describe("workflow nodes on another computer (integration)", () => {
     const away = join(realpathSync(boxWs), "projects", project.id, t.id);
     await until(() => !existsSync(away) && !task(t.id).flow?.away && task(t.id), "box's worktree to go");
   }, 90_000);
+
+  it("work that read outside content does not move to box: the node stops with why, nothing is pushed", async () => {
+    project = hub.projects.saveWorkflow(project.id, {
+      name: "Tainted to box",
+      maxRounds: 1,
+      stages: [
+        { id: "code", nodes: [{ id: "code", kind: "code" }] },
+        { id: "check", nodes: [{ id: "check", kind: "run", commands: ["check"], machine: "mach_box" }] },
+      ],
+    });
+    const t = hub.runner.createTask({ agentId: "assistant", title: "Read the web", goal: "Nothing to do.", background: true, createdBy: "user", tainted: true, projectId: project.id, flow: hub.runner.flows.runFor(project, "Tainted to box") as any });
+    const stopped = await until(() => task(t.id).flow?.jobs.check?.status === "failed" && task(t.id), "the node to stop");
+    expect(stopped.flow!.jobs.check.summary).toMatch(/outside content/);
+    expect(git(site.origin, "branch", "--list", stopped.branch!)).toBe("");
+    await hub.runner.flows.act(t.id, "finish");
+  }, 60_000);
 
   it("waits while box is offline and says so, then goes on", async () => {
     project = hub.projects.saveWorkflow(project.id, {

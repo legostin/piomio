@@ -567,6 +567,7 @@ export function registerProjectTools(hub: Hub): void {
           action: { type: "string", enum: FLOW_ACTIONS },
           node: { type: "string", description: "The node's id, when the stage has several" },
           note: { type: "string", description: "rework: what to change, in the person's words" },
+          asked: { type: "string", description: "approve, skip, finish: the person's own words asking for it, quoted exactly from their message" },
         },
         required: ["task", "action"],
       },
@@ -576,7 +577,15 @@ export function registerProjectTools(hub: Hub): void {
       const p = task?.projectId ? hub.projects.get(task.projectId) : undefined;
       if (!task || !p || !hub.projects.canUse(p, ctx.agentId)) return text(`No project task ${i.task}. See project_tasks.`, true);
       if (!FLOW_ACTIONS.includes(i.action)) return text(`action is one of ${FLOW_ACTIONS.join(", ")}.`, true);
-      const now = await hub.runner.flows.act(task.id, i.action as FlowAction, { ...(typeof i.node === "string" ? { node: i.node } : {}), ...(typeof i.note === "string" ? { note: i.note } : {}) });
+      // Past the person's say (their gate, a red node, the whole task) only on their own words here, never from outside content.
+      if (["approve", "skip", "finish"].includes(i.action) && !personAsked(hub, ctx, i.asked))
+        return text(`${i.action} needs the person's own words: pass \`asked\` quoting their message asking for it. Without them, tell the person where the task stands and let them decide.`, true);
+      let now: Task;
+      try {
+        now = await hub.runner.flows.act(task.id, i.action as FlowAction, { by: `agent:${ctx.agentId}`, cards: false, ...(typeof i.node === "string" ? { node: i.node } : {}), ...(typeof i.note === "string" ? { note: i.note } : {}) });
+      } catch (e) {
+        return text(errorText(e), true);
+      }
       return text(`Done: ${i.action}. ${now.title} is ${now.status}; ${flowLine(now)}`);
     },
   );

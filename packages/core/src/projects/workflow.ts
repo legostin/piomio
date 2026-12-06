@@ -59,6 +59,8 @@ export interface FlowHost {
   notifyStopped(task: Task, question: string): Promise<void>;
   /** What a conversation spent since then (spend rows): a node's cost. Unset: nodes carry no cost. */
   spent?(conversationId: string, since?: string): { usd?: number; tokens?: number };
+  /** The task's work read outside content: the task, its session or one of its stage tasks. */
+  tainted?(task: Task): boolean;
 }
 
 export interface FlowOptions {
@@ -493,6 +495,12 @@ export class WorkflowEngine {
       }
       if (pending.some((m) => m !== head)) {
         where = head;
+        // Moving pushes the branch (and with it whatever a push starts on the remote): not for work that read outside content.
+        const out = this.get(taskId);
+        if (out && (out.tainted || this.h.tainted?.(out))) {
+          where = pending.find((m) => m !== head) ?? head;
+          throw new LocalizedError("workflow.away.tainted", { computer: projects.computerOf(where) });
+        }
         if (!(await this.reach(taskId, nodes, head, current))) return;
         const v = this.view(first, p, head, away);
         await projects.commit(v.task, this.leftovers(first), undefined, v.p);
@@ -904,7 +912,7 @@ export class WorkflowEngine {
     };
     if (!(await this.progress(taskId, n.id, attempt, { steps: [...steps] }))) return;
     // Work that read outside content ships only on the person's yes.
-    if (task.tainted && !approved) {
+    if ((task.tainted || this.h.tainted?.(task)) && !approved) {
       const known = task.flow?.jobs[n.id]?.approvalId;
       const a = known ? this.h.approvals.get(known) : undefined;
       if (a && (a.status === "approved" || a.status === "executed")) approved = true;
@@ -1050,7 +1058,7 @@ export class WorkflowEngine {
   }
 
   /** rework, retry, skip, approve (a gate, or a ship node's card), finish. Throws a LocalizedError when it cannot. */
-  act(taskId: string, action: FlowAction, o: { node?: string; note?: string; quiet?: boolean } = {}): Promise<Task> {
+  act(taskId: string, action: FlowAction, o: { node?: string; note?: string; quiet?: boolean; by?: string; cards?: false } = {}): Promise<Task> {
     return this.locked(taskId, async () => {
       const { LocalizedError } = await import("../i18n.ts");
       const task = this.get(taskId);
@@ -1060,7 +1068,7 @@ export class WorkflowEngine {
       if (task.status === "cancelled") throw new LocalizedError("workflow.cancelled", undefined, 409);
       const finished = f.at >= f.stages.length;
       const note = o.note?.trim();
-      this.h.audit.append("user", `workflow.${action}`, task.id, { node: o.node ?? null });
+      this.h.audit.append(o.by ?? "user", `workflow.${action}`, task.id, { node: o.node ?? null });
       if (action === "finish") {
         if (finished) return task;
         for (const s of f.stages)
@@ -1105,6 +1113,8 @@ export class WorkflowEngine {
         }
         const ship = pick((n, j) => n.kind === "ship" && j?.status === "waiting" && !!j.approvalId);
         if (!ship) throw new LocalizedError("workflow.noGate", undefined, 409);
+        // A ship card is answered by the person on the card itself, never by an agent.
+        if (o.cards === false) throw new LocalizedError("workflow.cardIsYours", undefined, 409);
         const a = this.h.approvals.get(f.jobs[ship.id].approvalId!);
         if (a?.status === "pending") this.h.approvals.resolve(a.id, "approve", { via: "web" });
         f.jobs[ship.id] = { ...f.jobs[ship.id], status: "running" };
