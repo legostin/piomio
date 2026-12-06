@@ -1,7 +1,7 @@
 ---
 title: "Channels: the news feeds agents edit"
 nav: Channels
-description: A channel is news on a topic you choose, gathered by an agent on a schedule. Setting one up in the chat, how often it posts, what a post holds, reading, changing and stopping it.
+description: A channel is news on a topic you choose, gathered by an agent on a schedule. Setting one up in the chat, how often it posts, what a post holds, reading, changing and stopping it, its archive and deleting it.
 ---
 
 This page is about news channels: feeds an agent of your team gathers for you. The places where you talk to agents (the desktop app, a browser, Telegram, the iPhone) are covered in [The chat](chat.md), [Telegram](telegram.md) and [The iPhone app](phone.md).
@@ -47,6 +47,7 @@ For anything else, just say it: "gather at 7:30 and 18:00 on weekdays". A custom
 - A time missed while the hub was off is gathered once when it starts again.
 - If a gathering is still going when the next time comes, that time is skipped.
 - While the editor is in the archive, its channels wait.
+- A channel in the archive is never gathered.
 
 Posts are written in the hub's language (**Settings** → **General** → **Language** → **Hub language**).
 
@@ -71,7 +72,7 @@ Each post is a title that links to the item, a few lines of text with the gist, 
 
 ## Reading channels
 
-In the web UI and the desktop app, the **Channels** tab lists your channels. Each row shows the channel's tile, its name, the latest post's title, the time and how many posts you haven't read. A tile glows while the editor is gathering and turns grey when the channel is paused. A dot on the tab means unread posts.
+In the web UI and the desktop app, the **Channels** tab lists your channels. Each row shows the channel's tile, its name, the latest post's title, the time and how many posts you haven't read. A tile glows while the editor is gathering and turns grey when the channel is paused. A dot on the tab means unread posts. Every channel has a menu: right-click its row, long-press it on a touch screen, or **⋯** (see [Archive and delete](#archive-and-delete)).
 
 Open a channel to read it; that marks it read. Under the name you see the editor and when it gathers. While a gathering runs, a line says **The editor is gathering news…**. An empty channel says **Nothing yet. New posts appear here when the editor finds something worth it.**
 
@@ -94,9 +95,17 @@ Say it to the editor or any agent, or in the channel's settings chat:
 
 The agent shows the channel's card and changes what you asked. The card has the same controls: the schedule choices, **Gather now**, **Pause** (then **Resume**), and the trash button. The trash button arms on the first tap (**Delete it and its posts?**) and deletes on the second. On the channel's page, the refresh button gathers now and **Channel settings** opens the settings chat; for a channel made in an ordinary dialog it opens the editor's dialog with "Let's set up the channel “…”".
 
-Deleting is done only with the trash button on the card: agents can pause a channel but not delete it. Deleting removes the channel and all its posts. Its past gatherings stay on the **Tasks** page.
-
 If you delete the editor agent, its channels pass to the default agent.
+
+## Archive and delete
+
+The channel's menu in the **Channels** tab has **Mark read** (when there are unread posts), **Channel settings**, **Archive** and **Delete**. You can also ask an agent: "put the AI channel in the archive", "bring it back", "delete the crypto channel". In a channel's settings chat, "archive this channel" is enough.
+
+**Archive** puts the channel aside. It leaves the **Channels** list, a gathering in progress stops and nothing is gathered until it comes back; its unread posts no longer light the tab. Its posts, sources, schedule and settings chat stay, and you can still open and read it. Archived channels wait behind **Archive · N** at the end of the tab. **Restore** (in the menu, on the channel's page or on its card in the chat) brings it back as it was: a paused channel stays paused, and the next gathering is at its next time.
+
+**Delete** is for good. It removes the channel, all its posts, its gatherings on the **Tasks** page with their notifications, its settings chat and its folder `workspaces/<editor>/feed-<id>`. The confirmation offers **Archive instead**. The trash button on the channel's card deletes too (it arms on the first tap). When an agent deletes a channel at your request, it always asks you on a card first, whatever your rules or auto mode say; asked in the channel's own settings chat, the chat goes once the agent's reply ends.
+
+The iPhone app doesn't show archived channels; restore one from the computer or ask an agent.
 
 ## Channels, tasks and schedules
 

@@ -732,6 +732,8 @@ export interface Feed {
   runningTaskId?: string;
   /** The setup chat it was made in: its settings are talked over there. */
   chatId?: string;
+  /** In the archive: out of the Channels list and never gathered; its posts stay until it comes back. */
+  archived?: true;
   lastRunAt?: ISODate;
   nextRunAt?: ISODate;
   /** Posts the user has not seen yet, and the newest post. */

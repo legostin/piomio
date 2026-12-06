@@ -273,6 +273,8 @@ export default {
   "feed.unknownAgent": "No agent “{id}” in the team",
   "feed.badTimes": "Times are local “HH:MM”, from one to twelve of them",
   "feed.badWeekdays": "Days are numbers from 0 (Sunday) to 6 (Saturday)",
+  "feed.archived": "“{title}” is in the archive. Bring it back to gather it.",
+  "feed.deleteCard": "Delete the channel “{title}” for good, with all its posts",
   "device.badLocation": "The phone sent a location the hub cannot read",
   "device.notFound": "No such device",
   "push.off": "Pushes are off on this hub (PIOMIO_PUSH_RELAY=off).",

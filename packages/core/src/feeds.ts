@@ -30,6 +30,8 @@ const HANDOVER_MS = 15_000;
 /** Ticks a time that came while the computer slept waits for what another replica wrote (its pulls are 30 s long polls). */
 const SETTLE_TICKS = 2;
 const LANGUAGES: Record<string, string> = { en: "English", ru: "Russian" };
+/** The settings key of the archived channels (every replica of a cluster shares the settings table, like "groups"). */
+const ARCHIVE_KEY = "feeds";
 
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 
@@ -99,6 +101,8 @@ export interface FeedDeps {
   /** Starts the editor's run (SessionRunner.createTask). */
   createTask: (t: { agentId: string; goal: string; title: string; background: boolean; createdBy: Task["createdBy"]; feedId: string }) => Task;
   getTask: (id: string) => Task | undefined;
+  /** Stops a run (SessionRunner.cancelTask): a channel going to the archive or away. */
+  cancelTask: (id: string) => void;
 }
 
 export class Feeds {
@@ -132,8 +136,35 @@ export class Feeds {
 
   // ---------- channels ----------
 
+  /** Every channel, the archived ones too (`archived: true`). */
   list(): Feed[] {
     return (this.d.db.prepare("select * from feeds order by created_at").all() as unknown as Row[]).map((r) => this.view(r));
+  }
+
+  /** The channels in the archive, in the order they went there. */
+  archivedIds(): string[] {
+    const s = this.d.settings.getKey<{ archived?: unknown }>(ARCHIVE_KEY, {});
+    return Array.isArray(s.archived) ? s.archived.filter((x): x is string => typeof x === "string") : [];
+  }
+
+  isArchived(id: string): boolean {
+    return this.archivedIds().includes(id);
+  }
+
+  /**
+   * Into the archive (out of the Channels list, never gathered, its run stops; posts and settings stay) or back out of
+   * it, as it was: a paused channel stays paused.
+   */
+  archive(id: string, archived: boolean): Feed {
+    if (!this.row(id)) throw new LocalizedError("feed.notFound", undefined, 404);
+    this.setArchived(id, archived);
+    if (archived) {
+      const running = this.running(id);
+      if (running) this.d.cancelTask(running.id);
+    }
+    this.schedule(id);
+    this.changed(id);
+    return this.get(id)!;
   }
 
   get(id: string): Feed | undefined {
@@ -207,10 +238,14 @@ export class Feeds {
     for (const id of ids) this.changed(id);
   }
 
+  /** The channel and its posts go for good (Hub.deleteFeed also takes its runs, its settings chat and its folder). */
   delete(id: string): void {
     if (!this.row(id)) throw new LocalizedError("feed.notFound", undefined, 404);
+    const running = this.running(id);
+    if (running) this.d.cancelTask(running.id);
     this.d.db.prepare("delete from feed_posts where feed_id = ?").run(id);
     this.d.db.prepare("delete from feeds where id = ?").run(id);
+    this.setArchived(id, false);
     this.d.bus.emit("feed.deleted", { id });
   }
 
@@ -255,6 +290,7 @@ export class Feeds {
   post(id: string, input: PostInput): { post: FeedPost } | { error: string } {
     const r = this.row(id);
     if (!r) return { error: `No channel ${id}.` };
+    if (this.isArchived(id)) return { error: "The channel is in the archive: nothing is posted there until the user brings it back." };
     const title = clean(input.title, 200);
     const text = typeof input.text === "string" ? truncate(input.text.trim(), 2000) : "";
     if (!title || !text) return { error: "Give a title and a text." };
@@ -285,6 +321,7 @@ export class Feeds {
   run(id: string): Task {
     const r = this.row(id);
     if (!r) throw new LocalizedError("feed.notFound", undefined, 404);
+    if (this.isArchived(id)) throw new LocalizedError("feed.archived", { title: r.title }, 409);
     const running = this.running(id);
     if (running) return running;
     if (!this.d.agents.get(r.agent_id)) throw new LocalizedError("feed.unknownAgent", { id: r.agent_id }, 400);
@@ -326,7 +363,9 @@ export class Feeds {
   /** Due channels start their run; a channel whose time passed while it was still gathering waits for the next one. */
   tick(now = new Date()): void {
     this.noticeWake();
+    const archived = new Set(this.archivedIds());
     for (const r of this.d.db.prepare("select * from feeds where enabled = 1").all() as unknown as Row[]) {
+      if (archived.has(r.id)) continue;
       if (!r.next_run_at) {
         this.schedule(r.id, now);
         continue;
@@ -365,6 +404,11 @@ export class Feeds {
     return true;
   }
 
+  private setArchived(id: string, archived: boolean): void {
+    const rest = this.archivedIds().filter((x) => x !== id);
+    this.d.settings.setKey(ARCHIVE_KEY, { archived: archived ? [...rest, id] : rest });
+  }
+
   private row(id: string): Row | undefined {
     return this.d.db.prepare("select * from feeds where id = ?").get(id) as unknown as Row | undefined;
   }
@@ -384,6 +428,7 @@ export class Feeds {
       | { title: string; created_at: string }
       | undefined;
     const running = this.running(r.id);
+    const archived = this.isArchived(r.id);
     return {
       id: r.id,
       title: r.title,
@@ -395,8 +440,9 @@ export class Feeds {
       enabled: !!r.enabled,
       ...(running ? { runningTaskId: running.id } : {}),
       ...(r.chat_id ? { chatId: r.chat_id } : {}),
+      ...(archived ? { archived: true as const } : {}),
       ...(r.last_run_at ? { lastRunAt: r.last_run_at } : {}),
-      ...(r.next_run_at && r.enabled ? { nextRunAt: r.next_run_at } : {}),
+      ...(r.next_run_at && r.enabled && !archived ? { nextRunAt: r.next_run_at } : {}),
       unread,
       ...(last ? { lastPost: { title: last.title, createdAt: last.created_at } } : {}),
       createdAt: r.created_at,
@@ -412,7 +458,7 @@ export class Feeds {
   private schedule(id: string, now = new Date()): void {
     const r = this.row(id);
     if (!r) return;
-    const next = r.enabled ? nextRun(json<string[]>(r.times, []), json<number[]>(r.weekdays, []), this.d.settings.get().timezone, now) : undefined;
+    const next = r.enabled && !this.isArchived(id) ? nextRun(json<string[]>(r.times, []), json<number[]>(r.weekdays, []), this.d.settings.get().timezone, now) : undefined;
     this.d.db.prepare("update feeds set next_run_at = ? where id = ?").run(next?.toISOString() ?? null, id);
   }
 

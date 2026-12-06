@@ -3,7 +3,7 @@
 
 import { useEffect, useState } from "react";
 import { Link } from "wouter";
-import { Check, Pause, Play, RotateCw, Trash2 } from "lucide-react";
+import { ArchiveRestore, Check, Pause, Play, RotateCw, Trash2 } from "lucide-react";
 import { ChannelTile } from "../channels/ChannelTile";
 import type { MessagePart } from "@piomio/shared";
 import { useStore } from "../../lib/store";
@@ -11,7 +11,7 @@ import { api, errorText } from "../../lib/api";
 import { CADENCES, cadenceOf, feedPath, type Cadence } from "../../lib/feeds";
 import { formatTime } from "../../lib/format";
 import { agents } from "../../state/app";
-import { deleteFeed, ensureFeeds, feeds, runFeed, updateFeed } from "../../state/feeds";
+import { archiveFeed, deleteFeed, ensureFeeds, feeds, runFeed, updateFeed } from "../../state/feeds";
 import { toast } from "../../state/toast";
 import { cx, Spinner } from "../../components/ui";
 import { t } from "../../i18n";
@@ -80,7 +80,15 @@ export function FeedCard({ feedId }: { feedId: string }) {
   const act = (fn: () => Promise<unknown>) => fn().catch((e) => toast(errorText(e), "error"));
   const cadence = cadenceOf(feed);
   const editor = team?.find((a) => a.id === feed.agentId)?.name ?? feed.agentId;
-  const state = feed.runningTaskId ? t("channel.gathering") : !feed.enabled ? t("channel.paused") : feed.nextRunAt ? t("channel.next", { time: formatTime(feed.nextRunAt) }) : "";
+  const state = feed.archived
+    ? t("channel.inArchive")
+    : feed.runningTaskId
+      ? t("channel.gathering")
+      : !feed.enabled
+        ? t("channel.paused")
+        : feed.nextRunAt
+          ? t("channel.next", { time: formatTime(feed.nextRunAt) })
+          : "";
   const button = "press flex flex-1 items-center justify-center gap-1.5 px-2 py-2.5 text-[13px] font-medium text-fg hover:bg-surface-2 disabled:opacity-50";
 
   return (
@@ -93,28 +101,39 @@ export function FeedCard({ feedId }: { feedId: string }) {
           <span className="mt-1 block truncate text-xs text-muted/80">{[editor, state].filter(Boolean).join(" · ")}</span>
         </span>
       </Link>
-      <div className="flex flex-wrap gap-1.5 px-3.5 pb-3">
-        {(Object.keys(CADENCES) as Cadence[]).map((c) => (
-          <button
-            key={c}
-            type="button"
-            onClick={() => act(() => updateFeed(feed.id, CADENCES[c]))}
-            className={cx("press h-8 rounded-lg px-3 text-[13px] font-medium", cadence === c ? "candy" : "bg-surface-2 text-muted hover:text-fg")}
-          >
-            {t(CADENCE_LABEL[c])}
-          </button>
-        ))}
-        {!cadence && <span className="candy flex h-8 items-center rounded-lg px-3 text-[13px] font-medium">{feed.times.join(", ")}</span>}
-      </div>
+      {!feed.archived && (
+        <div className="flex flex-wrap gap-1.5 px-3.5 pb-3">
+          {(Object.keys(CADENCES) as Cadence[]).map((c) => (
+            <button
+              key={c}
+              type="button"
+              onClick={() => act(() => updateFeed(feed.id, CADENCES[c]))}
+              className={cx("press h-8 rounded-lg px-3 text-[13px] font-medium", cadence === c ? "candy" : "bg-surface-2 text-muted hover:text-fg")}
+            >
+              {t(CADENCE_LABEL[c])}
+            </button>
+          ))}
+          {!cadence && <span className="candy flex h-8 items-center rounded-lg px-3 text-[13px] font-medium">{feed.times.join(", ")}</span>}
+        </div>
+      )}
       <div className="flex divide-x divide-border border-t border-border">
-        <button type="button" className={button} disabled={!!feed.runningTaskId} onClick={() => act(() => runFeed(feed.id))}>
-          <RotateCw className={cx("size-4", feed.runningTaskId && "animate-spin")} />
-          {t("channel.refresh")}
-        </button>
-        <button type="button" className={button} onClick={() => act(() => updateFeed(feed.id, { enabled: !feed.enabled }))}>
-          {feed.enabled ? <Pause className="size-4" /> : <Play className="size-4" />}
-          {feed.enabled ? t("channel.pause") : t("channel.resume")}
-        </button>
+        {feed.archived ? (
+          <button type="button" className={button} onClick={() => act(() => archiveFeed(feed.id, false))}>
+            <ArchiveRestore className="size-4" />
+            {t("agentMenu.restore")}
+          </button>
+        ) : (
+          <>
+            <button type="button" className={button} disabled={!!feed.runningTaskId} onClick={() => act(() => runFeed(feed.id))}>
+              <RotateCw className={cx("size-4", feed.runningTaskId && "animate-spin")} />
+              {t("channel.refresh")}
+            </button>
+            <button type="button" className={button} onClick={() => act(() => updateFeed(feed.id, { enabled: !feed.enabled }))}>
+              {feed.enabled ? <Pause className="size-4" /> : <Play className="size-4" />}
+              {feed.enabled ? t("channel.pause") : t("channel.resume")}
+            </button>
+          </>
+        )}
         <button
           type="button"
           className={cx(button, "text-danger")}
