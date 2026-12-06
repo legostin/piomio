@@ -1,6 +1,7 @@
 // sandboxRun (sandbox-run.ts): project commands (a project's setup) under @anthropic-ai/sandbox-runtime — writes only
 // in the worktree and temp, network only through the hub's proxy, a time limit, and never unsandboxed.
 import { describe, expect, it } from "vitest";
+import { spawnSync } from "node:child_process";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync } from "node:fs";
@@ -9,6 +10,11 @@ import { join } from "node:path";
 import { sandboxRun } from "../src/sandbox-run.ts";
 
 const supported = process.platform === "darwin" || process.platform === "linux";
+// The sandbox's seccomp layer makes a user namespace inside bubblewrap's. Some Linux hosts refuse that whatever their
+// sysctls say (GitHub's hosted runners do): there a command cannot start sandboxed, so it does not run at all.
+const nests =
+  process.platform !== "linux" ||
+  spawnSync("bwrap", ["--unshare-user", "--cap-drop", "ALL", "--ro-bind", "/", "/", "--proc", "/proc", "unshare", "-U", "-r", "true"], { stdio: "ignore" }).status === 0;
 
 function place() {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "owl-sbx-")));
@@ -20,7 +26,7 @@ function place() {
 }
 
 describe.skipIf(!supported)("sandboxRun", () => {
-  it("writes inside cwd", async () => {
+  it.skipIf(!nests)("writes inside cwd", async () => {
     const p = place();
     const r = await sandboxRun({ command: "echo built > out.txt && echo done", cwd: p.cwd, allowWrite: [p.cwd], denyRead: [], timeoutMs: 30_000 });
     expect(r.code, r.output).toBe(0);
@@ -36,7 +42,7 @@ describe.skipIf(!supported)("sandboxRun", () => {
     expect(existsSync(join(p.outside, "bad.txt"))).toBe(false);
   });
 
-  it("times out and kills the tree", async () => {
+  it.skipIf(!nests)("times out and kills the tree", async () => {
     const p = place();
     const started = Date.now();
     const r = await sandboxRun({ command: "sleep 30 & sleep 30; echo never", cwd: p.cwd, allowWrite: [p.cwd], denyRead: [], timeoutMs: 1_500 });
@@ -45,7 +51,7 @@ describe.skipIf(!supported)("sandboxRun", () => {
     expect(Date.now() - started).toBeLessThan(15_000);
   });
 
-  it("network goes only through the given proxy", async () => {
+  it.skipIf(!nests)("network goes only through the given proxy", async () => {
     const p = place();
     const seen: string[] = [];
     // The hub's egress proxy stands in: it answers plain HTTP requests itself and records their hosts.
@@ -75,6 +81,14 @@ describe.skipIf(!supported)("sandboxRun", () => {
     } finally {
       server.close();
     }
+  });
+
+  it.skipIf(nests)("a host that refuses the sandbox's namespaces never runs the command", async () => {
+    const p = place();
+    const marker = join(p.cwd, "ran.txt");
+    const r = await sandboxRun({ command: `echo ran > ${marker}`, cwd: p.cwd, allowWrite: [p.cwd], denyRead: [], timeoutMs: 30_000 });
+    expect(r.code).not.toBe(0);
+    expect(existsSync(marker)).toBe(false);
   });
 
   it("no sandbox → throws, never runs", async () => {
