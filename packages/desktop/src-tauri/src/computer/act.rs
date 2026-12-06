@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use super::ax::El;
 use super::keys::{self, MenuKey};
+use super::tree::{self, Node};
 use crate::pio::control::{Combo, KeyName};
 
 type CGEventRef = *const c_void;
@@ -250,8 +251,132 @@ pub fn type_text(pid: i32, app: &El, target: Option<&El>, window: Option<u32>, t
   if text.contains('\n') || text.contains('\r') {
     return Err("refused: this field takes text only as key presses, and a line break there is the Return key; type it line by line and use computer_key for Return".into());
   }
-  text_events(pid, text);
+  // Keys go to whatever has the keyboard, not to the field named: never into a password field.
+  if app.element("AXFocusedUIElement").is_some_and(|f| super::tree::secure(&f.role(), &f.subrole())) {
+    return Err("refused: a password field is the person's to fill".into());
+  }
+  // A Tab among the keys may carry the keyboard into a password field: what follows it is not typed there.
+  for (i, piece) in pieces(text).into_iter().enumerate() {
+    if i > 0 {
+      std::thread::sleep(Duration::from_millis(80));
+      if app.element("AXFocusedUIElement").is_some_and(|f| super::tree::secure(&f.role(), &f.subrole())) {
+        return Err("refused: a password field is the person's to fill".into());
+      }
+    }
+    text_events(pid, piece);
+  }
   Ok(How::Event)
+}
+
+/// A text typed as keys, cut after every key that may move the keyboard to another field (Tab, Return): where it is
+/// then is looked at before the next piece.
+pub fn pieces(text: &str) -> Vec<&str> {
+  text.split_inclusive(['\t', '\n', '\r']).collect()
+}
+
+/// What `secret.type` types from the vault (`ComputerSecretField`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Secret {
+  Password,
+  Username,
+  Totp,
+}
+
+impl Secret {
+  pub fn parse(s: &str) -> Option<Secret> {
+    match s {
+      "password" => Some(Secret::Password),
+      "username" => Some(Secret::Username),
+      "totp" => Some(Secret::Totp),
+      _ => None,
+    }
+  }
+}
+
+/// May a secret of this kind go into `field` (the control named, else the one with the keyboard)? A password only
+/// into a password field: it never goes where it can be read back. A user name or a one-time code only into a plain
+/// text field. None of the refusals says what was to be typed.
+pub fn secret_field<N: Node>(what: Secret, field: Option<&N>) -> Result<(), String> {
+  let Some(f) = field else { return Err("refused: no field has the keyboard; name the field (ref)".into()) };
+  let (role, subrole) = (f.role(), f.subrole());
+  let is = tree::kind(&role, &subrole).unwrap_or("no field");
+  match (what, tree::secure(&role, &subrole)) {
+    (Secret::Password, true) => Ok(()),
+    (Secret::Password, false) => Err(format!("refused: a password goes only into a password field, and this is {is}: it could be read back there")),
+    (_, true) => Err("refused: this is a password field: only the password goes there".into()),
+    (_, false) if matches!(is, "text field" | "combo box") => Ok(()),
+    (_, false) => Err(format!("refused: a user name or a one-time code goes into a text field, and this is {is}")),
+  }
+}
+
+/// Did a field change between two looks at it? When it cannot be looked at, the app's own yes is taken.
+fn moved(before: &Option<String>, after: &Option<String>) -> bool {
+  after.is_none() || before != after
+}
+
+/// Did setting a field's whole value take? `want`: what a look at it would say now.
+fn taken(before: &Option<String>, after: &Option<String>, want: &str) -> bool {
+  after.as_deref() == Some(want) || moved(before, after)
+}
+
+/// Types a secret from the vault into a field (after focusing `target`, when one is named), after `secret_field`
+/// said it may go there. Three ways, in this order, each tried only when the one before did not take: the field's
+/// whole value, text inserted where the caret is, key events that carry the characters, posted to the app. A
+/// password field is never read: only how many characters it holds says whether a way took. Nothing here writes
+/// `text` anywhere but into the field, and no refusal repeats it.
+pub fn type_secret(pid: i32, app: &El, target: Option<&El>, window: Option<u32>, text: &str, what: Secret) -> Result<How, String> {
+  if let Some(t) = target {
+    secret_field(what, Some(t))?;
+    focus(pid, t, window)?;
+    std::thread::sleep(Duration::from_millis(60));
+  }
+  let field = target.cloned().or_else(|| app.element("AXFocusedUIElement"));
+  secret_field(what, field.as_ref())?;
+  let Some(f) = field else { return Err("refused: no field has the keyboard; name the field (ref)".into()) };
+  let secure = what == Secret::Password;
+  let look = |f: &El| if secure { f.number("AXNumberOfCharacters").map(|n| (n as u64).to_string()) } else { f.text("AXValue") };
+  let want = if secure { text.encode_utf16().count().to_string() } else { text.to_string() };
+  let before = look(&f);
+  if f.settable("AXValue") && f.set_text("AXValue", text) && taken(&before, &look(&f), &want) {
+    return Ok(How::Ax);
+  }
+  let before = look(&f);
+  if f.settable("AXSelectedText") && f.set_text("AXSelectedText", text) && moved(&before, &look(&f)) {
+    return Ok(How::Ax);
+  }
+  if !stays(text) {
+    return Err(MOVES.into());
+  }
+  // Keys go to whatever has the keyboard, not to the field named: a click posted to an app behind others may not
+  // have moved it. It has to be a field this kind of secret may go into, or nothing is typed.
+  let has = app.element("AXFocusedUIElement");
+  if target.is_some() && (has.is_none() || secret_field(what, has.as_ref()).is_err()) {
+    return Err(UNFOCUSED.into());
+  }
+  let before = look(&f);
+  text_events(pid, text);
+  std::thread::sleep(Duration::from_millis(150));
+  // Where the field says how much it holds and that did not change, the keys went nowhere: an app behind others may
+  // not take them. Said, so the agent does not go on as if it had signed in.
+  if before.is_some() && look(&f) == before {
+    return Err(UNTAKEN.into());
+  }
+  Ok(How::Event)
+}
+
+/// The field named did not get the keyboard, so keys would land in another control.
+pub const UNFOCUSED: &str = "refused: the field did not take the keyboard while the app is behind others, so nothing was typed";
+
+/// The field took the secret no way an app behind others offers.
+pub const UNTAKEN: &str = "refused: the field did not take the text while the app is behind others";
+
+/// Why a secret with a Tab or a Return in it is not typed as keys.
+pub const MOVES: &str = "refused: this field takes text only as key presses, and the secret has a Tab or a line break in it: typed as keys, the rest would go into another field";
+
+/// Typed as keys, does all of a secret stay in the field it began in? Not with a Tab, a Return or another control
+/// key in it: what follows would land in the next field, where it may be read.
+pub fn stays(text: &str) -> bool {
+  !text.chars().any(char::is_control)
 }
 
 fn title(e: &El) -> String {
@@ -449,5 +574,111 @@ pub fn plain_char(c: &Combo) -> Option<char> {
   match c.key {
     KeyName::Char(ch) if c.mods.is_empty() => Some(ch),
     _ => None,
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::super::guard::{self, Open};
+  use super::super::tree::tests::Fake;
+  use super::*;
+
+  fn plain() -> Fake {
+    Fake::new("AXTextField").title("User name")
+  }
+
+  fn password() -> Fake {
+    Fake::new("AXTextField").sub("AXSecureTextField").title("Password")
+  }
+
+  #[test]
+  fn reads_what_kind_of_secret_is_asked_for() {
+    assert_eq!(Secret::parse("password"), Some(Secret::Password));
+    assert_eq!(Secret::parse("username"), Some(Secret::Username));
+    assert_eq!(Secret::parse("totp"), Some(Secret::Totp));
+    assert_eq!(Secret::parse("Password"), None);
+    assert_eq!(Secret::parse(""), None);
+  }
+
+  #[test]
+  fn a_password_goes_only_into_a_password_field() {
+    assert_eq!(secret_field(Secret::Password, Some(&password())), Ok(()));
+    assert_eq!(secret_field(Secret::Password, Some(&Fake::new("AXSecureTextField"))), Ok(()));
+    // Anywhere else it could be read back: a plain field, a search field, a text area, a button, nothing at all.
+    let no = secret_field(Secret::Password, Some(&plain())).unwrap_err();
+    assert_eq!(no, "refused: a password goes only into a password field, and this is text field: it could be read back there");
+    for other in [Fake::new("AXTextField").sub("AXSearchField"), Fake::new("AXTextArea"), Fake::new("AXComboBox"), Fake::new("AXButton"), Fake::new("AXGroup"), Fake::new("AXWebArea")] {
+      assert!(secret_field(Secret::Password, Some(&other)).unwrap_err().starts_with("refused: a password goes only into a password field"), "{}", other.role);
+    }
+    assert_eq!(secret_field::<Fake>(Secret::Password, None), Err("refused: no field has the keyboard; name the field (ref)".into()));
+  }
+
+  #[test]
+  fn a_user_name_and_a_code_go_only_into_a_plain_text_field() {
+    for what in [Secret::Username, Secret::Totp] {
+      assert_eq!(secret_field(what, Some(&plain())), Ok(()));
+      assert_eq!(secret_field(what, Some(&Fake::new("AXComboBox"))), Ok(()));
+      assert_eq!(secret_field(what, Some(&password())), Err("refused: this is a password field: only the password goes there".into()));
+      assert_eq!(secret_field(what, Some(&Fake::new("AXSecureTextField"))), Err("refused: this is a password field: only the password goes there".into()));
+      // Not a search field (it would send it), a text area, or what is no field.
+      for other in [Fake::new("AXTextField").sub("AXSearchField"), Fake::new("AXTextArea"), Fake::new("AXButton"), Fake::new("AXGroup")] {
+        assert!(secret_field(what, Some(&other)).unwrap_err().starts_with("refused: a user name or a one-time code goes into a text field"), "{}", other.role);
+      }
+      assert!(secret_field::<Fake>(what, None).is_err());
+    }
+  }
+
+  #[test]
+  fn a_secret_is_never_typed_into_an_app_of_the_five_kinds_or_a_closed_one() {
+    const OWN: &str = "ai.piomio.app";
+    let app = |id: &str, open: &Open| guard::check_plain(id, "It", OWN, open, "secrets are not typed into");
+    assert_eq!(app("com.tinyspeck.slackmacgap", &Open::default()), Ok(()));
+    // Opened or not: a terminal would show it as plain typing; a browser has the agents' own way.
+    for (id, kind) in [("com.apple.Terminal", "terminals"), ("com.apple.Safari", "browsers"), ("com.microsoft.VSCode", "editors"), ("com.apple.systempreferences", "settings"), ("com.openai.chat", "assistants")] {
+      assert!(app(id, &Open::default()).is_err(), "{id}");
+      assert_eq!(app(id, &Open::all()), Err(format!("refused: secrets are not typed into It ({kind})")));
+    }
+    for id in [OWN, "com.apple.Passwords", "com.apple.SecurityAgent", ""] {
+      assert!(app(id, &Open::all()).unwrap_err().starts_with("closed: "), "{id}");
+    }
+  }
+
+  #[test]
+  fn a_secret_typed_as_keys_has_no_key_that_leaves_the_field() {
+    assert!(stays("hunter2 with spaces & ünïcode"));
+    for moving in ["ann\thunter2", "hunter2\n", "a\rb", "a\u{1b}b"] {
+      assert!(!stays(moving));
+    }
+    // The refusal says nothing of the secret.
+    assert!(!MOVES.contains("hunter2"));
+  }
+
+  #[test]
+  fn text_typed_as_keys_is_cut_where_the_keyboard_may_move() {
+    assert_eq!(pieces("ann@example.com"), vec!["ann@example.com"]);
+    assert_eq!(pieces("ann\thunter2"), vec!["ann\t", "hunter2"]);
+    assert_eq!(pieces("a\tb\nc\r\nd"), vec!["a\t", "b\n", "c\r", "\n", "d"]);
+    assert_eq!(pieces("ann\t"), vec!["ann\t"]);
+    assert_eq!(pieces(""), Vec::<&str>::new());
+  }
+
+  #[test]
+  fn a_way_of_typing_took_when_the_field_says_so_or_cannot_say() {
+    let s = |v: &str| Some(v.to_string());
+    // The whole value: the field holds what was wanted (even when it did before), or it changed at all.
+    assert!(taken(&s("0"), &s("8"), "8"));
+    assert!(taken(&s("8"), &s("8"), "8"));
+    assert!(taken(&s("3"), &s("9"), "8"));
+    // Nothing changed and it is not what was wanted: the next way is tried.
+    assert!(!taken(&s("0"), &s("0"), "8"));
+    assert!(!taken(&s("old"), &s("old"), "ann@example.com"));
+    // A field that does not say what it holds: the app's own yes is taken, so nothing is typed twice.
+    assert!(taken(&s("0"), &None, "8"));
+    assert!(taken(&None, &None, "8"));
+    // Inserted at the caret: only a change says it took.
+    assert!(moved(&s("0"), &s("8")));
+    assert!(!moved(&s("5"), &s("5")));
+    assert!(moved(&None, &s("5")));
+    assert!(moved(&s("5"), &None));
   }
 }

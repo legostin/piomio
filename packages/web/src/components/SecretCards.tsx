@@ -8,6 +8,7 @@ import type { MessagePart, PluginSetupView, SecretRequest, VaultState } from "@p
 import { api, errorText } from "../lib/api";
 import { useStore } from "../lib/store";
 import { openOutside } from "../lib/native";
+import { loginPrivacy } from "../lib/secret-login";
 import { hubEvents, session } from "../state/app";
 import { usePluginRegistry } from "../plugins/slots";
 import { PluginBoundary } from "../plugins/boundary";
@@ -105,8 +106,11 @@ export function SecretInput({
   );
 }
 
-/** A website's login: the username (filled in when the agent knows it) and the password, kept for that site only. */
-function LoginInput({ domain, username: known, exists, onSave }: { domain: string; username?: string; exists?: boolean; onSave: (v: { username: string; password: string }) => Promise<void> }) {
+/**
+ * A login: the username (filled in when the agent knows it) and the password, kept for one site or one app of a Mac
+ * only. `privacy` says which, and who types it there.
+ */
+function LoginInput({ privacy, username: known, exists, onSave }: { privacy: string; username?: string; exists?: boolean; onSave: (v: { username: string; password: string }) => Promise<void> }) {
   const [username, setUsername] = useState(known ?? "");
   const [password, setPassword] = useState("");
   const [shown, setShown] = useState(false);
@@ -169,7 +173,7 @@ function LoginInput({ domain, username: known, exists, onSave }: { domain: strin
       </div>
       {error && <div className="text-xs text-danger">{error}</div>}
       <div className="flex items-center gap-1.5 text-xs text-muted">
-        <ShieldCheck className="size-3.5 shrink-0" /> {t("secret.login.privacy", { domain })}
+        <ShieldCheck className="size-3.5 shrink-0" /> {privacy}
       </div>
     </form>
   );
@@ -235,6 +239,12 @@ function Hint({ hint, link }: { hint?: string; link?: string }) {
   );
 }
 
+/** Where a login is kept for and who types it there (a site: the browser; a Mac's app: computer use). */
+function loginText(login: NonNullable<SecretRequest["login"]>): string {
+  const { key, params } = loginPrivacy(login);
+  return t(key, params);
+}
+
 /** A secret the assistant asked for (hub_secret_request). */
 export function SecretRequestCard({ part }: { part: Extract<MessagePart, { type: "secret_request" }> }) {
   const [req, setReq] = useState<SecretRequest | null>(null);
@@ -264,7 +274,7 @@ export function SecretRequestCard({ part }: { part: Extract<MessagePart, { type:
             {req?.exists && <div className="text-xs text-muted">{t("secret.replaceHint")}</div>}
             {req?.login ? (
               <LoginInput
-                domain={req.login.domain}
+                privacy={loginText(req.login)}
                 username={req.login.username}
                 exists={req.exists}
                 onSave={async (v) => setReq(await api.post<SecretRequest>(`/api/secret-requests/${encodeURIComponent(part.requestId)}`, v))}

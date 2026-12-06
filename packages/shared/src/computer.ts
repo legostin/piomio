@@ -1,8 +1,22 @@
 // Computer use: what the desktop app on a Mac answers over its socket (packages/desktop/src-tauri/src/computer/), as
-// the hub, a node and the `computer` plugin see it. Spec: docs/superpowers/specs/2026-11-27-computer-use-design.md
+// the hub, a node and the `computer` plugin see it. Specs: docs/superpowers/specs/2026-11-27-computer-use-design.md,
+// 2026-11-30-computer-use-access-design.md (sign-ins, asking the person, the switches)
 
 /** Why no agent works in an app: a terminal, Piomio itself, a place for secrets, the system's own prompts, another assistant's app. */
 export type ClosedWhy = "terminal" | "self" | "secrets" | "system" | "agent";
+
+/**
+ * A kind of app closed to agents, or only looked at, that the person may open on a Mac (off by default): their own
+ * browsers, code editors, System Settings, terminals, other assistants' apps. Piomio itself, the system's prompts and
+ * the places for passwords have no switch.
+ */
+export type ComputerOpen = "browsers" | "editors" | "settings" | "terminals" | "assistants";
+export const COMPUTER_OPEN: readonly ComputerOpen[] = ["browsers", "editors", "settings", "terminals", "assistants"];
+
+/** `limits.get` / `limits.set`: the kinds the person opened on this Mac. */
+export interface ComputerLimits {
+  open: ComputerOpen[];
+}
 
 export interface ComputerWindow {
   id: number;
@@ -10,7 +24,10 @@ export interface ComputerWindow {
   minimized: boolean;
 }
 
-/** An app by its bundle id. `readOnly`: agents may look and read there, not act (browsers, code editors, System Settings). */
+/**
+ * An app by its bundle id. `readOnly`: agents may look and read there, not act (browsers, code editors, System Settings).
+ * `kind`: the switch the app belongs to, open or not; an open kind's apps carry neither `closed` nor `readOnly`.
+ */
 export interface ComputerApp {
   id: string;
   name: string;
@@ -18,6 +35,7 @@ export interface ComputerApp {
   running: boolean;
   closed?: ClosedWhy;
   readOnly?: true;
+  kind?: ComputerOpen;
   windows: ComputerWindow[];
 }
 
@@ -75,7 +93,7 @@ export interface ComputerKeyInfo {
 
 /** What is at a point of the screen's last picture: the app there and, when one can be read, the control. */
 export interface ComputerScreenAt {
-  app?: { id: string; name: string; closed?: ClosedWhy; readOnly?: true };
+  app?: { id: string; name: string; closed?: ClosedWhy; readOnly?: true; kind?: ComputerOpen };
   element?: ComputerElement;
 }
 
@@ -149,6 +167,38 @@ export interface ComputerTeachRecording {
 /** The version of the app's methods that can record what the person shows (`teach.*`, `record.take`). */
 export const COMPUTER_TEACH_VERSION = 2;
 
+/** What `secret.type` types: a password goes only into a secure field, a username or a one-time code only into a plain one. */
+export type ComputerSecretField = "password" | "username" | "totp";
+
+/**
+ * An agent's request for the person's hands on a Mac. "waiting": the bar is up; "done" / "cannot": the person
+ * answered and the answer is not yet taken; "off": none.
+ */
+export type ComputerAskState = "waiting" | "done" | "cannot" | "off";
+
+/** `ask.poll`: answers on a change or after 1 s. `steps` counts what the person did in the named app. */
+export interface ComputerAskPoll {
+  seq: number;
+  state: ComputerAskState;
+  steps: number;
+}
+
+/**
+ * `ask.take`: the answered request, handed out once. `steps`: what the person did in the named app meanwhile (none
+ * when no app was named or the app is closed to agents; in an app of a ComputerOpen kind never what they typed).
+ */
+export interface ComputerAskResult {
+  id: string;
+  state: "done" | "cannot";
+  app?: { id: string; name: string };
+  askedAt: number;
+  endedAt: number;
+  steps: ComputerStep[];
+}
+
+/** The version of the app's methods for sign-ins from the vault, asking the person and the switches (`secret.type`, `ask.*`, `limits.*`). */
+export const COMPUTER_ACCESS_VERSION = 3;
+
 export interface ComputerStatus {
   version: number;
   permissions: { screen: boolean; accessibility: boolean };
@@ -189,8 +239,32 @@ export const COMPUTER_METHODS = [
   "teach.end",
   "teach.take",
   "record.take",
+  // Since version 3 (COMPUTER_ACCESS_VERSION). secret.type {app, ref?, text, field, screen?}: its params are never logged.
+  "secret.type",
+  "ask.begin",
+  "ask.poll",
+  "ask.end",
+  "ask.take",
+  "limits.get",
+  "limits.set",
+  // send {app, text} → {sent, held?}: Return in an app of the five kinds, pressed only when the field that has the
+  // keyboard holds exactly `text` (a terminal: its whole last line). `act` and `screen.act` refuse Return there.
+  "send",
 ] as const;
 export type ComputerMethod = (typeof COMPUTER_METHODS)[number];
+
+/**
+ * The methods only the hub's own computer plugin calls, whatever permission another plugin was granted: they flip
+ * the person's switches, type a secret, put a request to the person on the Mac's screen, send a line. The same goes
+ * for `person: true` in a call's params (the person's own hand from the live view, which the Mac holds to fewer rules).
+ */
+export const COMPUTER_OWN_METHODS: readonly ComputerMethod[] = ["limits.set", "secret.type", "ask.begin", "ask.poll", "ask.end", "ask.take", "send"];
+
+/** `send`'s answer: `held` is what the field holds when it is not the line asked for (nothing was pressed). */
+export interface ComputerSent {
+  sent: boolean;
+  held?: string;
+}
 
 export function isComputerMethod(m: unknown): m is ComputerMethod {
   return typeof m === "string" && (COMPUTER_METHODS as readonly string[]).includes(m);

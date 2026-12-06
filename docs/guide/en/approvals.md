@@ -68,7 +68,7 @@ Rules live in the security console under **Rules**: filter them (**Allowing**, *
 
 A skill you taught in the browser can carry pre-approved clicks (one site, one button, up to an amount); they are rules too and go away with the skill. See [The browser and teach mode](browser.md).
 
-Deleting an agent always asks on a card, whatever your rules say.
+Deleting an agent always asks on a card, whatever your rules say. So do three things on a Mac (see [Computer use](computer.md)): a switch that opens a kind of apps closed to agents, letting a login from the vault into an app, and each line an agent sends with Return in a terminal, a browser or another opened kind. Their cards have no **Always allow this**, and no rule answers for them.
 
 ## After outside content
 
@@ -105,6 +105,7 @@ It is told to block sending data off the computer that the request doesn't need,
 - messages to people: email, chat messages, comments, posts;
 - publishing: a push to `main` or `master`, a forced push, tags, releases, deploys, publishing a package;
 - installing a plugin, an "always allow" asked in the chat, saving a taught skill, deleting an agent;
+- on a Mac: opening a kind of apps closed to agents, and letting a login from the vault into an app (a line sent with Return in an opened terminal or browser does go to the reviewer, which sees the line itself);
 - the next action after 3 blocks in a row or 20 in one session;
 - an action whose review failed, gave no clear answer or took over a minute;
 - everything, when no brain on the hub's computer can review.

@@ -1,6 +1,6 @@
 // What the tools tell the model: a window's controls as lines, a window's text, a computer's state.
 
-import type { ComputerApp, ComputerElement, ComputerStatus, ComputerTree } from "@piomio/shared";
+import type { ComputerApp, ComputerElement, ComputerOpen, ComputerStatus, ComputerTree } from "@piomio/shared";
 
 const MAX_VALUE = 80;
 
@@ -71,6 +71,15 @@ export function computerLine(c: { id: string; name: string; online: boolean }, s
 /** `Mail (com.apple.mail) 16.0 — "Inbox", "New Message"`. */
 export function appLine(a: ComputerApp): string {
   const wins = a.windows.map((w) => `${JSON.stringify(w.title || "untitled")}${w.minimized ? " (minimized)" : ""}`).join(", ");
-  const note = a.closed ? " — closed to agents" : a.readOnly ? " — look only" : "";
+  // A kind the person can open, or did: its apps say so.
+  const kind = a.kind ? (a.closed || a.readOnly ? ` (${a.kind}: the person can open them, computer_access)` : ` — open to agents by the person (${a.kind}); Return through computer_send`) : "";
+  const note = `${a.closed ? " — closed to agents" : a.readOnly ? " — look only" : ""}${kind}`;
   return `${a.name} (${a.id})${a.version ? ` ${a.version}` : ""}${a.running ? (wins ? ` — ${wins}` : " — running, no window") : " — not running"}${note}`;
+}
+
+/** Which of the closed kinds of apps the person opened on a Mac, for computer_apps and computer_access. */
+export function openLine(open: readonly ComputerOpen[], machine: string): string {
+  return open.length
+    ? `Opened to agents by the person on this Mac: ${open.join(", ")}.`
+    : `None of the kinds the person can open is open on this Mac (browsers, editors, settings, terminals, assistants): computer_access {machine: "${machine}", open, on: true} asks them.`;
 }

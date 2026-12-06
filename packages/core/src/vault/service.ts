@@ -25,13 +25,15 @@ export interface AccessRequest {
   agentId?: string;
   tool?: string;
   domain?: string;
+  /** The Mac app a login is about to be typed into (its bundle id): the item's scope must name it. */
+  app?: string;
 }
 
 /** Associated data of the wrapped data key. It predates the Piomio name and stays: another label would make
  * every existing vault reject its own passphrase. */
 const DEK_LABEL = "openbot-vault-dek";
 
-const DEFAULT_SCOPE: VaultScope = { domains: [], plugins: [], agents: [], tools: [], mode: "auto", revealToModel: false };
+const DEFAULT_SCOPE: VaultScope = { domains: [], apps: [], plugins: [], agents: [], tools: [], mode: "auto", revealToModel: false };
 
 /** How long lookups of the same missing item by the same actor are counted instead of logged one by one. */
 export const NOT_FOUND_QUIET_MS = 3600_000;
@@ -201,11 +203,13 @@ export class VaultService {
   }
 
   private metaFrom(r: any): VaultItemMeta {
+    const scope = { ...DEFAULT_SCOPE, ...json<Partial<VaultScope>>(r.scope, {}) };
     return {
       id: r.id,
       type: r.type,
       name: r.name,
-      scope: { ...DEFAULT_SCOPE, ...json<Partial<VaultScope>>(r.scope, {}) },
+      // An item stored before logins could name apps names none.
+      scope: { ...scope, apps: appList(scope.apps) },
       hints: json<Record<string, string>>(r.hints, {}),
       createdAt: r.created_at,
       updatedAt: r.updated_at,
@@ -230,14 +234,20 @@ export class VaultService {
     return { ...this.metaFrom(r), fields };
   }
 
+  /**
+   * Store an item, replacing one with the same id. The scope is the one given (what it leaves out is the default),
+   * except the apps a login may be typed into: a save that does not name them keeps the stored ones, so a form that
+   * knows nothing of apps (the console's, a plugin's) does not take them away.
+   */
   upsert(input: { id?: string; type: VaultItemType; name: string; fields: Record<string, string>; scope?: Partial<VaultScope>; hints?: Record<string, string> }): VaultItemMeta {
     const id = input.id ?? (slugId(input.name) || newId("v_"));
     if (!VAULT_ID.test(id)) throw new VaultError("invalid", "vault.badId", { id: id.slice(0, 80) });
     const key = this.requireKey();
-    const existing = this.db.prepare("select id, created_at from vault_items where id = ?").get(id) as { id: string; created_at: string } | undefined;
+    const existing = this.db.prepare("select id, created_at, scope from vault_items where id = ?").get(id) as { id: string; created_at: string; scope: string } | undefined;
     const now = nowIso();
     const defaultScope: Partial<VaultScope> = input.type === "login" ? { plugins: ["browser"] } : {};
     const scope = { ...DEFAULT_SCOPE, ...defaultScope, ...(input.scope ?? {}) };
+    scope.apps = appList(input.scope?.apps ?? (existing ? json<Partial<VaultScope>>(existing.scope, {}).apps : undefined));
     const hints = input.hints ?? defaultHints(input.type, input.fields);
     const secret = JSON.stringify(sealJson(key, input.fields, `item:${id}`));
     if (existing) {
@@ -257,7 +267,9 @@ export class VaultService {
   updateScope(id: string, scope: Partial<VaultScope>): VaultItemMeta {
     const m = this.getMeta(id);
     if (!m) throw new VaultError("not_found", "vault.notFound", { id });
-    this.db.prepare("update vault_items set scope = ?, updated_at = ? where id = ?").run(JSON.stringify({ ...m.scope, ...scope }), nowIso(), id);
+    const next = { ...m.scope, ...scope };
+    next.apps = appList(next.apps);
+    this.db.prepare("update vault_items set scope = ?, updated_at = ? where id = ?").run(JSON.stringify(next), nowIso(), id);
     this.refreshRedactor();
     this.changed(id);
     return this.getMeta(id)!;
@@ -295,6 +307,16 @@ export class VaultService {
         deny("vault.scope.domain", { domain: req.domain });
       }
     }
+    // A login kept for places (sites, apps) is typed only there: a plugin that asks for it says where, and that place
+    // is checked above and below. One that names no place (a service's own credentials) is the plugin's as before.
+    const placed = s.domains.length > 0 || s.apps.length > 0 || !!meta.hints.url;
+    if (meta.type === "login" && placed && req.pluginId && req.domain === undefined && req.app === undefined) deny("vault.scope.place", {});
+    // Typing into an app of a Mac: only a login, and only into an app its scope names. Unlike domains, a login that
+    // names no app is typed into none.
+    if (req.app !== undefined) {
+      const app = String(req.app).trim().toLowerCase();
+      if (meta.type !== "login" || !app || !s.apps.some((a) => a.toLowerCase() === app)) deny("vault.scope.app", { app: String(req.app).slice(0, 200) });
+    }
     const item = this.read(id);
     this.onAccess({ actor: req.actor, itemId: id, allowed: true });
     return item.fields;
@@ -319,6 +341,16 @@ export class VaultService {
     }
     this.redactor.setSecrets(secrets);
   }
+}
+
+/** Bundle ids as a scope keeps them: strings, trimmed, each once (compared without case, kept as written). */
+function appList(apps: unknown): string[] {
+  const out: string[] = [];
+  for (const a of Array.isArray(apps) ? apps : []) {
+    const id = typeof a === "string" ? a.trim() : "";
+    if (id && !out.some((x) => x.toLowerCase() === id.toLowerCase())) out.push(id);
+  }
+  return out;
 }
 
 export function refToId(ref: string): string {

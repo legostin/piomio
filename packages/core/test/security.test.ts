@@ -3,7 +3,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Rule, ToolDescriptor } from "@piomio/shared";
-import { decide, extractTargets, suggestRule, type PolicyInput } from "../src/policy/engine.ts";
+import { BACKGROUND_ALWAYS_ALLOWED, decide, extractTargets, NO_RULE_TOOLS, skillRuleNote, suggestRule, type PolicyInput } from "../src/policy/engine.ts";
 import { Redactor } from "../src/vault/redact.ts";
 import { NOT_FOUND_QUIET_MS, VaultService, VaultError, type VaultAccessEntry } from "../src/vault/service.ts";
 import { AuditLog } from "../src/audit.ts";
@@ -154,6 +154,61 @@ describe("policy engine", () => {
     expect(decide(base({ tool: fetch, input: leak, tainted: true, egress: "attacker.example" }), [forHost], (t) => t === "attacker.example").decision).toBe("allow");
   });
 
+  it("no rule answers for computer_access, hub_secret_app and computer_send, whatever made it and however it is written", () => {
+    expect([...NO_RULE_TOOLS].sort()).toEqual(["computer_access", "computer_send", "hub_secret_app"]);
+    // The rule "always allow computer" already makes (hub_permission_always): every tool of the plugin.
+    const family = rule({ id: "family", tool: "computer_*", createdVia: "chat", note: "the person's own words in the chat" });
+    const inputs: Record<string, unknown> = {
+      computer_access: { machine: "mac", open: "terminals", on: true },
+      computer_send: { text: "rm -rf ~/Documents", description: "Tidy up" },
+      hub_secret_app: { vault: "login-slack.com", app: "com.tinyspeck.slackmacgap", machine: "mac" },
+    };
+    for (const name of NO_RULE_TOOLS) {
+      const call = (over: Partial<PolicyInput> = {}) => base({ tool: tool(name, "external"), input: inputs[name], ...over });
+      // Before this change the family rule let the plugin's two through; an ordinary tool of the family still passes.
+      expect(decide(call(), [family], unknownTargets), name).toMatchObject({ decision: "ask" });
+      expect(decide(call(), [family], unknownTargets).ruleId, name).toBeUndefined();
+      const origins: Array<Partial<Rule>> = [
+        { tool: name, createdVia: "approval" },
+        { tool: name, createdVia: "telegram" },
+        { tool: name, createdVia: "console", note: "made by hand" },
+        { tool: name, createdVia: "chat" },
+        { tool: name, createdVia: "skill", note: skillRuleNote("sign-in") },
+        { tool: name, agentId: "assistant", createdVia: "approval" },
+        { tool: "*", createdVia: "console" },
+        { tool: `${name.split("_")[0]}_*`, createdVia: "chat" },
+        { tool: `*${name.slice(-4)}`, createdVia: "console" },
+        { tool: name, createdVia: "approval", conditions: [{ field: "machine", op: "eq", value: "mac" }] },
+      ];
+      for (const o of origins) {
+        const r = rule({ id: "x", ...o });
+        for (const over of [{}, { tainted: true }, { initiative: 2 as const }, { background: true, initiative: 2 as const }, { profile: "strict" }, { asked: true }]) {
+          const d = decide(call(over), [r, family], () => true);
+          expect(d.decision, `${name} ${JSON.stringify(o)} ${JSON.stringify(over)}`).toBe("ask");
+          expect(d.ruleId).toBeUndefined();
+          expect(d.asked).toBeUndefined();
+        }
+        // A background run of a taught skill, its own pre-approval included: a card, never a yes.
+        expect(decide(call({ background: true, skillRun: true, skill: "sign-in" }), [r, family], () => true).decision).not.toBe("allow");
+        // A background run that may only suggest has nobody to ask.
+        expect(decide(call({ background: true }), [r, family], () => true).decision).toBe("deny");
+      }
+      // After outside content, a read that would carry data out is asked about too, rule or not.
+      expect(decide(call({ tool: tool(name, "read"), tainted: true, egress: "evil.example" }), [family, rule({ tool: name })], () => true).decision).toBe("ask");
+      // A deny rule still denies.
+      expect(decide(call(), [rule({ id: "d", tool: name, decision: "deny" })], unknownTargets)).toMatchObject({ decision: "deny", ruleId: "d" });
+    }
+    // The rest of the family is the rule's as before, and the person's own words still count for other tools.
+    expect(decide(base({ tool: tool("computer_click", "external"), input: { ref: "e1" } }), [family], unknownTargets)).toMatchObject({ decision: "allow", ruleId: "family" });
+    expect(decide(base({ asked: true }), [], unknownTargets)).toMatchObject({ decision: "allow", asked: true });
+  });
+
+  it("a background run may ask the person on their Mac (computer_ask_person), as it may notify", () => {
+    expect(BACKGROUND_ALWAYS_ALLOWED).toContain("computer_ask_person");
+    expect(decide(base({ background: true, tool: tool("computer_ask_person", "local-write"), input: { what: "Type the code from your phone" } }), [], unknownTargets).decision).toBe("allow");
+    expect(decide(base({ background: true, tool: tool("computer_type", "local-write"), input: { text: "x" } }), [], unknownTargets).decision).toBe("deny");
+  });
+
   it("suggests a rule narrowed by recipient or domain", () => {
     expect(suggestRule("mail_send", { to: "bob@example.com" }, "assistant")).toMatchObject({ tool: "mail_send", agentId: "assistant", conditions: [{ field: "to", op: "eq", value: "bob@example.com" }] });
     expect(suggestRule("web_post", { url: "https://api.example.com/x" }).conditions).toEqual([{ field: "url", op: "domain", value: "api.example.com" }]);
@@ -254,6 +309,84 @@ describe("vault", () => {
     v.updateScope("api", { plugins: ["web", "telegram"] });
     v.remove("nothing_here");
     expect(changes).toEqual([["api"], ["telegram_bot_token"], ["telegram_bot_token"], ["api"]]);
+    v.db.close();
+  });
+
+  it("types a login only into the apps its scope names: no app named, no app", () => {
+    const SLACK = "com.tinyspeck.slackmacgap";
+    // The audit as the hub keeps it (app.ts), with a redactor that knows no secret: the rows are clean by themselves.
+    const audit = new AuditLog(openDb(":memory:"), new Redactor());
+    const log: VaultAccessEntry[] = [];
+    const v = new VaultService(join(dir, "apps.db"), {
+      onAccess: (e) => {
+        log.push(e);
+        audit.append(e.actor, e.allowed ? "vault.access" : "vault.denied", e.itemId, e.reason ? { reason: e.reason } : undefined);
+      },
+    });
+    v.init("correct horse battery");
+    v.upsert({ id: "login-slack", type: "login", name: "Slack", fields: { username: "me@work.example", password: "pw-slack-123456" }, scope: { apps: [SLACK], plugins: ["computer"] } });
+    // A site's login the computer plugin was let at, with no app named: typed into none.
+    v.upsert({ id: "site", type: "login", name: "Site", fields: { url: "https://shop.example.com/login", username: "me", password: "pw-site-123456" }, scope: { plugins: ["browser", "computer"] } });
+    // Not a login: never typed into an app, whatever its scope says.
+    v.upsert({ id: "api", type: "secret", name: "API", fields: { value: "secret-value-1" }, scope: { apps: [SLACK], plugins: ["computer"] } });
+    expect(v.getMeta("site")!.scope.apps).toEqual([]);
+
+    const ask = (ref: string, app: string) => v.access(ref, { actor: "plugin:computer", pluginId: "computer", app });
+    expect(ask("vault://login-slack", SLACK)).toEqual({ username: "me@work.example", password: "pw-slack-123456" });
+    // Bundle ids are compared without case.
+    expect(ask("login-slack", "COM.TinySpeck.SlackMacGap").password).toBe("pw-slack-123456");
+    expect(() => ask("login-slack", "com.apple.mail")).toThrow(/vault:\/\/login-slack denied: this item is not for the app com\.apple\.mail/);
+    expect(() => ask("login-slack", "")).toThrow(VaultError);
+    expect(() => ask("site", SLACK)).toThrow(/not for the app/);
+    expect(() => ask("api", SLACK)).toThrow(/not for the app/);
+    // A plugin that names no place gets no login at all, though the item's scope lists it; a secret is not a login.
+    expect(() => v.access("login-slack", { actor: "plugin:computer", pluginId: "computer" })).toThrow(/names neither/);
+    expect(() => v.access("site", { actor: "plugin:browser", pluginId: "browser" })).toThrow(/names neither/);
+    expect(v.access("api", { actor: "plugin:computer", pluginId: "computer" })).toEqual({ value: "secret-value-1" });
+    // A login kept for no place (a service's own credentials, no site and no app) is its plugin's to read as before.
+    v.upsert({ id: "imap", type: "login", name: "Mailbox", fields: { username: "me", password: "pw-imap-123456" }, scope: { plugins: ["mailer"] } });
+    expect(v.access("imap", { actor: "plugin:mailer", pluginId: "mailer" })).toEqual({ username: "me", password: "pw-imap-123456" });
+    expect(() => v.access("imap", { actor: "plugin:computer", pluginId: "computer", app: SLACK })).toThrow(/outside the item's scope/);
+    // The other checks still hold: another plugin asking with the right app is outside the item's scope.
+    expect(() => v.access("login-slack", { actor: "plugin:web", pluginId: "web", app: SLACK })).toThrow(/outside the item's scope/);
+    try {
+      ask("login-slack", "com.apple.mail");
+    } catch (e) {
+      expect((e as VaultError).localized("ru")).toBe("Доступ к vault://login-slack запрещён: эта запись не для приложения com.apple.mail");
+    }
+
+    // Every refusal and every read is logged, and no row carries a value.
+    expect(log.filter((e) => e.allowed).map((e) => e.itemId)).toEqual(["login-slack", "login-slack", "api", "imap"]);
+    expect(log.filter((e) => !e.allowed)).toHaveLength(9);
+    const rows = JSON.stringify([log, audit.list({ limit: 100 })]);
+    for (const value of ["pw-slack-123456", "pw-site-123456", "pw-imap-123456", "secret-value-1", "me@work.example"]) expect(rows).not.toContain(value);
+    expect(audit.list({ action: "vault.denied", limit: 100 }).some((e) => /not for the app com\.apple\.mail/.test(String((e.data as { reason?: string })?.reason)))).toBe(true);
+    v.db.close();
+  });
+
+  it("a save that names no apps keeps the stored ones (the console's form); one that names them replaces them", () => {
+    const v = new VaultService(join(dir, "keep-apps.db"));
+    v.init("correct horse battery");
+    v.upsert({ id: "login-slack", type: "login", name: "Slack", fields: { username: "me", password: "pw-slack-123456" }, scope: { apps: ["com.tinyspeck.slackmacgap"], plugins: ["computer"] } });
+    // The scope the console's form sends: everything it knows, and no `apps`.
+    const form = { domains: ["slack.com"], plugins: ["browser", "computer"], agents: [], tools: [], mode: "auto" as const, revealToModel: false };
+    const saved = v.upsert({ id: "login-slack", type: "login", name: "Slack (work)", fields: { username: "me", password: "pw-slack-123456" }, scope: form });
+    expect(saved.scope).toEqual({ ...form, apps: ["com.tinyspeck.slackmacgap"] });
+    expect(v.access("login-slack", { actor: "plugin:computer", pluginId: "computer", app: "com.tinyspeck.slackmacgap" }).password).toBe("pw-slack-123456");
+    // No scope at all: the same.
+    expect(v.upsert({ id: "login-slack", type: "login", name: "Slack", fields: { password: "pw-slack-123456" } }).scope.apps).toEqual(["com.tinyspeck.slackmacgap"]);
+    // The person took the app away: named, so it goes.
+    expect(v.upsert({ id: "login-slack", type: "login", name: "Slack", fields: { password: "pw-slack-123456" }, scope: { ...form, apps: [] } }).scope.apps).toEqual([]);
+    expect(() => v.access("login-slack", { actor: "plugin:computer", pluginId: "computer", app: "com.tinyspeck.slackmacgap" })).toThrow(/not for the app/);
+    // updateScope names what it changes and leaves the rest.
+    v.updateScope("login-slack", { apps: ["com.apple.mail"] });
+    expect(v.updateScope("login-slack", { domains: [] }).scope).toMatchObject({ apps: ["com.apple.mail"], domains: [] });
+    // A new item starts with none.
+    expect(v.upsert({ id: "fresh", type: "login", name: "Fresh", fields: { password: "pw-fresh-123456" } }).scope).toMatchObject({ apps: [], plugins: ["browser"] });
+    // An item stored before apps existed reads as naming none.
+    v.db.prepare("update vault_items set scope = ? where id = 'fresh'").run(JSON.stringify({ domains: [], plugins: ["browser", "computer"], agents: [], tools: [], mode: "auto", revealToModel: false }));
+    expect(v.getMeta("fresh")!.scope.apps).toEqual([]);
+    expect(() => v.access("fresh", { actor: "plugin:computer", pluginId: "computer", app: "com.apple.mail" })).toThrow(/not for the app/);
     v.db.close();
   });
 });

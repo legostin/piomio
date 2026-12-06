@@ -1,7 +1,7 @@
 ---
 title: Computer use
 nav: Computer use
-description: Agents work in the apps of your Mac in the background: turning it on, the two macOS permissions, the card for each app, what is closed to agents, actions that ask first, the whole screen, the live view where you watch and take over, and showing a task once so it becomes a skill of that Mac.
+description: Agents work in the apps of your Mac in the background: turning it on, the two macOS permissions, the card for each app, what is closed to agents and the switches that open it, signing in with a login from the vault, the agent asking for your hands, actions that ask first, the whole screen, the live view where you watch and take over, and showing a task once so it becomes a skill of that Mac.
 ---
 
 Your agents can work in the apps of your Mac: write in Notes, fill a table in Numbers, sort files in Finder, draft a
@@ -42,15 +42,102 @@ On the Mac itself, a small dot with the agent's name shows where it last acted, 
 
 ## What agents cannot do
 
-- **Closed apps.** Terminals (Terminal, iTerm, Warp and the like), other assistants' apps that run commands, Piomio
-  itself, password managers and Keychain Access, and the system's own password and permission prompts. An agent cannot look into them or act in them.
-- **Look only.** Your browsers (Safari, Chrome, Firefox, Edge, Arc and others), code editors (VS Code, Cursor, Zed,
-  Xcode, JetBrains) and System Settings. An agent can read what such a window shows and nothing more. For websites
-  agents have [a browser of their own](browser.md).
-- **Passwords.** A password field is never read and never typed into: you sign in yourself.
+- **Never open.** Piomio itself, password managers and Keychain Access, and the system's own password and permission
+  prompts. An agent cannot look into them or act in them, and nothing opens them.
+- **Closed until you open them.** Terminals (Terminal, iTerm, Warp and the like) and other assistants' apps that run
+  commands. An agent cannot look into them or act in them.
+- **Look only until you open them.** Your browsers (Safari, Chrome, Firefox, Edge, Arc and others), code editors
+  (VS Code, Cursor, Zed, Xcode, JetBrains) and System Settings. An agent can read what such a window shows and
+  nothing more. For websites agents have [a browser of their own](browser.md).
+- **Passwords.** A password field is never read, and an agent never types into one, in the background or with the
+  whole screen. A login you keep in the vault is typed there by Piomio itself: see
+  [Sign in to an app](#sign-in-to-an-app).
 
 These lists are in the desktop app, not in the agent's instructions, so nothing an agent reads on a screen changes
 them.
+
+## Open a closed kind of app
+
+Five kinds of apps have a switch on each Mac. All are off at first:
+
+| Switch | Off | On |
+|---|---|---|
+| **Your browsers** | look only | agents act in your own browser, with your sign-ins. The checks on where data goes that guard the agents' browser do not apply there |
+| **Code editors** | look only | agents edit and press buttons in VS Code, Cursor, Zed, Xcode and JetBrains |
+| **System Settings** | look only | agents change that Mac's settings |
+| **Terminals** | closed | agents run commands on that Mac, outside the sandbox |
+| **Other assistants' apps** | closed | agents write to other assistants, which run commands on that Mac outside the sandbox |
+
+Two ways to flip one:
+
+- **In the chat.** Say "let the agents use the terminal on my MacBook", or an agent asks when the work needs it. A
+  card names the Mac and the kind and says what opening it means. It asks every time: there is no **Always allow
+  this** on it, and no rule, skill or auto mode answers for you. Closing a kind asks the same way.
+- **In Settings.** The card **Computer: apps closed to agents** lists each Mac with its five switches. A Mac that is
+  offline, or whose Piomio app is too old, says so instead.
+
+What an open kind does not change:
+
+- Each app still needs its own card when an agent first opens it.
+- **Return asks every time.** In these apps Return sends what is typed: a command runs, an address opens, a message
+  goes. The agent types the line, and a card shows the line itself (at most 200 characters) and what it does.
+  The Mac itself compares the card's line with what the field holds and presses Return in the same step; if they
+  differ, nothing is pressed. In a terminal the line is the whole last line, the prompt included. The keys a shell
+  reads as Return (Ctrl+M, Ctrl+J, Ctrl+O) count as Return, with the whole screen too. This card has no **Always
+  allow this** either. With [auto mode](approvals.md#auto-mode) on, its reviewer decides instead of you, as it does
+  for a brain's own commands.
+- **In a terminal and in another assistant's app nothing else sends.** Every button, link and menu item there asks
+  on a card that names it, whatever it is called ("Run", "Allow"). Nothing is pasted or dragged in, there is no
+  context menu, and Esc, Option chords and most Ctrl chords are not pressed (a shell reads some of them as Return):
+  only what the agent typed, on one line, can be sent. One thing to know: a command of several lines that you ran
+  before can be brought back from the shell's history, and the card then shows only its last line.
+- **A code editor is not held to this.** Its Run buttons and its built-in terminal run commands with no card for
+  each one. Open code editors only for work you would let the agent run commands for.
+- **Piomio's own pages stay look only.** With your browsers open, an agent still cannot press anything in a tab that
+  shows Piomio or its security console: the buttons there are your answers.
+- Nothing from the vault is typed there, and you cannot [show a task](#show-a-task-once) there: what is typed in a
+  terminal or an editor can be read back, and what you type there may be a password.
+
+Piomio itself, password managers and the system's prompts have no switch.
+
+## Sign in to an app
+
+An agent never learns a password and never types one. There are three ways through a sign-in window:
+
+- **A login in the vault.** Say "sign in to Mail on my MacBook". The agent shows a secure card with **Username, email
+  or phone** and **Password**. What you type goes straight into the encrypted [vault](security.md#the-vault), for
+  that app only. Piomio then types it into the app's password field itself; the agent is told only that it was
+  typed. The username is typed the same way, and so is the current one-time code when the login has a **TOTP secret
+  (2FA)**.
+- **A login you already keep for the service's website.** The agent asks on a card whether that login may be typed
+  into the app. It asks for each app, every time, and nothing else lets a site's login into an app.
+- **You type it yourself.** The agent asks you on the Mac and waits: see
+  [When the agent needs your hands](#when-the-agent-needs-your-hands).
+
+A login is typed only into the apps you allowed for it. In the security console's vault a login shows its **Apps**,
+and you can take one away there. A password goes only into a password field, never where it could be read back.
+Nothing from the vault is typed into a browser, a code editor, System Settings, a terminal or another assistant's
+app, open or not: on websites the agents' own browser [signs in](browser.md#sign-in-to-sites).
+
+A one-time code sits in a plain field once it is typed. For two minutes Piomio cuts it out of what the agent reads
+from the window; a picture of the window may still show it.
+
+## When the agent needs your hands
+
+Some steps are yours: a code from an SMS, a system prompt the agent cannot see, a password you would rather type
+yourself. The agent asks, and a small bar appears at the top of that Mac's screen with who asks and what ("Clerk
+asks: enter the code from the SMS"), **Done** and **Can't**.
+
+- Do it and press **Done**. The agent is told in words what you did in that app meanwhile (which buttons, what you
+  typed, never a password) and goes on from there. In a terminal, a browser, a code editor, System Settings or
+  another assistant's app it is told at most where you clicked, never what you typed.
+- **Can't** tells the agent to stop and say what is left undone.
+- While it waits, the agent does nothing in that app, and no other agent takes the app. The bar stays until you
+  answer.
+- From a task or a schedule you get a notification, in the [Inbox](tasks.md) and on your phone, and the task waits
+  for you.
+- Away from that Mac? The live view shows the request with the same two buttons, and **Take control** lets you do
+  the step from there. Or simply answer in the chat.
 
 ## Actions that ask first
 
@@ -78,7 +165,8 @@ screen and says why. The question appears **on the Mac itself**, as a system dia
 - a red frame goes around the screen, with the agent's name;
 - the agent uses the real pointer and keyboard, so leave the Mac alone meanwhile;
 - **Esc** takes control back at once; it also ends by itself after 10 minutes;
-- closed and look-only apps stay so.
+- closed and look-only apps stay so;
+- a password field takes nothing the agent types there either: only a login from the vault goes into one.
 
 ## Watch and take over
 
@@ -106,6 +194,8 @@ in which app, with **Start** and **Cancel**. Nothing is recorded until you press
 
 - **Do it the way you always do**, in that app. Clicks, menu commands, shortcuts, typing and drags are recorded in
   words, by the names of the buttons and fields. Only that app: what you do in any other app is not recorded.
+- **Not in every app.** A task cannot be shown in a browser, a code editor, System Settings, a terminal or another
+  assistant's app, open to agents or not. For a website, show it in the agents' [own browser](browser.md).
 - **Passwords never are.** What you type into a password field, or while macOS holds the keyboard for a password,
   leaves only "a secret was typed".
 - **Talk.** With the microphone on the bar switched on, your words are written into the recording. That needs speech
@@ -139,6 +229,8 @@ are that Mac's.
 - **On a schedule** ("do it every Friday at 10") the run happens on that Mac and waits while the Mac is off or
   asleep. See [Tasks, schedules and the Inbox](tasks.md).
 - What you allowed without asking holds for that app on that Mac only. Anything else shows a card as usual.
+- A step where you typed a password becomes a sign-in from the vault. The agent asks for that app's login once, on a
+  card; on a schedule, when the login is missing, it [asks you on the Mac](#when-the-agent-needs-your-hands) instead.
 - "Forget the report skill" deletes it with everything it was allowed.
 
 ### When you step in
@@ -153,7 +245,8 @@ where you left the app. This is not kept anywhere.
 - In the background an agent reads everything, presses buttons, fills fields and chooses most commands. A click on
   a spot with no control, a drag, and the commands an app switches off while it is behind others (save as, export,
   print, close) need the whole screen: the agent asks for it.
-- Apps of other assistants that run commands (Claude, ChatGPT) are closed to agents, as terminals are.
+- Apps of other assistants that run commands (Claude, ChatGPT) are closed to agents, as terminals are, until you
+  [open that kind](#open-a-closed-kind-of-app) on a Mac.
 - macOS now and then asks again whether Piomio may record the screen: that is the system's own question, for you.
 - A minimized window gives no picture; the agent can still read and press its controls.
 - Games and apps drawn entirely as one picture give an agent little to read.

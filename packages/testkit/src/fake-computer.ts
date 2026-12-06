@@ -2,6 +2,9 @@
 // JSON-RPC, answered from maps a test fills. Tests of the node's link, core `Computers` and the `computer` plugin use it.
 // With `version: 2` it also records: a demonstration (`teach.*`) that a test drives as the person would on the Mac
 // (pressStart, show, speak, pressDone), and what the person did in an app an agent works in (`record.take`).
+// With `version: 3` it also has the switches for the closed kinds of apps (`limits.*`), typing from the vault
+// (`secret.type`, kept in `secrets` for assertions only, never in `acts`), and an agent's request for the person's
+// hands (`ask.*`, driven with `ask.pressDone()`, `ask.pressCannot()`, `ask.personDid(steps)`).
 
 import { randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -11,10 +14,15 @@ import { join } from "node:path";
 import type {
   ComputerActivity,
   ComputerApp,
+  ComputerAskPoll,
+  ComputerAskResult,
+  ComputerAskState,
   ComputerElement,
   ComputerKeyInfo,
+  ComputerOpen,
   ComputerPicture,
   ComputerScreenAt,
+  ComputerSecretField,
   ComputerSpeech,
   ComputerStatus,
   ComputerStep,
@@ -23,12 +31,27 @@ import type {
   ComputerTeachState,
   ComputerTree,
 } from "@piomio/shared";
-import { createRpcPeer, ndjsonTransport } from "@piomio/shared";
+import { COMPUTER_OPEN, createRpcPeer, ndjsonTransport } from "@piomio/shared";
 
+/**
+ * `info` is the app as it stands with every switch off: an app with a `kind` whose kind the person opened
+ * (`limits.set`) is listed and guarded without its `closed` / `readOnly`.
+ */
 export interface FakeApp {
   info: ComputerApp;
   tree: ComputerTree;
   text?: string;
+  /** What `text` says is in the field that has the keyboard. */
+  focused?: string;
+}
+
+/** A value `secret.type` typed, and where: for a test's assertions only (the app itself keeps none). */
+export interface FakeSecret {
+  app: string;
+  ref?: string;
+  field: ComputerSecretField;
+  text: string;
+  screen?: true;
 }
 
 export interface FakeComputer {
@@ -37,8 +60,31 @@ export interface FakeComputer {
   /** What the desktop app gives the process it supervises. */
   env: Record<string, string>;
   apps: Map<string, FakeApp>;
-  /** Every `act`, `screen.act`, `panel.file`, `apps.open`, `settings.open` and `control.*` call, in order, with its method. */
+  /**
+   * Every `act`, `screen.act`, `panel.file`, `apps.open`, `settings.open`, `control.*` and `limits.set` call, in
+   * order, with its method; a `secret.type` too, without its text.
+   */
   acts: Array<Record<string, unknown>>;
+  /** What `secret.type` typed (version 3). */
+  secrets: FakeSecret[];
+  /** The kinds of apps the person opened on this Mac (version 3: `limits.*`). */
+  open: Set<ComputerOpen>;
+  /** The app in front (its bundle id): what `secret.type {screen: true}` requires to be the app it names. */
+  front?: string;
+  /** The field that has the keyboard anywhere on the Mac is a password field (or secure input is on): `screen.act` types nothing. */
+  secureFocus: boolean;
+  /**
+   * An agent's request for the person's hands (version 3): where the bar stands and what `ask.begin` asked. A test
+   * presses its buttons and does steps in the named app as the person would.
+   */
+  ask: {
+    state: ComputerAskState;
+    begun?: { what: string; who?: string; app?: string };
+    pressDone(): void;
+    pressCannot(): void;
+    /** The person did these steps in the named app while the bar is up (kept as the Mac keeps them: the contract's filter). */
+    personDid(steps: ComputerStep[]): void;
+  };
   /** Every call's method, in order. */
   calls: string[];
   status: ComputerStatus;
@@ -97,8 +143,35 @@ export function fakeApp(id: string, name: string, elements: Array<Partial<Comput
   };
 }
 
-/** `version`: what the app says it can do; 2 adds `teach.*` and `record.take` (an app of version 1 knows no such method). */
-export async function startFakeComputer(o: { dir?: string; apps?: FakeApp[]; frameWaitMs?: number; version?: 1 | 2 } = {}): Promise<FakeComputer> {
+/** The Mac's refusals for a key that sends the line and for text with a control character (guard.rs). */
+const KEY_SENDS = "refused: Return, and the keys read as Return (Ctrl+M, Ctrl+J, Ctrl+O), send the line here: that is computer_send's, on the person's card";
+const TEXT_CONTROL = "refused: the text has a line break or a control character, which an app of this kind may read as Return: type one line, and send it with computer_send";
+
+function sendsLine(keys: string): boolean {
+  const parts = keys.trim().toLowerCase().split("+").map((k) => k.trim());
+  const key = parts.pop();
+  return key === "enter" || key === "return" || ((key === "m" || key === "j" || key === "o") && parts.some((m) => m === "ctrl" || m === "control"));
+}
+
+/** The line Return would send from a field (guard.rs's line_to_send): all of it, or a terminal's last line. */
+function lineToSend(value: string | undefined, terminal: boolean): string | undefined {
+  const v = String(value ?? "").replace(/\r\n?/g, "\n");
+  if (!terminal) return v.trim() || undefined;
+  return v.split("\n").map((l) => l.trim()).filter(Boolean).pop();
+}
+
+/** The roles `secret.type` types a username or a one-time code into. */
+const TEXT_ROLES = new Set(["text field", "text area", "search field", "combo box"]);
+/** Where a username or a one-time code may be typed (a search field or a text area keeps or shows too much). */
+const SECRET_ROLES = new Set(["text field", "combo box"]);
+/** What is kept of the person's steps in an app of a ComputerOpen kind: never what they typed. */
+const KIND_STEPS = new Set(["app", "window", "click", "menu", "file"]);
+
+/**
+ * `version`: what the app says it can do; 2 adds `teach.*` and `record.take`, 3 `limits.*`, `secret.type` and
+ * `ask.*` (an older app knows no such method).
+ */
+export async function startFakeComputer(o: { dir?: string; apps?: FakeApp[]; frameWaitMs?: number; version?: 1 | 2 | 3 } = {}): Promise<FakeComputer> {
   const dir = o.dir ?? mkdtempSync(join(tmpdir(), "pc-"));
   const sock = join(dir, "s");
   const token = randomBytes(16).toString("hex");
@@ -117,6 +190,10 @@ export async function startFakeComputer(o: { dir?: string; apps?: FakeApp[]; fra
   let teachSeq = 1;
   let speechId = 0;
   const recorded = new Map<string, ComputerStep[]>();
+  /** The request being answered or waiting to be taken. */
+  let asked: { id: string; app?: FakeApp; named?: string; askedAt: number; endedAt: number; steps: ComputerStep[] } | undefined;
+  let asks = 0;
+  let askSeq = 1;
 
   const picture = (): ComputerPicture => ({ jpeg: JPEG, width: 800, height: 600, origin: { x: 0, y: 0 }, scale: 1 });
   const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -128,6 +205,21 @@ export async function startFakeComputer(o: { dir?: string; apps?: FakeApp[]; fra
     env: { PIOMIO_COMPUTER_SOCK: sock, PIOMIO_COMPUTER_TOKEN: token },
     apps: new Map((o.apps ?? []).map((a) => [a.info.id, a])),
     acts: [],
+    secrets: [],
+    open: new Set(),
+    secureFocus: false,
+    ask: {
+      state: "off",
+      pressDone: () => answer("done"),
+      pressCannot: () => answer("cannot"),
+      personDid(steps) {
+        if (!asked || fake.ask.state !== "waiting") throw new Error("the bar is not up");
+        // Nothing is kept when no app was named or the app is closed to agents; in an app of the five kinds, never typing.
+        if (!asked.app || infoOf(asked.app).closed) return;
+        asked.steps.push(...(asked.app.info.kind ? steps.filter((s) => KIND_STEPS.has(s.kind)) : steps));
+        askSeq++;
+      },
+    },
     calls: [],
     status: { version, permissions: { screen: true, accessibility: true }, locked: false, control: false },
     keys: new Map(),
@@ -203,6 +295,22 @@ export async function startFakeComputer(o: { dir?: string; apps?: FakeApp[]; fra
     },
   };
 
+  /** The app as agents meet it now: an open kind's apps are neither closed nor look-only. */
+  const infoOf = (a: FakeApp): ComputerApp => {
+    if (!a.info.kind || !fake.open.has(a.info.kind)) return a.info;
+    const { closed: _closed, readOnly: _readOnly, ...rest } = a.info;
+    return rest;
+  };
+  const opened = (): ComputerOpen[] => COMPUTER_OPEN.filter((k) => fake.open.has(k));
+  const askTo = (state: ComputerAskState) => {
+    fake.ask.state = state;
+    askSeq++;
+  };
+  const answer = (how: "done" | "cannot") => {
+    if (!asked || fake.ask.state !== "waiting") throw new Error("the bar is not up");
+    asked.endedAt = Date.now();
+    askTo(how);
+  };
   const teachTo = (state: ComputerTeachState) => {
     fake.teach.state = state;
     teachSeq++;
@@ -214,9 +322,16 @@ export async function startFakeComputer(o: { dir?: string; apps?: FakeApp[]; fra
   const appOf = (p: any, change: boolean): FakeApp => {
     const a = fake.apps.get(String(p?.app ?? ""));
     if (!a) throw new Error(`not-running: no app ${p?.app}`);
-    if (a.info.closed) throw new Error(`closed: ${a.info.name} is closed to agents (${a.info.closed})`);
-    if (change && a.info.readOnly) throw new Error(`read-only: agents only look at ${a.info.name}`);
+    const info = infoOf(a);
+    if (info.closed) throw new Error(`closed: ${a.info.name} is closed to agents (${info.closed})`);
+    if (change && info.readOnly) throw new Error(`read-only: agents only look at ${a.info.name}`);
     return a;
+  };
+  /** Would this key type one character (alone or with shift)? */
+  const printable = (keys: unknown): boolean => {
+    const parts = String(keys ?? "").toLowerCase().split("+").map((k) => k.trim());
+    const key = parts.pop() ?? "";
+    return [...key].length === 1 && parts.every((m) => m === "shift");
   };
 
   const handle = async (method: string, p: any): Promise<unknown> => {
@@ -226,6 +341,7 @@ export async function startFakeComputer(o: { dir?: string; apps?: FakeApp[]; fra
     if (fake.status.locked && method !== "status" && method !== "activity") throw new Error("locked: the Mac is locked");
     // An app from before teaching knows none of its methods.
     if (version < 2 && (method.startsWith("teach.") || method === "record.take")) throw new Error(`refused: no method ${method}`);
+    if (version < 3 && (method.startsWith("ask.") || method.startsWith("limits.") || method === "secret.type")) throw new Error(`refused: no method ${method}`);
     switch (method) {
       case "status":
         return fake.status;
@@ -233,18 +349,18 @@ export async function startFakeComputer(o: { dir?: string; apps?: FakeApp[]; fra
         fake.acts.push({ method, ...p });
         return null;
       case "apps.list":
-        return { apps: [...fake.apps.values()].map((a) => a.info).filter((a) => p?.installed || a.running) };
+        return { apps: [...fake.apps.values()].map(infoOf).filter((a) => p?.installed || a.running) };
       case "apps.open": {
         const a = appOf(p, true);
         a.info.running = true;
         fake.acts.push({ method, ...p });
-        return a.info;
+        return infoOf(a);
       }
       case "tree":
         return appOf(p, false).tree;
       case "text": {
         const a = appOf(p, false);
-        return { app: a.info.name, title: a.tree.window.title, text: a.text ?? "", truncated: false };
+        return { app: a.info.name, title: a.tree.window.title, ...(a.focused !== undefined ? { focused: a.focused } : {}), text: a.text ?? "", truncated: false };
       }
       case "capture":
         if (!p?.screen) appOf(p, false);
@@ -263,9 +379,25 @@ export async function startFakeComputer(o: { dir?: string; apps?: FakeApp[]; fra
         const a = appOf(p, true);
         if ((person.get(a.info.id) ?? 0) > Date.now()) throw new Error(`person: the person is using ${a.info.name}`);
         if (p.ref && !a.tree.elements.some((e) => e.ref === p.ref)) throw new Error(`gone: no control ${p.ref}`);
+        // In an app of the five kinds an agent's Return is `send`'s; the person's own hand (the live view) is not held to it.
+        if (a.info.kind && !p.person && p.kind === "key" && sendsLine(String(p.keys))) throw new Error(KEY_SENDS);
+        if (a.info.kind && !p.person && p.kind === "type" && /[\u0000-\u0008\u000a-\u001f\u007f]/.test(String(p.text ?? ""))) throw new Error(TEXT_CONTROL);
         fake.acts.push({ method, ...p });
         frameSeq++;
         return { how: p.ref ? "ax" : "event" };
+      }
+      case "send": {
+        if (version < 3) throw new Error("refused: no method send");
+        const a = appOf(p, true);
+        if (!a.info.kind) throw new Error(`refused: ${a.info.name} is no app where Return is sent this way`);
+        if ((person.get(a.info.id) ?? 0) > Date.now()) throw new Error(`person: the person is using ${a.info.name}`);
+        const text = String(p.text ?? "");
+        if (!text.trim() || text !== text.trim()) throw new Error("refused: send takes the line as the field holds it, with no space around it");
+        const held = lineToSend(a.focused, a.info.kind === "terminals");
+        if (held !== text) return { sent: false, ...(held !== undefined ? { held: held.slice(0, 500) } : {}) };
+        fake.acts.push({ method, app: p.app, text });
+        frameSeq++;
+        return { sent: true };
       }
       case "key.info":
         appOf(p, false);
@@ -284,6 +416,7 @@ export async function startFakeComputer(o: { dir?: string; apps?: FakeApp[]; fra
         return null;
       case "screen.act":
         if (!fake.status.control) throw new Error("control-off: whole-screen control is off");
+        if (fake.secureFocus && (p?.action === "type" || (p?.action === "key" && printable(p?.keys)))) throw new Error("refused: a password field is the person's to fill");
         fake.acts.push({ method, ...p });
         frameSeq++;
         return null;
@@ -295,8 +428,11 @@ export async function startFakeComputer(o: { dir?: string; apps?: FakeApp[]; fra
         return { seq, events: events.filter((e) => e.seq > since).map((e) => e.event) };
       }
       case "teach.begin": {
-        if (fake.teach.state !== "off") throw new Error("refused: a demonstration is already going on");
+        if (fake.teach.state !== "off") throw new Error("refused: busy: a demonstration is going on on this Mac");
+        if (fake.ask.state === "waiting") throw new Error("refused: busy: a request waits for the person on this Mac");
         const a = appOf(p, true);
+        // Opened by the person or not: what they type in a terminal or an editor may be a password.
+        if (a.info.kind && fake.status.version >= 3) throw new Error(`refused: a demonstration is not recorded in ${a.info.name} (${a.info.kind})`);
         if (!a.info.running) throw new Error(`not-running: ${a.info.name} is not running`);
         if (!fake.status.permissions.accessibility) throw new Error("permission:accessibility: Piomio may not use this Mac's apps");
         lesson = { id: `lesson-${++lessons}`, app: a, startedAt: Date.now(), endedAt: 0, steps: [], images: {}, speech: [] };
@@ -344,6 +480,75 @@ export async function startFakeComputer(o: { dir?: string; apps?: FakeApp[]; fra
         const steps = recorded.get(app) ?? [];
         recorded.delete(app);
         return { steps };
+      }
+      case "limits.get":
+        return { open: opened() };
+      case "limits.set": {
+        const open: unknown[] = Array.isArray(p?.open) ? p.open : [];
+        const unknown = open.find((k) => !(COMPUTER_OPEN as readonly unknown[]).includes(k));
+        if (unknown !== undefined) throw new Error(`refused: no kind of app ${String(unknown)}`);
+        fake.open = new Set(open as ComputerOpen[]);
+        fake.acts.push({ method, open: opened() });
+        return { open: opened() };
+      }
+      case "secret.type": {
+        const a = appOf(p, true);
+        // Open or not: a browser, an editor, a terminal may show or keep what is typed.
+        if (a.info.kind) throw new Error(`refused: secrets are not typed into ${a.info.name} (${a.info.kind})`);
+        const field = p?.field as ComputerSecretField;
+        if (field !== "password" && field !== "username" && field !== "totp") throw new Error("refused: field must be password, username or totp");
+        if (typeof p?.text !== "string" || !p.text) throw new Error("refused: nothing to type");
+        if (p.text.length > 1024) throw new Error("refused: a secret longer than 1024 characters is not typed");
+        if (p?.screen === true) {
+          if (!fake.status.control) throw new Error("control-off: whole-screen control is off");
+          if (fake.front !== a.info.id) throw new Error(`refused: ${a.info.name} is not in front`);
+        }
+        if ((person.get(a.info.id) ?? 0) > Date.now()) throw new Error(`person: the person is using ${a.info.name}`);
+        const target = p?.ref ? a.tree.elements.find((e) => e.ref === p.ref) : a.tree.elements.find((e) => e.focused);
+        if (p?.ref && !target) throw new Error(`gone: no control ${p.ref}`);
+        if (!target) throw new Error("refused: no field has the keyboard");
+        if (field === "password" && !target.secure) throw new Error("refused: a password is typed only into a password field");
+        if (field !== "password" && (target.secure || !SECRET_ROLES.has(target.role))) throw new Error(`refused: a ${field === "totp" ? "one-time code" : "username"} is typed only into a text field that is no password field`);
+        // A plain field shows what it holds; a secure one never has a value.
+        if (!target.secure) target.value = p.text;
+        fake.secrets.push({ app: a.info.id, ...(p?.ref ? { ref: String(p.ref) } : {}), field, text: p.text, ...(p?.screen === true ? { screen: true as const } : {}) });
+        fake.acts.push({ method, app: a.info.id, ...(p?.ref ? { ref: p.ref } : {}), field, ...(p?.screen === true ? { screen: true } : {}) });
+        frameSeq++;
+        return {};
+      }
+      case "ask.begin": {
+        if (fake.ask.state === "waiting") throw new Error("refused: busy: another request waits for the person on this Mac");
+        if (fake.teach.state === "ask" || fake.teach.state === "on") throw new Error("refused: busy: a demonstration is going on on this Mac");
+        if (typeof p?.what !== "string" || !p.what.trim()) throw new Error("refused: what is required");
+        // The app may be closed to agents, not on this Mac (its name is then its id), or not named at all: the bar only says where.
+        const a = typeof p?.app === "string" ? fake.apps.get(p.app) : undefined;
+        asked = { id: `ask-${++asks}`, ...(a ? { app: a } : {}), ...(typeof p?.app === "string" ? { named: p.app } : {}), askedAt: Date.now(), endedAt: 0, steps: [] };
+        fake.ask.begun = { what: p.what, ...(typeof p?.who === "string" ? { who: p.who } : {}), ...(typeof p?.app === "string" ? { app: p.app } : {}) };
+        askTo("waiting");
+        return { id: asked.id };
+      }
+      case "ask.poll": {
+        const since = Number(p?.since ?? 0);
+        if (since >= askSeq) await sleep(wait);
+        const poll: ComputerAskPoll = { seq: askSeq, state: fake.ask.state, steps: asked?.steps.filter((s) => s.kind !== "app" && s.kind !== "window").length ?? 0 };
+        return poll;
+      }
+      case "ask.end":
+        if (asked && fake.ask.state === "waiting" && (p?.how === "done" || p?.how === "cannot")) answer(p.how);
+        else if (asked && p?.how === "cancel") {
+          // Taken down: its steps are dropped, also those of an answer nobody took.
+          asked = undefined;
+          askTo("off");
+        }
+        return {};
+      case "ask.take": {
+        if (asked && fake.ask.state === "waiting") throw new Error("refused: nothing to take: the person has not answered");
+        if (!asked || (fake.ask.state !== "done" && fake.ask.state !== "cannot")) throw new Error("refused: nothing to take");
+        const where = asked.app ? { id: asked.app.info.id, name: asked.app.info.name } : asked.named ? { id: asked.named, name: asked.named } : undefined;
+        const taken: ComputerAskResult = { id: asked.id, state: fake.ask.state, ...(where ? { app: where } : {}), askedAt: asked.askedAt, endedAt: asked.endedAt, steps: asked.steps.slice(0, 400) };
+        asked = undefined;
+        askTo("off");
+        return taken;
       }
       default:
         throw new Error(`refused: no method ${method}`);

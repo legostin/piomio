@@ -5,13 +5,20 @@ import { describe, expect, it } from "vitest";
 import { open, rig, type Rig } from "./rig.ts";
 
 describe("the tools as the hub sees them", () => {
-  it("are all outside content, and three need the person's yes", async () => {
+  it("are all outside content, and five need the person's yes", async () => {
     const r = await rig();
-    expect([...r.specs.keys()].sort()).toEqual(["app", "apps", "click", "drag", "file", "journal", "key", "look", "menu", "screen", "scroll", "setup", "snapshot", "submit", "teach", "text", "type", "wait"]);
+    expect([...r.specs.keys()].sort()).toEqual([
+      "access", "app", "apps", "ask_person", "click", "drag", "file", "fill_secret", "journal", "key", "look", "menu", "screen", "scroll", "send", "setup", "snapshot", "submit", "teach", "text", "type", "wait",
+    ]);
     for (const t of r.specs.values()) expect(t.source, t.name).toBe(true);
-    expect([...r.specs.values()].filter((t) => t.effect === "external").map((t) => t.name).sort()).toEqual(["app", "file", "submit"]);
+    expect([...r.specs.values()].filter((t) => t.effect === "external").map((t) => t.name).sort()).toEqual(["access", "app", "file", "send", "submit"]);
     expect(r.specs.get("app").approvalSummary).toBe("%approval.app%");
     expect(r.specs.get("submit").approvalSummary).toBe("%approval.submit%");
+    expect(r.specs.get("access").approvalSummary).toBe("%approval.access.{open}.{on}%");
+    expect(r.specs.get("send").approvalSummary).toBe("%approval.send%");
+    // Typing from the vault and asking the person change nothing outside: no card of their own.
+    expect(r.specs.get("fill_secret").effect).toBe("local-write");
+    expect(r.specs.get("ask_person").effect).toBe("local-write");
     expect(r.specs.get("app").inputSchema.required).toEqual(["app", "machine", "description"]);
   });
 });
@@ -399,10 +406,10 @@ describe("the live view's backend", () => {
     r.view.onMessage({ type: "input", session: "s1", event: "wheel", x: 0.5, y: 0.5, dy: 3 });
     await expect.poll(() => r.fake.acts.length, { timeout: 3_000 }).toBe(4);
     expect(r.fake.acts).toEqual([
-      { method: "act", app: "com.apple.mail", kind: "click", x: 400, y: 300 },
-      { method: "act", app: "com.apple.mail", kind: "type", text: "hi" },
-      { method: "act", app: "com.apple.mail", kind: "key", keys: "cmd+s" },
-      { method: "act", app: "com.apple.mail", kind: "scroll", x: 400, y: 300, dx: 0, dy: 3 },
+      { method: "act", app: "com.apple.mail", person: true, kind: "click", x: 400, y: 300 },
+      { method: "act", app: "com.apple.mail", person: true, kind: "type", text: "hi" },
+      { method: "act", app: "com.apple.mail", person: true, kind: "key", keys: "cmd+s" },
+      { method: "act", app: "com.apple.mail", person: true, kind: "scroll", x: 400, y: 300, dx: 0, dy: 3 },
     ]);
     expect(await r.tool("click", { ref: "e4" })).toContain("The person is driving Mail from the live view now");
     r.view.onMessage({ type: "control", session: "s1", on: false });

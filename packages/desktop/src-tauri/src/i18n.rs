@@ -75,6 +75,26 @@ mod tests {
   }
 
   #[test]
+  fn has_the_ask_bars_texts() {
+    let (en, ru) = (Texts::for_locale(Some("en")), Texts::for_locale(Some("ru")));
+    for key in ["asks", "plain", "told", "toldPlain", "clicks", "clicksPlain", "done", "cannot"] {
+      let key = format!("computer.ask.{key}");
+      assert_ne!(en.t(&key), key);
+      assert_ne!(ru.t(&key), en.t(&key), "{key}");
+    }
+    assert_eq!(en.f("computer.ask.asks", &[("who", "Ada"), ("what", "enter the code from the SMS")]), "Ada asks: enter the code from the SMS");
+    assert_eq!(ru.f("computer.ask.asks", &[("who", "Ада"), ("what", "введи код из SMS")]), "«Ада» просит: введи код из SMS");
+    assert_eq!(en.f("computer.ask.told", &[("who", "Ada"), ("app", "Slack")]), "Ada is told what you do in Slack. Passwords never.");
+    // Every placeholder is one the bar fills in.
+    for (key, names) in [("asks", &["who", "what"][..]), ("plain", &["what"]), ("told", &["who", "app"]), ("toldPlain", &["app"]), ("clicks", &["who", "app"]), ("clicksPlain", &["app"])] {
+      for t in [&en, &ru] {
+        let filled = t.f(&format!("computer.ask.{key}"), &names.iter().map(|n| (*n, "x")).collect::<Vec<_>>());
+        assert!(!filled.contains('{'), "{key}: {filled}");
+      }
+    }
+  }
+
+  #[test]
   fn has_pios_texts() {
     let ru = Texts::for_locale(Some("ru"));
     assert_eq!(ru.t("pio.name"), "Пио");

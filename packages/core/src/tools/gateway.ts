@@ -571,11 +571,22 @@ export class ToolGateway {
       }
     }
     if (tool.approvalSummary) {
-      const template = this.d.localize ? this.d.localize(tool.owner, tool.approvalSummary) : tool.approvalSummary;
-      return truncate(renderTemplate(template, safe), 300);
+      // A "%key%" may name its catalog entry by the input ("%approval.access.{open}.{on}%"): a sentence per choice.
+      const key = /^%[^%]+%$/.test(tool.approvalSummary) ? tool.approvalSummary.replace(/\{([a-zA-Z0-9_.]+)\}/g, (_, path: string) => keyPart(safe, path)) : tool.approvalSummary;
+      const template = this.d.localize ? this.d.localize(tool.owner, key) : key;
+      // No such entry (a value the tool itself will refuse): the call as it is.
+      if (template !== key || key === tool.approvalSummary) return truncate(renderTemplate(template, safe), 300);
     }
     return truncate(`${tool.name} ${JSON.stringify(safe)}`, 300);
   }
+}
+
+/** A value of the input as a part of a catalog key: a short word, true or false, a number; anything else is "_". */
+function keyPart(input: unknown, path: string): string {
+  let v: any = input;
+  for (const k of path.split(".")) v = v?.[k];
+  const s = typeof v === "string" || typeof v === "boolean" || typeof v === "number" ? String(v) : "";
+  return /^[a-zA-Z0-9_-]{1,40}$/.test(s) ? s : "_";
 }
 
 /**

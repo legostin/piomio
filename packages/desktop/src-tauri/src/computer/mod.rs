@@ -1,7 +1,8 @@
 //! Computer use: agents work in this Mac's apps through this app, which holds the system's permissions (Screen
 //! Recording, Accessibility). The hub or the machine daemon this app runs reaches it over a Unix socket whose path and
 //! token it finds in its environment; nothing else on the computer knows the token.
-//! Spec: docs/superpowers/specs/2026-11-27-computer-use-design.md. The methods: packages/shared/src/computer.ts.
+//! Specs: docs/superpowers/specs/2026-11-27-computer-use-design.md, 2026-11-30-computer-use-access-design.md
+//! (sign-ins from the vault, asking the person, the switches). The methods: packages/shared/src/computer.ts.
 
 // Off a Mac only the pure parts are built (and tested); nothing calls them there.
 #![cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -15,6 +16,7 @@ pub mod ax;
 pub mod cursor;
 pub mod guard;
 pub mod keys;
+pub mod limits;
 pub mod person;
 pub mod picture;
 pub mod record;
@@ -29,8 +31,9 @@ mod live;
 
 use std::sync::OnceLock;
 
-/// What `hello` and `status` say this app can do: 2 adds recording what the person shows (`teach.*`, `record.take`).
-pub const VERSION: u32 = 2;
+/// What `hello` and `status` say this app can do: 2 adds recording what the person shows (`teach.*`, `record.take`);
+/// 3 adds typing from the vault, asking the person and the switches (`secret.type`, `ask.*`, `limits.*`).
+pub const VERSION: u32 = 3;
 
 /// The socket's path and token, once it listens.
 static LINK: OnceLock<(String, String)> = OnceLock::new();

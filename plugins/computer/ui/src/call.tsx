@@ -13,7 +13,8 @@ const C: Record<string, CSSProperties> = {
   pre: { margin: "6px 0 0", padding: 8, borderRadius: 6, background: "rgba(127,127,127,.1)", whiteSpace: "pre-wrap", wordBreak: "break-word", maxHeight: 320, overflow: "auto", fontSize: 12 },
 };
 
-const LABELED = new Set(["apps", "setup", "app", "snapshot", "text", "look", "wait", "click", "type", "key", "menu", "scroll", "drag", "submit", "file", "screen", "teach", "journal"]);
+const LABELED = new Set(["apps", "setup", "app", "snapshot", "text", "look", "wait", "click", "type", "key", "menu", "scroll", "drag", "submit", "file", "screen", "teach", "journal", "fill_secret", "ask_person", "access", "send"]);
+const KIND_NAMES = new Set(["browsers", "editors", "settings", "terminals", "assistants"]);
 
 /** What was done, in the person's language, from the call's own input. */
 export function callLabel(name: string, input: Record<string, unknown>): string {
@@ -36,6 +37,17 @@ export function callLabel(name: string, input: Record<string, unknown>): string 
       return t("ui.call.teach", { goal: cut(s("goal"), 60) });
     case "journal":
       return t(input.action === "forget" ? "ui.call.journalForget" : "ui.call.journal");
+    case "fill_secret":
+      // Never the value, nor the item: only what kind of thing was typed.
+      return t(input.field === "username" ? "ui.call.fillUsername" : input.field === "totp" ? "ui.call.fillCode" : "ui.call.fillPassword");
+    case "ask_person":
+      return input.answered === "done" || input.answered === "cannot" ? t("ui.call.askAnswered") : t("ui.call.ask", { what: cut(s("what"), 60) });
+    case "access": {
+      const kind = KIND_NAMES.has(s("open")) ? t(`ui.limits.${s("open")}`) : s("open");
+      return t(input.on === false ? "ui.call.accessOff" : "ui.call.access", { kind });
+    }
+    case "send":
+      return t("ui.call.send", { text: cut(s("text"), 60) });
     default:
       return t(`ui.call.${name}`);
   }

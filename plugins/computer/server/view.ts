@@ -1,10 +1,11 @@
 // The live view's backend: who works where and what they do now, the app's window as pictures while someone watches,
 // and the person's switches — pause, stop, taking the app over from wherever they are, and showing the agent a task
 // (Teach; the showing itself happens on the Mac). What they do while in control is noted as steps: the agent's next
-// result tells it (teaching.ts).
+// result tells it (teaching.ts). An agent's request for the person's hands on a Mac (asking.ts) shows here too.
 
 import type { ComputerElement, ComputerPicture, ComputerScreenAt, ComputerTarget } from "@piomio/shared";
 import { COMPUTER_TEACH_VERSION } from "@piomio/shared";
+import type { Asking, AskView } from "./asking.ts";
 import { Engine, ToolError, type Host, type Session } from "./engine.ts";
 import type { Teaching, TeachView } from "./teaching.ts";
 
@@ -45,19 +46,23 @@ export interface SessionView {
   person: boolean;
   /** The person can show a task in this app (the Mac's app records, and agents may act here). */
   canTeach: boolean;
+  /** The agent asked the person to do something in this app and waits for them. */
+  asking: boolean;
 }
 
-/** What a viewer is sent: the sessions, the one shown by default, and the demonstrations going on. */
+/** What a viewer is sent: the sessions, the one shown by default, the demonstrations going on and the requests to the person. */
 export interface ViewState {
   sessions: SessionView[];
   current?: string;
   teach: TeachView[];
+  asks: AskView[];
 }
 
 export class View {
   private engine: Engine;
   private host: Host;
   private teaching: Teaching;
+  private asking: Asking;
   /** The field the person's typing from the live view goes to, when their last click there said so. */
   private fields = new WeakMap<Session, ComputerTarget>();
   private watchers = new Map<string, Watcher>();
@@ -67,10 +72,11 @@ export class View {
   private inputs: Promise<void> = Promise.resolve();
   private disposed = false;
 
-  constructor(engine: Engine, host: Host, teaching: Teaching) {
+  constructor(engine: Engine, host: Host, teaching: Teaching, asking: Asking) {
     this.engine = engine;
     this.host = host;
     this.teaching = teaching;
+    this.asking = asking;
     engine.onChange = () => this.changed();
   }
 
@@ -119,13 +125,15 @@ export class View {
       screen: s.screen,
       readOnly: s.readOnly,
       person: now - s.personAt < 3_000,
-      canTeach: !s.readOnly && s.version >= COMPUTER_TEACH_VERSION,
+      // Never in an app of a kind the person opened by a switch: what is typed there may be a password.
+      canTeach: !s.readOnly && !s.kind && s.version >= COMPUTER_TEACH_VERSION,
+      asking: this.engine.waits(s),
     };
   }
 
   state(): ViewState {
     const cur = this.current();
-    return { sessions: [...this.engine.sessions.values()].map((s) => this.view(s)), ...(cur ? { current: cur.id } : {}), teach: this.teaching.state() };
+    return { sessions: [...this.engine.sessions.values()].map((s) => this.view(s)), ...(cur ? { current: cur.id } : {}), teach: this.teaching.state(), asks: this.asking.state() };
   }
 
   /** Something changed: the title bar hears at once (when it differs), viewers a moment later. */
@@ -133,11 +141,14 @@ export class View {
     if (this.disposed) return;
     const cur = this.current();
     const v = cur ? this.view(cur) : undefined;
+    const asks = this.asking.state();
     const activity = {
       running: !!v,
-      ...(v ? { busy: v.busy, agentId: v.agentId, app: v.appName, machine: v.machineName, control: v.control, paused: v.paused, stopped: v.stopped, person: v.person } : {}),
-      // The whole screen is in an agent's hands: worth the person's eye.
-      attention: !!v?.screen,
+      ...(v ? { busy: v.busy, agentId: v.agentId, app: v.appName, machine: v.machineName, control: v.control, paused: v.paused, stopped: v.stopped, person: v.person, screen: v.screen } : {}),
+      // An agent waits for the person's hands on a Mac.
+      ...(asks.length ? { ask: { agent: asks[0].agentName, machine: asks[0].machineName } } : {}),
+      // The whole screen is in an agent's hands, or an agent asks for the person's: worth their eye.
+      attention: !!v?.screen || asks.length > 0,
     };
     const key = JSON.stringify(activity);
     if (key !== this.lastActivity) {
@@ -219,8 +230,9 @@ export class View {
       const px = (v: unknown, side: "width" | "height") => (typeof v === "number" && Number.isFinite(v) && size ? Math.round(Math.min(1, Math.max(0, v)) * size[side]) : undefined);
       const [x, y, toX, toY] = [px(m.x, "width"), px(m.y, "height"), px(m.toX, "width"), px(m.toY, "height")];
       const point = x !== undefined && y !== undefined;
-      const act = (params: Record<string, unknown>) => this.engine.call(s.machine, "act", { app: s.app, ...params });
-      const screen = (params: Record<string, unknown>) => this.engine.call(s.machine, "screen.act", params);
+      // person: their own hand. The Mac holds an agent's keys in a terminal or a browser to rules that are not theirs.
+      const act = (params: Record<string, unknown>) => this.engine.call(s.machine, "act", { app: s.app, person: true, ...params });
+      const screen = (params: Record<string, unknown>) => this.engine.call(s.machine, "screen.act", { person: true, ...params });
       // What they do in the app is a step for the agent's next result. Not with the whole screen: that is every app's.
       const note = s.screen ? undefined : this.teaching;
       const at = this.engine.now();

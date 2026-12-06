@@ -63,7 +63,7 @@ A command that needs a token (`git push`, `gh pr create`, a deploy) gets it from
 
 ### Who gets an item
 
-Each item has an **Access scope** in the console: **Domains** (where a login may be filled in; empty means the domain of its URL), **Plugins** (for a login, empty means none), **Agents** and **Tools**. A plugin gets an item only when its permissions name it (you see them when you install it) or you granted it under **Account** → **Plugins and their permissions**, and the item's scope allows that plugin, agent and site. Lookups, allowed or refused, go into the audit log, and so does every time you reveal a value in the console.
+Each item has an **Access scope** in the console: **Domains** (where a login may be filled in; empty means the domain of its URL), **Apps** (the Mac apps a login may be typed into; empty means none, and you can only remove one here: adding one is a card in the chat), **Plugins** (for a login, empty means none), **Agents** and **Tools**. A plugin gets an item only when its permissions name it (you see them when you install it) or you granted it under **Account** → **Plugins and their permissions**, and the item's scope allows that plugin, agent and site. Lookups, allowed or refused, go into the audit log, and so does every time you reveal a value in the console.
 
 ### Sealed after a restart
 
