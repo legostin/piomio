@@ -18,9 +18,16 @@
     "./hardware": "./src/hardware.ts",
     "./host-identity": "./src/host-identity.ts",
     "./agent-workspaces": "./src/agent-workspaces.ts",
-    "./thread-pool": "./src/thread-pool.ts"
+    "./thread-pool": "./src/thread-pool.ts",
+    "./minisign": "./src/minisign.ts",
+    "./private-dirs": "./src/private-dirs.ts",
+    "./pty": "./src/pty.ts",
+    "./sandbox-run": "./src/sandbox-run.ts",
+    "./repo": "./src/repo.ts",
+    "./keep-awake": "./src/keep-awake.ts"
   },
   "dependencies": {
+    "@anthropic-ai/sandbox-runtime": "^0.0.83",
     "yaml": "^2.9.1",
     "zod": "^4.6.7"
   }

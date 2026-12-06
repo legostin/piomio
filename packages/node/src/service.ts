@@ -16,6 +16,8 @@ import { execRun, killTree } from "./exec.ts";
 import { fsList, fsRead, fsWrite } from "./fsops.ts";
 import { t as tLocal } from "./messages.ts";
 import { applyUpdate, launchApp, type NodeUpdate } from "./self-update.ts";
+import type { NodeTerminals } from "./terminals.ts";
+import { KeepAwake } from "@piomio/shared/keep-awake";
 
 const short = (s: unknown, max = 160): string => {
   const t = typeof s === "string" ? s : JSON.stringify(s ?? "");
@@ -66,6 +68,8 @@ export class NodeService {
   readonly guard: GuardOptions;
   private log: Logger;
   private children = new Set<ChildProcess>();
+  /** The cup in the hub's machines block: this computer kept from sleeping (node.awake). */
+  readonly awake = new KeepAwake({ log: (line) => this.log(line) });
   /** The hub connection the setup came from (the cluster's leader): spend goes back there. */
   private setupFrom: RpcPeer | undefined;
   /** The daemon learns the hub's replicas and starts sharing the workspaces. */
@@ -80,6 +84,8 @@ export class NodeService {
 
   /** The desktop app that runs this daemon, when it lets agents work in this computer's apps (a Mac). */
   readonly computer: AppLink | undefined;
+  /** This computer's terminals (pty.*), kept by piomio-pty. */
+  terminals?: NodeTerminals;
 
   constructor(o: { policy: PolicyStore; brains: BrainHost; log: Logger; guard?: GuardOptions; computer?: AppLink }) {
     this.computer = o.computer;
@@ -145,6 +151,15 @@ export class NodeService {
         return { installing: true };
       }),
     );
+    // The cup in the hub's machines block: keep this computer awake for `seconds` (0: until turned off), or not.
+    peer.handle(
+      "node.awake",
+      this.wrap("node.awake", (p: { on?: boolean; seconds?: number }) => {
+        if (p?.on === false) return { awake: this.awake.set(false) ?? null };
+        const seconds = Number(p?.seconds) || 0;
+        return { awake: this.awake.set(seconds > 0 ? seconds : undefined) ?? null };
+      }),
+    );
     // The person turned commands on this computer on or off from the hub's chat, with their yes on a card there.
     peer.handle(
       "node.policy",
@@ -161,6 +176,7 @@ export class NodeService {
       if (p.method === "act" || p.method === "screen.act" || p.method === "panel.file" || p.method === "control.begin") this.log(`computer.${p.method} ${String(p.params?.app ?? "")} ${String(p.params?.kind ?? p.params?.action ?? "")}`.trimEnd());
       return this.computer.call(p.method, p.params, ms);
     });
+    this.terminals?.register(peer, hubUrl);
     peer.handle("exec.run", this.wrap("exec.run", (p: any) => execRun(p ?? {}, policy(), this.guard, this.children)));
     peer.handle("workspace.owns", (p: { agentId: string; keys: string[]; paths: string[]; write: boolean; copies?: [string, string][] }) => {
       const pol = policy();
@@ -225,6 +241,7 @@ export class NodeService {
   /** One of several hub connections went away: only the sessions it opened stop. */
   async detach(peer: RpcPeer): Promise<void> {
     if (this.setupFrom === peer) this.setupFrom = undefined;
+    this.terminals?.drop(peer);
     await this.brains.closeAll(peer);
   }
 }

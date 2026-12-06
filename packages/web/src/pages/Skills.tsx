@@ -8,7 +8,8 @@ import { useStore } from "../lib/store";
 import { agents, hubEvents, refreshAgents } from "../state/app";
 import { askInChat } from "../state/ask";
 import { closePanel } from "../state/panel";
-import { locale, t, type MessageKey } from "../i18n";
+import { formatDate, locale, t, type MessageKey } from "../i18n";
+import { relativeTime } from "../lib/format";
 import { AgentAvatar } from "../components/AgentAvatar";
 import { Badge, EmptyState, ErrorNote, Input, Loading, Page, Segmented } from "../components/ui";
 
@@ -18,6 +19,34 @@ interface Skill {
   source: string;
   /** Who has it; empty: the whole team. */
   agents: string[];
+  /** How often it was used through the hub and when last; absent from a hub that does not count yet. */
+  uses?: number;
+  lastUsedAt?: string;
+  lastRunFailed?: boolean;
+  /** Not used for 30 days. */
+  unused?: boolean;
+  /** When it was made from the person's repeated requests. */
+  fromRequests?: string;
+}
+
+/** Where a skill came from and how it is used: the muted line under its description. */
+function SkillFacts({ skill }: { skill: Skill }) {
+  if (skill.uses === undefined) return null;
+  const parts = [
+    ...(skill.fromRequests ? [t("skills.fromRequests", { date: formatDate(skill.fromRequests, { day: "numeric", month: "short" }) })] : []),
+    skill.uses > 0 && skill.lastUsedAt ? t("skills.used", { count: skill.uses, date: relativeTime(skill.lastUsedAt) }) : t("skills.neverUsed"),
+  ];
+  return (
+    <div className="mt-1 text-xs text-muted">
+      {parts.join(" · ")}
+      {skill.lastRunFailed && (
+        <>
+          {" · "}
+          <span className="text-warning">{t("skills.lastRunStopped")}</span>
+        </>
+      )}
+    </div>
+  );
 }
 interface Command {
   name: string;
@@ -122,10 +151,14 @@ export function SkillsPage() {
                     {(x as Tool).source && <Badge tone="warning">{t("skills.externalContent")}</Badge>}
                   </>
                 ) : (
-                  <Badge>{(x as Skill).source}</Badge>
+                  <>
+                    <Badge>{(x as Skill).source}</Badge>
+                    {(x as Skill).unused && <Badge tone="warning">{t("skills.unused")}</Badge>}
+                  </>
                 )}
               </div>
               {x.description && <div className="mt-1 text-sm text-muted">{x.description}</div>}
+              {"agents" in x && <SkillFacts skill={x as Skill} />}
               {"agents" in x && (
                 <button
                   type="button"

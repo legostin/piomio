@@ -11,6 +11,10 @@ import { HubLinks } from "./hub-links.ts";
 import type { Logger } from "./info.ts";
 import { ModelGateway } from "./gateway.ts";
 import { AppLink } from "./app-link.ts";
+import { PtyClient, ptySocketPath } from "@piomio/shared/pty";
+import { NodeTerminals } from "./terminals.ts";
+import { ensurePtyBinary } from "./pty-binary.ts";
+import { PIOMIO_VERSION } from "./version.ts";
 import { t } from "./messages.ts";
 
 export interface NodeDaemonOptions {
@@ -69,6 +73,20 @@ export function createNodeDaemon(o: NodeDaemonOptions): NodeDaemon {
   });
   // The daemon's own home (key, policy) is never reachable through fs.*/exec, even if an allowed dir contains it.
   service = new NodeService({ policy, brains, log: o.log, guard: { deny: [o.home] }, computer: o.computer ?? AppLink.fromEnv() });
+  // Terminals live in piomio-pty, started on first use and found again after this daemon restarts.
+  let ptyClient: Promise<PtyClient> | undefined;
+  service.terminals = new NodeTerminals({
+    policy: () => policy.get(),
+    agentLaunch: (launch, hubUrl) => brains.interactiveLaunch(launch, hubUrl),
+    guard: { deny: [o.home] },
+    log: o.log,
+    pty: async () => {
+      const current = ptyClient && (await ptyClient.catch(() => undefined));
+      if (current && !current.isClosed) return current;
+      ptyClient = ensurePtyBinary({ version: PIOMIO_VERSION, dir: join(o.home, "bin") }).then((bin) => PtyClient.connect({ bin, socket: ptySocketPath(o.home), tokenFile: join(o.home, "pty.token") }));
+      return ptyClient;
+    },
+  });
   const clientFor = (hubUrl: string, secondary: boolean) =>
     new NodeClient({
       hubUrl,
@@ -93,7 +111,8 @@ export function createNodeDaemon(o: NodeDaemonOptions): NodeDaemon {
 
   // The workspaces folder is the leader's own `workspaces`: each side pulls what the other changed.
   const files = new FileSync({
-    roots: [{ name: "workspaces", dir: policy.get().workspacesRoot }],
+    // Project worktrees (<workspacesRoot>/projects) are git checkouts of their own: the hub never mirrors them.
+    roots: [{ name: "workspaces", dir: policy.get().workspacesRoot, skip: ["projects"] }],
     stateFile: join(o.home, "files.db"),
     // Not the machine's bare name: a hub replica on the same machine is a peer of its own (its own journal).
     self: `${config.name || "machine"}-node`,

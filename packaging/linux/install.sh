@@ -354,6 +354,12 @@ if [ "$(id -u)" = 0 ] && [ "$FIRST" = 1 ]; then
   fi
 fi
 
+# The sandbox of project commands (bubblewrap, and on Ubuntu Piomio's own AppArmor profile for it): sandbox.sh says
+# itself what went wrong, and the install goes on.
+if [ "$(id -u)" = 0 ] && [ -f "$ROOT/current/packaging/linux/sandbox.sh" ]; then
+  PIOMIO_LANG=$L sh "$ROOT/current/packaging/linux/sandbox.sh" "$TARGET" >/dev/null || true
+fi
+
 if [ ! -f "$CONF" ]; then
   write_as_user "$CONF" <<'EOF'
 # Piomio's settings: environment variables, one per line (https://github.com/legostin/piomio#environment-variables).

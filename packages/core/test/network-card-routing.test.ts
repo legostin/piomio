@@ -46,7 +46,7 @@ describe("a task's network permission in the starter dialog", () => {
     const results = await Promise.all([post(`/api/approvals/${a.id}/network-retry`), post(`/api/approvals/${a.id}/network-retry`)]);
     expect(results.map((r) => r.status)).toEqual([202, 202]);
     expect(userMessage).toHaveBeenCalledTimes(1);
-    expect(userMessage).toHaveBeenCalledWith(task.conversationId, expect.stringContaining("new permission card in your current session"), { channel: "web" });
+    expect(userMessage).toHaveBeenCalledWith(task.conversationId, expect.stringContaining("new permission card in your current session"), { channel: "web", byHub: true });
     expect(connect).not.toHaveBeenCalled();
     expect(hub.approvals.get(a.id)).toMatchObject({ status: "expired", ask: { networkRetryRequestedAt: expect.any(String) } });
     expect((await post(`/api/approvals/${a.id}`, { decision: "approve", remember: true })).status).toBe(409);

@@ -18,6 +18,11 @@ export interface CoreSettings {
   channelApprovalDetails: boolean;
   /** The default agent's replies to messages typed in the web UI also go to the channels (Telegram). */
   channelMirror: boolean;
+  /**
+   * Habits (habits/index.ts): the hub journals the person's requests to an agent so the agent can offer to keep a
+   * repeated job as a skill. Off: no journal, no offers, no grouping of requests by the quick model.
+   */
+  habits: boolean;
   /** Concurrent sessions per brain@machine. */
   brainConcurrency: number;
   approvalInlineWaitSec: number;
@@ -31,6 +36,11 @@ export interface CoreSettings {
   language: Locale;
   /** Access from anywhere: the hub runs its Tailscale node and the Funnel link (remote.ts). */
   remoteAccess: boolean;
+  /**
+   * Commands on the hub's own computer for the person's shell tabs (terminals.ts), as policy.exec.enabled is on a
+   * paired one: turned on and off by hub_machine_commands with the person's yes on a card, or in the settings.
+   */
+  hubCommands: boolean;
   /** Speech to text for voice messages (transcribe.ts). */
   transcription: TranscriptionSettings;
   /** The local engine's voice and speed (speech/): unset, the hub language's default voice at normal speed. */
@@ -126,12 +136,14 @@ export function defaultSettings(timezone: string, language: Locale = localeFromE
     egressPrivateAllow: [],
     channelApprovalDetails: false,
     channelMirror: true,
+    habits: true,
     brainConcurrency: 2,
     approvalInlineWaitSec: 45,
     approvalExpireHours: 24,
     approvalMode: "auto",
     language,
     remoteAccess: false,
+    hubCommands: false,
     transcription: DEFAULT_TRANSCRIPTION,
     voice: DEFAULT_VOICE_SETTINGS,
     triggersAllowPrivateUrls: false,

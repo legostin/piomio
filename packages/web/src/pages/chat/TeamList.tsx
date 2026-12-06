@@ -1,8 +1,8 @@
 // The sidebar's tabs: the team (every agent with its one long-lived dialog), the group chats and the channels. A row
 // shows who said what last, whether someone is working right now and how much is unread; "Add agent" opens the
 // new-agent form, "New group" the form for a chat with several agents, "New channel" the form for a channel.
-// The default agent sits large on top, the pinned under it; every agent and group chat has a menu (right click, a long
-// press, "⋯"), and the archived ones wait behind "Archive · N" at the end of their tab. The always-on companion (Pio)
+// The default agent sits large on top, the pinned under it; every agent, group chat and channel has a menu (right click,
+// a long press, "⋯"), and the archived ones wait behind "Archive · N" at the end of their tab. The always-on companion (Pio)
 // flies beside the default agent. A row whose chat holds unsent text shows it ("Draft: …"); a file dropped on a row is
 // attached in that chat, which opens for the words to go with it.
 
@@ -32,7 +32,7 @@ import { useGroupMenu, type GroupMenuApi } from "./GroupMenu";
 import { ChannelList } from "../channels/ChannelList";
 
 /** Right click, a long press and the menu key open the agent's (or group's) menu; iOS shows no link preview of its own. */
-function useMenuTriggers(id: string, menu: Pick<AgentMenuApi | GroupMenuApi, "open">) {
+export function useMenuTriggers(id: string, menu: { open: AgentMenuApi["open"] }) {
   const press = useLongPress((anchor) => menu.open(id, anchor));
   return {
     ...press,
@@ -89,7 +89,7 @@ function useFileDrop(conversationId: string | undefined, href: string, onNavigat
 }
 
 /** Keeps a row's text from being selected by a long press, and iOS from previewing its link. */
-const NO_CALLOUT = "select-none [-webkit-touch-callout:none]";
+export const NO_CALLOUT = "select-none [-webkit-touch-callout:none]";
 
 function MemberRow({
   agent,
@@ -204,7 +204,7 @@ function WaitingPluginRow({ name, onAsk }: { name: string; onAsk: () => void }) 
 }
 
 /** "Archive · N" at the end of the team: quiet, only when someone is there. */
-function ArchiveRow({ n, onOpen }: { n: number; onOpen: () => void }) {
+export function ArchiveRow({ n, onOpen }: { n: number; onOpen: () => void }) {
   return (
     <button type="button" onClick={onOpen} className="press flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left text-[13px] text-muted hover:bg-row-hover hover:text-fg">
       <span className="flex w-[30px] shrink-0 justify-center">
@@ -217,7 +217,7 @@ function ArchiveRow({ n, onOpen }: { n: number; onOpen: () => void }) {
 }
 
 /** The archive's own header in the sidebar, with the way back. */
-function ArchiveHeader({ onBack }: { onBack: () => void }) {
+export function ArchiveHeader({ onBack }: { onBack: () => void }) {
   return (
     <div className="flex items-center gap-1 pb-1">
       <IconButton label={t("common.back")} onClick={onBack} className="size-8">

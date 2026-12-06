@@ -55,6 +55,11 @@ export const en: Content = {
     { id: "linear", name: "Linear", summary: "Issues and projects", category: "work", icon: "list-checks", connect: "signin", status: "needs-setup" },
     { id: "github", name: "GitHub", summary: "Repositories, issues and pull requests", category: "work", icon: "github", connect: "signin", status: "connected", account: "alex", via: { name: "Composio", about: "Signs in through Composio, a service that holds the connection" } },
   ],
+  skills: [
+    { name: "traffic-home", description: "The way home: travel time now and the streets that are jammed" },
+    { name: "weekly-report", description: "The week’s numbers from the shop, gathered into one page" },
+    { name: "dentist-booking", description: "Book a visit on the clinic’s site" },
+  ],
   chapters: {
     morning: {
       digestTitle: "Good morning, Alex",

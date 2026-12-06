@@ -34,6 +34,29 @@ describe("install.sh", () => {
   });
 });
 
+describe("sandbox.sh", () => {
+  const sandbox = readFileSync(join(dir, "sandbox.sh"), "utf8");
+
+  it("says everything in English and Russian, with as many %s", () => {
+    const en = [...sandbox.matchAll(/^\s+en:(\w+)\) echo "(.*)" ;;$/gm)];
+    expect(en.length).toBeGreaterThan(2);
+    for (const [, key, text] of en) {
+      const ru = new RegExp(`^\\s+ru:${key}\\) echo "(.*)" ;;$`, "m").exec(sandbox)?.[1];
+      expect(ru, key).toBeDefined();
+      expect(ru!.split("%s").length, key).toBe(text.split("%s").length);
+    }
+    for (const [, k] of sandbox.matchAll(/\bsay (\w+)/g)) expect(en.map((m) => m[1]), k).toContain(k);
+  });
+
+  it("is what install.sh runs as root, ships in the release, and lets only Piomio's own bwrap make user namespaces", () => {
+    expect(script).toContain('sh "$ROOT/current/packaging/linux/sandbox.sh" "$TARGET"');
+    expect(readFileSync(join(dir, "..", "desktop", "stage.mjs"), "utf8")).toMatch(/"install\.sh", "sandbox\.sh"\]/);
+    expect(sandbox).toContain("BW=/usr/local/lib/piomio/bwrap");
+    expect(sandbox).toContain("profile piomio-sandbox $BW flags=(unconfined) {\n  userns,");
+    expect(sandbox).toContain("install -m 0750 -o root -g");
+  });
+});
+
 describe("the server launcher's environment", () => {
   it("gives the hub the user's home and PATH, the server ports and the install root", () => {
     const env = serverEnv({ PATH: "/usr/bin" }, "/home/p/.local/share/piomio", "/home/p");

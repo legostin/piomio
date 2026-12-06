@@ -14,7 +14,7 @@ import { t, type MessageKey } from "../../i18n";
 import { archiveAgent } from "../../state/agentActions";
 import { useAgentMenu } from "../chat/AgentMenu";
 import { AgentAvatar } from "../../components/AgentAvatar";
-import { Badge, Button, EmptyState, ErrorNote, Loading, Page } from "../../components/ui";
+import { Badge, Button, EmptyState, ErrorNote, IconButton, Loading, Page } from "../../components/ui";
 import { AgentSettings } from "./AgentSettings";
 import { computerNames, useComputers, withoutHost } from "./parts";
 
@@ -119,14 +119,14 @@ function AgentsList() {
                 ))}
               </div>
             ) : null}
+            {/* Icons, not words: three worded buttons do not fit a card of the panel's two columns. */}
             <div className="mt-auto flex justify-end gap-1 pt-3">
-              <Button size="sm" variant="ghost" icon={<Trash2 className="size-3.5" />} onClick={() => menu.requestDelete(a)}>
-                {t("common.delete")}
-              </Button>
+              <IconButton label={t("common.delete")} onClick={() => menu.requestDelete(a)}>
+                <Trash2 className="size-4" />
+              </IconButton>
               {a.archived && (
-                <Button
-                  size="sm"
-                  icon={<ArchiveRestore className="size-3.5" />}
+                <IconButton
+                  label={t("agentMenu.restore")}
                   onClick={() =>
                     archiveAgent(a.id, false).then(
                       () => toast(t("agentMenu.restored", { name: a.name }), "success"),
@@ -134,12 +134,12 @@ function AgentsList() {
                     )
                   }
                 >
-                  {t("agentMenu.restore")}
-                </Button>
+                  <ArchiveRestore className="size-4" />
+                </IconButton>
               )}
-              <Button size="sm" icon={<Pencil className="size-3.5" />} onClick={() => editAgent(a.id)}>
-                {t("common.edit")}
-              </Button>
+              <IconButton label={t("common.edit")} onClick={() => editAgent(a.id)}>
+                <Pencil className="size-4" />
+              </IconButton>
             </div>
           </div>
         ))}
