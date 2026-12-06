@@ -36,7 +36,7 @@ curl -fsSL https://piomio.io/install.sh | sh
 2. Run as root, it creates the user `piomio` without sudo. Piomio and its agents work as this user, so that user is the wall around them. It also turns on lingering for `piomio`, so its services keep running when nobody is logged in.
 3. Downloads the latest release for your processor from GitHub, checks its SHA-256 and unpacks it. The release brings its own Node.js: nothing else to install.
 4. Puts the `piomio` command into `~/.local/bin` and, if the login shell doesn't already look there, adds that folder to the PATH in the user's profile.
-5. On the first install as root on a system with `apt-get`, installs the system libraries the agents' browser needs.
+5. On the first install as root on a system with `apt-get`, installs the system libraries the agents' browser needs. As root it also sets up the sandbox of [project](projects.md) commands: `bubblewrap`, `socat` and `ripgrep`, and on Ubuntu Piomio's own copy of `bwrap` with an AppArmor profile of its own.
 6. Writes the settings file `~/.config/piomio/env` (only if there is none) and the systemd user service `piomio`, starts it and waits up to two minutes for an answer.
 
 At the end it prints the version that runs, the setup code (until a password is set), and the brains the user `piomio` has: signed in, or installed but not signed in. If none is signed in, it shows how to sign in.
@@ -245,5 +245,12 @@ piomio uninstall
 ```
 
 This stops and removes the service, the `piomio` command and `~/.local/lib/piomio`. Your data stays in `~/.local/share/piomio` and the settings in `~/.config/piomio`: delete them yourself if you no longer need them. The user `piomio` stays too.
+
+The sandbox of project commands on Ubuntu leaves a profile and a copy of `bwrap` that only root removes:
+
+```bash
+sudo apparmor_parser -R /etc/apparmor.d/piomio-sandbox
+sudo rm -r /etc/apparmor.d/piomio-sandbox /etc/apt/apt.conf.d/90piomio-bwrap /usr/local/lib/piomio
+```
 
 On a computer of your hub, `piomio-node uninstall` removes the daemon, its Node and its service. The key and the policy stay in `~/.piomio-node`. Remove the computer in **Machines** as well.

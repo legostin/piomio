@@ -57,8 +57,6 @@ msg() {
     ru:deps) echo "Ставлю библиотеки для браузера агентов…" ;;
     en:deps_fail) echo "Could not install the browser's libraries; the agents' browser may not start. Later: sudo %s" ;;
     ru:deps_fail) echo "Не удалось поставить библиотеки браузера, браузер агентов может не запуститься. Позже: sudo %s" ;;
-    en:sbx_fail) echo "Could not install the sandbox of project commands; setup commands of projects will not run. Later: sudo %s" ;;
-    ru:sbx_fail) echo "Не удалось поставить песочницу для команд проектов, команды подготовки проектов не запустятся. Позже: sudo %s" ;;
     en:starting) echo "Starting Piomio…" ;;
     ru:starting) echo "Запускаю Piomio…" ;;
     en:not_up) echo "Piomio did not answer within two minutes. Its log: %s" ;;
@@ -353,11 +351,13 @@ if [ "$(id -u)" = 0 ] && [ "$FIRST" = 1 ]; then
     DEPS="$ROOT/current/runtime/bin/node $ROOT/current/node_modules/playwright/cli.js install-deps chromium"
     # shellcheck disable=SC2086 # a command line
     DEBIAN_FRONTEND=noninteractive $DEPS >/dev/null 2>&1 || say deps_fail "$DEPS"
-    # The sandbox of project commands (bubblewrap) and what it needs.
-    SBX="apt-get install -y --no-install-recommends bubblewrap socat ripgrep"
-    # shellcheck disable=SC2086 # a command line
-    DEBIAN_FRONTEND=noninteractive $SBX >/dev/null 2>&1 || say sbx_fail "$SBX"
   fi
+fi
+
+# The sandbox of project commands (bubblewrap, and on Ubuntu Piomio's own AppArmor profile for it): sandbox.sh says
+# itself what went wrong, and the install goes on.
+if [ "$(id -u)" = 0 ] && [ -f "$ROOT/current/packaging/linux/sandbox.sh" ]; then
+  PIOMIO_LANG=$L sh "$ROOT/current/packaging/linux/sandbox.sh" "$TARGET" >/dev/null || true
 fi
 
 if [ ! -f "$CONF" ]; then

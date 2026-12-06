@@ -26,6 +26,7 @@ export default {
   "projects.sandbox.namespaces": "Команды подготовки «{name}» не выполнились: система на {computer} не даёт запустить их песочницу (запрещает пространства имён пользователей, которые она создаёт). На Ubuntu для этого нужно sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0, а некоторые машины запрещают их при любых настройках.",
   "projects.sandbox.platform": "Команды подготовки «{name}» не выполнились: их песочница не работает на {computer}.",
   "projects.sandbox.off": "Команды подготовки «{name}» не выполнились: их песочница выключена на {computer}.",
+  "projects.sandbox.server": "Команды подготовки «{name}» не выполнились: их песочница на {computer} ещё не настроена. Настройте её там один раз, от root: {command}",
   "projects.runApproval": "Команды shell-вкладок «{name}» (выполняются от вашего имени, без песочницы, когда вы их откроете):\n{commands}",
   "projects.notProjectTask": "Это задача не из проекта",
   "terminals.notFound": "Нет такого терминала",

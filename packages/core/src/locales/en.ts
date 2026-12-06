@@ -27,6 +27,7 @@ export default {
   "projects.sandbox.namespaces": "The setup commands of “{name}” did not run: the system on {computer} does not let their sandbox start (it refuses the user namespaces the sandbox makes). On Ubuntu that takes sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0, and some machines refuse them whatever the settings.",
   "projects.sandbox.platform": "The setup commands of “{name}” did not run: their sandbox does not work on {computer}.",
   "projects.sandbox.off": "The setup commands of “{name}” did not run: their sandbox is turned off on {computer}.",
+  "projects.sandbox.server": "The setup commands of “{name}” did not run: their sandbox isn't set up on {computer} yet. Set it up once there, as root: {command}",
   "projects.runApproval": "Shell-tab commands for “{name}” (they run as you, not sandboxed, when you open them):\n{commands}",
   "projects.notProjectTask": "This task is not a project’s task",
   "terminals.notFound": "No such terminal",

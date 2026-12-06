@@ -61,6 +61,8 @@ export interface ProjectHost {
   proxy?: () => string | undefined;
   name?(id: string): string | undefined;
   home?: string;
+  /** On a hub install.sh put on a Linux server: the root line that sets up the sandbox of its own computer. */
+  sandboxSetup?: string;
 }
 
 type Patch = Partial<Pick<Project, "name" | "setup" | "run" | "instructions" | "lead" | "agents" | "maxParallel">>;
@@ -276,7 +278,10 @@ export class Projects {
       if (!why) return { output: `Setup could not run: ${message}` };
       return {
         output: `Setup could not run: ${message}. The person has been told in this task's chat why and what to change on that computer; go on without the setup.`,
-        problem: t(`projects.sandbox.${why}`, { name: p.name, computer: this.computerName(p.machine) }),
+        problem:
+          (why === "missing" || why === "namespaces") && local && this.h.sandboxSetup
+            ? t("projects.sandbox.server", { name: p.name, computer: this.computerName(p.machine), command: this.h.sandboxSetup })
+            : t(`projects.sandbox.${why}`, { name: p.name, computer: this.computerName(p.machine) }),
       };
     }
     const tail = r.output.length > 4000 ? `…${r.output.slice(-4000)}` : r.output;

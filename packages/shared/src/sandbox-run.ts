@@ -8,11 +8,13 @@
 // allowedDomains entry, so the ask callback allows every host when a parent proxy is set (that proxy decides) and
 // denies all without one; wrapWithSandbox(command, undefined, { filesystem }, signal, { commandId }) per run.
 // Checked on macOS 2026-12-05: a curl inside reaches a host only through the parent proxy; a write outside
-// allowWrite fails with "Operation not permitted" (packages/shared/test/sandbox-run.test.ts).
+// allowWrite fails with "Operation not permitted" (packages/shared/test/sandbox-run.test.ts). Checked on Ubuntu 26.04
+// 2026-12-06 (kernel.apparmor_restrict_unprivileged_userns=1) through PIOMIO_BWRAP: writes only inside, no network
+// without the proxy, the command has no capabilities and can't make a user namespace; the system's bwrap fails there.
 
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { accessSync, constants, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -63,6 +65,22 @@ function real(p: string): string {
   }
 }
 
+/**
+ * Ubuntu's AppArmor refuses unprivileged programs the user namespaces the sandbox makes. Instead of lifting that for
+ * everyone, Piomio's installer (as root) puts a copy of bwrap here that only Piomio's user may run, under an AppArmor
+ * profile that lets that copy make them (packaging/linux/install.sh). The sandbox uses it when it is there.
+ */
+export const PIOMIO_BWRAP = "/usr/local/lib/piomio/bwrap";
+
+export function ownBwrap(path = PIOMIO_BWRAP): string | undefined {
+  try {
+    accessSync(path, constants.X_OK);
+    return path;
+  } catch {
+    return undefined;
+  }
+}
+
 async function manager(proxy: string | undefined): Promise<Manager> {
   const key = proxy ?? "";
   if (ready && readyFor === key) return ready;
@@ -74,11 +92,13 @@ async function manager(proxy: string | undefined): Promise<Manager> {
     if (!SandboxManager.isSupportedPlatform()) throw unavailable("platform", `${process.platform} is not supported`);
     const deps = SandboxManager.checkDependencies();
     if (deps.errors.length) throw unavailable("missing", deps.errors.join("; "));
+    const bwrap = process.platform === "linux" ? ownBwrap() : undefined;
     const deny = (reason: string) => (SandboxManager.askCallbackDenyReason ? { allow: false as const, reason } : false);
     await SandboxManager.initialize(
       {
         network: { allowedDomains: [], deniedDomains: [], ...(proxy ? { parentProxy: { http: proxy, https: proxy } } : {}) },
         filesystem: { denyRead: [], allowWrite: [], denyWrite: [] },
+        ...(bwrap ? { bwrapPath: bwrap } : {}),
       },
       async () => (proxy ? true : deny("project commands have no network here")),
     );

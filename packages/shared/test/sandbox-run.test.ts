@@ -4,10 +4,10 @@ import { describe, expect, it } from "vitest";
 import { spawnSync } from "node:child_process";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { sandboxRun, sandboxUnavailableReason } from "../src/sandbox-run.ts";
+import { ownBwrap, PIOMIO_BWRAP, sandboxRun, sandboxUnavailableReason } from "../src/sandbox-run.ts";
 
 const supported = process.platform === "darwin" || process.platform === "linux";
 // The sandbox's seccomp layer makes a user namespace inside bubblewrap's. Some Linux hosts refuse that whatever their
@@ -109,5 +109,21 @@ describe("why the sandbox is unavailable", () => {
     expect(sandboxUnavailableReason("sandbox unavailable (platform): win32 is not supported")).toBe("platform");
     expect(sandboxUnavailableReason("sandbox unavailable (off): turned off")).toBe("off");
     expect(sandboxUnavailableReason("the node went away")).toBeUndefined();
+  });
+});
+
+describe("Piomio's own bubblewrap", () => {
+  // On Ubuntu the installer puts a copy only Piomio's user may run, under an AppArmor profile that lets it make the
+  // user namespaces the sandbox needs: the sandbox takes that copy when it is there, the system's bwrap otherwise.
+  it("is used only when the installer put an executable there", () => {
+    expect(PIOMIO_BWRAP).toBe("/usr/local/lib/piomio/bwrap");
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "owl-bwrap-")));
+    const bwrap = join(dir, "bwrap");
+    expect(ownBwrap(bwrap)).toBeUndefined();
+    writeFileSync(bwrap, "#!/bin/sh\n");
+    chmodSync(bwrap, 0o644);
+    expect(ownBwrap(bwrap)).toBeUndefined();
+    chmodSync(bwrap, 0o750);
+    expect(ownBwrap(bwrap)).toBe(bwrap);
   });
 });

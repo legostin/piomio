@@ -27,7 +27,7 @@ function repo(): { root: string; dir: string } {
   return { root, dir };
 }
 
-function setup(o: { here?: string; run?: (spec: SandboxRunSpec) => Promise<SandboxRunResult> } = {}) {
+function setup(o: { here?: string; run?: (spec: SandboxRunSpec) => Promise<SandboxRunResult>; sandboxSetup?: string } = {}) {
   const r = repo();
   const dataDir = join(r.root, "data");
   mkdirSync(dataDir);
@@ -51,6 +51,7 @@ function setup(o: { here?: string; run?: (spec: SandboxRunSpec) => Promise<Sandb
       return {} as any;
     },
     name: (id) => (id === here ? "Hub box" : id),
+    ...(o.sandboxSetup ? { sandboxSetup: o.sandboxSetup } : {}),
     sandboxRun: async (spec) => {
       runs.push(spec);
       return o.run ? o.run(spec) : { code: 0, output: "installed", timedOut: false, violations: [] };
@@ -135,6 +136,19 @@ describe("Projects", () => {
     const w = await s.projects.prepareWorktree(task("task_gggg7777", "Fix", p.id), p);
     expect(w.setupOutput).toMatch(/the node went away/);
     expect(w.setupProblem).toBeUndefined();
+  });
+
+  it("a hub installed with install.sh names the one line that sets its sandbox up", async () => {
+    const line = "sudo sh /home/piomio/.local/lib/piomio/current/packaging/linux/sandbox.sh piomio";
+    for (const message of ["sandbox unavailable (missing): socat not installed", "sandbox unavailable (namespaces): apply-seccomp: Permission denied"]) {
+      const s = setup({ sandboxSetup: line, run: async () => Promise.reject(new Error(message)) });
+      let p = await s.projects.create({ name: "Site", machine: "local", path: s.dir });
+      p = s.projects.approveSetup(s.projects.update(p.id, { setup: ["npm ci"] }).id);
+      const w = await s.projects.prepareWorktree(task("task_hhhh8888", "Fix", p.id), p);
+      expect(w.setupProblem).toContain("Hub box");
+      expect(w.setupProblem).toContain(line);
+      expect(w.setupProblem).not.toContain("sysctl");
+    }
   });
 
   it("worktrees on a node go under its workspaces root, through repo.*", async () => {
