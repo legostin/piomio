@@ -1047,6 +1047,7 @@ export class SessionRunner {
   }): Task {
     const project = t.projectId ? this.d.projects?.()?.get(t.projectId) : undefined;
     if (t.projectId && !project) throw new LocalizedError("projects.notFound", undefined, 404);
+    if (project) this.d.projects!()!.assertActive(project);
     const task = this.d.store.createTask({ ...t, ...(t.tainted ? { tainted: true } : {}), ...(project ? { machineId: project.machine } : {}) });
     this.d.store.addMessage({ conversationId: task.conversationId, role: "user", parts: [{ type: "text", text: t.goal }], status: "complete", ...(t.from ? { agentId: t.from } : {}) });
     this.d.audit.append(t.createdBy === "user" ? "user" : `agent:${t.agentId}`, "task.create", task.id, { title: t.title, background: t.background, triggerId: t.triggerId });
@@ -1083,12 +1084,36 @@ export class SessionRunner {
   }
 
   cancelTask(id: string): Task | undefined {
+    return this.cancel(id).task;
+  }
+
+  /** Cancels the task; `stopped` settles once its CLI is gone and its turn ended (and its worktree went, unless kept). */
+  private cancel(id: string, o: { keepWorktree?: boolean } = {}): { task?: Task; stopped: Promise<void> } {
     const t = this.d.store.getTask(id);
-    if (!t) return undefined;
+    if (!t) return { stopped: Promise.resolve() };
     this.interrupt(t.conversationId);
     const r = this.d.store.updateTask(id, { status: "cancelled" });
-    if (t.projectId && t.worktree) void this.dropWorktree(t);
-    return r;
+    const stopped = !t.projectId ? Promise.resolve() : o.keepWorktree || !t.worktree ? this.stopWork(t) : this.dropWorktree(t);
+    return { task: r, stopped };
+  }
+
+  /**
+   * A project going to the archive: its unfinished tasks are cancelled, their worktrees kept; resolves once their CLIs
+   * are gone and their turns ended, so nothing writes there while the project's files are removed. How many stopped.
+   */
+  async stopProjectTasks(projectId: string): Promise<number> {
+    const open = this.d.store.db
+      .prepare("select id from tasks where project_id = ? and status in ('queued', 'running', 'paused', 'waiting_approval', 'waiting_input', 'interrupted')")
+      .all(projectId) as Array<{ id: string }>;
+    await Promise.all(open.map((t) => this.cancel(t.id, { keepWorktree: true }).stopped));
+    return open.length;
+  }
+
+  /** The task's CLI goes and its turn ends: nothing writes in its worktree after this. */
+  private async stopWork(t: Task): Promise<void> {
+    const term = t.terminalId ? this.d.terminals?.()?.get(t.terminalId) : undefined;
+    if (term && term.status !== "exited") await this.d.terminals!()!.kill(term.id).catch(() => {});
+    await this.enqueue(t.conversationId, async () => {});
   }
 
   /**
@@ -1099,9 +1124,7 @@ export class SessionRunner {
     const projects = this.d.projects?.();
     if (!projects) return;
     // Its CLI goes first: nothing writes in the worktree while it is removed.
-    const term = t.terminalId ? this.d.terminals?.()?.get(t.terminalId) : undefined;
-    if (term && term.status !== "exited") await this.d.terminals!()!.kill(term.id).catch(() => {});
-    await this.enqueue(t.conversationId, async () => {});
+    await this.stopWork(t);
     try {
       await projects.removeWorktree(t, { deleteBranch: true });
       this.d.store.updateTask(t.id, { worktree: undefined });

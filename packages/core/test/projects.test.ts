@@ -4,8 +4,9 @@ import { describe, expect, it } from "vitest";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
-import type { MachineInfo, Task } from "@piomio/shared";
+import { dirname, join } from "node:path";
+import type { MachineInfo, Project, Task } from "@piomio/shared";
+import { RpcCodes } from "@piomio/shared";
 import type { SandboxRunResult, SandboxRunSpec } from "@piomio/shared/sandbox-run";
 import { openDb } from "../src/db.ts";
 import { EventBus } from "../src/bus.ts";
@@ -28,7 +29,16 @@ function repo(): { root: string; dir: string } {
   return { root, dir };
 }
 
-function setup(o: { here?: string; run?: (spec: SandboxRunSpec) => Promise<SandboxRunResult>; sandboxSetup?: string } = {}) {
+function setup(
+  o: {
+    here?: string;
+    run?: (spec: SandboxRunSpec) => Promise<SandboxRunResult>;
+    sandboxSetup?: string;
+    call?: (machine: string, method: string, params: any) => Promise<any>;
+    info?: Partial<MachineInfo>;
+    online?: boolean;
+  } = {},
+) {
   const r = repo();
   const dataDir = join(r.root, "data");
   mkdirSync(dataDir);
@@ -38,6 +48,10 @@ function setup(o: { here?: string; run?: (spec: SandboxRunSpec) => Promise<Sandb
   bus.on("project.updated", (p) => events.push(p));
   const runs: SandboxRunSpec[] = [];
   const calls: Array<{ machine: string; method: string; params: any }> = [];
+  const stops: Array<{ projectId: string }> = [];
+  const allows: Array<{ machine: string; path: string; on: boolean }> = [];
+  const removed: string[] = [];
+  bus.on("project.removed", (r) => removed.push(r.id));
   const here = o.here ?? "local";
   const projects = new Projects({
     db,
@@ -45,11 +59,20 @@ function setup(o: { here?: string; run?: (spec: SandboxRunSpec) => Promise<Sandb
     dataDir,
     here: () => here,
     resolve: (name) => (name === "local" || name === here ? here : name === "PC" || name === "mach_pc" ? "mach_pc" : undefined),
-    info: (id) => (id === "mach_pc" ? ({ workspacesRoot: "/home/me/piomio" } as MachineInfo) : undefined),
+    info: (id) => (id === "mach_pc" ? ({ workspacesRoot: "/home/me/piomio", allowedDirs: ["/home/me/code"], ...o.info } as MachineInfo) : undefined),
+    online: () => o.online ?? true,
     call: async (machine, method, params) => {
       calls.push({ machine, method, params });
+      if (o.call) return o.call(machine, method, params);
       if (method === "repo.detect") return { root: "/home/me/code/app", baseBranch: "main", remote: true, dirty: false } as any;
       return {} as any;
+    },
+    stopTasks: async (projectId) => {
+      stops.push({ projectId });
+      return 0;
+    },
+    setProjectRepo: async (machine, path, on) => {
+      allows.push({ machine, path, on });
     },
     name: (id) => (id === here ? "Hub box" : id),
     ...(o.sandboxSetup ? { sandboxSetup: o.sandboxSetup } : {}),
@@ -58,7 +81,7 @@ function setup(o: { here?: string; run?: (spec: SandboxRunSpec) => Promise<Sandb
       return o.run ? o.run(spec) : { code: 0, output: "installed", timedOut: false, violations: [] };
     },
   });
-  return { ...r, dataDir, db, projects, runs, calls, events };
+  return { ...r, dataDir, db, projects, runs, calls, events, stops, allows, removed };
 }
 
 const task = (id: string, title: string, projectId: string): Task =>
@@ -171,6 +194,225 @@ describe("Projects", () => {
     await s.projects.removeWorktree({ ...t, worktree: w.worktree, branch: w.branch }, { deleteBranch: true });
     expect(existsSync(w.worktree)).toBe(false);
     expect(git(s.dir, "branch", "--list", w.branch)).toBe("");
+  });
+});
+
+/** A project task row with its worktree, as the runner leaves it. */
+async function workedTask(s: ReturnType<typeof setup>, p: Project, id: string, title: string, status: Task["status"], commit = false) {
+  const t = task(id, title, p.id);
+  const w = await s.projects.prepareWorktree(t, p);
+  if (commit) {
+    writeFileSync(join(w.worktree, `${id}.txt`), "work");
+    git(w.worktree, "add", "-A");
+    git(w.worktree, "-c", "user.email=t@e.st", "-c", "user.name=T", "commit", "-q", "-m", "work");
+  }
+  s.db
+    .prepare("insert into tasks(id, agent_id, conversation_id, title, goal, created_by, status, project_id, branch, worktree, created_at, updated_at) values (?, 'dev', 'c', ?, 'g', 'user', ?, ?, ?, ?, '2026-12-06', '2026-12-06')")
+    .run(id, title, status, p.id, w.branch, w.worktree);
+  return w;
+}
+
+describe("adding a project from a folder", () => {
+  it("folders lists the hub's own computer and marks a project's folder", async () => {
+    const s = setup();
+    mkdirSync(join(s.root, "plain"));
+    const p = await s.projects.create({ name: "Site", machine: "local", path: s.dir });
+    const r = await s.projects.folders({ machine: "local", path: s.root });
+    expect(r.machine).toBe("local");
+    expect(r.path).toBe(s.root);
+    expect(r.parent).toBe(dirname(s.root));
+    expect(r.entries.map((e) => e.name)).toEqual(["site", "data", "plain"]);
+    expect(r.entries.find((e) => e.name === "site")).toMatchObject({ repo: true, projectId: p.id });
+    expect(r.entries.find((e) => e.name === "plain")?.projectId).toBeUndefined();
+  });
+
+  it("check: a repository, a plain folder with its preview, a refused folder, and a subfolder of a project", async () => {
+    const s = setup();
+    expect(await s.projects.check({ machine: "local", path: s.dir })).toMatchObject({ kind: "repo", root: s.dir, baseBranch: "main", name: "site", machine: "local" });
+    const plain = join(s.root, "notes");
+    mkdirSync(plain);
+    writeFileSync(join(plain, "a.md"), "hello");
+    expect(await s.projects.check({ machine: "local", path: plain })).toMatchObject({ kind: "init", name: "notes", preview: { files: 1, bytes: 5, capped: false } });
+    expect(await s.projects.check({ machine: "local", path: homedir() })).toMatchObject({ kind: "refused", reason: expect.stringContaining("too wide") });
+    const p = await s.projects.create({ machine: "local", path: s.dir });
+    expect(p.name).toBe("site");
+    mkdirSync(join(s.dir, "src"));
+    expect(await s.projects.check({ machine: "local", path: join(s.dir, "src") })).toMatchObject({ kind: "repo", project: { id: p.id, name: "site" } });
+  });
+
+  it("a repository with no commit yet is made ready like a plain folder", async () => {
+    const s = setup();
+    const empty = join(s.root, "fresh");
+    mkdirSync(empty);
+    git(empty, "init", "-q", "-b", "main");
+    writeFileSync(join(empty, "x.txt"), "x");
+    expect(await s.projects.check({ machine: "local", path: empty })).toMatchObject({ kind: "init", preview: { files: 1 } });
+    const p = await s.projects.create({ machine: "local", path: empty, init: true });
+    expect(p).toMatchObject({ name: "fresh", baseBranch: "main" });
+    expect(git(empty, "log", "--format=%s")).toBe("Start (Piomio)");
+  });
+
+  it("create with init makes a plain folder a project; without init it is refused", async () => {
+    const s = setup();
+    const plain = join(s.root, "notes");
+    mkdirSync(plain);
+    writeFileSync(join(plain, "a.md"), "hello");
+    await expect(s.projects.create({ machine: "local", path: plain })).rejects.toMatchObject({ key: "projects.notRepo" });
+    expect(existsSync(join(plain, ".git"))).toBe(false);
+    const p = await s.projects.create({ machine: "local", path: plain, init: true });
+    expect(p).toMatchObject({ name: "notes", path: plain, baseBranch: "main", remote: false });
+    expect(git(plain, "ls-files")).toBe(".gitignore\na.md");
+  });
+
+  it("a node folder outside its lists: check says needsAllow; create without allow refuses; with allow allows it first", async () => {
+    const order: string[] = [];
+    let allowed = false;
+    const s = setup({
+      info: { projectRepos: [] },
+      call: async (_m, method, params) => {
+        order.push(method);
+        if (method === "repo.detect") {
+          if (!allowed) throw new Error("/home/me/other/app is outside the allowed folders");
+          return { root: "/home/me/other/app", baseBranch: "dev", remote: false, dirty: false };
+        }
+        if (method === "repo.preview") return { files: 3, bytes: 30, capped: false, path: params.path, repo: true };
+        return {};
+      },
+    });
+    const c = await s.projects.check({ machine: "PC", path: "/home/me/other/app" });
+    expect(c).toMatchObject({ kind: "repo", machine: "mach_pc", name: "app", needsAllow: { computer: "mach_pc", allowed: ["/home/me/code"] } });
+    await expect(s.projects.create({ machine: "PC", path: "/home/me/other/app" })).rejects.toMatchObject({ key: "projects.needsAllow" });
+    expect(s.allows).toEqual([]);
+    const projects = s.projects as any;
+    projects.h.setProjectRepo = async (machine: string, path: string, on: boolean) => {
+      s.allows.push({ machine, path, on });
+      allowed = true;
+    };
+    order.length = 0;
+    const p = await s.projects.create({ machine: "PC", path: "/home/me/other/app", allow: true });
+    expect(s.allows).toEqual([{ machine: "mach_pc", path: "/home/me/other/app", on: true }]);
+    expect(p).toMatchObject({ machine: "mach_pc", path: "/home/me/other/app", baseBranch: "dev" });
+    expect(order.at(-1)).toBe("repo.detect");
+  });
+
+  it("a node folder that is no repository goes through repo.init after the yes", async () => {
+    let made = false;
+    const s = setup({
+      call: async (_m, method, params) => {
+        if (method === "repo.detect") {
+          if (!made) throw new Error("/home/me/code/notes is not a git repository");
+          return { root: "/home/me/code/notes", baseBranch: "main", remote: false, dirty: false };
+        }
+        if (method === "repo.preview") return { files: 2, bytes: 9, capped: false, path: params.path, repo: false };
+        if (method === "repo.init") {
+          made = true;
+          return { root: "/home/me/code/notes", baseBranch: "main" };
+        }
+        return {};
+      },
+    });
+    expect(await s.projects.check({ machine: "PC", path: "/home/me/code/notes" })).toMatchObject({ kind: "init", preview: { files: 2, bytes: 9 } });
+    expect((await s.projects.check({ machine: "PC", path: "/home/me/code/notes" })).needsAllow).toBeUndefined();
+    await expect(s.projects.create({ machine: "PC", path: "/home/me/code/notes" })).rejects.toMatchObject({ key: "projects.notRepo" });
+    const p = await s.projects.create({ machine: "PC", path: "/home/me/code/notes", init: true });
+    expect(p.path).toBe("/home/me/code/notes");
+    expect(s.calls.map((c) => c.method)).toContain("repo.init");
+  });
+
+  it("a computer from before projectRepos: a folder outside its allowed ones is refused with an update hint", async () => {
+    const s = setup({
+      call: async (_m, method, params) => {
+        if (method === "repo.detect") throw new Error("/home/me/other is outside the allowed folders");
+        if (method === "repo.preview") return { files: 1, bytes: 1, capped: false, path: params.path, repo: true };
+        return {};
+      },
+    });
+    expect(await s.projects.check({ machine: "PC", path: "/home/me/other" })).toMatchObject({ kind: "refused", reason: expect.stringContaining("too old") });
+  });
+
+  it("a computer too old for the picker says to update it", async () => {
+    const s = setup({
+      call: async (_m, method) => {
+        if (method === "repo.folders") throw Object.assign(new Error("Method not found"), { code: RpcCodes.MethodNotFound });
+        return {};
+      },
+    });
+    await expect(s.projects.folders({ machine: "PC" })).rejects.toMatchObject({ key: "projects.olderComputer" });
+  });
+});
+
+describe("archiving a project", () => {
+  it("archive without files keeps worktrees and stops tasks", async () => {
+    const s = setup();
+    const p = await s.projects.create({ machine: "local", path: s.dir });
+    const w = await workedTask(s, p, "task_aaaa1111", "Header", "running", true);
+    expect(await s.projects.archiveSummary(p.id)).toEqual({ atWork: 1, worktrees: 1, branches: 1, unmerged: 1, reachable: true });
+    const a = await s.projects.archive(p.id, { removeFiles: false });
+    expect(a.archivedAt).toBeTruthy();
+    expect(s.stops).toEqual([{ projectId: p.id }]);
+    expect(existsSync(w.worktree)).toBe(true);
+    expect(git(s.dir, "branch", "--list", w.branch)).toContain(w.branch);
+    expect(s.events.at(-1)).toMatchObject({ id: p.id, archivedAt: a.archivedAt });
+  });
+
+  it("archive with files removes worktrees and unmerged branches, and only Piomio's", async () => {
+    const s = setup();
+    const p = await s.projects.create({ machine: "local", path: s.dir });
+    const w1 = await workedTask(s, p, "task_bbbb2222", "One", "done", true);
+    const w2 = await workedTask(s, p, "task_cccc3333", "Two", "cancelled");
+    git(s.dir, "branch", "mine");
+    await s.projects.archive(p.id, { removeFiles: true });
+    expect(existsSync(w1.worktree)).toBe(false);
+    expect(existsSync(w2.worktree)).toBe(false);
+    expect(git(s.dir, "branch", "--list", "piomio/*")).toBe("");
+    expect(git(s.dir, "branch", "--list", "mine")).toContain("mine");
+    expect(git(s.dir, "rev-parse", "--abbrev-ref", "HEAD")).toBe("main");
+    expect(existsSync(join(s.dir, "README.md"))).toBe(true);
+    expect((s.db.prepare("select worktree from tasks where id = 'task_bbbb2222'").get() as any).worktree).toBeNull();
+  });
+
+  it("archive with files on an unreachable computer is refused; without files it works", async () => {
+    const s = setup({ online: false });
+    const p = await s.projects.create({ machine: "PC", path: "~/code/app" });
+    expect((await s.projects.archiveSummary(p.id)).reachable).toBe(false);
+    await expect(s.projects.archive(p.id, { removeFiles: true })).rejects.toMatchObject({ key: "projects.offline" });
+    expect((await s.projects.archive(p.id, { removeFiles: false })).archivedAt).toBeTruthy();
+  });
+
+  it("restore brings it back; delete only when archived, emits project.removed", async () => {
+    const s = setup();
+    const p = await s.projects.create({ machine: "local", path: s.dir });
+    const w = await workedTask(s, p, "task_dddd4444", "Left", "done", true);
+    await expect(s.projects.delete(p.id, { forgetFolder: false })).rejects.toMatchObject({ key: "projects.notArchived" });
+    await s.projects.archive(p.id, { removeFiles: false });
+    expect(() => s.projects.assertActive(s.projects.get(p.id)!)).toThrow(expect.objectContaining({ key: "projects.archived" }));
+    const back = s.projects.restore(p.id);
+    expect(back.archivedAt).toBeUndefined();
+    s.projects.assertActive(back);
+    await s.projects.archive(p.id, { removeFiles: false });
+    await s.projects.delete(p.id, { forgetFolder: false });
+    expect(s.projects.get(p.id)).toBeUndefined();
+    expect(s.removed).toEqual([p.id]);
+    expect(existsSync(w.worktree)).toBe(false);
+    expect(existsSync(join(s.dir, "README.md"))).toBe(true);
+    expect(s.db.prepare("select project_id, worktree from tasks where id = 'task_dddd4444'").get()).toEqual({ project_id: null, worktree: null });
+  });
+
+  it("delete with worktrees left on an offline computer is refused; forgetFolder takes the folder back", async () => {
+    const s = setup({ info: { projectRepos: ["/home/me/code/app"] } });
+    const p = await s.projects.create({ machine: "PC", path: "~/code/app" });
+    s.db
+      .prepare("insert into tasks(id, agent_id, conversation_id, title, goal, created_by, status, project_id, branch, worktree, created_at, updated_at) values ('task_e', 'dev', 'c', 'E', 'g', 'user', 'done', ?, 'piomio/e-0000', '/home/me/piomio/projects/x/task_e', '2026-12-06', '2026-12-06')")
+      .run(p.id);
+    await s.projects.archive(p.id, { removeFiles: false });
+    (s.projects as any).h.online = () => false;
+    await expect(s.projects.delete(p.id, { forgetFolder: true })).rejects.toMatchObject({ key: "projects.offline" });
+    (s.projects as any).h.online = () => true;
+    await s.projects.delete(p.id, { forgetFolder: true });
+    expect(s.calls.filter((c) => c.method === "repo.worktreeRemove").map((c) => c.params)).toEqual([
+      { repo: "/home/me/code/app", path: "/home/me/piomio/projects/x/task_e", branch: "piomio/e-0000", deleteBranch: true, force: true },
+    ]);
+    expect(s.allows).toEqual([{ machine: "mach_pc", path: "/home/me/code/app", on: false }]);
   });
 });
 

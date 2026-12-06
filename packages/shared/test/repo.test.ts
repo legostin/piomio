@@ -25,7 +25,7 @@ function repo(): { root: string; dir: string } {
 describe("repo", () => {
   it("detects base branch and dirty", async () => {
     const r = repo();
-    expect(await repoDetect(r.dir)).toEqual({ root: r.dir, baseBranch: "main", remote: false, dirty: false });
+    expect(await repoDetect(r.dir)).toEqual({ root: r.dir, baseBranch: "main", remote: false, dirty: false, empty: false });
     writeFileSync(join(r.dir, "new.txt"), "x");
     expect((await repoDetect(join(r.dir))).dirty).toBe(true);
     // A clone: the remote's default branch is the base, whatever is checked out.
@@ -130,7 +130,9 @@ describe("repo", () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "owl-init-")));
     git(root, "init", "-q", "-b", "trunk");
     writeFileSync(join(root, "a.txt"), "a");
+    expect((await repoDetect(root)).empty).toBe(true);
     expect(await initRepo(root)).toEqual({ root, baseBranch: "trunk" });
+    expect((await repoDetect(root)).empty).toBe(false);
     expect(git(root, "ls-files").split("\n")).toContain("a.txt");
     const empty = realpathSync(mkdtempSync(join(tmpdir(), "owl-init-")));
     expect(await initRepo(empty)).toEqual({ root: empty, baseBranch: "main" });

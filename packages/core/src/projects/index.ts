@@ -5,15 +5,17 @@
 
 import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
-import type { MachineInfo, Project, Task } from "@piomio/shared";
-import { newId, nowIso } from "@piomio/shared";
-import { repoCommit, repoDetect, worktreeAdd, worktreeRemove } from "@piomio/shared/repo";
+import { basename, isAbsolute } from "node:path";
+import type { FolderCheck, MachineInfo, Project, Task } from "@piomio/shared";
+import { newId, nowIso, RpcCodes } from "@piomio/shared";
+import { folderPreview, listFolders, type FolderList } from "@piomio/shared/folders";
+import { branchesState, initRepo, repoCommit, repoDetect, worktreeAdd, worktreeRemove } from "@piomio/shared/repo";
 import type { SandboxRunResult, SandboxRunSpec } from "@piomio/shared/sandbox-run";
 import { sandboxUnavailableReason } from "@piomio/shared/sandbox-run";
 import type { Db } from "../db.ts";
 import type { EventBus } from "../bus.ts";
 import { checkLocalFolder } from "../agent-folders.ts";
-import { privateDirs } from "../native-permissions.ts";
+import { expandHome, privateDirs, within } from "../native-permissions.ts";
 import { LocalizedError, t } from "../i18n.ts";
 import { ProjectStore } from "./store.ts";
 import { branchFor, cacheDir, cacheEnv, setupHash, worktreePath } from "./worktrees.ts";
@@ -63,7 +65,32 @@ export interface ProjectHost {
   home?: string;
   /** On a hub install.sh put on a Linux server: the root line that sets up the sandbox of its own computer. */
   sandboxSetup?: string;
+  /** A paired computer's connection is open now (unset: every computer counts as reachable). */
+  online?(id: string): boolean;
+  /**
+   * Cancels the project's unfinished tasks and resolves once their CLIs are stopped and their turns ended (the
+   * runner's stopProjectTasks): their worktrees stay; archive removes them itself when asked. How many it stopped.
+   */
+  stopTasks?(projectId: string): Promise<number>;
+  /** A repository a paired computer lets the hub's projects use (its policy's projectRepos), after the person's yes. */
+  setProjectRepo?(machine: string, path: string, on: boolean): Promise<void>;
 }
+
+/** Task statuses that are still at work (archiving a project stops them). */
+const OPEN = new Set(["queued", "running", "paused", "waiting_approval", "waiting_input", "interrupted"]);
+
+interface TaskRow {
+  id: string;
+  title: string;
+  status: string;
+  worktree: string | null;
+  branch: string | null;
+}
+
+/** A refused check keeps its error, so create throws the same words check shows. */
+type Checked = FolderCheck & { error?: LocalizedError };
+
+const isOld = (e: unknown) => (e as { code?: unknown })?.code === RpcCodes.MethodNotFound;
 
 type Patch = Partial<Pick<Project, "name" | "setup" | "run" | "instructions" | "lead" | "agents" | "maxParallel">>;
 
@@ -145,15 +172,8 @@ export class Projects {
    * What making this folder a project would make, checked (the card shows it before anything is kept): its computer,
    * the repository's root there, the base branch and whether it has a remote.
    */
-  async inspect(o: { name: string; machine?: string; path: string }): Promise<{ name: string; machine: string; root: string; baseBranch: string; remote: boolean }> {
-    const name = String(o.name ?? "").trim();
-    if (!name) throw new LocalizedError("agents.folder.name", undefined, 400);
-    const asked = String(o.machine ?? "").trim() || "local";
-    const machine = this.h.resolve(asked);
-    if (!machine) throw new LocalizedError("agents.folder.computer", { computer: asked }, 400);
-    // Terminals and worktrees need a PTY and POSIX paths: not on Windows yet.
-    const windows = this.isLocal({ machine }) ? process.platform === "win32" : /windows/i.test(this.h.info(machine)?.os ?? "");
-    if (windows) throw new LocalizedError("projects.windows", { computer: this.computerName(machine) }, 400);
+  async inspect(o: { name?: string; machine?: string; path: string }): Promise<{ name: string; machine: string; root: string; baseBranch: string; remote: boolean }> {
+    const machine = this.machineFor(o.machine);
     let found: { root: string; baseBranch: string; remote: boolean };
     if (this.isLocal({ machine })) {
       const folder = this.checkLocal(o.path);
@@ -174,11 +194,146 @@ export class Projects {
     }
     const twin = this.list().find((p) => p.machine === machine && p.path === found.root);
     if (twin) throw new LocalizedError("projects.exists", { name: twin.name }, 409);
+    const name = String(o.name ?? "").trim() || basename(found.root);
     return { name: name.slice(0, 80), machine, root: found.root, baseBranch: found.baseBranch, remote: found.remote };
   }
 
-  async create(o: { name: string; machine?: string; path: string }): Promise<Project> {
-    const found = await this.inspect(o);
+  /** The computer a person or agent named, refused when unknown or (for projects) Windows. */
+  private machineFor(asked?: string): string {
+    const name = String(asked ?? "").trim() || "local";
+    const machine = this.h.resolve(name);
+    if (!machine) throw new LocalizedError("agents.folder.computer", { computer: name }, 400);
+    // Terminals and worktrees need a PTY and POSIX paths: not on Windows yet.
+    const windows = this.isLocal({ machine }) ? process.platform === "win32" : /windows/i.test(this.h.info(machine)?.os ?? "");
+    if (windows) throw new LocalizedError("projects.windows", { computer: this.computerName(machine) }, 400);
+    return machine;
+  }
+
+  private older(machine: string): LocalizedError {
+    return new LocalizedError("projects.olderComputer", { computer: this.computerName(machine) }, 409);
+  }
+
+  /**
+   * The subfolders of one folder on a computer, for the person's picker (names and a "git repository" mark only; no
+   * agent tool reaches this). The hub's own computer starts at the home; a paired one lists only under its home.
+   */
+  async folders(o: { machine?: string; path?: string }): Promise<{ machine: string; path: string; parent?: string; entries: Array<{ name: string; path: string; repo: boolean; projectId?: string }> }> {
+    const machine = this.machineFor(o.machine);
+    const asked = String(o.path ?? "").trim();
+    let list: FolderList;
+    if (this.isLocal({ machine })) {
+      const home = this.h.home ?? homedir();
+      const path = expandHome(asked || home, home);
+      if (!isAbsolute(path)) throw new LocalizedError("agents.folder.relative", { path: asked }, 400);
+      try {
+        list = listFolders(path);
+      } catch {
+        throw new LocalizedError("agents.folder.missing", { path: asked || path }, 404);
+      }
+    } else {
+      try {
+        list = await this.h.call<FolderList>(machine, "repo.folders", asked ? { path: asked } : {}, 30_000);
+      } catch (e) {
+        if (isOld(e)) throw this.older(machine);
+        throw e;
+      }
+    }
+    const here = this.list().filter((p) => p.machine === machine);
+    const entries = list.entries.map((e) => {
+      const p = here.find((x) => x.path === e.path);
+      return { ...e, ...(p ? { projectId: p.id } : {}) };
+    });
+    return { machine, path: list.path, ...(list.parent ? { parent: list.parent } : {}), entries };
+  }
+
+  /** What adding this folder would do, checked on its computer; nothing changes there. */
+  async check(o: { machine?: string; path: string }): Promise<FolderCheck> {
+    const { error, ...c } = await this.examine(o);
+    // The person's words for why not, in the hub's language (create throws the error itself).
+    return (c.kind === "refused" && error ? { ...c, reason: t(error.key, error.params) } : c) as FolderCheck;
+  }
+
+  private async examine(o: { machine?: string; path: string }): Promise<Checked> {
+    const asked = String(o.path ?? "").trim();
+    const refused = (machine: string, error: LocalizedError, path = asked): Checked => ({ machine, path, name: basename(path), kind: "refused", reason: error.message, error });
+    let machine: string;
+    try {
+      machine = this.machineFor(o.machine);
+    } catch (e) {
+      if (e instanceof LocalizedError && e.key === "projects.windows") return refused(String(o.machine ?? ""), e);
+      throw e;
+    }
+    const c = this.isLocal({ machine }) ? await this.examineHere(machine, asked, refused) : await this.examineThere(machine, asked, refused);
+    if (c.kind === "refused") return c;
+    const root = c.kind === "repo" ? c.root : c.path;
+    const p = this.list().find((x) => x.machine === machine && (within(root, x.path) || within(x.path, root)));
+    return p ? { ...c, project: { id: p.id, name: p.name } } : c;
+  }
+
+  private async examineHere(machine: string, asked: string, refused: (m: string, e: LocalizedError, path?: string) => Checked): Promise<Checked> {
+    const folder = checkLocalFolder(asked, { dataDir: this.h.dataDir, home: this.h.home });
+    if ("error" in folder) return refused(machine, new LocalizedError(`agents.folder.${folder.code}`, folder.params, 400));
+    const found = await repoDetect(folder.path).catch(() => undefined);
+    const target = found?.root ?? folder.path;
+    // The repository may start above the folder given: it has to pass the same checks.
+    if (found) {
+      const root = checkLocalFolder(found.root, { dataDir: this.h.dataDir, home: this.h.home });
+      if ("error" in root) return refused(machine, new LocalizedError(`agents.folder.${root.code}`, root.params, 400), found.root);
+    }
+    if (found && !found.empty) return { machine, path: folder.path, name: basename(target), kind: "repo", root: found.root, baseBranch: found.baseBranch };
+    return { machine, path: target, name: basename(target), kind: "init", preview: folderPreview(target) };
+  }
+
+  private async examineThere(machine: string, asked: string, refused: (m: string, e: LocalizedError, path?: string) => Checked): Promise<Checked> {
+    let found: { root: string; baseBranch: string; empty?: boolean } | undefined;
+    let outside = false;
+    try {
+      found = await this.h.call(machine, "repo.detect", { path: asked }, 30_000);
+    } catch (e) {
+      const message = (e as Error).message;
+      if (/outside the allowed folders/i.test(message)) outside = true;
+      else if (/does not exist/i.test(message)) return refused(machine, new LocalizedError("agents.folder.missing", { path: asked }, 400));
+      else if (!/not a git repository/i.test(message)) throw e;
+    }
+    if (found && !found.empty) return { machine, path: asked, name: basename(found.root), kind: "repo", root: found.root, baseBranch: found.baseBranch };
+    let pv: { files: number; bytes: number; capped: boolean; path: string; repo: boolean };
+    try {
+      pv = await this.h.call(machine, "repo.preview", { path: found?.root ?? asked }, 60_000);
+    } catch (e) {
+      if (isOld(e)) return refused(machine, this.older(machine));
+      if (/outside/i.test((e as Error).message)) return refused(machine, new LocalizedError("agents.folder.wide", { path: asked }, 400));
+      throw e;
+    }
+    const preview = { files: pv.files, bytes: pv.bytes, capped: pv.capped };
+    const base = { machine, path: pv.path, name: basename(pv.path) };
+    if (!outside) return { ...base, kind: "init", preview };
+    // A daemon from before projectRepos cannot be asked: only its allowed folders.
+    const info = this.h.info(machine);
+    if (!info?.projectRepos || !this.h.setProjectRepo) return refused(machine, this.older(machine), pv.path);
+    const needsAllow = { computer: machine, allowed: info.allowedDirs ?? [] };
+    // Its base branch is read once the computer lets the hub in (create).
+    if (pv.repo) return { ...base, kind: "repo", root: pv.path, baseBranch: "", needsAllow };
+    return { ...base, kind: "init", preview, needsAllow };
+  }
+
+  /**
+   * A folder made a project. A folder outside what its paired computer allows is added there first, only with
+   * `allow` (the person's yes); a plain folder (or a repository without a commit) is made one, only with `init`.
+   */
+  async create(o: { name?: string; machine?: string; path: string; init?: boolean; allow?: boolean }): Promise<Project> {
+    const c = await this.examine(o);
+    if (c.kind === "refused") throw c.error!;
+    if (c.project) throw new LocalizedError("projects.exists", { name: c.project.name }, 409);
+    if (c.kind === "init" && !o.init) throw new LocalizedError("projects.notRepo", { path: o.path }, 400);
+    if (c.needsAllow) {
+      if (!o.allow) throw new LocalizedError("projects.needsAllow", { computer: this.computerName(c.machine), path: c.path }, 400);
+      await this.h.setProjectRepo!(c.machine, c.path, true);
+    }
+    if (c.kind === "init") {
+      if (this.isLocal({ machine: c.machine })) await initRepo(c.path);
+      else await this.h.call(c.machine, "repo.init", { path: c.path }, 120_000);
+    }
+    const found = await this.inspect({ ...(o.name ? { name: o.name } : {}), machine: c.machine, path: c.kind === "repo" ? c.root : c.path });
     const machine = found.machine;
     const name = found.name;
     const now = nowIso();
@@ -307,5 +462,105 @@ export class Projects {
     const c = { worktree: task.worktree, message, ...(files?.length ? { files } : {}) };
     if (this.isLocal(p)) return repoCommit(c);
     return this.h.call(p.machine, "repo.commit", c, 120_000);
+  }
+
+  /** A task cannot start in a project in the archive. */
+  assertActive(p: Project): void {
+    if (p.archivedAt) throw new LocalizedError("projects.archived", { name: p.name }, 409);
+  }
+
+  private taskRows(projectId: string): TaskRow[] {
+    return this.h.db.prepare("select id, title, status, worktree, branch from tasks where project_id = ?").all(projectId) as unknown as TaskRow[];
+  }
+
+  private reachable(p: Project): boolean {
+    return this.isLocal(p) || (this.h.online?.(p.machine) ?? true);
+  }
+
+  /**
+   * What archiving with "also delete" would take: tasks still at work, the task worktrees, the task branches that
+   * still exist and how many of them hold work not merged into the base. `reachable`: the computer can be asked now.
+   */
+  async archiveSummary(id: string): Promise<{ atWork: number; worktrees: number; branches: number; unmerged: number; reachable: boolean }> {
+    const p = this.must(id);
+    const rows = this.taskRows(id);
+    const named = [...new Set(rows.flatMap((r) => (r.branch ? [r.branch] : [])))];
+    let reachable = this.reachable(p);
+    let branches = named.length;
+    let unmerged = 0;
+    if (reachable && named.length) {
+      try {
+        const st: Array<{ exists: boolean; merged: boolean }> = this.isLocal(p)
+          ? await branchesState(p.path, p.baseBranch, named)
+          : await this.h.call(p.machine, "repo.branches", { repo: p.path, base: p.baseBranch, branches: named }, 30_000);
+        branches = st.filter((b) => b.exists).length;
+        unmerged = st.filter((b) => b.exists && !b.merged).length;
+      } catch {
+        // The repository went away here (nothing left to count), or the computer cannot say (older or gone).
+        if (this.isLocal(p)) branches = 0;
+        else reachable = false;
+      }
+    }
+    return { atWork: rows.filter((r) => OPEN.has(r.status)).length, worktrees: rows.filter((r) => r.worktree).length, branches, unmerged, reachable };
+  }
+
+  /**
+   * The project leaves the list. Its unfinished tasks stop (their CLIs first). With `removeFiles`, what Piomio made
+   * for it goes too: each task's worktree and its piomio/… branch, merged or not; the repository itself never.
+   */
+  async archive(id: string, o: { removeFiles: boolean }): Promise<Project> {
+    const p = this.must(id);
+    if (o.removeFiles && !(await this.archiveSummary(id)).reachable) throw new LocalizedError("projects.offline", { computer: this.computerName(p.machine) }, 409);
+    await this.h.stopTasks?.(id);
+    if (o.removeFiles) await this.removeFiles(p);
+    const now = nowIso();
+    const a = { ...this.must(id), archivedAt: p.archivedAt ?? now, updatedAt: now };
+    this.store.put(a);
+    return this.emit(a);
+  }
+
+  restore(id: string): Project {
+    const p = this.must(id);
+    if (!p.archivedAt) return p;
+    const { archivedAt: _archivedAt, ...rest } = p;
+    const r = { ...rest, updatedAt: nowIso() };
+    this.store.put(r);
+    return this.emit(r);
+  }
+
+  /**
+   * An archived project goes for good: what Piomio made for it first (refused while its computer that still holds
+   * task worktrees is away), then the row; its tasks stay in the task history without a project. `forgetFolder`: a
+   * paired computer stops letting projects use the repository.
+   */
+  async delete(id: string, o: { forgetFolder: boolean }): Promise<void> {
+    const p = this.must(id);
+    if (!p.archivedAt) throw new LocalizedError("projects.notArchived", undefined, 409);
+    const reachable = this.reachable(p);
+    const offline = () => new LocalizedError("projects.offline", { computer: this.computerName(p.machine) }, 409);
+    const forget = o.forgetFolder && !this.isLocal(p) && (this.h.info(p.machine)?.projectRepos ?? []).includes(p.path);
+    if (!reachable && (forget || this.taskRows(id).some((r) => r.worktree))) throw offline();
+    if (reachable) await this.removeFiles(p);
+    if (forget) await this.h.setProjectRepo!(p.machine, p.path, false);
+    this.h.db.prepare("update tasks set project_id = null, worktree = null where project_id = ?").run(id);
+    this.store.delete(id);
+    this.h.bus.emit("project.removed", { id });
+  }
+
+  /** Each task's worktree and branch, unmerged work included (the person ticked it, or deletes the project). */
+  private async removeFiles(p: Project): Promise<void> {
+    const failed: string[] = [];
+    for (const r of this.taskRows(p.id)) {
+      if (!r.worktree && !r.branch) continue;
+      try {
+        const rm = { repo: p.path, path: r.worktree ?? this.where(r, p), branch: r.branch ?? branchFor(r), deleteBranch: !!r.branch, force: true };
+        if (this.isLocal(p)) await worktreeRemove(rm);
+        else await this.h.call(p.machine, "repo.worktreeRemove", rm, 120_000);
+        this.h.db.prepare("update tasks set worktree = null where id = ?").run(r.id);
+      } catch (e) {
+        failed.push(`${r.id}: ${(e as Error).message}`);
+      }
+    }
+    if (failed.length) throw new Error(`Some of the project's files could not be removed: ${failed.join("; ")}`);
   }
 }

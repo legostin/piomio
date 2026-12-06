@@ -2,7 +2,7 @@
 // the hub sees a terminal's output only while it has attached to it. Shell terminals need commands on (the same
 // switch as exec.run); every terminal starts inside the allowed folders or this computer's project worktrees.
 
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { privateDirs } from "@piomio/shared/private-dirs";
@@ -175,7 +175,10 @@ export class NodeTerminals {
     );
     // The person's folder picker (names only, under the home) and what adding a plain folder would commit.
     peer.handle("repo.folders", async (p: any) => listFolders(this.pickerPath(p?.path)));
-    peer.handle("repo.preview", async (p: any) => folderPreview(this.pickerPath(p?.path)));
+    peer.handle("repo.preview", async (p: any) => {
+      const path = this.pickerPath(p?.path);
+      return { ...folderPreview(path), path, repo: existsSync(join(path, ".git")) };
+    });
     // A plain folder made a repository, after the person's yes on the hub: only where projects may work.
     peer.handle("repo.init", async (p: any) => initRepo(this.repoPath(p?.path)));
     peer.handle("repo.branches", async (p: any) =>

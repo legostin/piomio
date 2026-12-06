@@ -274,7 +274,7 @@ describe("project repositories on a node", () => {
     expect(r.entries.map((e: any) => e.name)).toEqual(expect.arrayContaining(["code", "ws"]));
     expect((await s.peer.call("repo.folders", { path: join(s.root, "code") })).entries).toEqual([{ name: "site", path: join(realpathSync(s.root), "code", "site"), repo: true }]);
     await expect(s.peer.call("repo.folders", { path: tmpdir() })).rejects.toThrow(/outside/);
-    await expect(s.peer.call("repo.preview", { path: join(s.root, "code") })).resolves.toEqual({ files: 1, bytes: 2, capped: false });
+    await expect(s.peer.call("repo.preview", { path: join(s.root, "code") })).resolves.toEqual({ files: 1, bytes: 2, capped: false, path: join(realpathSync(s.root), "code"), repo: false });
     await expect(s.peer.call("repo.preview", { path: "/" })).rejects.toThrow(/outside/);
   });
 

@@ -32,7 +32,8 @@ function safeRef(name: string): void {
   if (!/^[A-Za-z0-9._/-]{1,200}$/.test(name) || name.startsWith("-") || name.includes("..")) throw new Error(`bad branch name: ${name}`);
 }
 
-export async function repoDetect(path: string): Promise<{ root: string; baseBranch: string; remote: boolean; dirty: boolean }> {
+/** `empty`: a repository with no commit yet (git init only): it gets its first commit before it can be a project. */
+export async function repoDetect(path: string): Promise<{ root: string; baseBranch: string; remote: boolean; dirty: boolean; empty: boolean }> {
   if (!existsSync(path)) throw new Error(`${path} does not exist`);
   const top = await git(path, ["rev-parse", "--show-toplevel"], { ok: [128] });
   if (top.code !== 0 || !line(top.out)) throw new Error(`${path} is not a git repository`);
@@ -46,7 +47,8 @@ export async function repoDetect(path: string): Promise<{ root: string; baseBran
   if (!baseBranch) baseBranch = line((await git(root, ["symbolic-ref", "--quiet", "--short", "HEAD"], { ok: [1, 128] })).out);
   if (!baseBranch) throw new Error(`${root} has no branch checked out: check one out first`);
   const dirty = !!line((await git(root, ["status", "--porcelain"])).out);
-  return { root, baseBranch, remote, dirty };
+  const empty = (await git(root, ["rev-parse", "--verify", "--quiet", "HEAD"], { ok: [1, 128] })).code !== 0;
+  return { root, baseBranch, remote, dirty, empty };
 }
 
 /** A new branch from `base`, checked out at `path`. The main checkout (its files, index, HEAD) is not touched. */

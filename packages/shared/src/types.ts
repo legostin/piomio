@@ -1297,6 +1297,24 @@ export interface MachineInfo {
 }
 
 /**
+ * What adding a folder as a project would do (Projects.check), shown before anything changes: a repository as it is,
+ * a plain folder made one (`git init` and a first commit of `preview`), or why not. `needsAllow`: the folder is outside
+ * what that paired computer lets Piomio use, and only the person's yes adds it there. `project`: it is (inside) one
+ * already.
+ */
+export type FolderCheck = {
+  machine: string;
+  path: string;
+  name: string;
+  project?: { id: string; name: string };
+  needsAllow?: { computer: string; allowed: string[] };
+} & (
+  | { kind: "repo"; root: string; baseBranch: string }
+  | { kind: "init"; preview: { files: number; bytes: number; capped: boolean } }
+  | { kind: "refused"; reason: string }
+);
+
+/**
  * A project (core/src/projects/): a git repository on one computer that agents work on in parallel, each task on its
  * own branch in its own worktree.
  */

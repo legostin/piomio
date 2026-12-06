@@ -199,6 +199,17 @@ describe("project tasks (integration)", () => {
     // Another computer's brain is not in that worktree.
     expect(hub.runner.sessionWorkspace({ agentId: "assistant", taskId: t.id, conversationId: t.conversationId, brainRef: "claude-code@local" })).not.toBe(worktree);
   });
+
+  it("a task cannot be created in an archived project; restored, it can", async () => {
+    const other = await hub.projects.create({ name: "Shelved", machine: "local", path: repo() });
+    await hub.projects.archive(other.id, { removeFiles: false });
+    expect(() => hub.runner.createTask({ agentId: "assistant", title: "Nope", goal: "hello", background: false, createdBy: "user", projectId: other.id })).toThrow(
+      expect.objectContaining({ key: "projects.archived" }),
+    );
+    hub.projects.restore(other.id);
+    const t = hub.runner.createTask({ agentId: "assistant", title: "Yes", goal: "hello", background: false, createdBy: "user", projectId: other.id });
+    expect((await ended(t.id)).status).toBe("done");
+  });
 });
 
 describe("Projects on Windows", () => {

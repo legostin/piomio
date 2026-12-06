@@ -3,7 +3,7 @@
 // restart (its terminal is adopted again, the task stays running) and, once gone, starts again with --resume.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Message, Project, Task } from "@piomio/shared";
@@ -279,5 +279,26 @@ describe("project tasks in a terminal (integration)", () => {
     expect((await close(t.terminalId!)).status).toBe(400);
     expect(hub.terminals.get(t.terminalId!)?.status).not.toBe("exited");
     expect((await close("nope")).status).toBe(404);
+  });
+
+  it("archiving with its files stops the task's CLI before its worktree goes", async () => {
+    const other = await hub.projects.create({ name: "Other", machine: "local", path: repo() });
+    const t0 = hub.runner.createTask({ agentId: "dev", title: "Archive me", goal: "Work on it", background: false, createdBy: "user", projectId: other.id });
+    const t = await until(() => get(t0.id).terminalId && get(t0.id).worktree && get(t0.id), "its terminal");
+    const seen: boolean[] = [];
+    const kill = pty.kill;
+    pty.kill = async (sid: string) => {
+      if (sid === t.terminalId) seen.push(existsSync(t.worktree!));
+      return kill(sid);
+    };
+    try {
+      await hub.projects.archive(other.id, { removeFiles: true });
+    } finally {
+      pty.kill = kill;
+    }
+    expect(seen).toEqual([true]);
+    expect(existsSync(t.worktree!)).toBe(false);
+    expect(get(t.id).status).toBe("cancelled");
+    expect(hub.projects.get(other.id)?.archivedAt).toBeTruthy();
   });
 });
