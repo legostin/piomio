@@ -34,7 +34,7 @@ describe.skipIf(!supported)("sandboxRun", () => {
     expect(readFileSync(join(p.cwd, "out.txt"), "utf8").trim()).toBe("built");
   });
 
-  it("write outside is denied and reported", async () => {
+  it.skipIf(!nests)("write outside is denied and reported", async () => {
     const p = place();
     const r = await sandboxRun({ command: `echo x > ${join(p.outside, "bad.txt")}`, cwd: p.cwd, allowWrite: [p.cwd], denyRead: [], timeoutMs: 30_000 });
     expect(r.code).not.toBe(0);
@@ -70,7 +70,7 @@ describe.skipIf(!supported)("sandboxRun", () => {
     }
   });
 
-  it("without a proxy there is no network", async () => {
+  it.skipIf(!nests)("without a proxy there is no network", async () => {
     const p = place();
     const server: Server = createServer((_req, res) => res.end("reached"));
     await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
