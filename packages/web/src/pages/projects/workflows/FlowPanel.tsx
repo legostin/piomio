@@ -3,7 +3,7 @@
 // result; a script's is its log (the failing lines first); ship lists its steps with their links and the CI log; you
 // decide at a gate. A red or stopped node says why and offers Back to rework (with a note), Retry and Skip.
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ExternalLink, RotateCcw, SkipForward, Undo2, Check } from "lucide-react";
 import type { Project, Task } from "@piomio/shared";
 import { findNode, type JobRun, type WorkflowNode, type WorkflowRun } from "@piomio/shared/workflows";
@@ -24,6 +24,11 @@ export function FlowStrip({ project, task, selected, onSelect }: { project: Proj
   const run = task.flow!;
   const pos = runPosition(run);
   const cost = formatCost(totalCost(run.jobs));
+  const strip = useRef<HTMLDivElement>(null);
+  // The open node stays in sight on a long workflow.
+  useEffect(() => {
+    strip.current?.querySelector('[aria-pressed="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [selected]);
   return (
     <div className="shrink-0 border-b border-hairline bg-surface/60">
       <div className="flex items-center gap-2 px-4 pt-2.5 text-[12px] text-muted">
@@ -37,7 +42,7 @@ export function FlowStrip({ project, task, selected, onSelect }: { project: Proj
           </span>
         )}
       </div>
-      <div className="no-scrollbar overflow-x-auto px-4 pt-2 pb-3">
+      <div ref={strip} className="no-scrollbar overflow-x-auto px-4 pt-2 pb-3">
         <PipelineStrip stages={run.stages} jobs={run.jobs} at={run.at} size="full" selected={selected} onSelect={onSelect} remote={project.remote} forge={forgeOf(project)} />
       </div>
     </div>
@@ -53,7 +58,7 @@ export function useFlowSelection(task: Task | undefined): [string | undefined, (
   return [valid ?? auto, setPicked];
 }
 
-export function NodePanel({ project, task, nodeId }: { project: Project; task: Task; nodeId: string }) {
+export function NodePanel({ project, task, nodeId, onSelect }: { project: Project; task: Task; nodeId: string; onSelect?: (id: string) => void }) {
   const run = task.flow!;
   const found = findNode(run.stages, nodeId);
   if (!found) return null;
@@ -81,7 +86,8 @@ export function NodePanel({ project, task, nodeId }: { project: Project; task: T
           <ShipPanel project={project} run={run} node={node} job={job} />
         ) : node.kind === "gate" ? (
           <Scroll>
-            <p className="text-[13.5px] leading-relaxed text-muted">{status === "passed" ? t("flow.gate.approved") : status === "waiting" ? t("flow.gate.hint") : t("flow.pendingHint")}</p>
+            {status === "pending" ? <p className="text-[13.5px] leading-relaxed text-muted">{t("flow.pendingHint")}</p> : <WorkSoFar run={run} upTo={stage} onSelect={onSelect} />}
+            {status === "passed" && <p className="text-[13px] text-muted">{t("flow.gate.approved")}</p>}
           </Scroll>
         ) : (
           <Scroll>
@@ -90,6 +96,34 @@ export function NodePanel({ project, task, nodeId }: { project: Project; task: T
         )}
       </div>
     </div>
+  );
+}
+
+/** At a gate: what the steps before it did, each a click away from its own panel. */
+function WorkSoFar({ run, upTo, onSelect }: { run: WorkflowRun; upTo: number; onSelect?: (id: string) => void }) {
+  const nodes = run.stages.slice(0, upTo).flatMap((st) => st.nodes);
+  return (
+    <section>
+      <h3 className="mb-1.5 text-[12px] font-semibold tracking-wide text-muted uppercase">{t("flow.gate.sofar")}</h3>
+      <ul className="overflow-hidden rounded-xl border border-hairline bg-surface">
+        {nodes.map((n) => {
+          const job = run.jobs[n.id];
+          const Icon = KIND_ICON[n.kind];
+          return (
+            <li key={n.id} className="border-b border-hairline last:border-b-0">
+              <button type="button" onClick={() => onSelect?.(n.id)} className="press flex w-full items-start gap-2.5 px-3 py-2 text-left hover:bg-row-hover">
+                <Icon className="mt-0.5 size-4 shrink-0 text-muted" />
+                <span className="min-w-0 flex-1">
+                  <span className="block text-[13px] font-medium">{nodeLabel(n)}</span>
+                  {job?.summary && <span className="block text-[12.5px] leading-snug text-muted">{job.summary}</span>}
+                </span>
+                <StatusDot status={job?.status ?? "pending"} className="mt-1.5 size-1.5" />
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
   );
 }
 
@@ -148,7 +182,7 @@ function ActionBar({ task, run, node, job }: { task: Task; run: WorkflowRun; nod
       setBusy(undefined);
     }
   };
-  const reason = gate ? t("flow.gate.hint") : (run.stopped ?? job?.summary ?? t("flow.failedNoReason"));
+  const reason = gate ? (task.question ?? t("flow.gate.hint")) : (run.stopped ?? job?.summary ?? t("flow.failedNoReason"));
   return (
     <div className={cx("animate-in flex flex-col gap-2 rounded-xl px-3 py-2.5", gate ? "bg-warning-soft" : "bg-danger-soft")}>
       <p className={cx("text-[13px] leading-snug", gate ? "text-warning" : "text-danger")}>{reason}</p>
@@ -205,7 +239,14 @@ function ChildChat({ job }: { job?: JobRun }) {
       alive = false;
     };
   }, [job?.taskId]);
-  if (!job?.taskId) return <EmptyState icon="bot" title={t("flow.child.notStarted")} hint={t("flow.pendingHint")} />;
+  if (!job || (!job.taskId && job.status === "pending")) return <EmptyState icon="bot" title={t("flow.child.notStarted")} hint={t("flow.pendingHint")} />;
+  // It ran but its own chat is gone (or never was): what it left is the result.
+  if (!job.taskId)
+    return (
+      <Scroll>
+        <LogView job={job} />
+      </Scroll>
+    );
   if (conv === undefined)
     return (
       <div className="flex justify-center py-10">
@@ -262,7 +303,7 @@ function ShipPanel({ project, run, node, job }: { project: Project; run: Workflo
           </li>
         ))}
       </ol>
-      {run.pr && (
+      {run.pr && !steps.some((st) => st.url === run.pr!.url) && (
         <a href={run.pr.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 self-start text-[13px] text-link hover:underline">
           {requestShort(forge)} #{run.pr.number}
           <ExternalLink className="size-3.5" />

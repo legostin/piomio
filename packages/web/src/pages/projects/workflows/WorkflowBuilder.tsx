@@ -120,8 +120,10 @@ export function WorkflowBuilder({ project, initial, onClose }: { project: Projec
       }),
     });
 
+  // One ship per workflow: once it has one, the menu offers none.
+  const shipped = w.stages.some((st) => st.nodes.some((n) => n.kind === "ship"));
   const addStageAt = (at: number, anchor: MenuAnchor) =>
-    addMenu(anchor, FAMILIES, (k) => {
+    addMenu(anchor, shipped ? FAMILIES.filter((f) => f !== "ship") : FAMILIES, (k) => {
       const r = insertStage(w, at, k, project);
       edit(r.workflow);
       setSelected(r.node);
@@ -718,7 +720,7 @@ function NodeCard({
       className={cx(
         "animate-pop group/card relative cursor-pointer rounded-xl border bg-surface p-2.5 text-left shadow-[0_1px_2px_rgb(0_0_0/0.04)] outline-none transition-[border-color,box-shadow,opacity] duration-150",
         "focus-visible:ring-[3px] focus-visible:ring-fg/15",
-        selected ? "border-fg/45 shadow-[0_0_0_3px_var(--hairline)]" : bad ? "border-danger/50" : "border-hairline hover:border-fg/25",
+        selected ? "border-fg/60 ring-[3px] ring-fg/10" : bad ? "border-danger/50" : "border-hairline hover:border-fg/25",
         dragging && "opacity-40",
       )}
     >

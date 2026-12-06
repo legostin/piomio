@@ -196,8 +196,10 @@ export function NodeChip({
   const sec = run ? jobSeconds(job, now) : undefined;
   const cost = formatCost(job?.cost);
   const cls = cx(
-    "node-chip flex max-w-[14rem] min-w-[7rem] items-center gap-2 rounded-lg border bg-surface px-2.5 text-left text-[12.5px] transition-[border-color,background-color,box-shadow] duration-200",
+    "node-chip flex min-w-[7rem] items-center gap-2 rounded-lg border bg-surface px-2.5 text-left text-[12.5px] transition-[border-color,background-color,box-shadow] duration-200",
     run ? "h-[46px]" : "h-9",
+    // A running ship's line carries its steps: room for "push ✓ · PR #41 ✓ · CI ● · merge ·".
+    run && node.kind === "ship" ? "max-w-[19rem]" : "max-w-[14rem]",
     fill && "w-full",
     mark ? MARK_CHIP[mark] : run ? (TONE_CHIP[status] ?? "border-hairline") : "border-hairline",
     selected && "border-fg/40 shadow-[0_0_0_3px_var(--hairline)]",
@@ -285,12 +287,15 @@ const GLYPH_TONE: Record<JobStatus, string> = {
 
 /** A ship step's progress in a line: "push ✓ · PR #41 ✓ · CI ● · merge ·". */
 export function ShipProgress({ steps, forge }: { steps: ShipStep[]; forge?: ForgeKind }) {
+  // A passed commit goes without saying once anything follows it.
+  const shown = steps.filter((st, i) => !(st.id === "commit" && st.status === "passed" && i < steps.length - 1));
   return (
     <>
-      {steps.map((st, i) => (
+      {shown.map((st, i) => (
         <span key={st.id} className={cx(st.status === "pending" && "text-muted/70")}>
           {i > 0 && <span className="text-muted/50"> · </span>}
-          {st.id === "pr" && st.summary ? st.summary : shipStepName(st.id, forge)} <span className={GLYPH_TONE[st.status]}>{GLYPH[st.status]}</span>
+          {shipStepName(st.id, forge)}
+          {st.id === "pr" && st.summary?.startsWith("#") ? ` ${st.summary}` : ""} <span className={GLYPH_TONE[st.status]}>{GLYPH[st.status]}</span>
         </span>
       ))}
     </>

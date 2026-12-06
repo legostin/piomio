@@ -82,7 +82,7 @@ export function TaskComposer({ project }: { project: Project }) {
   };
 
   return (
-    <div className="rounded-2xl border border-border bg-surface shadow-[0_1px_2px_rgb(0_0_0/0.04)] transition focus-within:border-muted focus-within:ring-[3px] focus-within:ring-fg/10">
+    <div className="@container rounded-2xl border border-border bg-surface shadow-[0_1px_2px_rgb(0_0_0/0.04)] transition focus-within:border-muted focus-within:ring-[3px] focus-within:ring-fg/10">
       <textarea
         ref={box}
         rows={1}
@@ -115,7 +115,7 @@ export function TaskComposer({ project }: { project: Project }) {
           <span className="truncate font-medium">{chosen.name}</span>
           <ChevronDown className="size-3 shrink-0" />
         </button>
-        <PipelineStrip stages={chosen.stages} size="icons" className="pointer-events-none ml-1 scale-[0.85] opacity-70 max-md:hidden" />
+        <PipelineStrip stages={chosen.stages} size="dots" className="pointer-events-none ml-1 opacity-70 @max-md:hidden" />
         <span className="flex-1" />
         {team.length > 1 && (
           <button

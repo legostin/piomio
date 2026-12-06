@@ -92,7 +92,7 @@ export function ProjectTaskPage({ projectId, taskId }: { projectId: string; task
       {task.flow ? (
         <>
           <FlowStrip project={p} task={task} selected={selected} onSelect={select} />
-          {selected ? <NodePanel key={selected} project={p} task={task} nodeId={selected} /> : null}
+          {selected ? <NodePanel key={selected} project={p} task={task} nodeId={selected} onSelect={select} /> : null}
         </>
       ) : (
         <div className="relative min-h-0 flex-1">
