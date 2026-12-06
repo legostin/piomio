@@ -16,3 +16,4 @@ export * from "./commands.ts";
 export * from "./replies.ts";
 export * from "./action-words.ts";
 export * from "./computer.ts";
+export * from "./stems.ts";

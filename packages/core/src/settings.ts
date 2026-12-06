@@ -18,6 +18,11 @@ export interface CoreSettings {
   channelApprovalDetails: boolean;
   /** The default agent's replies to messages typed in the web UI also go to the channels (Telegram). */
   channelMirror: boolean;
+  /**
+   * Habits (habits/index.ts): the hub journals the person's requests to an agent so the agent can offer to keep a
+   * repeated job as a skill. Off: no journal, no offers, no grouping of requests by the quick model.
+   */
+  habits: boolean;
   /** Concurrent sessions per brain@machine. */
   brainConcurrency: number;
   approvalInlineWaitSec: number;
@@ -131,6 +136,7 @@ export function defaultSettings(timezone: string, language: Locale = localeFromE
     egressPrivateAllow: [],
     channelApprovalDetails: false,
     channelMirror: true,
+    habits: true,
     brainConcurrency: 2,
     approvalInlineWaitSec: 45,
     approvalExpireHours: 24,
