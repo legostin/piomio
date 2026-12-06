@@ -178,6 +178,23 @@ describe("the hub's count before the person is asked", () => {
     asks("пробки до дома");
     expect(h.check("ada", "c1", [a, b]).ok).toBe(true);
   });
+
+  it("refuses every offer while the person has them turned off (the ids are still in the agent's dialog), and counts again once they are back on", () => {
+    const set = { habits: true };
+    const { h, said, asks, tick, why } = make({ settings: () => ({ habits: set.habits, timezone: "Asia/Almaty" }) });
+    const a = said("пробки до дома");
+    tick(DAY);
+    const b = asks("пробки до дома");
+    set.habits = false;
+    expect(why(h.check("ada", "c1", [a, b]))).toBe(
+      "The person turned off skills for what they ask again: do not offer one. A skill they ask for themselves is saved without `habit`.",
+    );
+    // A yes on a card of the gateway's own makes no habit either: the skill is saved as any other.
+    expect(h.approved("ada", "c1", [a, b])).toBeUndefined();
+    expect(h.store.habitsOf("ada")).toEqual([]);
+    set.habits = true;
+    expect(h.check("ada", "c1", [a, b]).ok).toBe(true);
+  });
 });
 
 describe("the offer and its answers", () => {
@@ -472,6 +489,22 @@ describe("in a hub", () => {
     expect(pending()).toEqual([]);
     expect(hub.skills.get("weather")).toBeUndefined();
     await idle();
+  });
+
+  it("asks nobody about a repeat while the person has the offers turned off", async () => {
+    const ids = [earlier("афиша кино на выходные", 2), earlier("афиша кино на выходные", 1)];
+    hub.settings.update({ habits: false });
+    try {
+      await hub.runner.userMessage(main, save("cinema", ids, "афиша кино на выходные в городе"));
+      await until(() => lastReply().includes("turned off skills for what they ask again"), "the refusal");
+      expect(lastReply()).toContain("Nothing was saved and nobody was asked");
+      expect(pending()).toEqual([]);
+      expect(hub.skills.get("cinema")).toBeUndefined();
+      expect(hub.habits.store.habitsOf("assistant").filter((h) => h.sample.includes("афиша кино на выходные"))).toEqual([]);
+      await until(() => !hub.runner.isRunning(main), "the turn to end");
+    } finally {
+      hub.settings.update({ habits: true });
+    }
   });
 
   it("keeps the card the person's own under a standing rule and auto mode", async () => {

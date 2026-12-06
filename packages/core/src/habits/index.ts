@@ -231,11 +231,15 @@ export class Habits {
   /**
    * Before the card: the entries the agent named are a repeat the hub accepts. Only what it named counts (the request
    * being answered too, by its id from the note): the turn that runs may be about something else by now. The ids come
-   * from a model: none is trusted beyond what is checked here.
+   * from a model: none is trusted beyond what is checked here. With the setting off there is no offer at all.
    */
   check(agentId: string, conversationId: string, entryIds: string[]): { ok: true; entries: Entry[] } | { ok: false; why: string } {
     try {
       const no = (why: string) => ({ ok: false as const, why });
+      // Turned off after a note was shown: its ids are still in the agent's dialog, and no offer comes of them.
+      if (!this.d.settings().habits) {
+        return no("The person turned off skills for what they ask again: do not offer one. A skill they ask for themselves is saved without `habit`.");
+      }
       const ids = [...new Set(Array.isArray(entryIds) ? entryIds.slice(0, OFFER_MAX_ENTRIES).map((id) => String(id)) : [])];
       if (!ids.length) return no("There is no request of the person here to save a skill from.");
       const entries: Entry[] = [];
