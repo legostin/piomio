@@ -89,7 +89,7 @@ Talk to the agent itself: "call yourself Ada", "answer shorter", "show me how yo
 
 The three requests an empty dialog offers change the same way: tell the agent, or the assistant, "offer other requests at the start" or name your own.
 
-The same is on the **Agents** page: **Settings** → **Agents**. Each card shows the face, name, description and badges: the initiative, **built-in** or **yours**, the brain in use (for an agent bound to a computer, the computer and its brain: **LEGOSTIN-PC → Claude Code**), and the agent's own skills. A card (or its **Edit**) opens the agent's own page, right there in the panel; **Agent settings** in the chat's menu opens the same page. It has five tabs:
+The same is on the **Agents** page: **Settings** → **Agents**. Each card shows the face, name, description and badges: the initiative, **built-in** or **yours**, the brain in use (for an agent bound to a computer, the computer and its brain: **LEGOSTIN-PC → Claude Code**), and the agent's own skills. A card (or the pencil on it) opens the agent's own page, right there in the panel; **Agent settings** in the chat's menu opens the same page. It has five tabs:
 
 - **Profile**: **Name**, the face, **Description** and **Starters**, up to three short requests shown as buttons in the agent's empty chat. At the bottom: archive and delete.
 - **Character**: **Prompt**, **Initiative** and, for an agent that works on its own, **Background runs per day**; **Triggers** leads to what starts it.
