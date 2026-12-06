@@ -37,6 +37,8 @@ export class CliHooks {
   private seen = new Map<string, Set<string>>();
   /** The assistant message a session's turn is writing into. */
   private open = new Map<string, string>();
+  /** Last words Stop put in the chat before their transcript line was written: that line, when it comes, is not added again. */
+  private late = new Map<string, string>();
   /** Sessions whose CLI has spoken (any hook) since the hub started. */
   private heardFrom = new Set<string>();
   /** What the hub typed into a task's terminal (the first prompt, the chat's words), by task: their echoes are skipped. */
@@ -92,7 +94,9 @@ export class CliHooks {
         if (task?.terminalId && typeof input.session_id === "string") this.d.setCliSession(task.terminalId, input.session_id);
         return {};
       case "UserPromptSubmit":
-        this.open.delete(session.id);
+        // A new turn: what the last one wrote is finished (it may have come with a hook after Stop).
+        this.close(session.id);
+        this.late.delete(session.id);
         if (task && (task.status === "waiting_input" || task.question)) this.d.store.updateTask(task.id, { status: "running", question: undefined });
         return {};
       case "PreToolUse": {
@@ -112,7 +116,14 @@ export class CliHooks {
       }
       case "Stop": {
         const open = this.open.get(session.id);
-        const said = (open ? this.d.store.getMessage(open)?.parts : undefined)?.flatMap((p) => (p.type === "text" ? [p.text] : [])).join("").trim() ?? "";
+        let said = (open ? this.d.store.getMessage(open)?.parts : undefined)?.flatMap((p) => (p.type === "text" ? [p.text] : [])).join("").trim() ?? "";
+        // Claude Code runs Stop before it writes the turn's final line to the transcript; the hook's input carries it.
+        const last = typeof input.last_assistant_message === "string" ? same(input.last_assistant_message) : "";
+        if (last && !same(said).endsWith(last)) {
+          this.append(session, { type: "text", text: last });
+          this.late.set(session.id, last);
+          said = last;
+        }
         this.close(session.id);
         if (task && task.status === "running") {
           const question = t("project.turnEnded");
@@ -166,6 +177,10 @@ export class CliHooks {
         // What the hub typed into the terminal is already in the chat.
         if (this.echo(s.taskId, e.text)) continue;
         this.d.store.addMessage({ conversationId: s.conversationId, role: "user", parts: [{ type: "text", text: e.text }], status: "complete", ...(s.taskId ? { taskId: s.taskId } : {}) });
+        continue;
+      }
+      if (e.kind === "assistant" && e.text.trim() && this.late.get(s.id) === same(e.text)) {
+        this.late.delete(s.id);
         continue;
       }
       const part: MessagePart | undefined =

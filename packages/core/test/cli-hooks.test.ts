@@ -113,6 +113,29 @@ describe("Claude Code's hooks (integration)", () => {
     expect(said[0].parts.map((p) => p.type)).toEqual(["text", "tool_call"]);
   });
 
+  it("a turn's last words reach the chat at Stop, though the CLI writes them to the transcript only later; never twice", async () => {
+    const line = (uuid: string, content: unknown[]) => JSON.stringify({ type: "assistant", uuid, message: { id: `msg_${uuid}`, role: "assistant", content } });
+    const t = hub.store.getTask(taskId)!;
+    const assistant = () => hub.store.listMessages(t.conversationId, { limit: 100 }).filter((m) => m.role === "assistant");
+    const count = (s: string) => assistant().filter((m) => textOf(m).includes(s)).length;
+
+    await hook("UserPromptSubmit", { prompt: "fix it" });
+    await hook("PostToolUse", {}, [line("w1", [{ type: "tool_use", id: "toolu_w1", name: "Edit", input: {} }])]);
+    // Claude Code runs Stop before it writes the final line: the transcript shipped with Stop lacks it.
+    await hook("Stop", { last_assistant_message: "Fixed the header." });
+    expect(count("Fixed the header.")).toBe(1);
+    expect(assistant().some((m) => m.status === "streaming")).toBe(false);
+    // The line itself comes with the next hook (an idle notification a minute later).
+    await hook("Notification", { message: "Claude is waiting for your input" }, [line("w2", [{ type: "text", text: "Fixed the header." }])]);
+    expect(count("Fixed the header.")).toBe(1);
+    expect(assistant().some((m) => m.status === "streaming")).toBe(false);
+
+    // When the line did make it in time, Stop adds nothing of its own.
+    await hook("UserPromptSubmit", { prompt: "and the footer" });
+    await hook("Stop", { last_assistant_message: "Footer too." }, [line("w3", [{ type: "text", text: "Footer too." }])]);
+    expect(count("Footer too.")).toBe(1);
+  });
+
   it("bad token → 401", async () => {
     const r = await fetch(`http://127.0.0.1:${hub.config.port}/api/cli-hook`, {
       method: "POST",
