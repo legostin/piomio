@@ -163,12 +163,22 @@ interface TurnOpts {
   quiet?: boolean;
 }
 
+/** A voice note: the person's own speech (an audio file they sent is not). */
+const isVoiceNote = (p: AttachmentPart) => p.kind === "voice";
+
+/** What the person said in a message's voice notes, where it has become words. */
+function spokenWords(parts: AttachmentPart[]): string[] {
+  return parts.flatMap((p) => (isVoiceNote(p) && p.transcript?.trim() ? [p.transcript.trim()] : []));
+}
+
 /** User messages waiting for the conversation's next turn. */
 interface Pending {
   messageId: string;
   prompt: string;
   /** TurnOpts.words of this message. */
   words?: string;
+  /** The message is the person's own: what they said in its voice notes is their words too, once it is words. */
+  spoken?: boolean;
   attachments: AttachmentPart[];
   replyChannel?: string;
   quote?: string;
@@ -434,11 +444,14 @@ export class SessionRunner {
   // ---------- public entry points ----------
 
   /** A user message arrived (web, Telegram, ...). Returns the stored user message. */
-  /** `context`: lines for the model only, before the user's words (a channel's "forwarded from…", "in reply to…"). */
+  /**
+   * `context`: lines for the model only, before the user's words (a channel's "forwarded from…", "in reply to…").
+   * `byHub`: the hub wrote the text for a button the person tapped; it is their message, not their words.
+   */
   async userMessage(
     conversationId: string,
     text: string,
-    opts: { channel?: string; attachments?: AttachmentPart[]; replyTo?: string; context?: string; onCapture?: (c: CaptureResult) => void; choice?: number } = {},
+    opts: { channel?: string; attachments?: AttachmentPart[]; replyTo?: string; context?: string; onCapture?: (c: CaptureResult) => void; choice?: number; byHub?: boolean } = {},
   ): Promise<Message> {
     const conv = this.d.store.getConversation(conversationId);
     if (!conv) throw new LocalizedError("conversation.notFound");
@@ -487,9 +500,11 @@ export class SessionRunner {
     const voiceContext = this.voiceContext.get(conversationId);
     this.voiceContext.delete(conversationId);
     const prompt = [replyPart ? replyContext(replyPart) : undefined, opts.context?.trim(), voiceContext, note ? `${expanded}\n\n${note}` : expanded].filter(Boolean).join("\n");
-    // The person's own words, when that is what the message is: not a tapped button or a picked card, not a message
-    // that came with a note of the hub's or a channel's (it may be forwarded), not a command.
-    const own = opts.choice === undefined && !opts.context && expanded === hooked.payload.text && hooked.payload.text.trim() ? { words: hooked.payload.text } : {};
+    // The person's own words, when that is what the message is: not a tapped button or a picked card, not a text the
+    // hub wrote for their tap, not a message that came with a note of the hub's or a channel's (it may be forwarded),
+    // not a command. What they said in its voice notes joins what they typed once it is words.
+    const mine = opts.choice === undefined && !opts.byHub && !opts.context && expanded === hooked.payload.text;
+    const own: Pick<Pending, "words" | "spoken"> = mine ? { ...(hooked.payload.text.trim() ? { words: hooked.payload.text } : {}), ...(attachments.some(isVoiceNote) ? { spoken: true } : {}) } : {};
     // From the web UI: the user's words travel with a mirrored reply, so the phone shows the exchange.
     const fromWeb = !opts.channel || opts.channel === WEB_CHANNEL;
     const files = attachments.length ? { attachments } : {};
@@ -509,7 +524,8 @@ export class SessionRunner {
       const previous = this.inputs.get(conversationId) ?? Promise.resolve();
       const input = previous.then(async () => {
         const files: Pick<TurnOpts, "attachments" | "speech"> = attachments.length ? await this.transcribeParts(msg.id, attachments) : {};
-        if (await this.steerInto(conversationId, prompt, { ...reply, ...files, ...own, fromUser: true })) {
+        const said = [own.words, ...(own.spoken ? spokenWords(files.attachments ?? []) : [])].filter(Boolean).join("\n");
+        if (await this.steerInto(conversationId, prompt, { ...reply, ...files, ...(said ? { words: said } : {}), fromUser: true })) {
           this.inputStatus(msg.id, "steered");
           if (task) this.added.get(task.id)?.push(truncate(quote, ADDED_CHARS));
           return;
@@ -552,14 +568,17 @@ export class SessionRunner {
       if (this.pending.get(conv.id) === batch) this.pending.delete(conv.id);
       const attachments: AttachmentPart[] = [];
       const speech: Record<string, string> = {};
+      const said: string[] = [];
       for (const b of batch) {
+        if (b.words) said.push(b.words);
         if (!b.attachments.length) continue;
         const files = await this.transcribeParts(b.messageId, b.attachments);
         attachments.push(...files.attachments);
         Object.assign(speech, files.speech);
+        if (b.spoken) said.push(...spokenWords(files.attachments));
       }
       const quote = batch.flatMap((b) => (b.quote ? [b.quote] : [])).join("\n");
-      const words = batch.flatMap((b) => (b.words ? [b.words] : [])).join("\n");
+      const words = said.join("\n");
       return this.runTurn(conv, batch.map((b) => b.prompt).join("\n\n"), {
         inputMessageIds: batch.map((b) => b.messageId),
         fromUser: true,

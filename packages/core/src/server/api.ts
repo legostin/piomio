@@ -241,7 +241,7 @@ export async function registerApi(api: FastifyInstance, hub: Hub, opts: ApiOptio
     const { approval, fresh } = hub.approvals.requestNetworkRetry(id);
     if (fresh) {
       try {
-        await hub.runner.userMessage(approval.conversationId, tFor(requestLocale(req))("network.retryMessage", { host: approval.ask!.host!, port: approval.ask!.port ?? 443 }), { channel: opts.kind === "device" ? "app" : "web" });
+        await hub.runner.userMessage(approval.conversationId, tFor(requestLocale(req))("network.retryMessage", { host: approval.ask!.host!, port: approval.ask!.port ?? 443 }), { channel: opts.kind === "device" ? "app" : "web", byHub: true });
       } catch (e) { hub.approvals.networkRetryFailed(id); throw e; }
     }
     return reply.code(202).send({ requested: true });

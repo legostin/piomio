@@ -21,6 +21,23 @@ export const ALIKE_MIN = 0.5;
 /** The overlap with a refused habit's words at which a request is that habit again. */
 export const REFUSED_MIN = 0.5;
 
+/** The grouping pass waits this long after nobody could answer it (no quick model signed in, the provider down). */
+export const PASS_RETRY_MINUTES = 60;
+
+/** Words that answer, agree or thank and ask for nothing: a message of these alone is not a request. */
+const FILLER = new Set(
+  [
+    "да", "нет", "не", "ни", "ок", "окей", "ладно", "хорошо", "понял", "поняла", "понятно", "ясно", "ага", "угу", "спасибо", "благодарю", "отлично", "супер", "класс",
+    "надо", "нужно", "давай", "пожалуйста", "точно", "конечно",
+    "yes", "no", "not", "ok", "okay", "yep", "nope", "thanks", "thank", "you", "sure", "please", "good", "great", "fine", "nice", "cool", "got", "right",
+  ].flatMap((w) => stems(w)),
+);
+
+/** The text asks for something: it has a content word that is not a bare yes, no, okay or thank-you. */
+export function isRequest(text: string): boolean {
+  return stems(text).some((s) => !FILLER.has(s));
+}
+
 const WEEKDAYS: Record<string, number> = { Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6, Sun: 7 };
 const SCHEDULE_WINDOW = 60;
 const SCHEDULE_MIN = 3;

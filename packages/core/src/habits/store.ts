@@ -203,6 +203,11 @@ export class HabitStore {
     return r && toEntry(r);
   }
 
+  /** Every entry still open is closed as not done: its turn went with the hub that ran it. */
+  closeOpen(): void {
+    this.db.exec("update habit_entries set open = 0, failed = 1 where open = 1");
+  }
+
   /** An agent's entries, oldest first. */
   entriesOf(agentId: string): Entry[] {
     return (this.db.prepare("select * from habit_entries where agent_id = ? order by at, rowid").all(agentId) as unknown as EntryRow[]).map(toEntry);
@@ -265,6 +270,14 @@ export class HabitStore {
   habitBySkill(skill: string): Habit | undefined {
     const r = this.db.prepare("select * from habits where skill = ? order by offered_at desc limit 1").get(skill) as HabitRow | undefined;
     return r && toHabit(r);
+  }
+
+  /** An offer that came to nothing is taken back: its requests may be offered again. */
+  dropHabit(id: string): void {
+    tx(this.db, () => {
+      this.db.prepare("update habit_entries set habit_id = null where habit_id = ?").run(id);
+      this.db.prepare("delete from habits where id = ?").run(id);
+    });
   }
 
   updateHabit(id: string, patch: Partial<Pick<Habit, "status" | "skill" | "approvalId" | "scheduleAsked">>): void {

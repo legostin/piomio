@@ -290,6 +290,28 @@ describe("once there is a skill", () => {
     );
   });
 
+  it("still lists another job's requests when it only looks like the skill's job", () => {
+    const { h, said, tick } = make();
+    said("пробки до дома");
+    tick(DAY);
+    said("пробки до дома");
+    saved(h, ["пробки до дома"]);
+    tick(DAY);
+    // The first of its kind: the skill is named in case it is that job, and there is nothing to offer yet.
+    const first = said("пробки до офиса утром")!;
+    expect(first).toContain('[Habits] You have the skill "traffic-home"');
+    expect(first).not.toContain(OFFER);
+    tick(DAY);
+    const second = said("пробки до офиса утром")!;
+    expect(second.split("\n")[0]).toBe(
+      '[Habits] You have the skill "traffic-home", made from requests like this one. If this is that job, do it with the skill through the hub: skill_load traffic-home, or skill_run traffic-home when it has a script.',
+    );
+    expect(second.split("\n")[1]).toMatch(/^If it is another job, these are earlier requests of the person to you that may be the same job as this one \(this one is hq_\d+\):$/);
+    expect(second).toContain("«пробки до офиса утром»");
+    expect(second).not.toContain("«пробки до дома»");
+    expect(second).toContain(OFFER);
+  });
+
   it("does not list requests done with a skill the agent has lost", () => {
     const { h, said, tick, on } = make();
     said("закажи воду как обычно");

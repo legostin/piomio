@@ -121,10 +121,15 @@ describe("in a hub", () => {
   });
 
   it("gives the web's list and the agents' list the facts of a skill made from requests and used once", async () => {
-    const at = new Date(Date.now() - DAY);
-    hub.habits.store.addEntry({ id: "hq_f1", agentId: "assistant", conversationId: main, at: at.toISOString(), day: at.toISOString().slice(0, 10), minute: 600, weekday: 1, text: "пробки до дома" });
-    hub.habits.store.updateEntry("hq_f1", { open: false });
-    const call = { name: "traffic-home", description: "Пробки до дома", instructions: "Open the map, read the travel time home.", habit: { entries: ["hq_f1"] } };
+    // Two requests of two earlier days: the hub counts the ones the call names.
+    const ids = [2, 1].map((daysAgo) => {
+      const at = new Date(Date.now() - daysAgo * DAY);
+      const id = `hq_f${daysAgo}`;
+      hub.habits.store.addEntry({ id, agentId: "assistant", conversationId: main, at: at.toISOString(), day: at.toISOString().slice(0, 10), minute: 600, weekday: 1, text: "пробки до дома" });
+      hub.habits.store.updateEntry(id, { open: false });
+      return id;
+    });
+    const call = { name: "traffic-home", description: "Пробки до дома", instructions: "Open the map, read the travel time home.", habit: { entries: ids } };
     await hub.runner.userMessage(main, `пробки до дома по карте\nCALL hub_skill_save ${JSON.stringify(call)}`);
     const card = await until(() => hub.approvals.list(["pending"]).find((a) => a.tool === "hub_skill_save"), "the card");
     await idle();

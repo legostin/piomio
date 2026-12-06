@@ -5,14 +5,14 @@
 // turn.context and tool.after and one call from the runner when a dialog's turn is over (app.ts, runner.ts).
 //
 // The journal holds the person's own words, errand goals the agent wrote and skill names: never tool results, never
-// text from outside, and nothing of it is logged. No method here throws: a habit never breaks a turn.
-import { newId as sharedNewId, stems } from "@piomio/shared";
+// text from outside, and nothing of it is logged. What a turn calls here does not throw: a habit never breaks a turn.
+import { newId as sharedNewId } from "@piomio/shared";
 import type { QuickModel } from "../bare-ask.ts";
 import type { Db } from "../db.ts";
 import { tx } from "../db.ts";
 import { answerList, GROUP_SAMPLE, GROUPING_SYSTEM, groupingPrompt, PASS_MAX_ENTRIES, PASS_MAX_GROUPS, readAnswer } from "./grouping.ts";
 import { HINT_GROUP_ENTRIES, HINT_MAX_ENTRIES, HINT_MAX_GROUPS, hintText } from "./hint.ts";
-import { alike, distinctAsks, ENTRY_TEXT_MAX, isRepeat, KEEP_DAYS, localParts, OFFER_GAP_DAYS, PASS_GAP_HOURS, sameAsSample, scheduleProposal, UNUSED_DAYS, type Proposal } from "./rules.ts";
+import { alike, distinctAsks, ENTRY_TEXT_MAX, isRepeat, isRequest, KEEP_DAYS, localParts, OFFER_GAP_DAYS, PASS_GAP_HOURS, PASS_RETRY_MINUTES, sameAsSample, scheduleProposal, UNUSED_DAYS, type Proposal } from "./rules.ts";
 import { HabitStore, type Entry, type Group, type Habit } from "./store.ts";
 
 export { HabitStore } from "./store.ts";
@@ -23,7 +23,7 @@ const HOUR_MS = 60 * MINUTE_MS;
 const DAY_MS = 24 * HOUR_MS;
 /** An errand handed out this long after a request's turn still belongs to that request. */
 const GOAL_AFTER_MINUTES = 10;
-/** An entry still open after this long was left by a turn that never ended (the hub died under it). */
+/** An entry still open after this long was left by a turn that never ended (Habits.started closes the rest sooner). */
 const STALE_OPEN_HOURS = 6;
 /** How many earlier requests an offer may name, and how many of their words a habit keeps as its sample. */
 const OFFER_MAX_ENTRIES = 20;
@@ -78,9 +78,14 @@ export interface Candidates {
   entries: Entry[];
   /** Groups that are a repeat by themselves, whatever this request's words are. */
   groups: Array<{ label: string; entries: Entry[] }>;
-  /** A skill the agent has for this job, and the saved habit it was made from, if it was. */
+  /** A skill the agent has that may be for this job, and the saved habit it was made from, if it was. */
   skill?: string;
   skillHabit?: Habit;
+  /**
+   * The skill is for this very job: the request is in the words of the requests it was made from, or of one done with
+   * it. Then nothing else is listed. Without it the skill's job only looks like this one, which may still be offered.
+   */
+  strict?: boolean;
   /** The habit this request belongs to that will not be offered: refused, or its skill is gone. */
   refused?: Habit;
 }
@@ -112,6 +117,8 @@ export class Habits {
   private readonly proposed = new Map<string, { habitId: string; proposal: Proposal }>();
   /** The grouping pass that is running: one at a time. */
   private passing: Promise<"done" | "not-due" | "no-model" | "bad-answer"> | undefined;
+  /** When nobody could answer the grouping pass: the next try waits (not every request asks again). */
+  private noModelAt: number | undefined;
 
   constructor(d: HabitsDeps) {
     this.d = d;
@@ -140,7 +147,8 @@ export class Habits {
   /**
    * Earlier entries of this agent that may be the same job as `current`, by the generous look (rules.ts alike). A
    * request in the words of a habit that was refused, or whose skill is gone, is filed under that habit and gets
-   * nothing; so is one in the words of a habit offered lately.
+   * nothing; so is one in the words of a habit offered lately. A request in the words of a skill's requests gets
+   * the skill alone; one that only looks like them gets the skill and, with it, what may still be offered.
    */
   candidates(current: Entry): Candidates {
     const agentId = current.agentId;
@@ -164,18 +172,24 @@ export class Habits {
     const nearGroups = new Set(near.flatMap((e) => (e.groupId ? [e.groupId] : [])));
     const around = pool.filter((e) => near.includes(e) || (!!e.groupId && nearGroups.has(e.groupId)));
 
-    // A skill for it: the one made from these requests, else one an alike request was done with.
-    if (mine && live(mine)) return { ...none, skill: mine.skill, skillHabit: mine };
-    for (const e of around.toReversed()) {
+    // The skill of an earlier request: the one made from it, else one it was done with.
+    const skillOf = (e: Entry): { skill: string; skillHabit?: Habit } | undefined => {
       const h = e.habitId ? byId.get(e.habitId) : undefined;
-      if (h && live(h)) return { ...none, skill: h.skill, skillHabit: h };
-    }
-    for (const e of around.toReversed()) {
+      if (h && live(h)) return { skill: h.skill!, skillHabit: h };
       const name = e.skills.find((s) => this.d.hasSkill(agentId, s));
-      if (!name) continue;
-      const h = habits.findLast((x) => x.skill === name && live(x));
-      return { ...none, skill: name, ...(h ? { skillHabit: h } : {}) };
-    }
+      if (!name) return undefined;
+      const made = habits.findLast((x) => x.skill === name && live(x));
+      return { skill: name, ...(made ? { skillHabit: made } : {}) };
+    };
+    // A skill for this very job: nothing else to say.
+    if (mine && live(mine)) return { ...none, skill: mine.skill, skillHabit: mine, strict: true };
+    const same = pool.findLast((e) => sameAsSample(current.text, [e.text]) && !!skillOf(e));
+    if (same) return { ...none, ...skillOf(same)!, strict: true };
+    // A skill of a job that only looks like this one is named in case it is that job; this one may still be offered.
+    const loose = around
+      .toReversed()
+      .map(skillOf)
+      .find((s) => !!s);
 
     // What may still be offered: not done with a skill, not of a habit saved, refused or offered lately; and a group
     // is spoken of only when all of it may be (one refused request of a group speaks for the whole job).
@@ -195,7 +209,7 @@ export class Habits {
       .sort((a, b) => Date.parse(b.entries.at(-1)!.at) - Date.parse(a.entries.at(-1)!.at))
       .slice(0, HINT_MAX_GROUPS)
       .map((g) => ({ label: g.label, entries: g.entries.slice(-HINT_GROUP_ENTRIES) }));
-    return { entries, groups };
+    return { entries, groups, ...(loose ?? {}) };
   }
 
   /** The hint for an entry, when an offer could follow or a skill is there for it. */
@@ -203,26 +217,26 @@ export class Habits {
     const timezone = this.d.settings().timezone;
     const c = this.candidates(current);
     if (c.refused) return undefined;
-    if (c.skill) {
-      const schedule = c.skillHabit ? this.proposalWith(current.id, c.skillHabit.id) : undefined;
-      return hintText({ entries: [], groups: [], skill: c.skill, made: !!c.skillHabit, ...(schedule ? { schedule } : {}), timezone });
-    }
     // The requests found are listed only when, with this one, they are a repeat: an offer could follow.
     const entries = isRepeat([...c.entries, current]) ? c.entries : [];
+    if (c.skill) {
+      // The schedule question belongs to the skill's own job, not to one that only looks like it.
+      const schedule = c.strict && c.skillHabit ? this.proposalWith(current.id, c.skillHabit.id) : undefined;
+      return hintText({ current: current.id, entries, groups: c.groups, skill: c.skill, made: !!c.skillHabit, ...(schedule ? { schedule } : {}), timezone });
+    }
     if (!entries.length && !c.groups.length) return undefined;
     return hintText({ current: current.id, entries, groups: c.groups, timezone });
   }
 
   /**
-   * Before the card: the entries the agent named (and the one being answered, when its turn is still running) are a
-   * repeat the hub accepts. The ids come from a model: none is trusted beyond what is checked here.
+   * Before the card: the entries the agent named are a repeat the hub accepts. Only what it named counts (the request
+   * being answered too, by its id from the note): the turn that runs may be about something else by now. The ids come
+   * from a model: none is trusted beyond what is checked here.
    */
   check(agentId: string, conversationId: string, entryIds: string[]): { ok: true; entries: Entry[] } | { ok: false; why: string } {
     try {
       const no = (why: string) => ({ ok: false as const, why });
       const ids = [...new Set(Array.isArray(entryIds) ? entryIds.slice(0, OFFER_MAX_ENTRIES).map((id) => String(id)) : [])];
-      const open = this.store.openEntry(conversationId);
-      if (open && open.agentId === agentId && !ids.includes(open.id)) ids.push(open.id);
       if (!ids.length) return no("There is no request of the person here to save a skill from.");
       const entries: Entry[] = [];
       for (const id of ids) {
@@ -258,13 +272,13 @@ export class Habits {
   }
 
   /** The card is up: a habit "offered" over those entries (their habitId set), its sample their words (the newest few). */
-  offered(agentId: string, conversationId: string, entries: Entry[], approvalId: string): Habit {
+  offered(agentId: string, conversationId: string, entries: Entry[], approvalId?: string): Habit {
     const habit: Habit = {
       id: this.newId("hb_"),
       agentId,
       conversationId,
       status: "offered",
-      approvalId,
+      ...(approvalId ? { approvalId } : {}),
       offeredAt: this.now().toISOString(),
       scheduleAsked: false,
       sample: [...new Set(entries.map((e) => e.text))].slice(-SAMPLE_MAX),
@@ -286,6 +300,20 @@ export class Habits {
       // No habit: the skill is saved as any other.
     }
     return undefined;
+  }
+
+  /**
+   * The person's yes came on a card the hub made no habit for (the gateway's own, for an agent whose every change
+   * asks): the count is made now. A repeat becomes a habit as if it had been offered; anything else is a skill like
+   * any other.
+   */
+  approved(agentId: string, conversationId: string, entryIds: string[]): Habit | undefined {
+    try {
+      const r = this.check(agentId, conversationId, entryIds);
+      return r.ok ? this.offered(agentId, conversationId, r.entries) : undefined;
+    } catch {
+      return undefined;
+    }
   }
 
   /** The person tapped yes and the skill is written. */
@@ -324,12 +352,25 @@ export class Habits {
     return proposal;
   }
 
-  /** approval.resolved of a save card: a no ends the habit for good; a card that expired stays an offer made. */
-  resolved(a: { id: string; tool: string; status: string }): void {
+  /**
+   * approval.resolved of a save card: a no ends the habit for good; a card that expired stays an offer made; a save
+   * that failed after the yes takes the offer back, so the agent may try again. A no on a card the hub made no habit
+   * for (the gateway's own) refuses the requests the call named.
+   */
+  resolved(a: { id: string; tool: string; status: string; agentId?: string; conversationId?: string; input?: unknown }): void {
     try {
-      if (a.tool !== SAVE_TOOL || a.status !== "denied") return;
+      if (a.tool !== SAVE_TOOL) return;
       const h = this.store.habitByApproval(a.id);
-      if (h?.status === "offered") this.store.updateHabit(h.id, { status: "refused" });
+      if (a.status === "failed") {
+        if (h?.status === "offered") this.store.dropHabit(h.id);
+      } else if (a.status === "denied") {
+        if (h) {
+          if (h.status === "offered") this.store.updateHabit(h.id, { status: "refused" });
+          return;
+        }
+        const ids = (a.input as { habit?: { entries?: unknown } } | undefined)?.habit?.entries;
+        if (a.agentId && a.conversationId && Array.isArray(ids)) this.dismiss(a.agentId, a.conversationId, ids);
+      }
     } catch {
       // As above.
     }
@@ -337,8 +378,8 @@ export class Habits {
 
   /**
    * A no in words. The offer it answers becomes refused: the one the named entries belong to, else the dialog's
-   * newest; its card's id comes back to be withdrawn. With no offer yet, the named entries (and the request being
-   * answered) become a refused habit, so the job is not offered later either.
+   * newest; its card's id comes back to be withdrawn. With no offer yet, the named entries become a refused habit, so
+   * the job is not offered later either. The message that runs now is the no itself: its words are not the job's.
    */
   dismiss(agentId: string, conversationId: string, entryIds?: string[]): { habit?: Habit; approvalId?: string } {
     try {
@@ -352,8 +393,7 @@ export class Habits {
         return { habit: this.store.habit(offer.id), ...(offer.approvalId ? { approvalId: offer.approvalId } : {}) };
       }
       if (!named.length) return {};
-      const open = this.store.openEntry(conversationId);
-      const entries = [...named, ...(open && open.agentId === agentId && !named.some((e) => e.id === open.id) ? [open] : [])]
+      const entries = named
         .filter((e) => !e.habitId || this.store.habit(e.habitId)?.status === "offered")
         .sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
       if (!entries.length) return {};
@@ -419,6 +459,22 @@ export class Habits {
     }
   }
 
+  /**
+   * The hub starts to lead: a turn that ran when the last one stopped is gone, so its request was not done, and the
+   * next message there is a request of its own.
+   */
+  started(): void {
+    try {
+      this.store.closeOpen();
+      // A schedule question given to such a turn never reached the person: it is not used up.
+      for (const given of this.proposed.values()) this.store.updateHabit(given.habitId, { scheduleAsked: false });
+      this.hinted.clear();
+      this.proposed.clear();
+    } catch {
+      // As above.
+    }
+  }
+
   /** The runner, when a dialog's turn is over (or the person stopped it). */
   turnEnded(conversationId: string, failed: boolean): void {
     try {
@@ -446,7 +502,7 @@ export class Habits {
   /**
    * One grouping pass if it is due: the feature on, a quick model, a finished request no pass has read, and the last
    * pass more than 20 hours ago. The quick model is asked which of the ungrouped requests are one job (grouping.ts);
-   * what it names and the hub accepts gets a group. "no-model": nobody could answer, the next request tries again.
+   * what it names and the hub accepts gets a group. "no-model": nobody could answer, a request an hour later tries again.
    * "bad-answer": the answer was not the JSON asked for; nothing changes and the next try is in 20 hours.
    */
   pass(): Promise<"done" | "not-due" | "no-model" | "bad-answer"> {
@@ -465,6 +521,7 @@ export class Habits {
     if (!quick || !this.d.settings().habits || !this.store.hasUnseen()) return "not-due";
     const last = this.store.passAt();
     if (last && this.now().getTime() - Date.parse(last) <= PASS_GAP_HOURS * HOUR_MS) return "not-due";
+    if (this.noModelAt !== undefined && this.now().getTime() - this.noModelAt < PASS_RETRY_MINUTES * MINUTE_MS) return "not-due";
     const listed = this.store.ungrouped(PASS_MAX_ENTRIES).filter((e) => !e.open);
     if (!listed.length) return "not-due";
     const agents = [...new Set(listed.map((e) => e.agentId))];
@@ -484,8 +541,10 @@ export class Habits {
     try {
       text = (await quick.ask(groupingPrompt(listed, groups), { system: GROUPING_SYSTEM, signal: AbortSignal.timeout(PASS_TIMEOUT_MS) })).text;
     } catch {
+      this.noModelAt = this.now().getTime();
       return "no-model";
     }
+    this.noModelAt = undefined;
 
     const at = this.now().toISOString();
     if (!answerList(text)) {
@@ -582,8 +641,8 @@ export class Habits {
       this.store.updateEntry(open.id, { open: false, failed: true });
       open = undefined;
     }
-    // "да", "ок", a file with no words: not a request.
-    if (!stems(words).length) return undefined;
+    // "да", "ок", "нет, спасибо", a file with no words: not a request.
+    if (!isRequest(words)) return undefined;
     if (open) {
       // More words for the running turn: one request.
       if (open.text.includes(words)) return { entry: open, joined: false };

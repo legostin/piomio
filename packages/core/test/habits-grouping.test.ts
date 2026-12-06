@@ -209,14 +209,19 @@ describe("a pass", () => {
     expect(m.h.store.entry(a)?.seen).toBe(true);
   });
 
-  it("is skipped when no model answers, and tried after the next request", async () => {
+  it("is skipped when no model answers, and tried again an hour later at the earliest", async () => {
     const m = make({ answer: () => Promise.reject(new Error("no quick model is signed in")) });
     const a = m.entry("пробки до дома");
     expect(await m.h.pass()).toBe("no-model");
     expect(m.h.store.passAt()).toBeUndefined();
     expect(m.h.store.entry(a)?.seen).toBe(false);
     m.reply.answer = answer([]);
+    m.tick(30 * MIN);
+    expect(await m.h.pass()).toBe("not-due");
+    expect(m.asked).toHaveLength(1);
+    m.tick(31 * MIN);
     expect(await m.h.pass()).toBe("done");
+    expect(m.h.store.entry(a)?.seen).toBe(true);
   });
 
   it("is not due with no quick model, or with habits off", async () => {

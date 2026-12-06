@@ -321,3 +321,17 @@ the skill store, the quick model and the trigger engine. The browser journal in 
 - Use is counted through the hub only (`skill_load`, `skill_run`), for every skill.
 - One switch for the whole feature, on by default; only one-to-one dialogs are journaled.
 - The feature lives in core.
+
+## Changed while building (after the branch review)
+
+- The hub counts only the entries the agent named, the current request among them by its id from the note: the turn
+  that runs when the agent offers may be about something else by then (an errand brought the result back later).
+- A request in the words of a skill's own requests gets the skill alone. One that only looks like them gets the
+  skill and, with it, the earlier requests that may still be offered; the schedule question comes only with the first.
+- What the person said in a voice note is journaled like what they typed. A text the hub wrote for a button, and a
+  bare "no", "ok" or "thanks", are not.
+- A request whose turn went with the hub (a restart, a failover) is closed as not done when a hub starts to lead.
+- The person's no in words is recorded with no card, also after the agent read outside content: it gives the agent
+  nothing. For an agent whose every change asks, the card is the gateway's: the hub counts at the yes, and a no there
+  refuses the requests the call named.
+- A save that failed after the yes takes the offer back. The grouping waits an hour after nobody could answer it.

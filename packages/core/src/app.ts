@@ -1609,6 +1609,8 @@ export class Hub {
     await this.triggers.start().catch((e) => console.log(`[piomio] triggers did not start: ${e?.message ?? e}`));
     await this.mcpClients.sync(this.pluginMcpFiles());
     this.mcpClients.onChange = () => this.bus.emit("plugins.updated", {});
+    // Requests whose turn went with the hub that led before are closed: they were not done.
+    this.habits.started();
     this.runner.start();
     this.feeds.start();
     this.streams.start();

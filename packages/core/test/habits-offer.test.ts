@@ -51,24 +51,33 @@ function make(o: Partial<HabitsDeps> = {}) {
 
 describe("the hub's count before the person is asked", () => {
   it("accepts two earlier requests of one day with the one being answered", () => {
-    const { h, said, asks, tick } = make();
+    const { h, said, asks, tick, why } = make();
     const a = said("пробки до дома");
     tick(3 * HOUR);
     const b = said("как там на дорогах домой");
     tick(2 * HOUR);
     const c = asks("сколько ехать домой");
-    const r = h.check("ada", "c1", [a, b]);
+    const r = h.check("ada", "c1", [c, a, b]);
     expect(r.ok && r.entries.map((e) => e.id)).toEqual([a, b, c]);
+    expect(why(h.check("ada", "c1", [a, b]))).toMatch(/^Not a repeat yet: /);
   });
 
-  it("accepts one earlier request of another day with the one being answered, named or not", () => {
+  it("accepts one earlier request of another day with the one being answered", () => {
     const { h, said, asks, tick } = make();
     const a = said("пробки до дома");
     tick(DAY);
     const b = asks("пробки до дома");
-    expect(h.check("ada", "c1", [a]).ok).toBe(true);
     expect(h.check("ada", "c1", [a, b]).ok).toBe(true);
     expect(h.check("ada", "c1", [a, b, a, b]).ok).toBe(true);
+  });
+
+  it("counts only the requests the agent named: the running turn's request is not added by itself", () => {
+    const { h, said, asks, tick, why } = make();
+    const a = said("пробки до дома");
+    tick(DAY);
+    // The turn that runs now answers something else (an errand brought the traffic back meanwhile).
+    asks("напиши письмо Анне");
+    expect(why(h.check("ada", "c1", [a]))).toMatch(/^Not a repeat yet: /);
   });
 
   it("counts only what was named once the request's own turn is over (an errand brought the result)", () => {
@@ -88,8 +97,8 @@ describe("the hub's count before the person is asked", () => {
     const { h, said, asks, tick, why } = make();
     const a = said("пробки до дома");
     tick(3 * HOUR);
-    asks("как там на дорогах домой");
-    expect(why(h.check("ada", "c1", [a]))).toMatch(/^Not a repeat yet: /);
+    const b = asks("как там на дорогах домой");
+    expect(why(h.check("ada", "c1", [a, b]))).toMatch(/^Not a repeat yet: /);
   });
 
   it("does not take asking again within minutes for a repeat", () => {
@@ -98,8 +107,8 @@ describe("the hub's count before the person is asked", () => {
     tick(5 * MIN);
     const b = said("пробки до дома, а не до офиса");
     tick(5 * MIN);
-    asks("нет, пробки до дома!");
-    expect(why(h.check("ada", "c1", [a, b]))).toMatch(/^Not a repeat yet: /);
+    const c = asks("нет, пробки до дома!");
+    expect(why(h.check("ada", "c1", [a, b, c]))).toMatch(/^Not a repeat yet: /);
   });
 
   it("refuses ids it does not know, and another agent's", () => {
@@ -176,7 +185,7 @@ describe("the offer and its answers", () => {
     const a = t.said("пробки до дома");
     t.tick(DAY);
     const b = t.asks("что по пробкам до дома");
-    const ok = t.h.check("ada", "c1", [a]);
+    const ok = t.h.check("ada", "c1", [a, b]);
     if (!ok.ok) throw new Error(ok.why);
     return { a, b, habit: t.h.offered("ada", "c1", ok.entries, "ap_1") };
   };
@@ -254,19 +263,64 @@ describe("the offer and its answers", () => {
     expect(t.h.store.habit(habit.id)?.status).toBe("refused");
   });
 
-  it("records a no in words given before any card, over the requests named and the one being answered", () => {
+  it("records a no in words given before any card, over the requests named", () => {
+    const t = make();
+    const a = t.said("пробки до дома");
+    t.tick(DAY);
+    const b = t.said("что по пробкам до дома");
+    // The no is a message of the person too: its words are not the job's.
+    const no = t.asks("не хочу это сохранять как навык");
+    const r = t.h.dismiss("ada", "c1", [a, b, "hq_nope"]);
+    expect(r.approvalId).toBeUndefined();
+    expect(r.habit).toMatchObject({ status: "refused", agentId: "ada", sample: ["пробки до дома", "что по пробкам до дома"] });
+    expect([a, b, no].map((id) => t.h.store.entry(id)?.habitId)).toEqual([r.habit!.id, r.habit!.id, undefined]);
+    t.h.turnEnded("c1", false);
+    t.tick(DAY);
+    const c = t.asks("пробки до дома");
+    expect(t.why(t.h.check("ada", "c1", [a, b, c]))).toBe("The person said no to a skill for this before: do not offer it again.");
+  });
+
+  it("is dropped when the save failed after the yes: the agent may offer it again", () => {
+    const t = make();
+    const { a, b, habit } = offer(t);
+    t.h.resolved({ id: "ap_1", tool: "hub_skill_save", status: "failed" });
+    expect(t.h.store.habit(habit.id)).toBeUndefined();
+    expect([a, b].map((id) => t.h.store.entry(id)?.habitId)).toEqual([undefined, undefined]);
+    expect(t.h.check("ada", "c1", [a, b]).ok).toBe(true);
+  });
+
+  it("is refused by a no on a card the hub made no habit for (an agent whose every change asks)", () => {
     const t = make();
     const a = t.said("пробки до дома");
     t.tick(DAY);
     const b = t.asks("что по пробкам до дома");
-    const r = t.h.dismiss("ada", "c1", [a, "hq_nope"]);
-    expect(r.approvalId).toBeUndefined();
-    expect(r.habit).toMatchObject({ status: "refused", agentId: "ada", sample: ["пробки до дома", "что по пробкам до дома"] });
-    expect([a, b].map((id) => t.h.store.entry(id)?.habitId)).toEqual([r.habit!.id, r.habit!.id]);
-    t.h.turnEnded("c1", false);
-    t.tick(DAY);
-    t.asks("пробки до дома");
+    t.h.resolved({ id: "ap_9", tool: "hub_skill_save", status: "denied", agentId: "ada", conversationId: "c1", input: { name: "traffic-home", habit: { entries: [a, b] } } });
+    expect(t.h.store.habitsOf("ada")).toMatchObject([{ status: "refused", conversationId: "c1", sample: ["пробки до дома", "что по пробкам до дома"] }]);
     expect(t.why(t.h.check("ada", "c1", [a, b]))).toBe("The person said no to a skill for this before: do not offer it again.");
+  });
+
+  it("is not made by a no on the card of a skill that names no requests, or of another agent's requests", () => {
+    const t = make();
+    const a = t.said("пробки до дома");
+    t.h.resolved({ id: "ap_9", tool: "hub_skill_save", status: "denied", agentId: "ada", conversationId: "c1", input: { name: "traffic-home" } });
+    t.h.resolved({ id: "ap_8", tool: "hub_skill_save", status: "denied", agentId: "bob", conversationId: "c2", input: { name: "traffic-home", habit: { entries: [a] } } });
+    t.h.resolved({ id: "ap_7", tool: "hub_skill_save", status: "denied", input: { habit: { entries: "no" } } });
+    expect(t.h.store.habitsOf("ada")).toEqual([]);
+    expect(t.h.store.habitsOf("bob")).toEqual([]);
+  });
+
+  it("is made and saved at once when the yes came on a card the hub made no habit for", () => {
+    const t = make();
+    const a = t.said("пробки до дома");
+    t.tick(DAY);
+    const b = t.asks("что по пробкам до дома");
+    const habit = t.h.approved("ada", "c1", [a, b]);
+    expect(habit).toMatchObject({ status: "offered", agentId: "ada", sample: ["пробки до дома", "что по пробкам до дома"] });
+    expect(habit?.approvalId).toBeUndefined();
+    expect(t.h.offeredFor("ada", [a])?.id).toBe(habit!.id);
+    // Not a repeat: the skill is saved as any other, no habit.
+    const c = t.said("сводка новостей за день");
+    expect(t.h.approved("ada", "c1", [c])).toBeUndefined();
   });
 
   it("records nothing for a no about nothing", () => {
@@ -283,7 +337,7 @@ describe("the offer and its answers", () => {
     const n1 = t.said("сводка новостей за день");
     t.tick(DAY);
     const n2 = t.asks("сводка новостей за день");
-    const ok = t.h.check("ada", "c1", [n1]);
+    const ok = t.h.check("ada", "c1", [n1, n2]);
     const news = t.h.offered("ada", "c1", ok.ok ? ok.entries : [], "ap_2");
     expect(t.h.dismiss("ada", "c1", [first.a]).habit?.id).toBe(first.habit.id);
     expect(t.h.store.habit(news.id)?.status).toBe("offered");
@@ -350,7 +404,8 @@ describe("in a hub", () => {
   const idle = () => until(() => !hub.runner.isRunning(main) && hub.habits.store.entriesOf("assistant").every((e) => !e.open), "the turn to end");
   const lastReply = () => textOf(hub.store.listMessages(main).findLast((m) => m.role === "assistant")!);
   // The fake brain's command is the person's request here, so each one has words of its own: two commands alike
-  // would be one habit to the hub, as two alike requests are.
+  // would be one habit to the hub, as two alike requests are. The command cannot know the id of its own request, so
+  // it names two earlier ones of different days: the hub counts what is named.
   const save = (name: string, entries: string[], about: string) =>
     `${about}\nCALL hub_skill_save ${JSON.stringify({ name, description: about, instructions: `Steps for ${name}: ${about}.`, habit: { entries } })}`;
 
@@ -363,8 +418,8 @@ describe("in a hub", () => {
   });
 
   it("asks the person on a card, saves on their yes, and marks where the skill came from", async () => {
-    const id = earlier("пробки до дома", 1);
-    await hub.runner.userMessage(main, save("traffic-home", [id], "пробки до дома по карте города"));
+    const ids = [earlier("пробки до дома", 2), earlier("пробки до дома", 1)];
+    await hub.runner.userMessage(main, save("traffic-home", ids, "пробки до дома по карте города"));
     const card = await until(() => pending()[0], "the card");
     expect(card.summary).toContain("traffic-home");
     expect(card.summary).toContain("From your requests: you asked for this 2 times");
@@ -389,8 +444,8 @@ describe("in a hub", () => {
   });
 
   it("saves nothing on a no, and never asks about that habit again", async () => {
-    const id = earlier("сводка новостей за день", 1);
-    const call = save("day-news", [id], "сводка главных новостей за прошедший день");
+    const ids = [earlier("сводка новостей за день", 2), earlier("сводка новостей за день", 1)];
+    const call = save("day-news", ids, "сводка главных новостей за прошедший день");
     await hub.runner.userMessage(main, call);
     const card = await until(() => pending()[0], "the card");
     const habit = hub.habits.store.habitByApproval(card.id)!;
@@ -422,8 +477,8 @@ describe("in a hub", () => {
   it("keeps the card the person's own under a standing rule and auto mode", async () => {
     hub.rules.create({ tool: "hub_skill_save", conditions: [], decision: "allow", createdVia: "user" });
     hub.settings.update({ approvalMode: "auto" });
-    const id = earlier("расписание электричек до дачи", 1);
-    await hub.runner.userMessage(main, save("trains", [id], "расписание электричек до дачи в субботу"));
+    const ids = [earlier("расписание электричек до дачи", 2), earlier("расписание электричек до дачи", 1)];
+    await hub.runner.userMessage(main, save("trains", ids, "расписание электричек до дачи в субботу"));
     const card = await until(() => pending()[0], "the card");
     await idle();
     expect(hub.skills.get("trains")).toBeUndefined();

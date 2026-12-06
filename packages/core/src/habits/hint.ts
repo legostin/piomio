@@ -15,22 +15,26 @@ const GROUP_TEXT_MAX = 50;
 export const HINT_GROUP_ENTRIES = 2;
 
 export interface HintInput {
-  /** This request's id: the agent names it with the earlier ones. Not needed with a skill. */
+  /** This request's id: the agent names it with the earlier ones. Not needed with a skill alone. */
   current?: string;
   /** Earlier requests that look like this one, oldest first. */
   entries: Entry[];
   /** Groups that are a repeat by themselves, whatever this request's words are. */
   groups: Array<{ label: string; entries: Entry[] }>;
-  /** A skill for this job; with it nothing is listed and nothing is offered. */
+  /**
+   * A skill that may be for this job. Alone, nothing is offered. With requests or groups listed after it, the skill is
+   * of a job that only looks like this one, and this one may still be offered.
+   */
   skill?: string;
   /** The skill was made from requests like this one (else: an earlier alike request was done with it). */
   made?: boolean;
-  /** With a skill: its requests come at one time of day, and the person was not asked about a schedule yet. */
+  /** With a skill alone: its requests come at one time of day, and the person was not asked about a schedule yet. */
   schedule?: Proposal;
   timezone: string;
 }
 
 const HEAD = "[Habits] Earlier requests of the person to you that may be the same job as this one";
+const ALSO_HEAD = "If it is another job, these are earlier requests of the person to you that may be the same job as this one";
 const GROUPS_HEAD = "Requests the hub grouped as one job, whatever this request's words are:";
 const OFFER =
   "If this request is the same job as some of them (the same thing wanted, the same givens), then in the turn that gives the person the result " +
@@ -72,12 +76,13 @@ function line(e: Entry, timezone: string, max: number): string {
 }
 
 export function hintText(i: HintInput): string {
+  let skill: string | undefined;
   if (i.skill) {
     const how = `If this is that job, do it with the skill through the hub: skill_load ${i.skill}, or skill_run ${i.skill} when it has a script.`;
-    const head = i.made
+    skill = i.made
       ? `[Habits] You have the skill "${i.skill}", made from requests like this one. ${how}`
       : `[Habits] An earlier request like this one was done with your skill "${i.skill}". ${how}`;
-    return i.schedule ? `${head}\n${scheduleLine(i.schedule, i.skill)}` : head;
+    if (!i.entries.length && !i.groups.length) return i.schedule ? `${skill}\n${scheduleLine(i.schedule, i.skill)}` : skill;
   }
   const entries = i.entries.slice(-HINT_MAX_ENTRIES).map((e) => `- ${line(e, i.timezone, LINE_TEXT_MAX)}`);
   const groups = i.groups.slice(0, HINT_MAX_GROUPS).map(
@@ -87,8 +92,8 @@ export function hintText(i: HintInput): string {
         .map((e) => line(e, i.timezone, GROUP_TEXT_MAX))
         .join("; ")}`,
   );
-  const head = `${HEAD}${i.current ? ` (this one is ${i.current})` : ""}:`;
-  const build = () => [head, ...entries, ...(groups.length ? [GROUPS_HEAD, ...groups] : []), OFFER].join("\n");
+  const head = `${skill ? ALSO_HEAD : HEAD}${i.current ? ` (this one is ${i.current})` : ""}:`;
+  const build = () => [...(skill ? [skill] : []), head, ...entries, ...(groups.length ? [GROUPS_HEAD, ...groups] : []), OFFER].join("\n");
   // Over the cap: whole lines go, the groups' first (from the last one), then the oldest requests. The instruction stays.
   while (build().length > HINT_MAX_CHARS && (groups.length || entries.length)) {
     if (groups.length) groups.pop();

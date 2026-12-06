@@ -124,6 +124,35 @@ describe("what becomes an entry", () => {
     expect(entries()[0].text).toBe("пробки до дома");
   });
 
+  it("makes no entry for a bare no, a thank-you or an okay", () => {
+    const { ask, entries } = make();
+    for (const words of ["нет", "не надо", "Нет, спасибо!", "No.", "ладно", "понял", "окей", "ага", "sure", "отлично", "супер", "ok, thanks"]) ask(words);
+    expect(entries()).toEqual([]);
+    ask("нет, пробки до дома");
+    expect(entries().map((e) => e.text)).toEqual(["нет, пробки до дома"]);
+  });
+
+  it("does not add a bare no to the request of the running turn", () => {
+    const { ask, entries } = make();
+    ask("пробки до дома");
+    ask("не надо");
+    ask("ладно, спасибо");
+    expect(entries().map((e) => e.text)).toEqual(["пробки до дома"]);
+  });
+
+  it("closes what a hub that stopped left open, when the hub starts again", () => {
+    const { h, ask, entries } = make();
+    ask("пробки до дома");
+    h.started();
+    expect(entries().map((e) => [e.text, e.open, e.failed])).toEqual([["пробки до дома", false, true]]);
+    // The next request is one of its own, not more words for the turn that died.
+    ask("что по новостям");
+    expect(entries().map((e) => [e.text, e.open, e.failed])).toEqual([
+      ["пробки до дома", false, true],
+      ["что по новостям", true, false],
+    ]);
+  });
+
   it("starts a new entry when the open one was left behind by a turn that never ended", () => {
     const { ask, entries, tick } = make();
     ask("пробки до дома");

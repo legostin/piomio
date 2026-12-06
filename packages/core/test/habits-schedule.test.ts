@@ -51,9 +51,9 @@ function make() {
     h.turnEnded("c1", false);
     return r;
   };
-  /** The person's yes on the card of the request being answered, with the earlier ones named. */
-  const save = (earlier: string[]) => {
-    const r = h.check("ada", "c1", earlier);
+  /** The person's yes on the card of the request being answered, with it and the earlier ones named. */
+  const save = (named: string[]) => {
+    const r = h.check("ada", "c1", named);
     if (!r.ok) throw new Error(r.why);
     const habit = h.offered("ada", "c1", r.entries, "ap1");
     h.saved(habit.id, SKILL);
@@ -71,7 +71,7 @@ function saved(times: Array<[day: number, hh: number, mm: number]>) {
     m.at(...t);
     ids.push(i < times.length - 1 ? m.said("пробки до дома").id : m.asks("пробки до дома").id);
   }
-  return { ...m, habit: m.save(ids.slice(0, -1)) };
+  return { ...m, habit: m.save(ids) };
 }
 
 describe("the words about a schedule", () => {
@@ -150,6 +150,22 @@ describe("the schedule of a saved habit", () => {
     h.turnEnded("c1", true);
     at(7, 8, 20);
     expect(asks("пробки до дома").hint).not.toContain("show_choices");
+  });
+
+  it("is not asked with a request that only looks like the skill's job", () => {
+    const { h, at, done, asks, habit } = saved([[1, 18, 20], [2, 12, 0], [3, 15, 0]]);
+    for (const [day, mm] of [[4, 0], [5, 10], [6, 5]] as const) {
+      at(day, 8, mm);
+      done("пробки до дома");
+    }
+    at(7, 8, 20);
+    const other = asks("пробки до офиса утром").hint!;
+    expect(other).toContain('[Habits] You have the skill "traffic-home"');
+    expect(other).not.toContain("show_choices");
+    expect(h.store.habit(habit)?.scheduleAsked).toBe(false);
+    h.turnEnded("c1", false);
+    at(8, 8, 0);
+    expect(asks("пробки до дома").hint).toContain("show_choices");
   });
 
   it("keeps the line when the turn's start is tried on another brain, and says it once to words that join the turn", () => {

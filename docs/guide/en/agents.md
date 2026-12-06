@@ -183,7 +183,7 @@ A skill is a set of instructions an agent loads when it needs it. A skill belong
 - **Settings** → **Skills & commands** lists skills, commands and tools. Each skill shows who has it: **Whole team** or the agents' faces. Tap that line to decide in the chat.
 - Your own skills are folders with a `SKILL.md` in `skills/` in the hub's data folder.
 
-Under each skill the list also says where it came from and whether it is used: **From your requests, 5 Dec**, **Used 9 times, last 2 days ago** or **Not used yet**, and **The last run stopped** when its last run ended with an error. A skill nobody used for 30 days gets the badge **Unused for a month**. Nothing is deleted or archived by itself: a skill an agent saved goes when you say so ("delete the traffic skill"). Agents see the same facts when they list the skills.
+Under each skill the list also says where it came from and whether it is used: **From your requests, 5 Dec**, **Used 9 times, last 2 days ago** or **Not used yet**, and **The last run stopped** when its last run ended with an error. A skill no agent loaded or ran through the hub for 30 days gets the badge **Unused for a month**. Only that is counted: an agent that read a skill's file by itself leaves no mark. Nothing is deleted or archived by itself: a skill an agent saved goes when you say so ("delete the traffic skill"). Agents see the same facts when they list the skills.
 
 ### A skill for what you ask again
 
@@ -193,7 +193,7 @@ When you ask an agent for the same job the third time, or the second time on ano
 - **A no ends it for good.** Decline the card, or just say "no need": that job is not offered again. A card you left unanswered may come back, no sooner than in seven days.
 - **Who decides it is a repeat.** The agent judges whether two requests are the same job; the hub counts them and refuses an offer that is not a repeat yet. Asking again within half an hour counts once, and a request that failed or that you stopped does not count.
 - **A job you word differently each time** may be offered a request or two later. At most once in 20 hours, after a request of yours, the hub's quick model groups requests that ask for the same thing in other words (see [Spend](spend.md)).
-- **What the hub keeps for this.** A journal of your own words to each agent in its dialog, for 90 days: not group chats, not tasks, and nothing that pages or tools returned.
+- **What the hub keeps for this.** A journal of your own requests to each agent in its dialog, for 90 days: what you typed or said in a voice note, the goals of the errands the agent handed out for it, and the names of the skills it used. Not group chats, not tasks, not what pages or tools returned, and not a bare "no" or "thanks". A job you were offered a skill for also keeps the words of up to five of its requests for as long as the agent is there: that is how a no holds for good.
 
 To turn it off, say "stop offering skills for what I repeat" (see [Settings without a field](settings.md#settings-without-a-field)).
 

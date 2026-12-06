@@ -69,6 +69,8 @@ const SECRET_KEY = /key|token|secret|password/i;
 const CARDS = new Set(["network_request", "secret_request", "plugin_setup", "agent_draft", "brain_login", "connect_device", "integration_connect"]);
 /** Tools that ask the person on a card of their own (what it installs, what it allows): no second card in front of it. */
 const OWN_CARD = new Set(["plugin_install", "permission_always", "skill_save", "agent_delete", "machine_commands", "agent_folder_add", "brain_connection_set"]);
+/** A change that only records the person's own no and gives the agent nothing: it runs after outside content too, with no card. */
+const NO_GUARD = new Set(["habit_dismiss"]);
 /**
  * The same by their full names: auto mode never decides for them (policy/auto.ts), the person always does.
  * group-tools.ts's group_delete and streams/tools.ts's stream_delete too, and what gives another machine all the hub
@@ -181,7 +183,7 @@ export function registerHubTools(hub: Hub): void {
     describe?: (input: any) => string,
   ) => {
     const writes = spec.effect !== "read";
-    const guarded = writes && !CARDS.has(spec.name) && !OWN_CARD.has(spec.name);
+    const guarded = writes && !CARDS.has(spec.name) && !OWN_CARD.has(spec.name) && !NO_GUARD.has(spec.name);
     const descriptor: ToolDescriptor = {
       ...(writes ? { availability: "interactive" as const } : {}),
       ...(guarded ? { askWhenTainted: true } : {}),
@@ -1669,7 +1671,7 @@ export function registerHubTools(hub: Hub): void {
           habit: {
             type: "object",
             properties: { entries: { type: "array", items: { type: "string" } } },
-            description: "For a skill made from the person's repeated requests: the ids of the earlier requests you consider the same job, from the [Habits] note",
+            description: "For a skill made from the person's repeated requests: the ids from the [Habits] note of the requests you consider the same job, this request's among them (the hub counts only the ones named)",
           },
         },
         ["name", "description", "instructions"],
@@ -1713,7 +1715,10 @@ export function registerHubTools(hub: Hub): void {
         const on = skillComputers(skill);
         if ("error" in on) throw new Error(`Nothing was saved: ${on.error}`);
         // The habit the card was shown for (the tap may come long after): the skill's file says where it came from.
-        const habit = skill.habit ? hub.habits.offeredFor(ctx.agentId, skill.habit.entries) : undefined;
+        // A card of the gateway's own (an agent whose every change asks) had none: the hub counts the requests now.
+        const habit = skill.habit
+          ? (hub.habits.offeredFor(ctx.agentId, skill.habit.entries) ?? hub.habits.approved(ctx.agentId, ctx.conversationId, skill.habit.entries))
+          : undefined;
         const saved = saveTaughtSkill(skill, check(), { skills: hub.skills, rules: hub.rules, skillsDir, agentId: ctx.agentId, machines: on.ids, ...(habit ? { habit: habit.id } : {}) });
         if (habit) hub.habits.saved(habit.id, skill.name);
         // Its requests came at one time of day: the agent asks the person, once, whether to send it by itself.
