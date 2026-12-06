@@ -45,6 +45,8 @@ export type BusEvents = {
   "terminal.updated": TerminalInfo;
   /** A project was made or changed (projects/). */
   "project.updated": Project;
+  /** A project was deleted for good (it was in the archive). */
+  "project.removed": { id: string };
   "notification.created": any;
   "notification.feedback": any;
   /** The Inbox's unread count changed (something came in, or the person read it). */
@@ -159,6 +161,7 @@ export function toUiEvent(name: string, payload: any): UiEvent | null {
     case "task.updated":
     case "terminal.updated":
     case "project.updated":
+    case "project.removed":
     case "notification.created":
     case "inbox.changed":
     case "plugins.updated":

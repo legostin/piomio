@@ -1326,6 +1326,8 @@ export interface Project {
   maxParallel: number;
   createdAt: ISODate;
   updatedAt: ISODate;
+  /** In the archive since then: out of the list, no new tasks; Restore brings it back. */
+  archivedAt?: ISODate;
 }
 
 /** A terminal kept by piomio-pty on one of the person's computers (core/src/terminals.ts). */
@@ -1859,6 +1861,7 @@ export type UiEvent =
   | { type: "task.updated"; data: Task }
   | { type: "terminal.updated"; data: TerminalInfo }
   | { type: "project.updated"; data: Project }
+  | { type: "project.removed"; data: { id: string } }
   | { type: "notification.created"; data: Notification }
   | { type: "inbox.changed"; data: { unread: number } }
   | { type: "approval.pending"; data: { count: number } }

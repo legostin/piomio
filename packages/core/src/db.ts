@@ -225,6 +225,8 @@ const MIGRATIONS: string[] = [
   alter table tasks add column worktree text;
   alter table tasks add column terminal_id text;
   create index tasks_project on tasks(project_id);`,
+  // An archived project (projects/): out of the list, back on Restore.
+  `alter table projects add column archived_at text;`,
 ];
 
 /**

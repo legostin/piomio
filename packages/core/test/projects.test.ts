@@ -10,6 +10,7 @@ import type { SandboxRunResult, SandboxRunSpec } from "@piomio/shared/sandbox-ru
 import { openDb } from "../src/db.ts";
 import { EventBus } from "../src/bus.ts";
 import { Projects } from "../src/projects/index.ts";
+import { ProjectStore } from "../src/projects/store.ts";
 import { MAIN_TABLES } from "../src/cluster.ts";
 
 const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
@@ -170,6 +171,20 @@ describe("Projects", () => {
     await s.projects.removeWorktree({ ...t, worktree: w.worktree, branch: w.branch }, { deleteBranch: true });
     expect(existsSync(w.worktree)).toBe(false);
     expect(git(s.dir, "branch", "--list", w.branch)).toBe("");
+  });
+});
+
+describe("the projects table", () => {
+  it("keeps archivedAt and deletes a row", async () => {
+    const s = setup();
+    const p = await s.projects.create({ name: "Site", machine: "local", path: s.dir });
+    const store = new ProjectStore(s.db);
+    store.put({ ...p, archivedAt: "2026-12-06T10:00:00.000Z" });
+    expect(store.get(p.id)?.archivedAt).toBe("2026-12-06T10:00:00.000Z");
+    store.put({ ...p, archivedAt: undefined });
+    expect(store.get(p.id)?.archivedAt).toBeUndefined();
+    store.delete(p.id);
+    expect(store.get(p.id)).toBeUndefined();
   });
 });
 
