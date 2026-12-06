@@ -80,13 +80,13 @@ describe("Claude Code's hooks (integration)", () => {
     expect(hub.store.getTask(taskId)!.status).toBe("running");
   });
 
-  it("Stop marks the task waiting with the turn-ended question", async () => {
+  it("Stop puts the task to the person with no question (its turn is over, nothing was asked)", async () => {
     await hook("UserPromptSubmit", { prompt: "go" });
     expect(hub.store.getTask(taskId)!.status).toBe("running");
     await hook("Stop", {});
     const t = hub.store.getTask(taskId)!;
     expect(t.status).toBe("waiting_input");
-    expect(t.question).toMatch(/turn/i);
+    expect(t.question).toBeUndefined();
     // The person hears it (a notification with what the CLI said last); no agent takes a model turn for it.
     const starter = hub.store.listMessages(t.parentConversationId!, { limit: 50 }).map(textOf).join("\n");
     expect(starter).not.toContain(`Task ${taskId}`);

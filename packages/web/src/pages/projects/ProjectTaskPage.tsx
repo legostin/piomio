@@ -60,7 +60,7 @@ export function ProjectTaskPage({ projectId, taskId }: { projectId: string; task
   // A task that runs headless (another brain) has no terminal: its chat is the view.
   const shown: Tab = tab === "terminal" && !task.terminalId ? "chat" : tab;
   const order: Tab[] = [...(task.terminalId ? ["terminal"] : []), "chat", ...shells.map((x) => x.id)];
-  const st = taskStatus(task.status);
+  const st = taskStatus(task.status, task.question);
   const agentTerm = task.terminalId ? current.terminals.find((x) => x.id === task.terminalId) : undefined;
   const rows = machines ?? [];
   const machineName = (id: string) => rows.find((m) => m.id === id)?.name ?? rows.find((m) => m.id === "local")?.name;

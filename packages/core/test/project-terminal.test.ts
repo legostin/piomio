@@ -205,6 +205,8 @@ describe("project tasks in a terminal (integration)", () => {
     expect(users.filter((m) => textOf(m).includes("Use #0055ff")).length).toBe(1);
     await hook(t, "Stop", {});
     expect(get(t.id).status).toBe("waiting_input");
+    // A turn that ended asks nothing: no question, so the task reads as the person's turn, not "awaiting a reply".
+    expect(get(t.id).question).toBeUndefined();
   });
 
   it("hub restart re-adopts a running PTY; task stays running", async () => {

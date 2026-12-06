@@ -1349,6 +1349,15 @@ export interface Project {
 }
 
 /** A terminal kept by piomio-pty on one of the person's computers (core/src/terminals.ts). */
+/** A project's open task as the side column lists it, with the brain it thinks with ("claude-code", "codex", "kimi"…). */
+export interface ProjectSession {
+  id: string;
+  projectId: string;
+  title: string;
+  status: TaskStatus;
+  brain?: string;
+}
+
 export interface TerminalInfo {
   id: string;
   /** The computer as agents name it (the hub's own id, or a machine id). */

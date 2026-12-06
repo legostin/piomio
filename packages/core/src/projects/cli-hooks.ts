@@ -126,9 +126,9 @@ export class CliHooks {
         }
         this.close(session.id);
         if (task && task.status === "running") {
-          const question = t("project.turnEnded");
-          this.d.store.updateTask(task.id, { status: "waiting_input", question });
-          await this.d.turnEnded(task.id, question, said.slice(0, 1000));
+          // Its turn is over and nothing was asked: the person's turn, not a question waiting for a reply.
+          this.d.store.updateTask(task.id, { status: "waiting_input", question: undefined });
+          await this.d.turnEnded(task.id, t("project.turnEnded"), said.slice(0, 1000));
         }
         return {};
       }

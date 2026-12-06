@@ -285,6 +285,7 @@ export default {
   "taskStatus.running": "выполняется",
   "taskStatus.waitingApproval": "ждёт подтверждения",
   "taskStatus.waitingInput": "ждёт ответа",
+  "taskStatus.yourTurn": "ваш ход",
   "taskStatus.interrupted": "прервана",
   "taskStatus.paused": "на паузе",
   "taskStatus.done": "готово",

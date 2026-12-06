@@ -285,6 +285,7 @@ export default {
   "taskStatus.running": "running",
   "taskStatus.waitingApproval": "awaiting approval",
   "taskStatus.waitingInput": "awaiting reply",
+  "taskStatus.yourTurn": "your turn",
   "taskStatus.interrupted": "interrupted",
   "taskStatus.paused": "paused",
   "taskStatus.done": "done",

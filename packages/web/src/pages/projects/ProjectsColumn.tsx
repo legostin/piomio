@@ -1,15 +1,18 @@
-// The side column in Projects mode: the projects, the archive folded away at the bottom, and a way to add one: the
-// folder picker sheet (the chat is the other way, from the sheet or any dialog). Each row has its menu (right click,
-// a long press, "⋯" on hover): archive, or restore and delete for an archived one.
+// The side column in Projects mode: the projects with their open sessions (tasks) under each, marked with the brain
+// each thinks with, the archive folded away at the bottom, and a way to add one: the folder picker sheet (the chat is
+// the other way, from the sheet or any dialog). Each project row has its menu (right click, a long press, "⋯" on
+// hover): archive, or restore and delete for an archived one.
 
 import { useEffect, useState } from "react";
 import { Link, useLocation } from "wouter";
 import { ChevronRight, FolderGit2, Plus } from "lucide-react";
-import type { Project } from "@piomio/shared";
+import type { Project, ProjectSession } from "@piomio/shared";
 import { useStore } from "../../lib/store";
 import { cx } from "../../components/ui";
 import { menuAnchorFor, useLongPress } from "../../components/ContextMenu";
-import { ensureProjects, projects, splitProjects } from "../../state/projects";
+import { ensureProjects, groupOf, loadProjectSessions, projects, projectSessions, sessionsOf, splitProjects } from "../../state/projects";
+import { reconnected } from "../../state/app";
+import { BrainMark } from "./BrainMark";
 import { MoreButton } from "../chat/AgentMenu";
 import { AddProjectSheet } from "./AddProjectSheet";
 import { useProjectMenu, type ProjectMenuApi } from "./ProjectMenu";
@@ -21,8 +24,14 @@ export function ProjectsColumn({ onNavigate }: { onNavigate?: () => void }) {
   const [adding, setAdding] = useState(false);
   const [archiveOpen, setArchiveOpen] = useState(false);
   const menu = useProjectMenu();
-  useEffect(() => ensureProjects(), []);
-  const active = /^\/projects\/([^/]+)/.exec(loc)?.[1];
+  const sessions = useStore(projectSessions);
+  useEffect(() => {
+    ensureProjects();
+    const load = () => void loadProjectSessions().catch(() => {});
+    load();
+    return reconnected.on(load);
+  }, []);
+  const [, active, activeTask] = /^\/projects\/([^/]+)(?:\/([^/]+))?/.exec(loc) ?? [];
   const { active: shown, archived } = splitProjects(list ?? []);
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -41,7 +50,12 @@ export function ProjectsColumn({ onNavigate }: { onNavigate?: () => void }) {
       <nav className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
         {list && !shown.length && <div className="px-2 py-3 text-[13px] text-muted">{t("projects.emptyHint")}</div>}
         {shown.map((p) => (
-          <ProjectRow key={p.id} p={p} active={active === p.id} menu={menu} onNavigate={onNavigate} />
+          <div key={p.id}>
+            <ProjectRow p={p} active={active === p.id && !activeTask} menu={menu} onNavigate={onNavigate} />
+            {sessionsOf(sessions ?? [], p.id).map((s) => (
+              <SessionRow key={s.id} s={s} active={activeTask === s.id} onNavigate={onNavigate} />
+            ))}
+          </div>
         ))}
         {archived.length > 0 && (
           <div className="mt-3">
@@ -87,5 +101,22 @@ function ProjectRow({ p, active, menu, onNavigate, dim }: { p: Project; active: 
       </Link>
       <MoreButton label={t("projects.menu.more", { name: p.name })} open={menu.openFor === p.id} onOpen={(a) => menu.toggle(p.id, a)} className="top-1 right-1" />
     </div>
+  );
+}
+
+/** A project's open session: the brain's mark, its title, and a dot when it needs the person or is at work. */
+function SessionRow({ s, active, onNavigate }: { s: ProjectSession; active: boolean; onNavigate?: () => void }) {
+  const group = groupOf(s);
+  return (
+    <Link
+      href={`/projects/${encodeURIComponent(s.projectId)}/${encodeURIComponent(s.id)}`}
+      onClick={onNavigate}
+      className={cx("press flex h-7 items-center gap-2 rounded-lg pr-2 pl-7 text-[13px]", active ? "bg-row-active text-fg" : "text-fg/80 hover:bg-row-hover")}
+    >
+      <BrainMark brain={s.brain} />
+      <span className="min-w-0 flex-1 truncate">{s.title}</span>
+      {group === "needsYou" && <span className="size-1.5 shrink-0 rounded-full bg-warning" title={t("projects.group.needsYou")} />}
+      {group === "working" && <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-success" title={t("projects.group.working")} />}
+    </Link>
   );
 }

@@ -98,7 +98,7 @@ export function ProjectPage({ id }: { id: string }) {
 
 function TaskRow({ projectId, task }: { projectId: string; task: Task }) {
   const agent = useStore(agents)?.find((a) => a.id === task.agentId);
-  const st = taskStatus(task.status);
+  const st = taskStatus(task.status, task.question);
   return (
     <Link href={`/projects/${encodeURIComponent(projectId)}/${encodeURIComponent(task.id)}`} className="press flex min-h-11 items-center gap-2.5 rounded-lg px-2 py-1.5 hover:bg-row-hover">
       <AgentAvatar id={task.agentId} name={agent?.name ?? task.agentId} avatar={agent?.avatar} size={24} running={task.status === "running"} />

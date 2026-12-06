@@ -1,8 +1,8 @@
 // The Projects tab's task groups (state/projects.ts): what needs the person first, then what works, what waits in
 // line, and what is over.
 import { describe, expect, it } from "vitest";
-import type { Project, Task } from "@piomio/shared";
-import { canOpenShell, groupTasks, isArchived, onProjectEvent, projects, projectView, splitProjects } from "./projects";
+import type { Project, ProjectSession, Task } from "@piomio/shared";
+import { brainMark, canOpenShell, groupTasks, isArchived, onProjectEvent, projects, projectView, sessionsOf, splitProjects } from "./projects";
 
 const task = (id: string, status: Task["status"], updatedAt = "2026-12-05T10:00:00.000Z"): Task =>
   ({ id, status, updatedAt, createdAt: updatedAt, title: id, goal: id, agentId: "dev", conversationId: `c_${id}`, background: false, createdBy: "user", projectId: "p1" }) as Task;
@@ -65,5 +65,18 @@ describe("an archived project on screen", () => {
     onProjectEvent({ type: "project.updated", data: project("a") });
     expect(isArchived(projectView.get()!.project)).toBe(false);
     expect(canOpenShell(projectView.get()!)).toBe(true);
+  });
+});
+
+describe("sessions in the side column", () => {
+  const s = (id: string, status: ProjectSession["status"], projectId = "prj_a", brain?: string): ProjectSession => ({ id, projectId, title: id, status, ...(brain ? { brain } : {}) });
+  it("lists a project's sessions: what needs the person first, then what works, then what waits", () => {
+    const list = [s("q1", "queued"), s("w1", "running"), s("n1", "waiting_input"), s("x", "running", "prj_b"), s("n2", "failed")];
+    expect(sessionsOf(list, "prj_a").map((x) => x.id)).toEqual(["n1", "n2", "w1", "q1"]);
+    expect(sessionsOf(list, "prj_c")).toEqual([]);
+  });
+
+  it("knows the marks of Claude Code, Codex and Kimi; the rest are generic", () => {
+    expect(["claude-code", "codex", "kimi", "fake", undefined].map(brainMark)).toEqual(["claude", "codex", "kimi", "other", "other"]);
   });
 });

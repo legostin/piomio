@@ -1,14 +1,14 @@
 // The Projects tab: the projects (made and set up in the chat with an agent), one project's tasks and terminals, and
 // how its tasks are grouped for the person: what needs them, what works, what waits in line, what is over.
 
-import type { FolderCheck, Project, Task, TerminalInfo } from "@piomio/shared";
+import type { FolderCheck, Project, ProjectSession, Task, TerminalInfo } from "@piomio/shared";
 import { createStore } from "../lib/store";
 import { api } from "../lib/api";
 
 export type ProjectGroup = "needsYou" | "working" | "queued" | "done";
 export const PROJECT_GROUPS: readonly ProjectGroup[] = ["needsYou", "working", "queued", "done"];
 
-export function groupOf(t: Task): ProjectGroup {
+export function groupOf(t: Pick<Task, "status">): ProjectGroup {
   if (t.status === "running") return "working";
   if (t.status === "queued") return "queued";
   if (t.status === "done" || t.status === "cancelled") return "done";
@@ -127,11 +127,39 @@ export function openShell(taskId: string, command?: string): Promise<TerminalInf
   return api.post<TerminalInfo>("/api/terminals", { taskId, ...(command ? { command } : {}) });
 }
 
+/** The open tasks of the active projects, for the side column (each with the brain it thinks with). */
+export const projectSessions = createStore<ProjectSession[] | null>(null);
+
+export async function loadProjectSessions(): Promise<void> {
+  projectSessions.set(await api.get<ProjectSession[]>("/api/projects/sessions"));
+}
+
+let sessionsTimer: ReturnType<typeof setTimeout> | undefined;
+/** A task or project changed: the column's sessions are read again, once for a burst of changes. */
+function refreshSessions(): void {
+  if (!projectSessions.get()) return;
+  clearTimeout(sessionsTimer);
+  sessionsTimer = setTimeout(() => void loadProjectSessions().catch(() => {}), 400);
+}
+
+/** A project's sessions in the column: what needs the person first, then what works, then what waits (latest first in each). */
+export function sessionsOf(list: readonly ProjectSession[], projectId: string): ProjectSession[] {
+  const rank = { needsYou: 0, working: 1, queued: 2, done: 3 } as const;
+  return list.filter((s) => s.projectId === projectId && groupOf(s) !== "done").sort((a, b) => rank[groupOf(a)] - rank[groupOf(b)]);
+}
+
+export type BrainMark = "claude" | "codex" | "kimi" | "other";
+/** The mark a session's brain shows in the column. */
+export function brainMark(brain: string | undefined): BrainMark {
+  return brain === "claude-code" ? "claude" : brain === "codex" ? "codex" : brain === "kimi" ? "kimi" : "other";
+}
+
 /** The hub's events for the tab (state/app.ts passes them on). */
 export function onProjectEvent(
   e: { type: "project.updated"; data: Project } | { type: "project.removed"; data: { id: string } } | { type: "terminal.updated"; data: TerminalInfo } | { type: "task.updated"; data: Task },
 ): void {
   const v = projectView.get();
+  if (e.type === "project.removed" || e.type === "project.updated" || (e.type === "task.updated" && e.data.projectId)) refreshSessions();
   if (e.type === "project.removed") {
     projects.set((list) => (list ? list.filter((p) => p.id !== e.data.id) : list));
     if (v?.project.id === e.data.id) projectView.set(null);

@@ -42,7 +42,7 @@ The same goes for run commands: new or changed ones show a card with the exact c
 
 Ask for the change: "in the site project, fix the broken footer links". The agent starts a task: it works on its own branch (`piomio/<words from the title>-…`) in its own worktree on the project's computer and reports back in the chat where you asked. Two independent changes become two tasks that run side by side.
 
-The **Projects** tab groups a project's tasks by what they need: **Needs you** first, then **Working**, **Queued** and **Done**.
+The **Projects** tab groups a project's tasks by what they need: **Needs you** first, then **Working**, **Queued** and **Done**. The column on the left lists each project's open tasks under it, each with the mark of the brain it thinks with (Claude Code, Codex, Kimi) and a dot when it needs you or is at work.
 
 ## Terminal and chat
 
@@ -51,7 +51,7 @@ A task whose agent thinks with Claude Code runs the real Claude Code in a termin
 - **Terminal**: Claude Code as it is, live. You can type into it directly.
 - **Chat**: the same session as messages: what the agent said and did, its questions, approval cards and spend.
 
-Write in either one. Words you send in the chat go into the terminal; words you type in the terminal appear in the chat. When Claude Code finishes its turn, the task waits for you, and its question reaches you as usual.
+Write in either one. Words you send in the chat go into the terminal; words you type in the terminal appear in the chat. When Claude Code finishes its turn, the task reads **your turn** and you get a notification with what it said last; a task that asked you something reads **awaiting reply**.
 
 Claude Code's tool use goes through the same checks as everywhere else in Piomio: auto mode or an approval card, as you have set it up. A card that is not answered in time counts as a no.
 

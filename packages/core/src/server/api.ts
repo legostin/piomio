@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { WebSocket } from "ws";
-import type { AgentDef, LibraryKind, SpendPeriod, TaskStatus } from "@piomio/shared";
+import type { AgentDef, LibraryKind, ProjectSession, SpendPeriod, TaskStatus } from "@piomio/shared";
 import { exactStarters, formatBrainRef, GROUP_MAX_MEMBERS, GROUP_MIN_MEMBERS, isWorkKind, LOCALES, parseBrainRef, SPEND_PERIODS, STARTER_MAX_LENGTH, STARTERS_MAX, type Locale, type ThinkingPatch } from "@piomio/shared";
 import { errorText, hubLocale, localizePluginValue, requestLocale, tFor } from "../i18n.ts";
 import type { Hub } from "../app.ts";
@@ -374,6 +374,19 @@ export async function registerApi(api: FastifyInstance, hub: Hub, opts: ApiOptio
   const shellOn = (machine: string) =>
     hub.machines.canonical(machine) === hub.here() ? hub.settings.get().hubCommands : !!hub.machines.get(machine)?.info?.commands;
   api.get("/api/projects", async () => hub.projects.list());
+  // The side column: each active project's open tasks, latest first, with the brain each thinks with (its session's,
+  // else its agent's first).
+  api.get("/api/projects/sessions", async () => {
+    const out: ProjectSession[] = [];
+    for (const p of hub.projects.list()) {
+      if (p.archivedAt) continue;
+      for (const t of hub.store.projectTasks(p.id, ["queued", "running", "waiting_approval", "waiting_input", "paused", "interrupted", "failed"])) {
+        const ref = hub.store.activeSession(t.conversationId, t.agentId)?.brainRef ?? hub.agents.get(t.agentId)?.brains?.[0];
+        out.push({ id: t.id, projectId: p.id, title: t.title, status: t.status, ...(ref ? { brain: parseBrainRef(ref).brainId } : {}) });
+      }
+    }
+    return out.sort((a, b) => (hub.store.getTask(b.id)?.updatedAt ?? "").localeCompare(hub.store.getTask(a.id)?.updatedAt ?? ""));
+  });
   api.get("/api/projects/:id", async (req) => {
     const p = hub.projects.get((req.params as any).id);
     if (!p) throw new HttpError(404, "projects.notFound");

@@ -80,6 +80,33 @@ describe("projects API", () => {
     expect(existsSync(join(notes, ".git"))).toBe(true);
   });
 
+  it("lists each active project's open sessions with the brain each thinks with", async () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "owl-papi-s-")));
+    git(dir, "init", "-q", "-b", "main");
+    writeFileSync(join(dir, "a.txt"), "a");
+    git(dir, "add", "-A");
+    git(dir, "-c", "user.email=t@e.st", "-c", "user.name=T", "commit", "-q", "-m", "first");
+    const p = await hub.projects.create({ name: "Sessions", machine: "local", path: dir });
+    const conv = (id: string) => hub.store.createConversation({ kind: "task", agentId: "assistant", title: id }).id;
+    const row = (id: string, status: string, conversationId: string) =>
+      hub.db
+        .prepare("insert into tasks(id, agent_id, conversation_id, title, goal, created_by, status, project_id, created_at, updated_at) values (?, 'assistant', ?, ?, 'g', 'user', ?, ?, ?, ?)")
+        .run(id, conversationId, `Title ${id}`, status, p.id, `2026-12-06T00:00:0${id.at(-1)}.000Z`, `2026-12-06T00:00:0${id.at(-1)}.000Z`);
+    const c1 = conv("t1");
+    row("task_sess0001", "waiting_input", c1);
+    hub.store.createSession({ conversationId: c1, agentId: "assistant", brainRef: "codex@local", background: false });
+    row("task_sess0002", "queued", conv("t2"));
+    row("task_sess0003", "done", conv("t3"));
+    const list = (await (await get("/api/projects/sessions")).json()) as Array<{ id: string; projectId: string; title: string; status: string; brain?: string }>;
+    const mine = list.filter((s) => s.projectId === p.id);
+    expect(mine).toEqual([
+      { id: "task_sess0002", projectId: p.id, title: "Title task_sess0002", status: "queued", brain: "fake" },
+      { id: "task_sess0001", projectId: p.id, title: "Title task_sess0001", status: "waiting_input", brain: "codex" },
+    ]);
+    await hub.projects.archive(p.id, { removeFiles: false });
+    expect(((await (await get("/api/projects/sessions")).json()) as Array<{ projectId: string }>).some((s) => s.projectId === p.id)).toBe(false);
+  });
+
   it("a refusal is said in the person's language", async () => {
     const r = await fetch(`${base}/api/projects/check?machine=local&path=${encodeURIComponent(hub.config.dataDir)}`, { headers: { ...headers, "x-piomio-locale": "ru" } });
     const c = (await r.json()) as FolderCheck;
