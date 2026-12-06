@@ -10,6 +10,27 @@ export default {
   "network.badList": "Enter host names or public IPs, optionally with a leading *. wildcard. URLs, ports and private addresses are not allowed.",
   "network.badPrivateList": "Enter host names, *.domain wildcards or IP addresses of your own network. URLs, paths and ports are not allowed.",
 
+  // terminals (project tasks' CLI sessions and shell tabs)
+  "project.cliExited": "The agent's CLI exited in its terminal: write here to start it again where it stopped",
+  "project.cliWaits": "Claude Code is waiting in its terminal (a question on its screen, such as trusting the folder or signing in): open the task's terminal to answer it.",
+  "project.turnEnded": "The agent finished its turn in the terminal: answer here or type in its terminal to go on",
+  "projects.notFound": "No such project",
+  "projects.notRepo": "{path} is not a git repository",
+  "projects.exists": "This repository is already the project “{name}”",
+  "projects.bad": "A project’s {field} is not right",
+  "projects.noWorktreeRoot": "{computer} has not said where its workspaces are yet: update Piomio there",
+  "projects.windows": "Projects do not work on Windows computers yet ({computer}): pick a Mac or Linux computer",
+  "projects.waiting": "Waits: {running, plural, one {# of the project’s tasks is} other {# of the project’s tasks are}} at work (at most {max} at once)",
+  "projects.createApproval": "Make “{name}” a project: {path} on {computer}. Agents will work on it on their own branches (from {base}), several at once.",
+  "projects.setupApproval": "Run these commands in each new worktree of “{name}” (sandboxed: writes only there, network only to package registries):\n{commands}",
+  "projects.runApproval": "Shell-tab commands for “{name}” (they run as you, not sandboxed, when you open them):\n{commands}",
+  "projects.notProjectTask": "This task is not a project’s task",
+  "terminals.notFound": "No such terminal",
+  "terminals.commandsOff": "Commands are off on {computer}: a shell tab opens only where they are on. Ask an agent in the chat to turn them on.",
+  "terminals.notSupported": "{computer} cannot keep terminals yet (Windows, or an older Piomio there)",
+  "terminals.offline": "{computer} is offline",
+  "terminals.unavailable": "Terminals are unavailable on this computer: {reason}",
+
   // auth
   "auth.required": "Sign-in required",
   "auth.consoleRequired": "Sign in to the security console",
@@ -42,6 +63,7 @@ export default {
   "notify.report.emptyTitle": "“{title}” came back empty",
   "notify.report.emptyBody": "The run finished without a reply. The task has the details.",
   "notify.taskDone": "Done: {title}",
+  "notify.turnEnded": "Waiting for you: {title}",
   "notify.digest.morning": "Morning digest · {date}",
   "notify.digest.day": "Afternoon digest · {date}",
   "notify.digest.evening": "Evening digest · {date}",
@@ -193,7 +215,7 @@ export default {
 
   // plugins
   "plugin.notFound": "Plugin not found",
-  "plugin.crashLoop": "The plugin crashed 5 times in 10 minutes and was stopped",
+  "plugin.crashLoop": "The plugin crashed or could not start 5 times in 10 minutes and was stopped",
   "plugin.dirNotFound": "Folder not found: {path}",
   "plugin.builtinCannotReplace": "{id} is a built-in plugin and cannot be replaced",
   "plugin.coreId": "“{id}” is part of Piomio itself, so a plugin can't use that id",
@@ -274,6 +296,8 @@ export default {
   "feed.unknownAgent": "No agent “{id}” in the team",
   "feed.badTimes": "Times are local “HH:MM”, from one to twelve of them",
   "feed.badWeekdays": "Days are numbers from 0 (Sunday) to 6 (Saturday)",
+  "feed.archived": "“{title}” is in the archive. Bring it back to gather it.",
+  "feed.deleteCard": "Delete the channel “{title}” for good, with all its posts",
   "device.badLocation": "The phone sent a location the hub cannot read",
   "device.notFound": "No such device",
   "push.off": "Pushes are off on this hub (PIOMIO_PUSH_RELAY=off).",

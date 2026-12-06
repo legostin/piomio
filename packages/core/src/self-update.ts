@@ -29,12 +29,10 @@ import type { Config } from "./config.ts";
 import type { Db } from "./db.ts";
 import { hubDbFile } from "./db.ts";
 import type { EventBus } from "./bus.ts";
-import { verifyFile } from "./minisign.ts";
+import { UPDATE_PUBKEY, verifyFile } from "./minisign.ts";
 import { compareVersions } from "./updates.ts";
 
-/** The key the desktop app's updates are signed with (packages/desktop/src-tauri/tauri.conf.json); also the archives'. */
-export const UPDATE_PUBKEY =
-  "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDI3NTJCNDM2RjNDOTMyQzYKUldUR01zbnpOclJTSjQvaWhSbDRGOXdYZURoVU8rUWFUblhMQlM3RDY2TmVLa0p6emo5Umt4VVoK";
+export { UPDATE_PUBKEY };
 
 /** Starts of a new version that may fail before the launcher goes back to the previous one (packaging/linux/piomio). */
 export const TRIAL_STARTS = 3;

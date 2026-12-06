@@ -101,6 +101,10 @@ const taskFrom = (r: any): Task => ({
   ...(r.script ? { script: json<NonNullable<Task["script"]>>(r.script, { input: {} }) } : {}),
   ...(r.deliver === "report" || r.deliver === "digest" ? { deliver: r.deliver as "report" | "digest" } : {}),
   ...(r.rule ? { rule: r.rule } : {}),
+  ...(r.project_id ? { projectId: r.project_id } : {}),
+  ...(r.branch ? { branch: r.branch } : {}),
+  ...(r.worktree ? { worktree: r.worktree } : {}),
+  ...(r.terminal_id ? { terminalId: r.terminal_id } : {}),
   ...(parseThinkingChoice(json(r.thinking, undefined)) ? { thinking: parseThinkingChoice(json(r.thinking, undefined)) } : {}),
   createdAt: r.created_at,
   updatedAt: r.updated_at,
@@ -341,6 +345,18 @@ export class Store {
     }
   }
 
+  /** The conversations of a channel's runs (their threads). */
+  feedRunConversations(feedId: string): string[] {
+    return (this.db.prepare("select conversation_id from tasks where feed_id = ?").all(feedId) as Array<{ conversation_id: string }>).map((r) => r.conversation_id);
+  }
+
+  /** A deleted channel's runs go with their threads (deleteTaskData). Returns the conversations removed. */
+  deleteFeedRuns(feedId: string): string[] {
+    const runs = this.db.prepare("select id, conversation_id from tasks where feed_id = ?").all(feedId) as Array<{ id: string; conversation_id: string }>;
+    for (const r of runs) this.deleteTaskData(r.id);
+    return runs.map((r) => r.conversation_id);
+  }
+
   /** Finished messages from the agent or the system after the user's read marker. */
   unreadCount(id: string): number {
     const r = this.db
@@ -439,10 +455,14 @@ export class Store {
     return r ? msgFrom(r) : undefined;
   }
 
-  /** Mark leftover streaming messages as errored (after a crash). */
-  failStreamingMessages(): void {
+  /** Mark leftover streaming messages as errored (after a crash); those of `goesOn` (a CLI that outlived the hub) just end. */
+  failStreamingMessages(goesOn: (m: Message) => boolean = () => false): void {
     const rows = this.db.prepare("select * from messages where status = 'streaming'").all().map(msgFrom);
     for (const m of rows) {
+      if (goesOn(m)) {
+        this.updateMessage(m.id, { status: "complete" }, false);
+        continue;
+      }
       this.updateMessage(m.id, { status: "error", parts: [...m.parts, { type: "error", message: t("message.interruptedByRestart") }] }, false);
     }
     const inputs = this.db.prepare("select * from messages where role = 'user' and instr(parts, 'input_status') > 0").all().map(msgFrom);
@@ -461,7 +481,7 @@ export class Store {
     const task: Task = { ...t, id, conversationId: conv.id, status: t.status ?? "queued", createdAt: now, updatedAt: now };
     this.db
       .prepare(
-        "insert into tasks(id, conversation_id, parent_conversation_id, parent_task_id, agent_id, title, goal, status, brain_ref, created_by, trigger_id, background, result, error, resume_at, kind, tainted, from_agent, feed_id, thinking, skill, script, deliver, machine_id, created_at, updated_at) values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        "insert into tasks(id, conversation_id, parent_conversation_id, parent_task_id, agent_id, title, goal, status, brain_ref, created_by, trigger_id, background, result, error, resume_at, kind, tainted, from_agent, feed_id, thinking, skill, script, deliver, machine_id, project_id, branch, worktree, terminal_id, created_at, updated_at) values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
       )
       .run(
         task.id,
@@ -488,6 +508,10 @@ export class Store {
         task.script ? JSON.stringify(task.script) : null,
         task.deliver ?? null,
         task.machineId ?? null,
+        task.projectId ?? null,
+        task.branch ?? null,
+        task.worktree ?? null,
+        task.terminalId ?? null,
         now,
         now,
       );
@@ -503,10 +527,16 @@ export class Store {
   listTasks(opts: { status?: TaskStatus[]; limit?: number } = {}): Task[] {
     const limit = opts.limit ?? 200;
     if (opts.status?.length) {
-      const q = `select * from tasks where status in (${opts.status.map(() => "?").join(",")}) order by created_at desc limit ?`;
+      const q = `select * from tasks where status in (${opts.status.map(() => "?").join(",")}) order by created_at desc, rowid desc limit ?`;
       return this.db.prepare(q).all(...opts.status, limit).map(taskFrom);
     }
-    return this.db.prepare("select * from tasks order by created_at desc limit ?").all(limit).map(taskFrom);
+    return this.db.prepare("select * from tasks order by created_at desc, rowid desc limit ?").all(limit).map(taskFrom);
+  }
+
+  /** A project's tasks (projects/), newest first. */
+  projectTasks(projectId: string, status?: TaskStatus[]): Task[] {
+    const rows = this.db.prepare("select * from tasks where project_id = ? order by created_at desc").all(projectId).map(taskFrom);
+    return status ? rows.filter((t) => status.includes(t.status)) : rows;
   }
 
   /**
@@ -518,8 +548,8 @@ export class Store {
     return this.db.prepare(q).all(agentId, limit).map(taskFrom);
   }
 
-  updateTask(id: string, patch: Partial<Pick<Task, "status" | "brainRef" | "machineId" | "result" | "error" | "resumeAt" | "title" | "question" | "tainted" | "rounds" | "kind" | "rule" | "thinking" | "progress" | "owesReply">>): Task | undefined {
-    const cols: Record<string, string> = { status: "status", brainRef: "brain_ref", machineId: "machine_id", result: "result", error: "error", resumeAt: "resume_at", title: "title", question: "question", rounds: "rounds", kind: "kind", rule: "rule" };
+  updateTask(id: string, patch: Partial<Pick<Task, "status" | "brainRef" | "machineId" | "result" | "error" | "resumeAt" | "title" | "question" | "tainted" | "rounds" | "kind" | "rule" | "thinking" | "progress" | "owesReply" | "branch" | "worktree" | "terminalId">>): Task | undefined {
+    const cols: Record<string, string> = { status: "status", brainRef: "brain_ref", machineId: "machine_id", result: "result", error: "error", resumeAt: "resume_at", title: "title", question: "question", rounds: "rounds", kind: "kind", rule: "rule", branch: "branch", worktree: "worktree", terminalId: "terminal_id" };
     for (const [k, col] of Object.entries(cols)) {
       if (k in patch) this.db.prepare(`update tasks set ${col} = ? where id = ?`).run((patch as any)[k] ?? null, id);
     }

@@ -165,6 +165,7 @@ On a hub that had the Triggers plugin, what its settings card said is carried ov
 | `PIOMIO_PUSH_RELAY` | `https://relay.piomio.io` | the push relay that wakes paired phones (it hears only that there is something new); `off` sends no pushes |
 | `PIOMIO_TAILNET_HOSTNAME` | `piomio` | the node's name in your tailnet, the link's first label |
 | `PIOMIO_TAILNET_BIN` | the node that comes with the app | the Tailscale node program for access from anywhere |
+| `PIOMIO_PTY_BIN` | the helper that comes with the app | the program that keeps terminals of project tasks and shell tabs running |
 | `PIOMIO_REPLICA_NAME` | the host name | this machine's name among the hub's replicas |
 | `PIOMIO_NODE_URLS` | this machine's address | where machines reach this hub, comma-separated |
 

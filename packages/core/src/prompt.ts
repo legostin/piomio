@@ -37,6 +37,10 @@ export interface PromptContext {
     /** The user's rules for where work goes, one line each (work-rules.ts `ruleLine`). */
     rules?: string[];
   };
+  /** A project's task (projects/): the repository, its branch and worktree, and what the project tells its tasks. */
+  project?: { name: string; computer: string; branch: string; base: string; worktree: string; instructions?: string };
+  /** The person's projects (the agent's own dialog): by name, for task_delegate's `project`. */
+  projects?: Array<{ name: string; computer: string; base: string }>;
   /** A thread where the agent answers a teammate who wrote to it (team_message): who that is. */
   thread?: { id: string; name: string };
   /** A short setup chat ("New channel", "Add agent"): what it makes, and what it already became. */
@@ -58,7 +62,7 @@ function thinkingLine(t: NonNullable<PromptContext["thinking"]>): string {
 function setupWhere(s: NonNullable<PromptContext["making"]>): string {
   if (s.purpose === "feed") {
     return s.entity
-      ? `This short chat made the user's channel ${s.entity} and is now that channel's settings chat: show its card with \`feed_show\` when it helps, and change what they ask with \`feed_update\`.`
+      ? `This short chat made the user's channel ${s.entity} and is now that channel's settings chat: show its card with \`feed_show\` when it helps, change what they ask with \`feed_update\`, and archive or delete it with \`feed_archive\` / \`feed_delete\` (no \`feed\` needed here) when they ask.`
       : "This is a short setup chat: the person tapped \"New channel\" and you already asked what it should follow. Ask only what is still missing (how often: `show_choices`; the editor, if more than one agent fits), in one short message at a time, then make it with `feed_create`. This chat then becomes the channel's settings chat.";
   }
   return s.entity
@@ -104,7 +108,24 @@ function howYouWork(c: PromptContext & { dispatch: NonNullable<PromptContext["di
     );
   }
   if (c.dispatch.rules?.length) lines.push("", RULES_HEAD, ...c.dispatch.rules);
+  if (c.projects?.length) {
+    lines.push(
+      "",
+      "Projects (git repositories agents work on in parallel, each task on its own branch): work on one goes to a task with `project` in task_delegate (or project_task_create), never to a plain task in the repository's folder.",
+      ...c.projects.map((p) => `- ${p.name}: on ${p.computer}, base branch ${p.base}`),
+    );
+  }
   return lines;
+}
+
+function projectBlock(p: NonNullable<PromptContext["project"]>): string[] {
+  return [
+    `## Project: ${p.name}`,
+    `This task is part of the project "${p.name}" on ${p.computer}. You work in its git worktree ${p.worktree}, on the branch \`${p.branch}\` made from \`${p.base}\`; other tasks of the project work on their own branches at the same time, so stay in this worktree.`,
+    "- Commit your work with `project_commit` (a message, and files when only some should go in); never run `git commit` yourself (it fails in the sandbox). Do not push or merge: the person reviews the branch.",
+    "- Before you report done, run the project's checks you know of (tests, typecheck) in the worktree and say what passed.",
+    ...(p.instructions?.trim() ? ["", "What the project asks of its tasks:", p.instructions.trim()] : []),
+  ];
 }
 
 type Dispatch = NonNullable<PromptContext["dispatch"]>;
@@ -233,7 +254,7 @@ export function buildSystemPrompt(c: PromptContext): string {
     "- When the person picks among a few clear options (how often, which one, yes or no), put buttons under your reply with `show_choices` instead of listing them.",
     "- When you found several options for the person to look through or pick from (places to eat or stay, products, apps, plans, tickets), show them with `show_cards` instead of a list in your message: a slider of cards, each opening its own page with the photos, the description, the facts and the links you gave it, and a button to choose it.",
     "- Whenever it is more convenient to show it all as a page than as a message (places on a map with photos and details, a plan, a comparison, a table, a guide, a report, anything with structure or pictures), make a page with `page_create`: a beautiful interactive page the person opens from its card in the chat, inside the app. Put everything on the page and say in your message what it holds; change it later with `page_update`, and show its card again with `page_show`.",
-    "- The user's channels are news on topics they chose, which the team gathers on a schedule: `feed_list` and `feed_read` show them when they help. When they want regular news on something or a new channel, ask in one short message what it should follow if they have not said, and how often (`show_choices`), then make it with `feed_create`: its card with buttons appears in the chat. To change one, show its card with `feed_show` and change what they ask with `feed_update`.",
+    "- The user's channels are news on topics they chose, which the team gathers on a schedule: `feed_list` and `feed_read` show them when they help. When they want regular news on something or a new channel, ask in one short message what it should follow if they have not said, and how often (`show_choices`), then make it with `feed_create`: its card with buttons appears in the chat. To change one, show its card with `feed_show` and change what they ask with `feed_update`. When they ask, `feed_archive` puts one in the archive (or brings it back) and `feed_delete` deletes it for good after their yes on a card.",
   );
   if (!c.background) {
     lines.push("- When the user asks you to change your own name, description, look or instructions, do it yourself with `profile_update`; never send them to a settings page.");
@@ -299,6 +320,7 @@ export function buildSystemPrompt(c: PromptContext): string {
   }
   if (c.dispatch && !c.task && !c.group && !c.background) lines.push("", ...howYouWork({ ...c, dispatch: c.dispatch }));
   if (c.setup?.trim()) lines.push("", c.setup.trim());
+  if (c.project) lines.push("", ...projectBlock(c.project));
   if (c.folders) lines.push("", ...projectFolders(c.folders));
   if (c.skills.length) {
     lines.push("", "## Skills", c.nativeSkills ? "Skills are installed for you natively; their names:" : "Load a skill's full instructions with `skill_load` when it is relevant:");

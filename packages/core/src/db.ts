@@ -208,6 +208,23 @@ const MIGRATIONS: string[] = [
   // What an invite is for (invites.ts): a device (a computer or a phone) or a replica of the hub, which gets all the
   // hub holds. Invites from before were all for devices.
   `alter table invites add column kind text not null default 'device';`,
+  // Terminals (terminals.ts): PTYs kept by piomio-pty on a computer, an agent's CLI session for a project task or a
+  // person's shell tab. Local to this replica: the hub that opened one relays it.
+  `create table terminals(id text primary key, machine text not null, kind text not null, task_id text,
+    project_id text, title text not null, status text not null, exit_code integer, cli_session text,
+    created_at text not null, updated_at text not null);
+  create index terminals_task on terminals(task_id);`,
+  // Projects (projects/): a repository on one computer that agents work on in parallel, a branch and worktree per task.
+  // A project task is an ordinary task with these four columns.
+  `create table projects(id text primary key, name text not null, machine text not null, path text not null,
+    base_branch text not null, remote integer not null default 0, setup text not null default '[]', setup_approved text,
+    run text not null default '{}', instructions text, lead text, agents text, max_parallel integer not null default 3,
+    created_at text not null, updated_at text not null);
+  alter table tasks add column project_id text;
+  alter table tasks add column branch text;
+  alter table tasks add column worktree text;
+  alter table tasks add column terminal_id text;
+  create index tasks_project on tasks(project_id);`,
   // Habits (habits/store.ts): the journal of the person's own requests to an agent in their dialog (their words, the
   // goals of the errands handed out for them, the skills used), the groups the quick model made of reworded requests,
   // the habits an agent offered to keep as a skill with what the person answered, and how often each skill is used.

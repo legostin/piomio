@@ -1,6 +1,6 @@
 // A channel: its posts newest first under their day, like a channel in a messenger, with the editor gathering in the
 // background. The header says who edits it and when; "refresh" gathers now; "settings" opens the editor's chat, where
-// the channel's card has its buttons.
+// the channel's card has its buttons. An archived channel shows its posts with "Restore" under them.
 
 import { useEffect, useMemo, useState } from "react";
 import { useLocation } from "wouter";
@@ -14,11 +14,11 @@ import { mediaSrc } from "../../lib/media";
 import { QuietImg } from "../../components/picture";
 import { agents, ensureAgents } from "../../state/app";
 import { ensureFeeds, feedPosts, feeds, loadPosts, markFeedRead, runFeed } from "../../state/feeds";
-import { askInChat } from "../../state/ask";
 import { toast } from "../../state/toast";
 import { Markdown } from "../../components/markdown";
 import { Button, EmptyState, IconButton, Loading } from "../../components/ui";
 import { ChannelTile } from "./ChannelTile";
+import { ChannelArchivedBar, openChannelSettings } from "./ChannelMenu";
 import { TopBar } from "../../components/Layout";
 import { formatDate, t } from "../../i18n";
 
@@ -105,7 +105,7 @@ export function ChannelPage({ id }: { id: string }) {
   const running = !!feed?.runningTaskId;
   const editor = team?.find((a) => a.id === feed?.agentId)?.name ?? feed?.agentId;
   const cadence = feed ? cadenceOf(feed) : undefined;
-  const when = feed ? (feed.enabled ? (cadence ? t(CADENCE_LABEL[cadence]) : feed.times.join(", ")) : t("channel.paused")) : "";
+  const when = feed ? (feed.archived ? t("channel.inArchive") : feed.enabled ? (cadence ? t(CADENCE_LABEL[cadence]) : feed.times.join(", ")) : t("channel.paused")) : "";
   const refresh = async () => {
     try {
       await runFeed(id);
@@ -126,16 +126,12 @@ export function ChannelPage({ id }: { id: string }) {
         </div>
         {feed && (
           <>
-            <IconButton label={running ? t("channel.gathering") : t("channel.refresh")} onClick={() => void refresh()} disabled={running} className="size-8">
-              <RotateCw className={running ? "size-[17px] animate-spin" : "size-[17px]"} />
-            </IconButton>
-            <IconButton
-              label={t("channel.settings")}
-              className="size-8"
-              onClick={() =>
-                feed.chatId ? navigate(`/chat/${encodeURIComponent(feed.chatId)}`) : askInChat(feed.agentId, t("channel.settingsRequest", { title: feed.title }), navigate).catch((e) => toast(errorText(e), "error"))
-              }
-            >
+            {!feed.archived && (
+              <IconButton label={running ? t("channel.gathering") : t("channel.refresh")} onClick={() => void refresh()} disabled={running} className="size-8">
+                <RotateCw className={running ? "size-[17px] animate-spin" : "size-[17px]"} />
+              </IconButton>
+            )}
+            <IconButton label={t("channel.settings")} className="size-8" onClick={() => openChannelSettings(feed, navigate)}>
               <SlidersHorizontal className="size-[17px]" />
             </IconButton>
           </>
@@ -181,6 +177,11 @@ export function ChannelPage({ id }: { id: string }) {
           )}
         </div>
       </div>
+      {feed?.archived && (
+        <div className="mx-auto w-full max-w-xl px-4 pb-4">
+          <ChannelArchivedBar feed={feed} />
+        </div>
+      )}
     </>
   );
 }
