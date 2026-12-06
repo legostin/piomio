@@ -678,9 +678,14 @@ export interface Task {
    * it, not a task; it stays out of the task list, and its thread goes a day after it finished. One still going after
    * ERRAND_MINUTES or asking a question becomes an ordinary task (the kind is cleared).
    */
-  kind?: "message" | "goal" | "errand";
+  kind?: "message" | "goal" | "errand" | "stage";
   /** A project's task (core/src/projects/): it works on `branch` in `worktree` on the project's computer. */
   projectId?: string;
+  /**
+   * A project task's way through its workflow (projects/workflow.ts). A "stage" task (a review or agent node run as
+   * a child of a project task) has none: it reports to the workflow engine, not to a chat, and stays out of task lists.
+   */
+  flow?: import("./workflows.ts").WorkflowRun;
   branch?: string;
   worktree?: string;
   /** A goal's rounds so far (kind "goal"): it pauses every GOAL_ROUNDS of them. */
@@ -1332,9 +1337,18 @@ export interface Project {
   run: Record<string, string>;
   /** What every task of the project is told (conventions, how to check work). */
   instructions?: string;
+  /** What the project is, in a few lines (the Info panel, and every task's prompt). */
+  description?: string;
+  /** Version, repository, stack, links and notes: detected from the repository, or set by the person. */
+  meta?: import("./workflows.ts").ProjectMeta;
+  /** Its workflows (pipelines its tasks go through); none: the built-in Quick. */
+  workflows?: import("./workflows.ts").Workflow[];
   /** The agent that splits the project's goals into tasks. */
   lead?: string;
-  /** The agents that take its tasks (left out: anyone on the team). */
+  /**
+   * The agents with access: they see the project, its tasks and their stages, start tasks and change its workflows
+   * (a new project: the default agent and the one that created it). Left out (older projects): anyone on the team.
+   */
   agents?: string[];
   /** How many of its tasks run at once. */
   maxParallel: number;
@@ -1351,6 +1365,8 @@ export interface ProjectSession {
   title: string;
   status: TaskStatus;
   brain?: string;
+  /** Its current workflow stage and how that stage stands (red: a node failed and it waits for the person). */
+  stage?: { title: string; status: import("./workflows.ts").JobStatus };
 }
 
 export interface Machine {
