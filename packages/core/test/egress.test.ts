@@ -1,6 +1,6 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import http from "node:http";
-import { connect } from "node:net";
+import { connect, createServer, type AddressInfo, type Socket } from "node:net";
 import { freePort } from "@piomio/testkit";
 import { EgressProxy, isPrivateAddress } from "../src/egress.ts";
 
@@ -78,6 +78,38 @@ describe("egress proxy", () => {
     }
     await new Promise((r) => setTimeout(r, 50));
     expect((await viaProxy(proxyPort, undefined, `http://localhost:${upstreamPort}/`)).status).toBe(407);
+  });
+
+  it("closes a tunnel the server ended first, also when the client still answers", async () => {
+    // A TLS server closes an idle connection (close_notify, then FIN) and the client answers with its own close_notify.
+    // Those last bytes have nowhere to go: they must not keep the client's socket open for good. Leaked sockets used up
+    // the hub's file descriptors until it could start no command at all (spawn EBADF past OPEN_MAX on macOS).
+    const closesFirst = createServer((s) => {
+      s.on("error", () => {});
+      s.resume();
+      setTimeout(() => s.end("bye"), 20);
+    });
+    await new Promise<void>((r) => closesFirst.listen(0, "127.0.0.1", () => r()));
+    const target = `127.0.0.1:${(closesFirst.address() as AddressInfo).port}`;
+    const auth = `Proxy-Authorization: Basic ${Buffer.from(`${token}:x`).toString("base64")}\r\n`;
+    const held = (proxy as unknown as { sockets: Set<Socket> }).sockets;
+    const before = new Set(held);
+    proxy.privateAllow = () => ["127.0.0.1"];
+    try {
+      for (let i = 0; i < 5; i++) {
+        await new Promise<void>((resolve) => {
+          const s = connect(proxyPort, "127.0.0.1", () => s.write(`CONNECT ${target} HTTP/1.1\r\nHost: ${target}\r\n${auth}\r\n`));
+          s.on("error", () => {});
+          s.resume();
+          s.on("end", () => s.end("bye back"));
+          s.on("close", () => resolve());
+        });
+      }
+      await vi.waitFor(() => expect([...held].filter((s) => !before.has(s))).toHaveLength(0));
+    } finally {
+      proxy.privateAllow = () => [];
+      closesFirst.close();
+    }
   });
 });
 
