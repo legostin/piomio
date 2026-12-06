@@ -49,11 +49,13 @@ describe("readUserPath", () => {
     expect(dirs).toEqual(["C:\\Users\\me\\npm", "C:\\Shared"]);
   });
 
-  it("gives nothing when the shell fails or hangs", async () => {
+  it("says it could not read the PATH when the shell fails, hangs or prints no PATH", async () => {
     const run: Run = async () => {
-      throw new Error("timed out");
+      throw new Error("spawn EBADF");
     };
-    expect(await readUserPath({ platform: "darwin", env: { SHELL: "/bin/zsh" }, run })).toEqual([]);
+    expect(await readUserPath({ platform: "darwin", env: { SHELL: "/bin/zsh" }, run })).toBeUndefined();
+    expect(await readUserPath({ platform: "darwin", env: { SHELL: "/bin/zsh" }, run: async () => "zsh: no such option\n" })).toBeUndefined();
+    expect(await readUserPath({ platform: "win32", env: {}, run })).toBeUndefined();
   });
 });
 
@@ -68,5 +70,21 @@ describe("UserPath", () => {
     out = `${PATH_MARK}/a:/b\n`;
     expect(await p.refresh()).toBe(true);
     expect(p.dirs()).toEqual(["/a", "/b"]);
+  });
+
+  // A hub out of file descriptors cannot start the shell: that is no change, and the brain hosts must not restart.
+  it("keeps the directories it found when a later read fails", async () => {
+    let fail = false;
+    const run: Run = async () => {
+      if (fail) throw new Error("spawn EBADF");
+      return `${PATH_MARK}/a:/usr/bin\n`;
+    };
+    const p = new UserPath({ platform: "darwin", env: { SHELL: "/bin/zsh", PATH: "/usr/bin" }, run });
+    expect(await p.refresh()).toBe(true);
+    fail = true;
+    expect(await p.refresh()).toBe(false);
+    expect(p.dirs()).toEqual(["/a"]);
+    fail = false;
+    expect(await p.refresh()).toBe(false);
   });
 });

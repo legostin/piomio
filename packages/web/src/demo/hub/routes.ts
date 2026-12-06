@@ -259,6 +259,7 @@ export function registerRoutes(hub: DemoHub, notInDemo: string): void {
   });
   r.route("POST", "/api/feeds/:id/run", refuse);
   r.route("PATCH", "/api/feeds/:id", refuse);
+  r.route("POST", "/api/feeds/:id/archive", refuse);
   r.route("DELETE", "/api/feeds/:id", refuse);
   r.route("POST", "/api/feeds/:id/read", ({ params }) => {
     const f = w().feeds.find((x) => x.id === params.id);

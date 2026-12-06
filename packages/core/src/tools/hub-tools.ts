@@ -76,10 +76,11 @@ const CARDS = new Set(["network_request", "secret_request", "plugin_setup", "age
 const OWN_CARD = new Set(["plugin_install", "permission_always", "skill_save", "agent_delete", "machine_commands", "agent_folder_add", "brain_connection_set"]);
 /**
  * The same by their full names: auto mode never decides for them (policy/auto.ts), the person always does.
- * group-tools.ts's group_delete and streams/tools.ts's stream_delete too, and what gives another machine all the hub
- * holds: a replica's invite and the vault's key for a replica (their card is the gateway's ordinary one).
+ * group-tools.ts's group_delete, streams/tools.ts's stream_delete and feed-tools.ts's feed_delete too, and what gives
+ * another machine all the hub holds: a replica's invite and the vault's key for a replica (their card is the gateway's
+ * ordinary one).
  */
-export const OWN_CARD_TOOLS: ReadonlySet<string> = new Set([...[...OWN_CARD].map((n) => HUB_TOOL_PREFIX + n), "group_delete", "stream_delete", ...PROJECT_CARD_TOOLS, HUB_TOOL_PREFIX + "cluster_invite", HUB_TOOL_PREFIX + "replica_unlock"]);
+export const OWN_CARD_TOOLS: ReadonlySet<string> = new Set([...[...OWN_CARD].map((n) => HUB_TOOL_PREFIX + n), "group_delete", "stream_delete", "feed_delete", ...PROJECT_CARD_TOOLS, HUB_TOOL_PREFIX + "cluster_invite", HUB_TOOL_PREFIX + "replica_unlock"]);
 /** Hub tools every agent sees (ToolGateway.visible): saving what the person taught is for whoever they showed it to. */
 export const HUB_TOOLS_FOR_EVERY_AGENT = [
   "hub_skill_save",

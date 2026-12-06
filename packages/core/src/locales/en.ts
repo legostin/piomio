@@ -214,7 +214,7 @@ export default {
 
   // plugins
   "plugin.notFound": "Plugin not found",
-  "plugin.crashLoop": "The plugin crashed 5 times in 10 minutes and was stopped",
+  "plugin.crashLoop": "The plugin crashed or could not start 5 times in 10 minutes and was stopped",
   "plugin.dirNotFound": "Folder not found: {path}",
   "plugin.builtinCannotReplace": "{id} is a built-in plugin and cannot be replaced",
   "plugin.coreId": "“{id}” is part of Piomio itself, so a plugin can't use that id",
@@ -295,6 +295,8 @@ export default {
   "feed.unknownAgent": "No agent “{id}” in the team",
   "feed.badTimes": "Times are local “HH:MM”, from one to twelve of them",
   "feed.badWeekdays": "Days are numbers from 0 (Sunday) to 6 (Saturday)",
+  "feed.archived": "“{title}” is in the archive. Bring it back to gather it.",
+  "feed.deleteCard": "Delete the channel “{title}” for good, with all its posts",
   "device.badLocation": "The phone sent a location the hub cannot read",
   "device.notFound": "No such device",
   "push.off": "Pushes are off on this hub (PIOMIO_PUSH_RELAY=off).",
