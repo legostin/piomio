@@ -45,7 +45,8 @@ describe("web UI catalogs", () => {
     const root = join(import.meta.dirname, "..");
     const offenders = sourceFiles(root)
       // The demo's stories are per-locale catalogs too (demo/content/<locale>.ts; content.test.ts checks their shape).
-      .filter((f) => !f.endsWith(`${sep}i18n${sep}ru.ts`) && !f.includes(`${sep}demo${sep}content${sep}`))
+      // The builder's step matcher reads the person's words in every language (lib/step-words.ts): never shown.
+      .filter((f) => !f.endsWith(`${sep}i18n${sep}ru.ts`) && !f.includes(`${sep}demo${sep}content${sep}`) && !/[\\/]lib[\\/]step-words(\.test)?\.ts$/.test(f))
       .flatMap((f) =>
         readFileSync(f, "utf8")
           .split("\n")

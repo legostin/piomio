@@ -10,6 +10,8 @@ import { cx } from "./ui";
 export interface MenuItem {
   id: string;
   label: string;
+  /** A muted line under the label: what the item does. */
+  hint?: string;
   icon?: ReactNode;
   /** Red: it destroys something. */
   danger?: boolean;
@@ -111,8 +113,15 @@ export function ContextMenu({ anchor, items, label, onClose }: { anchor: MenuAnc
               item.danger ? "text-danger" : "text-fg",
             )}
           >
-            {item.icon && <span className={cx("flex size-4 shrink-0 items-center justify-center", item.danger ? "text-danger" : "text-muted")}>{item.icon}</span>}
-            <span className="min-w-0 flex-1 truncate">{item.label}</span>
+            {item.icon && <span className={cx("flex size-4 shrink-0 items-center justify-center", item.danger ? "text-danger" : "text-muted", item.hint && "self-start mt-0.5")}>{item.icon}</span>}
+            {item.hint ? (
+              <span className="min-w-0 flex-1">
+                <span className="block truncate">{item.label}</span>
+                <span className="block text-[11.5px] leading-snug whitespace-normal text-muted">{item.hint}</span>
+              </span>
+            ) : (
+              <span className="min-w-0 flex-1 truncate">{item.label}</span>
+            )}
           </button>
         </Fragment>
       ))}

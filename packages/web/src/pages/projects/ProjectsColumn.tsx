@@ -13,6 +13,8 @@ import { menuAnchorFor, useLongPress } from "../../components/ContextMenu";
 import { ensureProjects, groupOf, loadProjectSessions, projects, projectSessions, sessionsOf, splitProjects } from "../../state/projects";
 import { reconnected } from "../../state/app";
 import { BrainMark } from "./BrainMark";
+import { StatusDot } from "./workflows/Pipeline";
+import { statusName } from "./workflows/kinds";
 import { MoreButton } from "../chat/AgentMenu";
 import { AddProjectSheet } from "./AddProjectSheet";
 import { useProjectMenu, type ProjectMenuApi } from "./ProjectMenu";
@@ -104,9 +106,13 @@ function ProjectRow({ p, active, menu, onNavigate, dim }: { p: Project; active: 
   );
 }
 
-/** A project's open session: the brain's mark, its title, and a dot when it needs the person or is at work. */
+/**
+ * A project's open session: the brain's mark, its title, and a dot: its workflow stage's (red when a step failed and it
+ * waits for the person; the stage's name on hover), else amber when it needs the person, pulsing while at work.
+ */
 function SessionRow({ s, active, onNavigate }: { s: ProjectSession; active: boolean; onNavigate?: () => void }) {
   const group = groupOf(s);
+  const stage = s.stage && s.stage.status !== "pending" && s.stage.status !== "passed" && s.stage.status !== "skipped" ? s.stage : undefined;
   return (
     <Link
       href={`/projects/${encodeURIComponent(s.projectId)}/${encodeURIComponent(s.id)}`}
@@ -115,8 +121,14 @@ function SessionRow({ s, active, onNavigate }: { s: ProjectSession; active: bool
     >
       <BrainMark brain={s.brain} />
       <span className="min-w-0 flex-1 truncate">{s.title}</span>
-      {group === "needsYou" && <span className="size-1.5 shrink-0 rounded-full bg-warning" title={t("projects.group.needsYou")} />}
-      {group === "working" && <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-success" title={t("projects.group.working")} />}
+      {stage ? (
+        <StatusDot status={stage.status} className="size-1.5" title={`${stage.title} · ${statusName(stage.status)}`} />
+      ) : (
+        <>
+          {group === "needsYou" && <span className="size-1.5 shrink-0 rounded-full bg-warning" title={s.stage ? `${s.stage.title} · ${t("projects.group.needsYou")}` : t("projects.group.needsYou")} />}
+          {group === "working" && <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-success" title={s.stage ? `${s.stage.title} · ${t("projects.group.working")}` : t("projects.group.working")} />}
+        </>
+      )}
     </Link>
   );
 }

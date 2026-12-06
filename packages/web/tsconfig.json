@@ -24,6 +24,8 @@
       "@piomio/shared/replies": ["../shared/src/replies.ts"],
       "@piomio/shared/models": ["../shared/src/models.ts"],
       "@piomio/shared/streams": ["../shared/src/streams.ts"],
+      "@piomio/shared/workflows": ["../shared/src/workflows.ts"],
+      "@piomio/shared/workflow-templates": ["../shared/src/workflow-templates.ts"],
       "@piomio/ui": ["../ui-sdk/src/index.ts"]
     }
   },
