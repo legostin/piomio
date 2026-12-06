@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { privateDirs } from "@piomio/shared/private-dirs";
 import { branchesState, initRepo, repoCommit, repoDetect, repoRoot, repoStatus, worktreeAdd, worktreeRemove } from "@piomio/shared/repo";
 import { folderPreview, listFolders } from "@piomio/shared/folders";
+import { ciLog, deleteRemoteBranch, LOG_TAIL, prChecks, prCreate, prView, repoDiff, repoHead, repoInfo, repoMerge, repoPush, tail } from "@piomio/shared/repo-flow";
 import type { RpcPeer } from "@piomio/shared";
 import type { SandboxRunResult, SandboxRunSpec } from "@piomio/shared/sandbox-run";
 import { resolveAllowedPath, type GuardOptions } from "./guard.ts";
@@ -64,21 +65,24 @@ export class NodeRepo {
     return resolveAllowedPath(path, [root], this.o.guard);
   }
 
+  /** A project's command in its sandbox: writes only in its worktree, this computer's credentials closed, no network. */
+  private async sandbox(p: any): Promise<SandboxRunResult> {
+    if (typeof p?.command !== "string" || !p.command.trim() || p.command.length > 20_000) throw new Error("sandbox.run: bad command");
+    const cwd = this.cwd(p.cwd);
+    const allowWrite = (Array.isArray(p.allowWrite) ? p.allowWrite : [cwd]).map((d: unknown) => this.cwd(d));
+    // This computer's credentials stay closed and the command gets no network, whatever the hub sends.
+    const denyRead = [...new Set([...(Array.isArray(p.denyRead) ? p.denyRead : []).filter((d: unknown): d is string => typeof d === "string"), ...privateDirs(), join(homedir(), ".piomio-node")])];
+    const env: Record<string, string> = {};
+    for (const [k, v] of Object.entries(p.env ?? {})) if (typeof v === "string") env[k] = v;
+    const run = this.o.sandboxRun ?? (await import("@piomio/shared/sandbox-run")).sandboxRun;
+    const timeoutMs = Math.min(Math.max(Number(p.timeoutMs) || 600_000, 1_000), 3_600_000);
+    this.o.log(`sandbox.run (in ${cwd}) ${p.command.slice(0, 120)}`);
+    return run({ command: p.command, cwd, allowWrite, denyRead, timeoutMs, env });
+  }
+
   register(peer: Peer): void {
     // A project's command (its setup) after the person's yes on the hub: sandboxed, writes only in its worktree.
-    peer.handle("sandbox.run", async (p: any) => {
-      if (typeof p?.command !== "string" || !p.command.trim() || p.command.length > 20_000) throw new Error("sandbox.run: bad command");
-      const cwd = this.cwd(p.cwd);
-      const allowWrite = (Array.isArray(p.allowWrite) ? p.allowWrite : [cwd]).map((d: unknown) => this.cwd(d));
-      // This computer's credentials stay closed and the command gets no network, whatever the hub sends.
-      const denyRead = [...new Set([...(Array.isArray(p.denyRead) ? p.denyRead : []).filter((d: unknown): d is string => typeof d === "string"), ...privateDirs(), join(homedir(), ".piomio-node")])];
-      const env: Record<string, string> = {};
-      for (const [k, v] of Object.entries(p.env ?? {})) if (typeof v === "string") env[k] = v;
-      const run = this.o.sandboxRun ?? (await import("@piomio/shared/sandbox-run")).sandboxRun;
-      const timeoutMs = Math.min(Math.max(Number(p.timeoutMs) || 600_000, 1_000), 3_600_000);
-      this.o.log(`sandbox.run (in ${cwd}) ${p.command.slice(0, 120)}`);
-      return run({ command: p.command, cwd, allowWrite, denyRead, timeoutMs, env });
-    });
+    peer.handle("sandbox.run", async (p: any) => this.sandbox(p));
     // Git for the hub's projects: a repository in the allowed folders, its worktrees only under <workspacesRoot>/projects.
     peer.handle("repo.detect", async (p: any) => repoDetect(this.repoPath(p?.path)));
     peer.handle("repo.worktreeAdd", async (p: any) => {
@@ -108,5 +112,61 @@ export class NodeRepo {
       return repoCommit({ worktree: this.worktree(p.worktree), message: p.message, ...(files?.length ? { files } : {}) });
     });
     peer.handle("repo.status", async (p: any) => repoStatus(this.worktree(p?.worktree), p?.base === undefined ? undefined : ref(p.base)));
+    // A workflow's steps (the hub's projects/workflow.ts): its commands in the sandbox, one after another, stopping at
+    // the first that fails; then git and GitHub for the task's branch, `gh` with this computer's own sign-in.
+    peer.handle("repo.run", async (p: any) => {
+      const worktree = this.worktree(p?.worktree);
+      const commands = Array.isArray(p?.commands) ? p.commands : [];
+      if (!commands.length || commands.length > 20 || commands.some((c: unknown) => typeof c !== "string" || !c.trim() || c.length > 2000)) throw new Error("repo.run: bad commands");
+      const allowWrite = (Array.isArray(p.allowWrite) ? p.allowWrite : [worktree]).map((d: unknown) => this.cwd(d));
+      const out: Array<{ command: string; code: number; output: string; timedOut: boolean; violations: string[] }> = [];
+      for (const command of commands as string[]) {
+        const r = await this.sandbox({ command, cwd: worktree, allowWrite, env: p.env, timeoutMs: p.timeoutMs });
+        out.push({ command, code: r.code, output: tail(r.output, LOG_TAIL), timedOut: r.timedOut, violations: r.violations.slice(0, 10) });
+        if (r.code !== 0) break;
+      }
+      return { results: out };
+    });
+    const text = (v: unknown, max: number, what: string): string => {
+      if (typeof v !== "string" || v.length > max) throw new Error(`repo: bad ${what}`);
+      return v;
+    };
+    const prNumber = (v: unknown): number => {
+      const n = Number(v);
+      if (!Number.isInteger(n) || n < 1) throw new Error("repo: bad pull request number");
+      return n;
+    };
+    peer.handle("repo.push", async (p: any) => repoPush({ worktree: this.worktree(p?.worktree), branch: ref(p?.branch, true) }));
+    peer.handle("repo.prView", async (p: any) => {
+      const pr = typeof p?.pr === "number" ? prNumber(p.pr) : ref(p?.pr, true);
+      return { pr: (await prView({ worktree: this.worktree(p?.worktree), pr })) ?? null };
+    });
+    peer.handle("repo.prCreate", async (p: any) =>
+      prCreate({ worktree: this.worktree(p?.worktree), base: ref(p?.base), branch: ref(p?.branch, true), title: text(p?.title, 300, "title"), body: text(p?.body ?? "", 60_000, "body") }),
+    );
+    peer.handle("repo.prChecks", async (p: any) => prChecks({ worktree: this.worktree(p?.worktree), pr: prNumber(p?.pr) }));
+    peer.handle("repo.ciLog", async (p: any) => ({
+      log: await ciLog({ worktree: this.worktree(p?.worktree), runs: (Array.isArray(p?.runs) ? p.runs : []).filter((r: unknown): r is string => typeof r === "string") }),
+    }));
+    peer.handle("repo.merge", async (p: any) => {
+      const method = p?.method === "merge" || p?.method === "rebase" ? p.method : "squash";
+      return repoMerge({
+        repo: this.repoPath(p?.repo),
+        worktree: this.worktree(p?.worktree),
+        branch: ref(p?.branch, true),
+        base: ref(p?.base),
+        method,
+        ...(p?.pr !== undefined && p?.pr !== null ? { pr: prNumber(p.pr) } : {}),
+        ...(typeof p?.head === "string" ? { head: p.head } : {}),
+        ...(typeof p?.message === "string" ? { message: text(p.message, 5000, "message") } : {}),
+      });
+    });
+    peer.handle("repo.deleteRemote", async (p: any) => {
+      await deleteRemoteBranch({ worktree: this.worktree(p?.worktree), branch: ref(p?.branch, true) });
+      return {};
+    });
+    peer.handle("repo.diff", async (p: any) => repoDiff({ worktree: this.worktree(p?.worktree), base: ref(p?.base) }));
+    peer.handle("repo.head", async (p: any) => ({ head: await repoHead(this.worktree(p?.worktree)) }));
+    peer.handle("repo.info", async (p: any) => repoInfo({ repo: this.repoPath(p?.repo), ...(p?.base !== undefined ? { base: ref(p.base) } : {}) }));
   }
 }

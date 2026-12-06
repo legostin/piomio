@@ -1,6 +1,7 @@
 // Projects on a paired computer (repo.ts): git for a project's repository and its worktrees, the person's folder
 // picker, and setup commands in their sandbox, each only where projects may work.
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { fakeGh, type FakeGh } from "@piomio/testkit";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -137,5 +138,74 @@ describe("project repositories on a node", () => {
     mkdirSync(outside);
     await expect(s.peer.call("repo.init", { path: outside })).rejects.toThrow(/outside the allowed folders/);
     expect(existsSync(join(outside, ".git"))).toBe(false);
+  });
+});
+
+describe("a workflow's steps on a node", () => {
+  const git = (cwd: string, ...a: string[]) => execFileSync("git", a, { cwd, encoding: "utf8" }).trim();
+  let gh: FakeGh;
+  let restore: () => void;
+  beforeAll(() => {
+    gh = fakeGh();
+    restore = gh.install();
+  });
+  afterAll(() => restore());
+
+  /** A repository in the allowed folders with a bare origin, and a task's worktree under the projects folder. */
+  async function project(s: ReturnType<typeof setup>) {
+    const code = realpathSync(join(s.root, "code"));
+    git(code, "init", "-q", "-b", "main");
+    git(code, "config", "user.email", "t@example.com");
+    git(code, "config", "user.name", "T");
+    writeFileSync(join(code, "a.txt"), "a");
+    git(code, "add", "-A");
+    git(code, "commit", "-q", "-m", "first");
+    const origin = join(s.root, "origin.git");
+    git(s.root, "clone", "-q", "--bare", code, origin);
+    git(code, "remote", "add", "origin", origin);
+    const wt = join(s.ws, "projects", "p1", "t3");
+    await s.peer.call("repo.worktreeAdd", { repo: code, path: wt, branch: "piomio/x-0003", base: "main" });
+    writeFileSync(join(wt, "b.txt"), "b");
+    await s.peer.call("repo.commit", { worktree: wt, message: "b" });
+    return { code, wt, origin };
+  }
+
+  it("repo.run runs each command in the worktree's sandbox and stops at the first that fails", async () => {
+    const s = setup(false);
+    const wt = join(s.ws, "projects", "p1", "t1");
+    const outs: Record<string, { code: number; output: string }> = { lint: { code: 0, output: "clean" }, test: { code: 1, output: "1 failed" } };
+    (s as any).runs.length = 0;
+    const repo = new NodeRepo({ policy: () => ({ ...defaultPolicy(s.root), allowedDirs: [], workspacesRoot: s.ws }), guard: {}, log: () => {}, sandboxRun: async (spec) => {
+      s.runs.push(spec);
+      return { ...outs[spec.command], timedOut: false, violations: [] };
+    } });
+    const peer = fakePeer();
+    repo.register(peer as any);
+    const r = await peer.call("repo.run", { worktree: wt, commands: ["lint", "test", "build"] });
+    expect(r).toEqual({ results: [{ command: "lint", code: 0, output: "clean", timedOut: false, violations: [] }, { command: "test", code: 1, output: "1 failed", timedOut: false, violations: [] }] });
+    expect(s.runs.map((x) => [x.command, x.cwd])).toEqual([["lint", realpathSync(wt)], ["test", realpathSync(wt)]]);
+    expect(s.runs[0].denyRead).toContain(join(homedir(), ".ssh"));
+    await expect(peer.call("repo.run", { worktree: "/etc", commands: ["ls"] })).rejects.toThrow();
+    await expect(peer.call("repo.run", { worktree: wt, commands: [] })).rejects.toThrow(/bad commands/);
+  });
+
+  it("push, pull request, checks, merge: the task's branch only, in its worktree", async () => {
+    const s = setup(false);
+    const { code, wt, origin } = await project(s);
+    await expect(s.peer.call("repo.push", { worktree: wt, branch: "main" })).rejects.toThrow(/piomio/);
+    await expect(s.peer.call("repo.push", { worktree: code, branch: "piomio/x-0003" })).rejects.toThrow();
+    await s.peer.call("repo.push", { worktree: wt, branch: "piomio/x-0003" });
+    expect(git(origin, "rev-parse", "piomio/x-0003")).toBe(git(wt, "rev-parse", "HEAD"));
+    expect(await s.peer.call("repo.prView", { worktree: wt, pr: "piomio/x-0003" })).toEqual({ pr: null });
+    const pr = await s.peer.call("repo.prCreate", { worktree: wt, base: "main", branch: "piomio/x-0003", title: "B", body: "adds b" });
+    expect(pr).toMatchObject({ number: 41, created: true });
+    gh.set({ checks: [[{ name: "ci", bucket: "fail", link: "https://github.com/me/site/actions/runs/9/job/1" }]], checksAt: 0, failLog: "boom" });
+    expect((await s.peer.call("repo.prChecks", { worktree: wt, pr: 41 })).checks[0].bucket).toBe("fail");
+    expect(await s.peer.call("repo.ciLog", { worktree: wt, runs: ["9"] })).toEqual({ log: "== run 9 ==\nboom" });
+    await expect(s.peer.call("repo.merge", { repo: code, worktree: wt, branch: "piomio/x-0003", base: "main", pr: 41, method: "rebase" })).resolves.toEqual({ merged: true });
+    expect(gh.state().prs![0].mergedWith).toBe("--rebase");
+    expect((await s.peer.call("repo.diff", { worktree: wt, base: "main" })).stat).toContain("b.txt");
+    expect(await s.peer.call("repo.info", { repo: code, base: "main" })).toMatchObject({ baseBranch: "main", lastCommit: { subject: "first" } });
+    await expect(s.peer.call("repo.info", { repo: s.root })).rejects.toThrow(/outside/);
   });
 });
