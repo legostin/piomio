@@ -41,6 +41,8 @@ export function machineInfo(policy: Policy, clis: MachineInfo["clis"], gpus: str
     secretEnv: true,
     // Project terminals (piomio-pty): macOS and Linux for now.
     terminals: process.platform !== "win32",
+    // The CLIs a project task's terminal starts here (brains.ts interactiveLaunch); Kimi Code runs headless.
+    ...(process.platform !== "win32" ? { agentTerminals: ["claude-code", "codex"] } : {}),
     ...(gpus.length ? { gpus } : {}),
     ...(computerUse ? { computerUse } : {}),
   };

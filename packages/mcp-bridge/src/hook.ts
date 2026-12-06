@@ -1,9 +1,9 @@
-// piomio-hook <event>: what an interactive Claude Code's hooks run (brains-cli/src/claude-interactive.ts). It reads the
-// hook's JSON from stdin, ships the transcript lines written since its last call, POSTs both to the hub's
-// /api/cli-hook with the session's token, and prints the hub's answer (PreToolUse: allow or deny). Without the hub a
-// tool is refused, never let through; other events print nothing. It always exits 0: a failing hook must not stop
-// the CLI. Env: PIOMIO_URL (the session's /mcp address), PIOMIO_TOKEN_FILE, PIOMIO_HOOK_DIR (the session's folder,
-// where the transcript offset is kept).
+// piomio-hook <event>: what an interactive Claude Code's or Codex's hooks run (brains-cli/src/claude-interactive.ts,
+// codex-interactive.ts). It reads the hook's JSON from stdin, ships the transcript lines written since its last call,
+// POSTs both to the hub's /api/cli-hook with the session's token, and prints the hub's answer (PreToolUse, Codex's
+// PermissionRequest: allow or deny). Without the hub a tool is refused, never let through; other events print
+// nothing. It always exits 0: a failing hook must not stop the CLI. Env: PIOMIO_URL (the session's /mcp address),
+// PIOMIO_TOKEN_FILE, PIOMIO_HOOK_DIR (the session's folder, where the transcript offset is kept).
 
 import http from "node:http";
 import https from "node:https";
@@ -93,11 +93,18 @@ export function transcriptSince(path: string, offset: number): { lines: string[]
   return { lines, next };
 }
 
-const deny = (reason: string) => JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason } });
+const deny = (event: string, reason: string) =>
+  JSON.stringify({
+    hookSpecificOutput:
+      event === "PermissionRequest"
+        ? { hookEventName: event, decision: { behavior: "deny", message: reason } }
+        : { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason },
+  });
 
 /** What the hook prints (may be empty). */
 export async function runHook(io: HookIo): Promise<string> {
-  const pre = io.event === "PreToolUse";
+  // A tool waits for the hub's answer: without one it does not run.
+  const pre = io.event === "PreToolUse" || io.event === "PermissionRequest";
   try {
     let input: Record<string, unknown> = {};
     try {
@@ -128,7 +135,7 @@ export async function runHook(io: HookIo): Promise<string> {
     if (!text || text === "{}") return "";
     return text;
   } catch (e) {
-    return pre ? deny(`Piomio could not decide this tool (${e instanceof Error ? e.message : String(e)}), so it does not run. Try again in a moment.`) : "";
+    return pre ? deny(io.event, `Piomio could not decide this tool (${e instanceof Error ? e.message : String(e)}), so it does not run. Try again in a moment.`) : "";
   }
 }
 

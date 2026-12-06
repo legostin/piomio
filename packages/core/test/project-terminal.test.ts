@@ -14,6 +14,7 @@ import { agentFromMarkdown } from "../src/agents.ts";
 
 const fixtures = join(import.meta.dirname, "fixtures");
 const fakeClaude = join(import.meta.dirname, "..", "..", "brains-cli", "test", "fixtures", "fake-claude.mjs");
+const fakeCodex = join(import.meta.dirname, "..", "..", "brains-cli", "test", "fixtures", "fake-codex.mjs");
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
 const textOf = (m: Message) => m.parts.flatMap((p) => (p.type === "text" ? [p.text] : [])).join("");
@@ -35,14 +36,18 @@ function fakePty() {
   const sessions = new Map<string, { running: boolean; exitCode?: number }>();
   const opened: PtyOpen[] = [];
   const written: Array<{ sid: string; text: string }> = [];
+  const screens = new Map<string, string>();
   const pty = {
     opened,
     written,
     sessions,
     isClosed: false,
+    /** What a CLI shows on its screen as it opens. */
+    screenFor: (_o: PtyOpen) => "",
     async open(o: PtyOpen) {
       opened.push(o);
       sessions.set(o.sid, { running: true });
+      screens.set(o.sid, pty.screenFor(o));
       return { pid: 7 };
     },
     async write(sid: string, d: Uint8Array) {
@@ -55,8 +60,9 @@ function fakePty() {
     async list() {
       return [...sessions].map(([sid, s]) => ({ sid, pid: 7, running: s.running, exitCode: s.exitCode }));
     },
-    async attach() {
-      return { scrollback: new Uint8Array(), end: 0 };
+    async attach(sid: string) {
+      const scrollback = new TextEncoder().encode(screens.get(sid) ?? "");
+      return { scrollback, end: scrollback.length };
     },
     async detach() {},
     onData() {
@@ -105,14 +111,15 @@ describe("project tasks in a terminal (integration)", () => {
     // The hub's own piomio-pty: the fake (the real one is a Go binary).
     (hub.terminals as any).d.localPty = async () => pty;
     await hub.start();
-    await until(() => hub.brains.has("claude-code@local") && hub.brains.has("fake@local"), "the brains");
+    await until(() => hub.brains.has("claude-code@local") && hub.brains.has("codex@local") && hub.brains.has("fake@local"), "the brains");
     hub.plugins.setSettings("fakeclaude", { command: fakeClaude });
+    hub.plugins.setSettings("fakecodex", { command: fakeCodex, sandbox: "workspace-write" });
   };
   const get = (id: string) => hub.store.getTask(id)!;
   /** The hooks of the task's CLI, as piomio-hook posts them (the session's token from its folder). */
-  const hook = (t: Task, event: string, input: Record<string, unknown> = {}, transcript?: string[]) => {
+  const hook = (t: Task, event: string, input: Record<string, unknown> = {}, transcript?: string[], brain = "claude-code") => {
     const s = hub.store.activeSession(t.conversationId, t.agentId)!;
-    const token = readFileSync(join(hub.config.dataDir, "terminals", "claude-code", "sessions", s.id, "token"), "utf8");
+    const token = readFileSync(join(hub.config.dataDir, "terminals", brain, "sessions", s.id, "token"), "utf8");
     return hub.cliHooks.handle(token, { event, input, ...(transcript ? { transcript } : {}) });
   };
   const typed = (sid: string) => pty.written.filter((w) => w.sid === sid).map((w) => w.text);
@@ -126,6 +133,7 @@ describe("project tasks in a terminal (integration)", () => {
     await boot();
     hub.saveAgent(agentFromMarkdown("dev", "---\nname: Dev\ndescription: Developer\nbrains: [claude-code@local]\ninitiative: 1\n---\nYou are Dev.", "user"), "user");
     hub.saveAgent(agentFromMarkdown("dev2", "---\nname: Dev2\ndescription: Developer\nbrains: [fake@local]\ninitiative: 1\n---\nYou are Dev2.", "user"), "user");
+    hub.saveAgent(agentFromMarkdown("dev3", "---\nname: Dev3\ndescription: Developer\nbrains: [codex@local]\ninitiative: 1\n---\nYou are Dev3.", "user"), "user");
     project = await hub.projects.create({ name: "Site", machine: "local", path: repo() });
   });
 
@@ -263,6 +271,55 @@ describe("project tasks in a terminal (integration)", () => {
     await (hub.terminals as any).reconcileLocal();
     await until(() => typed(t.terminalId!).some((w) => w.includes("Check the links too")), "the words once it is back");
     expect(typed(t.terminalId!).filter((w) => w.includes("Check the links too")).length).toBe(1);
+  });
+
+  it("a project task on codex runs Codex's own TUI in its terminal, answers its permission requests and resumes it", async () => {
+    // Newer Codex asks how to open the untrusted worktree: the hub takes "Open restricted", the first choice.
+    pty.screenFor = (o) => (o.argv.includes(fakeCodex) ? "  Folder access\r\n› 1. Open restricted\x1b]7501;state=blocked:app=codex:kind=permission:id=startup/trust\x1b\\" : "");
+    const cx = hub.runner.createTask({ agentId: "dev3", title: "Fix the footer", goal: "Make the footer grey", background: false, createdBy: "user", projectId: project.id });
+    const t = await until(() => get(cx.id).terminalId && get(cx.id), "its terminal");
+    const o = pty.opened.find((x) => x.sid === t.terminalId)!;
+    expect(o.cwd).toBe(t.worktree);
+    expect(o.argv).toContain(fakeCodex);
+    expect(o.argv).not.toContain("exec");
+    expect(o.argv).not.toContain("app-server");
+    expect(o.argv).toContain("--dangerously-bypass-hook-trust");
+    expect(o.argv.at(-2)).toBe("--");
+    expect(o.argv.at(-1)).toContain("Make the footer grey");
+    const configs = o.argv.flatMap((a, i) => (o.argv[i - 1] === "-c" ? [a] : []));
+    expect(configs.find((c) => c.startsWith("hooks.PermissionRequest="))).toMatch(/hook-bin\.ts' 'PermissionRequest'/);
+    expect(configs.find((c) => c.startsWith("developer_instructions="))).toContain("You are Dev3.");
+    expect(configs.find((c) => c.startsWith("projects="))).toContain(t.worktree!);
+    expect(o.env.HOME).toBe(hub.config.brainHome);
+    // Nothing of the hub's goes into the worktree.
+    expect(git(t.worktree!, "status", "--porcelain")).toBe("");
+    await until(() => typed(t.terminalId!).includes("\r"), "Enter on Codex's folder screen");
+    expect(typed(t.terminalId!)).toEqual(["\r"]);
+
+    await hook(t, "SessionStart", { session_id: "cx-session-1", source: "startup" }, undefined, "codex");
+    await hook(t, "UserPromptSubmit", { prompt: "Make the footer grey" }, undefined, "codex");
+    const asked = (await hook(t, "PermissionRequest", { tool_name: "mcp__piomio__task_tell", tool_input: {} }, undefined, "codex")) as any;
+    expect(asked.hookSpecificOutput.decision.behavior).toBe("allow");
+    await hook(t, "Stop", { last_assistant_message: "The footer is grey." }, undefined, "codex");
+    expect(get(t.id).status).toBe("waiting_input");
+    const said = hub.store.listMessages(t.conversationId, { limit: 50 }).filter((m) => m.role === "assistant").map(textOf);
+    expect(said).toContain("The footer is grey.");
+
+    // Words in the chat are typed into the TUI.
+    await hub.runner.userMessage(t.conversationId, "Darker, please");
+    await until(() => typed(t.terminalId!).some((w) => w.includes("Darker, please")), "the words in the terminal");
+    // Gone: the words start Codex again on its own session.
+    pty.exit(t.terminalId!, 0);
+    await until(() => get(t.id).status === "waiting_input" && hub.terminals.get(t.terminalId!)?.status === "exited", "the terminal to exit");
+    await hub.runner.userMessage(t.conversationId, "Carry on");
+    const again = await until(() => get(t.id).terminalId !== t.terminalId && get(t.id).terminalId && get(t.id), "a new terminal");
+    const o2 = pty.opened.find((x) => x.sid === again.terminalId)!;
+    expect(o2.argv[o2.argv.indexOf(fakeCodex) + 1]).toBe("resume");
+    expect(o2.argv.slice(-3, -1)).toEqual(["--", "cx-session-1"]);
+    expect(o2.argv.at(-1)).toContain("Carry on");
+    // The resumed one asks how to open the folder again, and gets the same answer.
+    await until(() => typed(again.terminalId!).includes("\r"), "Enter on the resumed Codex's folder screen");
+    hub.runner.cancelTask(t.id);
   });
 
   it("closing a shell tab ends its shell; the agent's terminal is not closed that way", async () => {

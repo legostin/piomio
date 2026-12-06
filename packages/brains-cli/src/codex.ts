@@ -107,8 +107,110 @@ export class CodexStreamParser {
   }
 }
 
-function tomlString(s: string): string {
+export function tomlString(s: string): string {
   return JSON.stringify(s); // JSON strings are valid TOML basic strings
+}
+
+/** What a session's Codex is allowed by the person's settings for it (CodexOptions). */
+export type CodexPolicy = Pick<CodexOptions, "sandbox" | "extraConfig">;
+
+export function codexSandbox(o: BrainSessionOptions, p: CodexPolicy): "read-only" | "workspace-write" | "danger-full-access" {
+  // A dialog's front desk only looks: commands that change things are a task's (BrainSessionOptions.frontDesk).
+  if (o.frontDesk) return "read-only";
+  const chosen = p.sandbox?.() ?? "danger-full-access";
+  // Confined by the hub: never wider than the workspace (BrainSessionOptions.confine).
+  return o.confine ? (chosen === "read-only" ? "read-only" : "workspace-write") : chosen;
+}
+
+/**
+ * The hub's tool that answers what the sandbox would not let through (confined), else none. The front desk asks for
+ * nothing more: what its sandbox does not let through is a task's work. Confined with nobody to ask, approval_policy
+ * is "never": nothing goes past the sandbox.
+ */
+export function codexAsks(o: BrainSessionOptions): string | undefined {
+  const tool = o.confine?.permissionTool;
+  return tool && !o.frontDesk ? tool : undefined;
+}
+
+export function codexApprovalPolicy(o: BrainSessionOptions): "never" | "on-request" {
+  return codexAsks(o) ? "on-request" : "never";
+}
+
+/**
+ * Confined by the hub: a permission profile in place of `sandbox_mode`, so that what no agent may read (the
+ * person's credentials, the hub's data) is closed to Codex's commands too, not only what it may write. The agent's
+ * earlier folders stay readable. Command networking uses Codex's managed proxy, chained to the hub's proxy. Codex
+ * no longer sends every command to the hub (`approval_policy="untrusted"` is gone), so the hub's proxy decides per
+ * host instead: a new one, and after outside content every one, is reviewed once per session (network-approvals.ts).
+ */
+export function codexProfile(o: BrainSessionOptions, p: CodexPolicy): string[] | undefined {
+  const c = o.confine;
+  if (!c) return undefined;
+  const readOnly = codexSandbox(o, p) === "read-only";
+  const network = confinedNetwork(o);
+  const files = new Map<string, string>();
+  for (const f of c.denyRead) files.set(f, "deny");
+  for (const f of c.allowRead) if (f !== o.workspace) files.set(f, "read");
+  if (!readOnly) for (const f of c.allowWrite ?? []) files.set(f, "write");
+  return [
+    `default_permissions="piomio"`,
+    `permissions.piomio.extends=${tomlString(readOnly ? ":read-only" : ":workspace")}`,
+    `permissions.piomio.filesystem={${[...files].map(([f, a]) => `${tomlString(f)}=${tomlString(a)}`).join(",")}}`,
+    ...(network ? [
+      // enabled alone opens unrestricted networking: the managed proxy feature MUST be enabled alongside it.
+      "features.network_proxy=true",
+      `permissions.piomio.network={enabled=true,proxy_url="http://127.0.0.1:0",enable_socks5=false,enable_socks5_udp=false,allow_upstream_proxy=true,allow_local_binding=false,mode="full",domains={${network.allowedDomains.map((h) => `${tomlString(h)}="allow"`).join(",")}}}`,
+    ] : ["permissions.piomio.network.enabled=false"]),
+  ];
+}
+
+/**
+ * The hub's tools and the person's Codex MCP servers turned on for agents; their other servers, plugins and the
+ * ChatGPT apps are off (codex-isolation.ts). A bare session gets none of them.
+ */
+function codexIsolation(o: BrainSessionOptions): string[] {
+  return isolationConfig({ ...process.env, ...o.env }, o.bare ? [] : o.connections);
+}
+
+/** A bare session (auto mode's reviewer): no hub, no tools, none of the person's MCP servers, plugins or memories. */
+function bareConfig(o: BrainSessionOptions, p: CodexPolicy): string[] {
+  return [
+    "mcp_servers={}",
+    `approval_policy="never"`,
+    `sandbox_mode="read-only"`,
+    "project_doc_max_bytes=0",
+    NO_FAST_TIER,
+    ...["shell_tool", "multi_agent", "apps", "plugins", "memories", "goals", "hooks", "image_generation"].map((f) => `features.${f}=false`),
+    ...codexIsolation(o).filter((c) => c.startsWith("mcp_servers.")),
+    ...(o.effort ? [`model_reasoning_effort=${tomlString(o.effort)}`] : []),
+    ...(p.extraConfig?.() ?? []),
+  ];
+}
+
+/**
+ * `-c` overrides: the hub's MCP server (its token in `tokenFile`), approvals (asked of the hub when confined), the
+ * sandbox. `codex exec` (a Codex too old for the app-server, older than permission profiles) gets `sandbox_mode`.
+ * The same for a headless session and for Codex in a project task's terminal (codex-interactive.ts).
+ */
+export function codexConfig(o: BrainSessionOptions, p: CodexPolicy, tokenFile: string, exec = false): string[] {
+  if (o.bare) return bareConfig(o, p);
+  const [command, ...args] = o.mcp.bridgeCommand.length ? o.mcp.bridgeCommand : ["piomio-mcp-bridge"];
+  return [
+    `mcp_servers.piomio.command=${tomlString(command)}`,
+    `mcp_servers.piomio.args=[${args.map(tomlString).join(",")}]`,
+    `mcp_servers.piomio.env={PIOMIO_URL=${tomlString(o.mcp.url)},PIOMIO_TOKEN_FILE=${tomlString(tokenFile)}}`,
+    `mcp_servers.piomio.tool_timeout_sec=3600`,
+    // The hub's gateway decides about each of its tools; Codex asking the person first ended as "user rejected".
+    `mcp_servers.piomio.default_tools_approval_mode="approve"`,
+    `approval_policy=${tomlString(codexApprovalPolicy(o))}`,
+    NO_FAST_TIER,
+    ...codexIsolation(o),
+    ...((!exec && codexProfile(o, p)) || [`sandbox_mode=${tomlString(codexSandbox(o, p))}`]),
+    // Legacy exec cannot enforce a profile's domain rules. Do not turn its sandbox into unrestricted networking.
+    ...(exec && o.confine ? ["sandbox_workspace_write.network_access=false"] : []),
+    ...(o.effort ? [`model_reasoning_effort=${tomlString(o.effort)}`] : []),
+    ...(p.extraConfig?.() ?? []),
+  ];
 }
 
 class CodexSession implements BrainSessionImpl {
@@ -156,51 +258,21 @@ class CodexSession implements BrainSessionImpl {
   }
 
   private sandbox(): "read-only" | "workspace-write" | "danger-full-access" {
-    // A dialog's front desk only looks: commands that change things are a task's (BrainSessionOptions.frontDesk).
-    if (this.o.frontDesk) return "read-only";
-    const chosen = this.p.sandbox?.() ?? "danger-full-access";
-    // Confined by the hub: never wider than the workspace (BrainSessionOptions.confine).
-    return this.o.confine ? (chosen === "read-only" ? "read-only" : "workspace-write") : chosen;
+    return codexSandbox(this.o, this.p);
   }
 
   /** What the sandbox would not let through, Codex asks for; confined, the hub answers (hub-permission.ts). */
   private ask(): ((tool: string, input: Record<string, unknown>) => Promise<HubAnswer>) | undefined {
-    const tool = this.o.confine?.permissionTool;
-    // The front desk asks for nothing more: what its sandbox does not let through is a task's work. Confined with
-    // nobody to ask, approval_policy is "never": nothing goes past the sandbox.
-    return tool && !this.o.frontDesk ? (name, input) => askHub(this.o.mcp, tool, name, input) : undefined;
+    const tool = codexAsks(this.o);
+    return tool ? (name, input) => askHub(this.o.mcp, tool, name, input) : undefined;
   }
 
   private approvalPolicy(): "never" | "on-request" {
-    return this.ask() ? "on-request" : "never";
+    return codexApprovalPolicy(this.o);
   }
 
-  /**
-   * Confined by the hub: a permission profile in place of `sandbox_mode`, so that what no agent may read (the
-   * person's credentials, the hub's data) is closed to Codex's commands too, not only what it may write. The agent's
-   * earlier folders stay readable. Command networking uses Codex's managed proxy, chained to the hub's proxy. Codex
-   * no longer sends every command to the hub (`approval_policy="untrusted"` is gone), so the hub's proxy decides per
-   * host instead: a new one, and after outside content every one, is reviewed once per session (network-approvals.ts).
-   */
   private profile(): string[] | undefined {
-    const c = this.o.confine;
-    if (!c) return undefined;
-    const readOnly = this.sandbox() === "read-only";
-    const network = confinedNetwork(this.o);
-    const files = new Map<string, string>();
-    for (const p of c.denyRead) files.set(p, "deny");
-    for (const p of c.allowRead) if (p !== this.o.workspace) files.set(p, "read");
-    if (!readOnly) for (const p of c.allowWrite ?? []) files.set(p, "write");
-    return [
-      `default_permissions="piomio"`,
-      `permissions.piomio.extends=${tomlString(readOnly ? ":read-only" : ":workspace")}`,
-      `permissions.piomio.filesystem={${[...files].map(([p, a]) => `${tomlString(p)}=${tomlString(a)}`).join(",")}}`,
-      ...(network ? [
-        // enabled alone opens unrestricted networking: the managed proxy feature MUST be enabled alongside it.
-        "features.network_proxy=true",
-        `permissions.piomio.network={enabled=true,proxy_url="http://127.0.0.1:0",enable_socks5=false,enable_socks5_udp=false,allow_upstream_proxy=true,allow_local_binding=false,mode="full",domains={${network.allowedDomains.map((h) => `${tomlString(h)}="allow"`).join(",")}}}`,
-      ] : ["permissions.piomio.network.enabled=false"]),
-    ];
+    return codexProfile(this.o, this.p);
   }
 
   /** The hub gave this session's commands network through its proxy (BrainSessionOptions.confine.network). */
@@ -213,14 +285,6 @@ class CodexSession implements BrainSessionImpl {
   }
 
   /**
-   * The hub's tools and the person's Codex MCP servers turned on for agents; their other servers, plugins and the
-   * ChatGPT apps are off (codex-isolation.ts). A bare session gets none of them.
-   */
-  private isolation(): string[] {
-    return isolationConfig({ ...process.env, ...this.o.env }, this.o.bare ? [] : this.o.connections);
-  }
-
-  /**
    * Who answers when a connection's tool wants to change something: the hub's permission tool (confined), else the
    * tool a paired computer's brain asks with. Nobody: Codex is told no.
    */
@@ -229,44 +293,8 @@ class CodexSession implements BrainSessionImpl {
     return tool && this.o.connections?.length && !this.o.bare ? (name, input) => askHub(this.o.mcp, tool, name, input) : undefined;
   }
 
-  /** A bare session (auto mode's reviewer): no hub, no tools, none of the person's MCP servers, plugins or memories. */
-  private bareConfig(): string[] {
-    return [
-      "mcp_servers={}",
-      `approval_policy="never"`,
-      `sandbox_mode="read-only"`,
-      "project_doc_max_bytes=0",
-      NO_FAST_TIER,
-      ...["shell_tool", "multi_agent", "apps", "plugins", "memories", "goals", "hooks", "image_generation"].map((f) => `features.${f}=false`),
-      ...this.isolation().filter((c) => c.startsWith("mcp_servers.")),
-      ...(this.o.effort ? [`model_reasoning_effort=${tomlString(this.o.effort)}`] : []),
-      ...(this.p.extraConfig?.() ?? []),
-    ];
-  }
-
-  /**
-   * `-c` overrides: the hub's MCP server, approvals (asked of the hub when confined), the sandbox. `codex exec` (a Codex
-   * too old for the app-server, older than permission profiles) gets `sandbox_mode`.
-   */
   private config(exec = false): string[] {
-    if (this.o.bare) return this.bareConfig();
-    const [command, ...args] = this.o.mcp.bridgeCommand.length ? this.o.mcp.bridgeCommand : ["piomio-mcp-bridge"];
-    return [
-      `mcp_servers.piomio.command=${tomlString(command)}`,
-      `mcp_servers.piomio.args=[${args.map(tomlString).join(",")}]`,
-      `mcp_servers.piomio.env={PIOMIO_URL=${tomlString(this.o.mcp.url)},PIOMIO_TOKEN_FILE=${tomlString(join(this.dir, "token"))}}`,
-      `mcp_servers.piomio.tool_timeout_sec=3600`,
-      // The hub's gateway decides about each of its tools; Codex asking the person first ended as "user rejected".
-      `mcp_servers.piomio.default_tools_approval_mode="approve"`,
-      `approval_policy=${tomlString(this.approvalPolicy())}`,
-      NO_FAST_TIER,
-      ...this.isolation(),
-      ...((!exec && this.profile()) || [`sandbox_mode=${tomlString(this.sandbox())}`]),
-      // Legacy exec cannot enforce a profile's domain rules. Do not turn its sandbox into unrestricted networking.
-      ...(exec && this.o.confine ? ["sandbox_workspace_write.network_access=false"] : []),
-      ...(this.o.effort ? [`model_reasoning_effort=${tomlString(this.o.effort)}`] : []),
-      ...(this.p.extraConfig?.() ?? []),
-    ];
+    return codexConfig(this.o, this.p, join(this.dir, "token"), exec);
   }
 
   private args(): string[] {

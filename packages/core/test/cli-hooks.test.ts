@@ -2,7 +2,7 @@
 // the headless CLI's permission prompt, an unanswered card ends in a refusal with its reason, a turn's end asks the
 // task's starter, and the transcript's usage is counted once per API response.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { mkdirSync, mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Approval, Message } from "@piomio/shared";
@@ -149,5 +149,59 @@ describe("Claude Code's hooks (integration)", () => {
       body: JSON.stringify({ event: "SessionEnd", input: {} }),
     });
     expect(ok.status).toBe(200);
+  });
+
+  describe("Codex's hooks", () => {
+    let cx = { token: "", sessionId: "", taskId: "", ws: "" };
+    const codexHook = (event: string, input: Record<string, unknown> = {}, transcript?: string[]) => hub.cliHooks.handle(cx.token, { event, input, ...(transcript ? { transcript } : {}) });
+    const behavior = (out: unknown) => (out as { hookSpecificOutput: { hookEventName: string; decision: { behavior: string; message?: string } } }).hookSpecificOutput;
+    const rollout = readFileSync(join(import.meta.dirname, "..", "..", "brains-cli", "test", "fixtures", "codex-rollout.jsonl"), "utf8").split("\n").filter(Boolean);
+
+    beforeAll(() => {
+      hub.settings.update({ approvalMode: "auto" });
+      const main = hub.store.agentConversation("assistant");
+      const task = hub.store.createTask({ agentId: "assistant", title: "Footer", goal: "fix the footer", background: false, createdBy: "user", parentConversationId: main.id, status: "running" });
+      const s = hub.store.createSession({ conversationId: task.conversationId, taskId: task.id, agentId: "assistant", brainRef: "codex@local", background: false });
+      cx = { token: s.token, sessionId: s.row.id, taskId: task.id, ws: hub.gateway.contextFor(s.row, "c").workspace };
+      mkdirSync(cx.ws, { recursive: true });
+    });
+
+    it("PermissionRequest is decided as headless Codex's approval requests are; PreToolUse is not Codex's gate", async () => {
+      const inside = behavior(await codexHook("PermissionRequest", { tool_name: "apply_patch", cwd: cx.ws, tool_input: { command: "*** Begin Patch\n*** Add File: notes.md\n+x\n*** End Patch" } }));
+      expect(inside).toEqual({ hookEventName: "PermissionRequest", decision: { behavior: "allow" } });
+      const secret = behavior(await codexHook("PermissionRequest", { tool_name: "apply_patch", cwd: cx.ws, tool_input: { command: `*** Begin Patch\n*** Update File: ${join(homedir(), ".ssh", "config")}\n*** End Patch` } }));
+      expect(secret.decision.behavior).toBe("deny");
+      expect(secret.decision.message).toBeTruthy();
+      expect(behavior(await codexHook("PermissionRequest", { tool_name: "mcp__piomio__task_tell", tool_input: { text: "x" } })).decision.behavior).toBe("allow");
+      // Codex's sandbox and approvals gate its tools: the hub does not decide each one again.
+      expect(await codexHook("PreToolUse", { tool_name: "Bash", tool_input: { command: "cat ~/.ssh/id_rsa" } })).toEqual({});
+      // Claude Code's PermissionRequest is not where the hub answers it.
+      expect(await hook("PermissionRequest", { tool_name: "Bash", tool_input: { command: "ls" } })).toEqual({});
+    });
+
+    it("the rollout becomes the task's chat, each request's tokens are counted once, and Stop ends the turn", async () => {
+      await codexHook("SessionStart", { session_id: "01a24bf6-3928-7231-b82f-014aa596b7cc", source: "startup" });
+      await codexHook("UserPromptSubmit", { prompt: "go" });
+      await codexHook("PostToolUse", {}, rollout.slice(0, 7));
+      await codexHook("Stop", { last_assistant_message: "Done. PINEAPPLE" }, rollout.slice(7, 11));
+      // Shipped again (a retried hook): nothing doubles.
+      await codexHook("PostToolUse", {}, rollout.slice(0, 11));
+      const t = hub.store.getTask(cx.taskId)!;
+      expect(t.status).toBe("waiting_input");
+      const msgs = hub.store.listMessages(t.conversationId, { limit: 50 });
+      expect(msgs.filter((m) => m.role === "user").map(textOf)).toEqual([expect.stringContaining("Create a file b.txt")]);
+      const said = msgs.filter((m) => m.role === "assistant");
+      expect(said.length).toBe(1);
+      expect(said[0].parts.map((p) => p.type)).toEqual(["text", "tool_call", "tool_result", "text"]);
+      expect(said[0].parts[1]).toMatchObject({ type: "tool_call", name: "shell", input: { command: "printf 'x' > b.txt" } });
+      expect(textOf(said[0]).match(/PINEAPPLE/g)?.length).toBe(1);
+      const spend = hub.db.prepare("select count(*) as n, sum(output) as out from spend where session_id = ?").get(cx.sessionId) as { n: number; out: number };
+      expect(spend).toEqual({ n: 2, out: 215 });
+      // The person's next words start a turn; Esc in the terminal ends it.
+      await codexHook("UserPromptSubmit", { prompt: "more" });
+      expect(hub.store.getTask(cx.taskId)!.status).toBe("running");
+      await codexHook("Interrupt", {});
+      expect(hub.store.getTask(cx.taskId)!.status).toBe("waiting_input");
+    });
   });
 });

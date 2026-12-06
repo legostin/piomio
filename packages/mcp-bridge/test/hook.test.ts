@@ -62,4 +62,13 @@ describe("piomio-hook", () => {
     const refused = JSON.parse(await runHook({ event: "PreToolUse", stdin, env: s.env, post: async () => ({ status: 401, text: '{"error":"x"}' }) }));
     expect(refused.hookSpecificOutput.permissionDecision).toBe("deny");
   });
+
+  it("refuses what Codex asks permission for when the hub is unreachable, in Codex's PermissionRequest form", async () => {
+    const s = session();
+    const stdin = JSON.stringify({ tool_name: "Bash", tool_input: { command: "touch b.txt" } });
+    const allow = { hookSpecificOutput: { hookEventName: "PermissionRequest", decision: { behavior: "allow" } } };
+    expect(JSON.parse(await runHook({ event: "PermissionRequest", stdin, env: s.env, post: async () => ({ status: 200, text: JSON.stringify(allow) }) }))).toEqual(allow);
+    const down = JSON.parse(await runHook({ event: "PermissionRequest", stdin, env: s.env }));
+    expect(down).toEqual({ hookSpecificOutput: { hookEventName: "PermissionRequest", decision: { behavior: "deny", message: expect.stringContaining("does not run") } } });
+  });
 });

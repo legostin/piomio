@@ -67,6 +67,7 @@ import { Terminals } from "./terminals.ts";
 import { Projects, SETUP_EGRESS } from "./projects/index.ts";
 import { registerProjectTools, startProjectTask } from "./projects/tools.ts";
 import { CliHooks } from "./projects/cli-hooks.ts";
+import { codexChooser } from "@piomio/brains-cli/codex-interactive";
 import { PtyClient, ptySocketPath } from "@piomio/shared/pty";
 import { MachineSetups } from "./machine-setup.ts";
 import { ArrivalWatch, type Arrival } from "./arrival.ts";
@@ -138,6 +139,8 @@ export class Hub {
   approvals: ApprovalService;
   tools = new ToolRegistry();
   hooks = new HookRegistry();
+  /** The Codex a project task's terminal starts here, as the Codex brain plugin picks it. */
+  private codexChooser = codexChooser();
   gateway: ToolGateway;
   /** Auto mode: a reviewer decides what used to be an approval card (policy/auto.ts). */
   auto: AutoMode;
@@ -516,6 +519,16 @@ export class Hub {
       claudeCommand: () => {
         const rec = this.plugins.list().find((r) => r.enabled && r.layout?.manifest.contributes?.brains?.includes("claude-code"));
         return String(rec?.settings?.command || "claude");
+      },
+      // Codex as the brain plugin runs it: its command (else the newest on this computer), sandbox and way to sign in.
+      codexCommand: () => {
+        const rec = this.plugins.list().find((r) => r.enabled && r.layout?.manifest.contributes?.brains?.includes("codex"));
+        const sandbox = rec?.settings?.sandbox;
+        return {
+          command: this.codexChooser(String(rec?.settings?.command || "")),
+          ...(sandbox === "read-only" || sandbox === "workspace-write" || sandbox === "danger-full-access" ? { sandbox } : {}),
+          apiKey: !!rec?.settings?.apiKeyRef,
+        };
       },
       cliEnv: () => {
         const home = this.config.brainHome;

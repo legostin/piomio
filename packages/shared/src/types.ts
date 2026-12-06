@@ -1292,6 +1292,8 @@ export interface MachineInfo {
   computerUse?: ComputerUse;
   /** It keeps terminals for project tasks and shell tabs (pty.*, piomio-pty); older daemons and Windows don't. */
   terminals?: boolean;
+  /** The brains it starts in a project task's terminal (pty.openAgent); a daemon that does not say starts only Claude Code. */
+  agentTerminals?: string[];
 }
 
 /**

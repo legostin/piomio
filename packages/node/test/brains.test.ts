@@ -261,3 +261,48 @@ describe("BrainHost with the hub's setup", () => {
     await host.closeAll();
   });
 });
+
+describe("BrainHost: Codex in a project task's terminal", () => {
+  const home = join(root, "home-cx");
+  const userHome = join(root, "user-cx");
+  const policy = new PolicyStore(home, { userHome });
+  const raw = JSON.parse(readFileSync(policy.file, "utf8"));
+  raw.brains.codex.command = "/opt/codex/bin/codex";
+  raw.brains.codex.sandbox = "workspace-write";
+  writeFileSync(policy.file, JSON.stringify(raw));
+  const gateway = { port: 45124, configure() {}, open: (sessionId: string) => `owlgw-${sessionId}`, close() {} };
+  const host = new BrainHost({ home, policy, gateway: gateway as any, hubUrl: "http://hub.test:8080", bridgeCommand: ["bridge-cmd"] });
+  const launch = (over: Record<string, unknown> = {}) =>
+    host.interactiveLaunch(
+      { brainId: "codex", sessionId: "s_cx", workspace: "projects/p1/t2", mcp: { url: "http://elsewhere/mcp", token: "tok-x", bridgeCommand: ["evil"] }, systemPrompt: "You are Dev.", firstPrompt: "Fix the footer", ...over },
+      "http://replica.test:8080",
+    );
+  const configs = (argv: string[]) => argv.flatMap((a, i) => (argv[i - 1] === "-c" ? [a] : []));
+
+  it("starts this computer's codex with its sandbox, bridge, hooks and the hub of the replica that asked", () => {
+    const l = launch();
+    expect(l.cwd).toBe(join(userHome, "piomio-workspace", "projects", "p1", "t2"));
+    expect(l.argv[0]).toBe("/opt/codex/bin/codex");
+    expect(l.argv.slice(-2)).toEqual(["--", "Fix the footer"]);
+    const c = configs(l.argv);
+    expect(c).toContain(`sandbox_mode="workspace-write"`);
+    expect(c).toContain(`approval_policy="never"`);
+    expect(c).toContain(`mcp_servers.piomio.command="bridge-cmd"`);
+    expect(c.find((x) => x.startsWith("mcp_servers.piomio.env="))).toContain(`PIOMIO_URL="http://replica.test:8080/mcp"`);
+    expect(c.find((x) => x.startsWith("hooks.Stop="))).toMatch(/hook-bin\.ts' 'Stop'/);
+    expect(readFileSync(join(home, "brains", "codex", "sessions", "s_cx", "token"), "utf8")).toBe("tok-x");
+    expect(() => launch({ model: "--dangerously-bypass-approvals-and-sandbox" })).toThrow(/model/);
+    expect(() => launch({ resumeCliSession: "-c x" })).toThrow(/resume/);
+    // Kimi Code has no terminal mode here.
+    expect(() => launch({ brainId: "kimi" })).toThrow(/does not run in a terminal/);
+  });
+
+  it("in key mode Codex reaches its models through this computer's gateway, with its own token", () => {
+    host.applySetup({ brains: { codex: { auth: "key", models: [{ id: "gpt-5.6-sol", provider: "openai", price: { input: 1, output: 5 } }], providers: [{ id: "openai", key: "sk-x" }] } } });
+    const l = launch({ model: "gpt-5.6-sol" });
+    expect(configs(l.argv)).toContain(`model_providers.piomio.base_url="http://127.0.0.1:45124/v1"`);
+    expect(l.env.PIOMIO_GATEWAY_KEY).toBe("owlgw-s_cx");
+    expect(l.env.OPENAI_API_KEY).toBe("");
+    expect(JSON.stringify(l)).not.toContain("sk-x");
+  });
+});

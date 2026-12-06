@@ -63,6 +63,7 @@ import type { Projects } from "./projects/index.ts";
 import type { CliHooks } from "./projects/cli-hooks.ts";
 import type { Terminals } from "./terminals.ts";
 import { claudeInteractiveLaunch } from "@piomio/brains-cli/claude-interactive";
+import { CODEX_FOLDER_SCREEN, codexInteractiveLaunch } from "@piomio/brains-cli/codex-interactive";
 import { readSkillScript } from "./taught-skills.ts";
 import { SCRIPT_BRAIN, SCRIPT_RUN_MARK, scriptHandover, scriptMissing, scriptNoteIn, scriptStarted, scriptValue, scriptWaiting, scriptWords } from "./script-runs.ts";
 
@@ -98,12 +99,17 @@ export interface RunnerDeps {
   here?: () => string;
   /** Projects (projects/): a project task works on its own branch in its own worktree on the project's computer. */
   projects?: () => Projects | undefined;
-  /** Terminals (terminals.ts): a project task on Claude Code runs the real CLI in one, in its worktree. */
+  /** Terminals (terminals.ts): a project task on Claude Code or Codex runs the real CLI in one, in its worktree. */
   terminals?: () => Terminals | undefined;
   /** What an interactive CLI's hooks report (projects/cli-hooks.ts): told what the hub types, so its echo is not shown twice. */
   cliHooks?: () => CliHooks | undefined;
   /** How the hub's own computer runs Claude Code (the brain plugin's command setting). */
   claudeCommand?: () => string;
+  /**
+   * How the hub's own computer runs Codex (the brain plugin's settings): its command and sandbox; `apiKey` when it
+   * signs in with a key from the vault, which a terminal does not get (such a task runs headless).
+   */
+  codexCommand?: () => { command: string; sandbox?: "read-only" | "workspace-write" | "danger-full-access"; apiKey: boolean };
   /** HOME and PATH for a CLI the hub starts itself: the brain plugin's (its login's home, the user's and the hub's CLI folders). */
   cliEnv?: () => Record<string, string>;
   /** The quick model that says which of the team's work rules a task falls under, before its first run (work-rules.ts). */
@@ -2500,14 +2506,53 @@ export class SessionRunner {
 
   /** `fresh`: the session replaces one that cannot be resumed (another brain, no token): its first turn needs the recap. */
   /** A task's CLI ended in its terminal while the task was open: it waits for the person, whose words start it again. */
-  private async cliSilent(taskId: string, terminalId: string, sessionId: string): Promise<void> {
+  private async cliSilent(taskId: string, terminalId: string, sessionId: string, brainId: string): Promise<void> {
     if (this.stopped || this.d.cliHooks?.()?.heard(sessionId)) return;
     const task = this.d.store.getTask(taskId);
     if (!task || task.status !== "running" || task.terminalId !== terminalId) return;
     if (this.d.terminals?.()?.get(terminalId)?.status !== "running") return;
-    const question = t("project.cliWaits");
+    const question = t("project.cliWaits", { cli: brainId === "codex" ? "Codex" : "Claude Code" });
     this.d.store.updateTask(task.id, { status: "waiting_input", question });
     await this.d.notifier.notify({ level: "notify", title: t("notify.turnEnded", { title: task.title }), body: question, agentId: task.agentId, taskId: task.id });
+  }
+
+  /**
+   * Newer Codex opens a folder it does not trust (the task's worktree, untrusted so the repository's own `.codex/`
+   * settings and hooks stay off) on a screen of its own, "Open restricted" first, and marks it (CODEX_FOLDER_SCREEN).
+   * Enter takes that choice: the worktree stays untrusted and no saved trust changes. Watching stops once the CLI
+   * calls its first hook, when it ends, or after a while.
+   */
+  private async passCodexFolderScreen(terminalId: string, sessionId: string): Promise<void> {
+    const terms = this.d.terminals?.();
+    if (!terms) return;
+    const dec = new TextDecoder();
+    let tail = "";
+    let passed = 0;
+    let stopped = false;
+    let detach: (() => void) | undefined;
+    const stop = () => {
+      stopped = true;
+      clearTimeout(limit);
+      detach?.();
+    };
+    const limit = setTimeout(stop, 5 * 60_000);
+    limit.unref();
+    detach = await terms.attach(terminalId, {
+      send: (d) => {
+        if (stopped) return;
+        if (this.stopped || this.d.cliHooks?.()?.heard(sessionId)) return stop();
+        tail = (tail + dec.decode(d, { stream: true })).slice(-512);
+        if (!CODEX_FOLDER_SCREEN.test(tail)) return;
+        tail = "";
+        // The screen came back each time: something else is wrong there, and the person's eyes are needed.
+        if (++passed > 3) return stop();
+        void terms.write(terminalId, new TextEncoder().encode("\r")).catch(() => {});
+      },
+      state: (s) => {
+        if (s === "exited") stop();
+      },
+    });
+    if (stopped) detach();
   }
 
   /** Words for a CLI whose computer is out of reach: typed once its terminal runs again. */
@@ -2539,8 +2584,9 @@ export class SessionRunner {
   }
 
   /**
-   * The brain a project task runs in a terminal: Claude Code first among its brains, on a computer with terminals.
-   * Others (and Claude Code where there are none) run headless in the worktree.
+   * The brain a project task runs in a terminal: Claude Code or Codex first among its brains, on a computer with
+   * terminals that can start it there. Others (Kimi Code: its hooks cannot answer its approvals; a Codex signed in
+   * with a vault key on the hub) run headless in the worktree.
    */
   private terminalBrain(task: Task, agent: AgentDef): string | undefined {
     if (!task.projectId || !this.d.terminals?.()) return undefined;
@@ -2549,10 +2595,16 @@ export class SessionRunner {
     const first = refs.find((r) => this.d.brains.has(r));
     if (!first) return undefined;
     const r = parseBrainRef(first);
-    if (r.brainId !== "claude-code") return undefined;
+    if (r.brainId !== "claude-code" && r.brainId !== "codex") return undefined;
     const canonical = (id: string) => this.d.canonicalMachine?.(id) ?? id;
-    if (r.machineId === "local" || canonical(r.machineId) === canonical(this.here())) return process.platform === "win32" ? undefined : first;
-    return this.d.machines?.().find((m) => canonical(m.id) === canonical(r.machineId))?.info?.terminals ? first : undefined;
+    if (r.machineId === "local" || canonical(r.machineId) === canonical(this.here())) {
+      if (process.platform === "win32") return undefined;
+      return r.brainId === "codex" && (!this.d.codexCommand || this.d.codexCommand().apiKey) ? undefined : first;
+    }
+    const info = this.d.machines?.().find((m) => canonical(m.id) === canonical(r.machineId))?.info;
+    if (!info?.terminals) return undefined;
+    // A computer from before Codex terminals starts only Claude Code in one.
+    return (info.agentTerminals ?? ["claude-code"]).includes(r.brainId) ? first : undefined;
   }
 
   /**
@@ -2565,8 +2617,10 @@ export class SessionRunner {
     if (!terms) return false;
     const was = task.terminalId ? terms.get(task.terminalId) : undefined;
     if (was && was.status !== "exited") return true;
-    const resume = was ? terms.cliSession(was.id) : undefined;
     const prior = this.d.store.activeSession(conv.id, agent.id);
+    // The CLI's own session goes on only in the same CLI (the agent's brain may have changed meanwhile).
+    const sameCli = !prior || parseBrainRef(prior.brainRef).brainId === parseBrainRef(ref).brainId;
+    const resume = was && sameCli ? terms.cliSession(was.id) : undefined;
     try {
       await this.openSession(conv, agent, ref, task, prior, undefined, undefined, { prompt, ...(resume ? { resume } : {}) });
       return true;
@@ -2576,7 +2630,10 @@ export class SessionRunner {
     }
   }
 
-  /** Opens the task's terminal with its CLI (claude-interactive.ts): built here on the hub's own computer, by the node elsewhere. */
+  /**
+   * Opens the task's terminal with its CLI (claude-interactive.ts, codex-interactive.ts): built here on the hub's own
+   * computer, by the node elsewhere.
+   */
   private async openTerminal(row: SessionRow, task: Task, ref: ReturnType<typeof parseBrainRef>, o: BrainSessionOptions, terminal: { prompt: string; resume?: string }): Promise<BrainHandle> {
     const terms = this.d.terminals!()!;
     const launch = {
@@ -2592,29 +2649,45 @@ export class SessionRunner {
     };
     // Its echo in the transcript is the task's prompt, not a new message.
     this.d.cliHooks?.()?.typed(task.id, terminal.prompt);
+    this.d.cliHooks?.()?.starting(row.id);
     const common = { machine: ref.machineId, kind: "agent" as const, title: task.title, taskId: task.id, ...(task.projectId ? { projectId: task.projectId } : {}) };
     let info;
     if (ref.machineId === "local") {
-      const l = claudeInteractiveLaunch({
+      const here = {
         ...launch,
         env: { ...launch.env, ...(this.d.cliEnv?.() ?? {}) },
         ...(o.confine ? { confine: o.confine } : {}),
-        stateDir: join(this.d.config.dataDir, "terminals", "claude-code"),
-        claudePath: this.d.claudeCommand?.() || "claude",
+        stateDir: join(this.d.config.dataDir, "terminals", ref.brainId),
         hookCommand: [process.execPath, "--disable-warning=ExperimentalWarning", join(this.d.config.appRoot, "packages", "mcp-bridge", "src", "hook-bin.ts")],
-      });
+      };
+      const codex = ref.brainId === "codex" ? this.d.codexCommand?.() : undefined;
+      const l = codex
+        ? codexInteractiveLaunch({
+            ...here,
+            codexPath: codex.command,
+            policy: { sandbox: () => codex.sandbox ?? "danger-full-access" },
+            ...(o.connections?.length ? { connections: o.connections } : {}),
+          })
+        : claudeInteractiveLaunch({ ...here, claudePath: this.d.claudeCommand?.() || "claude" });
       info = await terms.open({ ...common, argv: l.argv, cwd: l.cwd, env: l.env });
     } else {
       // The node fills in its own CLI, bridge, hooks and sandbox (node brains.ts interactiveLaunch).
-      info = await terms.open({ ...common, argv: [], cwd: "", env: {}, launch: { ...launch, mcp: { url: o.mcp.url, token: o.mcp.token, bridgeCommand: [] } } });
+      info = await terms.open({
+        ...common,
+        argv: [],
+        cwd: "",
+        env: {},
+        launch: { ...launch, brainId: ref.brainId, ...(o.connections?.length ? { connections: o.connections } : {}), mcp: { url: o.mcp.url, token: o.mcp.token, bridgeCommand: [] } },
+      });
     }
     if (terminal.resume) terms.setCliSession(info.id, terminal.resume);
     this.d.store.updateTask(task.id, { terminalId: info.id });
     const id = info.id;
+    if (ref.brainId === "codex") void this.passCodexFolderScreen(id, row.id).catch(() => {});
     // A CLI that never calls a hook waits on its screen (a folder to trust, a sign-in): the person is the one to answer.
     const watch = setTimeout(() => {
       this.wakes.delete(watch);
-      void this.cliSilent(task.id, id, row.id).catch(() => {});
+      void this.cliSilent(task.id, id, row.id, ref.brainId).catch(() => {});
     }, this.cliStartWaitMs);
     watch.unref();
     this.wakes.add(watch);

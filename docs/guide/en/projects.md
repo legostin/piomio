@@ -36,18 +36,18 @@ The **Projects** tab groups a project's tasks by what they need: **Needs you** f
 
 ## Terminal and chat
 
-A task whose agent thinks with Claude Code runs the real Claude Code in a terminal inside its worktree. Open the task in the Projects tab and switch between two views of the same work:
+A task whose agent thinks with Claude Code or Codex runs the real CLI in a terminal inside its worktree. Open the task in the Projects tab and switch between two views of the same work:
 
-- **Terminal**: Claude Code as it is, live. You can type into it directly.
+- **Terminal**: Claude Code or Codex as it is, live. You can type into it directly.
 - **Chat**: the same session as messages: what the agent said and did, its questions, approval cards and spend.
 
-Write in either one. Words you send in the chat go into the terminal; words you type in the terminal appear in the chat. When Claude Code finishes its turn, the task waits for you, and its question reaches you as usual.
+Write in either one. Words you send in the chat go into the terminal; words you type in the terminal appear in the chat. When the CLI finishes its turn, the task waits for you, and its question reaches you as usual. Esc in the terminal stops its turn.
 
-Claude Code's tool use goes through the same checks as everywhere else in Piomio: auto mode or an approval card, as you have set it up. A card that is not answered in time counts as a no.
+The CLI's tool use goes through the same checks as everywhere else in Piomio: auto mode or an approval card, as you have set it up. A card that is not answered in time counts as a no. Claude Code asks before each tool; Codex works inside its sandbox, as it does without a terminal, and asks when it needs more than the sandbox allows. Codex in a terminal does not trust the repository's own Codex settings (`.codex/` in the project): they do not load. When Codex asks how to open the folder, Piomio answers **Open restricted** for you, which changes no trust you saved in Codex.
 
-If Claude Code stops on a question on its own screen before it starts (whether to trust the folder, a sign-in), the task moves to **Needs you** and you get a notification: open its terminal and answer there.
+If the CLI stops on a question on its own screen before it starts (whether to trust the folder, a sign-in), the task moves to **Needs you** and you get a notification: open its terminal and answer there.
 
-If Claude Code exits (you closed it or it stopped), the task waits for you. Write to it, and Claude Code starts again where it was. After a hub restart, a task whose terminal is still running keeps going.
+If the CLI exits (you closed it or it stopped), the task waits for you. Write to it, and it starts again where it was. After a hub restart, a task whose terminal is still running keeps going.
 
 ## Shell tabs
 
@@ -66,7 +66,7 @@ A shell tab is named by its command (`dev`) or "Shell", and closes with its **×
 ## What the first version does not do
 
 - There is no merge, pull request or "done" for project tasks yet: look at the branch yourself and merge it as you usually do.
-- Only Claude Code runs in a terminal. Tasks on Codex, Kimi and other brains run as usual, and their chat is their view.
+- Only Claude Code and Codex run in a terminal. Tasks on Kimi Code and other brains run as usual, and their chat is their view: Kimi Code's terminal cannot leave its approvals to Piomio. So does Codex on the hub's computer when it signs in with an API key from the vault.
 - No terminals on Windows computers; tasks there run without one.
 - No "open in editor" yet: open the worktree's folder yourself.
 

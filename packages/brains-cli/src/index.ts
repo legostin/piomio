@@ -1,5 +1,5 @@
 export { createClaudeCodeProvider, ClaudeStreamParser, classifyClaudeFailure, parseResetFromText, parseClaudeHelp, claudePresets, CLAUDE_MODELS, DEFAULT_CLAUDE_TOOLS, type ClaudeCaps, type ClaudeCodeOptions } from "./claude-code.ts";
-export { createCodexProvider, codexThinking, CodexStreamParser, parseCodexReset, type CodexOptions } from "./codex.ts";
+export { createCodexProvider, codexConfig, codexThinking, CodexStreamParser, parseCodexReset, type CodexOptions } from "./codex.ts";
 export { listCodexModels, type CodexModel } from "./codex-app.ts";
 export { codexChooser, newestCodex, appCodexes, compareVersions, APP_CODEX_ROOTS } from "./codex-install.ts";
 export { createKimiProvider, kimiCommand, kimiThinking, kimiToolName, parseKimiDeviceLogin, KimiUpdateParser, type KimiOptions } from "./kimi.ts";
@@ -8,3 +8,4 @@ export { runCliLogin, parseCodexDeviceLogin, parseClaudeBrowserLogin, stripAnsi,
 export { EventQueue, runLines, capture, childEnv } from "./proc.ts";
 export { parseClaudeStatus, claudeConnectionArgs, parseCodexList, codexToolName, readKnown, writeKnown, knownFile, HUB_SERVER, type KnownConnection } from "./connections.ts";
 export { claudeInteractiveLaunch, parseClaudeTranscriptLine, CLAUDE_HOOK_EVENTS, type InteractiveLaunch, type TranscriptEntry } from "./claude-interactive.ts";
+export { codexInteractiveLaunch, CodexTranscript, codexPermission, trustRoots, CODEX_HOOK_EVENTS, CODEX_FOLDER_SCREEN, type CodexInteractiveLaunch } from "./codex-interactive.ts";

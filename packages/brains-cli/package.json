@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./claude-interactive": "./src/claude-interactive.ts"
+    "./claude-interactive": "./src/claude-interactive.ts",
+    "./codex-interactive": "./src/codex-interactive.ts"
   }
 }

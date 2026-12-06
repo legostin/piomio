@@ -12,7 +12,7 @@ export default {
 
   // terminals (project tasks' CLI sessions and shell tabs)
   "project.cliExited": "The agent's CLI exited in its terminal: write here to start it again where it stopped",
-  "project.cliWaits": "Claude Code is waiting in its terminal (a question on its screen, such as trusting the folder or signing in): open the task's terminal to answer it.",
+  "project.cliWaits": "{cli} is waiting in its terminal (a question on its screen, such as trusting the folder or signing in): open the task's terminal to answer it.",
   "project.turnEnded": "The agent finished its turn in the terminal: answer here or type in its terminal to go on",
   "projects.notFound": "No such project",
   "projects.notRepo": "{path} is not a git repository",

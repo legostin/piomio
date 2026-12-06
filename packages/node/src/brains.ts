@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import type { BrainConnection, BrainEvent, BrainSessionOptions, BrainTurn, MachineBrainId, MachineInfo, MachineModel, NodeSetup, ProbeResult } from "@piomio/shared";
 import { brainWire, cheapestModel, keyProvider, profileFrom } from "@piomio/shared";
 import type { BrainProviderImpl, BrainSessionImpl } from "@piomio/plugin-sdk";
-import { claudeInteractiveLaunch, codexChooser, createClaudeCodeProvider, createCodexProvider, createKimiProvider } from "@piomio/brains-cli";
+import { claudeInteractiveLaunch, codexChooser, codexInteractiveLaunch, createClaudeCodeProvider, createCodexProvider, createKimiProvider } from "@piomio/brains-cli";
 import type { Policy, PolicyStore } from "./policy.ts";
 import { resolveAllowedPath, resolveWorkspace } from "./guard.ts";
 import { checkCommand } from "./exec.ts";
@@ -175,13 +175,15 @@ export class BrainHost {
   private lastProbe = new Map<NodeBrainId, ProbeResult>();
   /** What the hub set for this machine (node.setup): sign-in per brain, allowed models, keys (memory only). */
   private setup: NodeSetup | undefined;
+  /** The Codex the policy names, else the newest on this machine (Codex offers newer models only to newer clients). */
+  private codex = codexChooser();
 
   constructor(o: BrainHostOptions) {
     this.o = o;
     const policy = () => o.policy.get();
     const stateDir = (id: string) => join(o.home, "brains", id);
     const log = (m: string) => o.log?.(m);
-    const codex = codexChooser();
+    const codex = this.codex;
     this.providers.set(
       "claude-code",
       createClaudeCodeProvider({
@@ -383,26 +385,29 @@ export class BrainHost {
   }
 
   /**
-   * A project task's Claude Code in a terminal (pty.openAgent): what `create` gives a headless session (the
-   * workspace under this computer's root, its own MCP bridge, safe arguments, this computer's sandbox), plus the
-   * hub's hooks. Returns the command line the terminal starts.
+   * A project task's Claude Code or Codex in a terminal (pty.openAgent): what `create` gives a headless session (the
+   * workspace under this computer's root, its own MCP bridge, safe arguments, this computer's sandbox and model
+   * gateway), plus the hub's hooks. Returns the command line the terminal starts. A hub from before Codex terminals
+   * names no brain: Claude Code.
    */
   interactiveLaunch(l: Record<string, any>, hubUrl?: string): { argv: string[]; env: Record<string, string>; cwd: string } {
-    this.provider("claude-code");
+    const named = l?.brainId ?? "claude-code";
+    if (named !== "claude-code" && named !== "codex") throw new Error(`pty.openAgent: ${String(named).slice(0, 40)} does not run in a terminal here`);
+    const brainId: "claude-code" | "codex" = named;
+    this.provider(brainId);
     if (typeof l?.sessionId !== "string" || !/^[\w-]{1,80}$/.test(l.sessionId)) throw new Error("sessionId is required");
     const policy = this.o.policy.get();
     const workspace = resolveWorkspace(l.workspace, policy.workspacesRoot);
     const env: Record<string, string> = {};
     for (const [k, v] of Object.entries(l.env ?? {})) if (SAFE_ENV.test(k) && typeof v === "string") env[k] = v;
-    const allowed = this.allowed("claude-code");
+    const allowed = this.allowed(brainId);
     let model = safeArg(l.model, "model");
     if (allowed.length && !allowed.some((m) => m.id === model)) model = cheapestModel(allowed)?.id;
-    if (this.keyMode("claude-code")) Object.assign(env, this.keyEnv("claude-code", l.sessionId, model));
+    if (this.keyMode(brainId)) Object.assign(env, this.keyEnv(brainId, l.sessionId, model));
     const url = (hubUrl ?? this.o.hubUrl) ? `${(hubUrl ?? this.o.hubUrl)!.replace(/\/$/, "")}/mcp` : String(l.mcp?.url ?? "");
-    return claudeInteractiveLaunch({
+    const common = {
       sessionId: l.sessionId,
-      stateDir: join(this.o.home, "brains", "claude-code"),
-      claudePath: resolveCli(policy.brains["claude-code"].command ?? DEFAULT_COMMANDS["claude-code"]),
+      stateDir: join(this.o.home, "brains", brainId),
       workspace,
       mcp: { url, token: String(l.mcp?.token ?? ""), bridgeCommand: this.o.bridgeCommand ?? defaultBridgeCommand() },
       systemPrompt: typeof l.systemPrompt === "string" ? l.systemPrompt : "",
@@ -410,9 +415,23 @@ export class BrainHost {
       model,
       effort: safeArg(l.effort, "effort"),
       env,
-      ...(this.o.confine ? { confine: this.o.confine(workspace, "claude-code") } : {}),
+      ...(this.o.confine ? { confine: this.o.confine(workspace, brainId) } : {}),
       ...(typeof l.firstPrompt === "string" && l.firstPrompt ? { firstPrompt: l.firstPrompt } : {}),
       ...(l.resumeCliSession ? { resumeCliSession: safeArg(l.resumeCliSession, "resume") } : {}),
+    };
+    if (brainId === "codex") {
+      // Names only, and only where the owner's policy lets the hub turn the CLI's own connections on.
+      const connections = this.connectionsAllowed("codex") && Array.isArray(l.connections) ? l.connections.filter((n: unknown) => typeof n === "string" && n.length <= 200).slice(0, 100) : [];
+      return codexInteractiveLaunch({
+        ...common,
+        codexPath: resolveCli(this.codex(policy.brains.codex.command)),
+        policy: { sandbox: () => policy.brains.codex.sandbox, extraConfig: () => this.codexProviderConfig() },
+        ...(connections.length ? { connections } : {}),
+      });
+    }
+    return claudeInteractiveLaunch({
+      ...common,
+      claudePath: resolveCli(policy.brains["claude-code"].command ?? DEFAULT_COMMANDS["claude-code"]),
     });
   }
 

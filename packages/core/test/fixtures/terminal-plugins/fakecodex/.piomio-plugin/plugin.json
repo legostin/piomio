@@ -1,0 +1,7 @@
+{
+  "id": "fakecodex",
+  "name": "Fake Codex",
+  "server": "./server/index.ts",
+  "contributes": { "brains": ["codex"], "settings": { "type": "object", "properties": { "command": { "type": "string" }, "sandbox": { "type": "string" }, "apiKeyRef": { "type": "string" } } } },
+  "permissions": {}
+}
