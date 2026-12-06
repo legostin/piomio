@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:
 import { userInfo } from "node:os";
 import { join } from "node:path";
 import type { AgentDef, AgentFolder, CatalogEntryState, Computer, ConnectionAccount, CoreMethod, DeviceNetwork, DevicePairing, Feed, GroupChat, Invite, MachineInfo, RuleCondition, SpendPeriod, SpendReport, TaskStatus, ThinkingView, WorkRuleView } from "@piomio/shared";
-import { DEFAULT_LOCALE, catalogLookup, formatBrainRef, localizeValue, modelLabel, normalizeLocale, parseBrainRef, toolPrefixOf } from "@piomio/shared";
+import { workflowFor, DEFAULT_LOCALE, catalogLookup, formatBrainRef, localizeValue, modelLabel, normalizeLocale, parseBrainRef, toolPrefixOf } from "@piomio/shared";
 import type { Config } from "./config.ts";
 import { hubDbFile, openDb, type Db } from "./db.ts";
 import { EventBus } from "./bus.ts";
@@ -620,6 +620,7 @@ export class Hub {
       hubUrl: config.internalUrl,
       skillScript: (name) => noModelProblem(this.skills, name),
       skillMachines: (name) => this.skills.machines!.get(name).map((id) => this.taskMachine(id)),
+      project: (key, o) => this.triggerProject(key, o),
       // Page loads go through the egress proxy, checked and audited like the plugin process's were: a token per start,
       // revoked with its connections when the engine stops (as the plugin's went with its process).
       fetch: () => {
@@ -1163,6 +1164,17 @@ export class Hub {
   }
 
   /** The quick model's environment (triggers' triage and pio.llm.ask): the egress proxy with the brains' hosts. */
+  /** A project a trigger's runs start tasks on: there, open to the trigger's agent, with that workflow. */
+  private triggerProject(key: string, o: { agentId: string; workflow?: string }): { id: string; name: string; workflow?: string } | { code: string; message: string; params: Record<string, string> } {
+    const p = this.projects.find(key);
+    if (!p || p.archivedAt) return { code: "projectNotFound", message: `No project "${key}"`, params: { project: key } };
+    if (!this.projects.canUse(p, o.agentId)) return { code: "projectNoAccess", message: `The trigger's agent has no access to the project "${p.name}" (project_update agents gives it)`, params: { project: p.name } };
+    if (!o.workflow) return { id: p.id, name: p.name };
+    const w = workflowFor(p.workflows ?? [], o.workflow);
+    if (!w) return { code: "projectNoWorkflow", message: `The project "${p.name}" has no workflow "${o.workflow}". Its workflows: ${(p.workflows ?? []).map((x) => x.name).join(", ") || "none"}`, params: { project: p.name, workflow: o.workflow } };
+    return { id: p.id, name: p.name, workflow: w.id };
+  }
+
   private quickEnv(): Record<string, string> {
     this.quickToken ??= this.egress.issueToken("brain:quick", DEFAULT_BRAIN_EGRESS);
     return this.proxyEnv(this.quickToken);

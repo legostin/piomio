@@ -526,6 +526,7 @@ export class TriggerEngine {
             ...(t.machine ? { machine: t.machine } : {}),
             ...(t.skill ? { skill: t.skill } : {}),
             ...(script ? { script: { input: script.input } } : {}),
+            ...(t.project ? { project: t.project } : {}),
             ...(opts.tainted || script?.outside ? { tainted: true } : {}),
           });
           if (task?.skipped) {
@@ -731,6 +732,31 @@ export class TriggerEngine {
     t.machineName = m?.name ?? own[0];
   }
 
+  /**
+   * `project` and `workflow` from a tool or the UI: the project's runs start tasks of (checked for the agent's access
+   * and the workflow); null or "" clears the project, a null or "" workflow is the project's default. Checked again
+   * when the agent changes.
+   */
+  private setProject(t: Trigger, input: TriggerInput, agentChanged = false): void {
+    if (input.project === undefined && input.workflow === undefined && !(agentChanged && t.project)) return;
+    if (input.project === null || (typeof input.project === "string" && !input.project.trim())) {
+      delete t.project;
+      return;
+    }
+    if (input.project !== undefined && typeof input.project !== "string") throw new ValidationError("notString", "Field project must be a string", { field: "project" });
+    if (input.workflow !== undefined && input.workflow !== null && typeof input.workflow !== "string") throw new ValidationError("notString", "Field workflow must be a string", { field: "workflow" });
+    const key = input.project?.trim() || t.project?.id;
+    if (!key) {
+      if (input.workflow) throw new ValidationError("workflowNeedsProject", "A workflow needs a project: give project too", {});
+      return;
+    }
+    const workflow = input.workflow === undefined ? t.project?.workflow : input.workflow?.trim() || undefined;
+    if (!this.ctx.project) throw new ValidationError("projectNotFound", `No project "${key}"`, { project: key });
+    const r = this.ctx.project(key, { agentId: t.agentId, ...(workflow ? { workflow } : {}) });
+    if ("code" in r) throw new ValidationError(r.code, r.message, r.params);
+    t.project = { id: r.id, ...(r.workflow ? { workflow: r.workflow } : {}) };
+  }
+
   private async assertAgent(id: string): Promise<void> {
     const agents = await this.agents();
     if (agents.length && !agents.some((a) => a.id === id)) {
@@ -753,6 +779,7 @@ export class TriggerEngine {
     this.assertScriptRun(t);
     await this.setMachine(t, input.machine);
     await this.setSkillMachine(t);
+    this.setProject(t, input);
     t.state.nextRunAt = computeNextRun(t, this.tz, now)?.toISOString();
     this.triggers.set(t.id, t);
     await this.save(t);
@@ -774,6 +801,7 @@ export class TriggerEngine {
       await this.setMachine(next, patch.machine);
       // Checked when the skill or the computer changes: a skill bound to computers later is the run's to say.
       if (patch.machine !== undefined || next.skill !== cur.skill) await this.setSkillMachine(next);
+      this.setProject(next, patch, next.agentId !== cur.agentId);
       next.state.nextRunAt = computeNextRun(next, this.tz, now)?.toISOString();
       this.triggers.set(id, next);
       await this.save(next);

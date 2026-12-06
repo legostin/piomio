@@ -114,9 +114,10 @@ export default {
   "workflow.template.i-decide.description": "Code and checks, then you approve before it ships.",
   "workflow.template.research.name": "Research",
   "workflow.template.research.description": "An agent investigates and reports findings; no code changes.",
-  "workflow.trigger.notFound": "No project “{project}”",
-  "workflow.trigger.noAccess": "The trigger’s agent has no access to the project “{project}”",
-  "workflow.trigger.noWorkflow": "The project “{project}” has no workflow “{workflow}”",
+  "triggers.error.projectNotFound": "No project “{project}”",
+  "triggers.error.projectNoAccess": "The trigger’s agent has no access to the project “{project}”",
+  "triggers.error.projectNoWorkflow": "The project “{project}” has no workflow “{workflow}”",
+  "triggers.error.workflowNeedsProject": "A workflow needs a project: give the project too",
 
   // auth
   "auth.required": "Sign-in required",

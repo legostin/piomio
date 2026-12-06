@@ -14,6 +14,7 @@ import { workflowTemplates } from "@piomio/shared/workflow-templates";
 import { cleanWorkflow } from "../projects/index.ts";
 import { draftWorkflow } from "../projects/draft.ts";
 import { FLOW_ACTIONS, stageLabel } from "../projects/workflow.ts";
+import { view as triggerView } from "../signals/http.ts";
 import { exactStarters, formatBrainRef, GROUP_MAX_MEMBERS, GROUP_MIN_MEMBERS, isWorkKind, LOCALES, parseBrainRef, SPEND_PERIODS, STARTER_MAX_LENGTH, STARTERS_MAX, type Locale, type ThinkingPatch } from "@piomio/shared";
 import { errorText, hubLocale, localizePluginValue, requestLocale, tFor } from "../i18n.ts";
 import type { Hub } from "../app.ts";
@@ -463,6 +464,17 @@ export async function registerApi(api: FastifyInstance, hub: Hub, opts: ApiOptio
   });
   api.put("/api/projects/:id/workflows/:wid", async (req) => hub.projects.saveWorkflow(mustProject(req).id, req.body, { id: (req.params as { wid: string }).wid }));
   api.delete("/api/projects/:id/workflows/:wid", async (req) => hub.projects.deleteWorkflow(mustProject(req).id, (req.params as { wid: string }).wid));
+  // The triggers that start this project's tasks, for its page: when each runs, in the reader's language.
+  api.get("/api/projects/:id/triggers", async (req) => {
+    const p = mustProject(req);
+    const e = hub.triggers.engine;
+    if (!e) return [];
+    const locale = requestLocale(req);
+    return e
+      .list()
+      .filter((t) => t.project?.id === p.id)
+      .map((t) => ({ id: t.id, name: t.name, kind: t.kind, when: triggerView(e, t, locale).whenText, enabled: t.enabled, ...(t.project?.workflow ? { workflow: t.project.workflow } : {}) }));
+  });
   // A task from the project's page: the person's goal, through the workflow they picked (else the default).
   api.post("/api/projects/:id/tasks", async (req) => {
     const p = mustProject(req);

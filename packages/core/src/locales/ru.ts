@@ -113,9 +113,10 @@ export default {
   "workflow.template.i-decide.description": "Код и проверки, потом ваше одобрение перед отправкой.",
   "workflow.template.research.name": "Исследование",
   "workflow.template.research.description": "Агент разбирается и докладывает выводы; код не меняется.",
-  "workflow.trigger.notFound": "Нет проекта «{project}»",
-  "workflow.trigger.noAccess": "У агента триггера нет доступа к проекту «{project}»",
-  "workflow.trigger.noWorkflow": "В проекте «{project}» нет воркфлоу «{workflow}»",
+  "triggers.error.projectNotFound": "Нет проекта «{project}»",
+  "triggers.error.projectNoAccess": "У агента триггера нет доступа к проекту «{project}»",
+  "triggers.error.projectNoWorkflow": "В проекте «{project}» нет воркфлоу «{workflow}»",
+  "triggers.error.workflowNeedsProject": "Воркфлоу нужен проект: укажите и проект",
 
   // auth
   "auth.required": "Требуется вход",

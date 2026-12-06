@@ -151,4 +151,34 @@ describe("a project task through its workflow (integration)", () => {
     const r = await hub.runner.flows.verdict(plain.id, "pass", "");
     expect(r.ok).toBe(false);
   });
+
+  it("a schedule trigger with a project and a workflow starts a task of the project through that workflow", async () => {
+    project = hub.projects.saveWorkflow(project.id, { name: "Look first", maxRounds: 2, stages: [{ id: "code", nodes: [{ id: "code", kind: "code" }] }, { id: "you", nodes: [{ id: "you", kind: "gate" }] }] });
+    const e = hub.triggers.engine!;
+    await expect(e.create({ kind: "schedule", cron: "0 3 * * *", name: "Nightly", prompt: "Update the deps", agent: "assistant", project: "Site", workflow: "nope" }, { createdBy: "user" })).rejects.toThrow(/no workflow/);
+    await expect(e.create({ kind: "schedule", cron: "0 3 * * *", name: "Nightly", prompt: "Update the deps", agent: "assistant", project: "Nowhere" }, { createdBy: "user" })).rejects.toThrow(/No project/);
+    const trig = await e.create({ kind: "schedule", cron: "0 3 * * *", name: "Nightly", prompt: "Update the deps", agent: "assistant", project: "Site", workflow: "Look first" }, { createdBy: "user" });
+    expect(trig.project).toEqual({ id: project.id, workflow: "look-first" });
+
+    const run = await e.runNow(trig.id, { force: true });
+    expect(run.status, run.detail).toBe("started");
+    const t = task(run.taskId!);
+    expect(t).toMatchObject({ projectId: project.id, triggerId: trig.id, createdBy: "trigger" });
+    expect(t.flow?.workflowId).toBe("look-first");
+    expect(t.goal).toContain("Update the deps");
+    const waiting = await until(() => task(t.id).status === "waiting_input" && task(t.id), "the gate");
+    expect(existsSync(waiting.worktree!)).toBe(true);
+    expect(waiting.flow?.at).toBe(1);
+
+    // Its page lists the trigger, when it runs in words.
+    const base = `http://127.0.0.1:${hub.config.port}`;
+    const { token, session } = hub.auth.createSession("main");
+    const list = (await (await fetch(`${base}/api/projects/${project.id}/triggers`, { headers: { cookie: `piomio_session=${token}`, origin: base, "x-csrf": session.csrf } })).json()) as Array<{ id: string; when: string; enabled: boolean }>;
+    expect(list).toEqual([expect.objectContaining({ id: trig.id, name: "Nightly", kind: "schedule", enabled: true, workflow: "look-first" })]);
+    expect(list[0].when).toMatch(/3/);
+
+    // Cleared: its runs are plain tasks again.
+    expect((await e.update(trig.id, { project: null })).project).toBeUndefined();
+    await hub.runner.flows.act(t.id, "finish");
+  }, 60_000);
 });
