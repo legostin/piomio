@@ -1332,6 +1332,8 @@ export class SessionRunner {
         Object.assign(fresh, { branch: w.branch, worktree: w.worktree });
         this.d.store.updateTask(fresh.id, { branch: w.branch, worktree: w.worktree });
         setupNote = w.setupOutput;
+        // The project's computer cannot run the setup at all: the person reads why, and what to change there.
+        if (w.setupProblem) this.d.store.addMessage({ conversationId: fresh.conversationId, role: "system", parts: [{ type: "error", message: w.setupProblem }], status: "complete", taskId: fresh.id });
       } catch (e) {
         this.d.store.updateTask(fresh.id, { status: "failed", error: (e as Error).message });
         return;

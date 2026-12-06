@@ -1,7 +1,7 @@
 // Project tasks (projects/, runner.ts): a task of a project works on its own branch in its own worktree on the
 // project's computer, at most maxParallel of a project at once, and cancelling one removes its worktree but never
 // unmerged work. Agents start them from any chat (task_delegate's project, project_task_create).
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -85,6 +85,21 @@ describe("project tasks (integration)", () => {
     const t = hub.runner.createTask({ agentId: "assistant", title: "Where", goal: "WHERE?", background: false, createdBy: "user", projectId: project.id });
     const done = await ended(t.id);
     expect(answers(done)).toContain(`works in ${done.worktree}`);
+  });
+
+  it("a setup that cannot run on the project's computer is said in the task's chat, and the task goes on", async () => {
+    const real = hub.projects.prepareWorktree.bind(hub.projects);
+    const problem = "The setup commands of “Site” did not run: the sandbox cannot start here.";
+    const spy = vi.spyOn(hub.projects, "prepareWorktree").mockImplementation(async (t, p) => ({ ...(await real(t, p)), setupOutput: "Setup could not run: sandbox unavailable (namespaces): x", setupProblem: problem }));
+    try {
+      const t = hub.runner.createTask({ agentId: "assistant", title: "No setup", goal: "hello", background: false, createdBy: "user", projectId: project.id });
+      const done = await ended(t.id);
+      expect(done.status).toBe("done");
+      const said = hub.store.listMessages(done.conversationId, { limit: 50 }).filter((m) => m.role === "system").flatMap((m) => m.parts);
+      expect(said).toContainEqual({ type: "error", message: problem });
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it("maxParallel queues the rest and starts them as others end", async () => {

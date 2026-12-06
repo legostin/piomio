@@ -8,11 +8,13 @@
 // allowedDomains entry, so the ask callback allows every host when a parent proxy is set (that proxy decides) and
 // denies all without one; wrapWithSandbox(command, undefined, { filesystem }, signal, { commandId }) per run.
 // Checked on macOS 2026-12-05: a curl inside reaches a host only through the parent proxy; a write outside
-// allowWrite fails with "Operation not permitted" (packages/shared/test/sandbox-run.test.ts).
+// allowWrite fails with "Operation not permitted" (packages/shared/test/sandbox-run.test.ts). Checked on Ubuntu 26.04
+// 2026-12-06 (kernel.apparmor_restrict_unprivileged_userns=1) through PIOMIO_BWRAP: writes only inside, no network
+// without the proxy, the command has no capabilities and can't make a user namespace; the system's bwrap fails there.
 
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { accessSync, constants, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -35,6 +37,20 @@ export interface SandboxRunResult {
 
 const OUTPUT_CAP = 1 << 20;
 
+/**
+ * Why the sandbox cannot run on a computer. It travels inside the error's message ("sandbox unavailable (<why>): …"),
+ * because a node's error reaches the hub as text: platform — not macOS or Linux; missing — bubblewrap, socat or
+ * ripgrep is not installed; namespaces — the kernel refuses the user namespaces the sandbox makes (Ubuntu's AppArmor
+ * restriction, some hosted machines); off — turned off (tests).
+ */
+export type SandboxUnavailable = "platform" | "missing" | "namespaces" | "off";
+
+export function sandboxUnavailableReason(message: string): SandboxUnavailable | undefined {
+  return /sandbox unavailable \((platform|missing|namespaces|off)\)/.exec(message)?.[1] as SandboxUnavailable | undefined;
+}
+
+const unavailable = (why: SandboxUnavailable, detail: string) => new Error(`sandbox unavailable (${why}): ${detail}`);
+
 type Manager = (typeof import("@anthropic-ai/sandbox-runtime"))["SandboxManager"];
 
 let ready: Promise<Manager> | undefined;
@@ -49,6 +65,22 @@ function real(p: string): string {
   }
 }
 
+/**
+ * Ubuntu's AppArmor refuses unprivileged programs the user namespaces the sandbox makes. Instead of lifting that for
+ * everyone, Piomio's installer (as root) puts a copy of bwrap here that only Piomio's user may run, under an AppArmor
+ * profile that lets that copy make them (packaging/linux/install.sh). The sandbox uses it when it is there.
+ */
+export const PIOMIO_BWRAP = "/usr/local/lib/piomio/bwrap";
+
+export function ownBwrap(path = PIOMIO_BWRAP): string | undefined {
+  try {
+    accessSync(path, constants.X_OK);
+    return path;
+  } catch {
+    return undefined;
+  }
+}
+
 async function manager(proxy: string | undefined): Promise<Manager> {
   const key = proxy ?? "";
   if (ready && readyFor === key) return ready;
@@ -57,17 +89,20 @@ async function manager(proxy: string | undefined): Promise<Manager> {
   ready = (async () => {
     const { SandboxManager } = await import("@anthropic-ai/sandbox-runtime");
     if (previous) await (await previous.catch(() => SandboxManager)).reset().catch(() => {});
-    if (!SandboxManager.isSupportedPlatform()) throw new Error(`sandbox unavailable: ${process.platform} is not supported`);
+    if (!SandboxManager.isSupportedPlatform()) throw unavailable("platform", `${process.platform} is not supported`);
     const deps = SandboxManager.checkDependencies();
-    if (deps.errors.length) throw new Error(`sandbox unavailable: ${deps.errors.join("; ")}`);
+    if (deps.errors.length) throw unavailable("missing", deps.errors.join("; "));
+    const bwrap = process.platform === "linux" ? ownBwrap() : undefined;
     const deny = (reason: string) => (SandboxManager.askCallbackDenyReason ? { allow: false as const, reason } : false);
     await SandboxManager.initialize(
       {
         network: { allowedDomains: [], deniedDomains: [], ...(proxy ? { parentProxy: { http: proxy, https: proxy } } : {}) },
         filesystem: { denyRead: [], allowWrite: [], denyWrite: [] },
+        ...(bwrap ? { bwrapPath: bwrap } : {}),
       },
       async () => (proxy ? true : deny("project commands have no network here")),
     );
+    if (process.platform === "linux") await probe(SandboxManager);
     return SandboxManager;
   })();
   ready.catch(() => {
@@ -77,8 +112,32 @@ async function manager(proxy: string | undefined): Promise<Manager> {
 }
 
 /**
+ * On Linux the sandbox starts only where the kernel lets it make a user namespace inside bubblewrap's; where it does
+ * not, every command would fail the same way, so one empty command first tells "cannot start here" apart from a
+ * command that failed.
+ */
+async function probe(sbx: Manager): Promise<void> {
+  const tmp = real(mkdtempSync(join(tmpdir(), "piomio-sbx-")));
+  try {
+    const wrapped = await sbx.wrapWithSandbox("true", undefined, { filesystem: { denyRead: [], allowWrite: [tmp], denyWrite: [] } });
+    const r = spawnSync(wrapped, { shell: true, cwd: tmp, encoding: "utf8", timeout: 30_000 });
+    if (r.status === 0) return;
+    const said = `${r.stderr ?? ""}${r.stdout ?? ""}`.trim().split("\n")[0] || `exit ${r.status ?? r.signal}`;
+    await sbx.reset().catch(() => {});
+    throw unavailable("namespaces", said);
+  } finally {
+    try {
+      sbx.cleanupAfterCommand();
+    } catch {
+      // nothing to clean
+    }
+    rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+/**
  * Runs one command in the sandbox and returns its exit code and output (stdout and stderr together, the first MiB).
- * Throws "sandbox unavailable: …" when the sandbox cannot run here; the command then never runs.
+ * Throws "sandbox unavailable (<why>): …" when the sandbox cannot run here; the command then never runs.
  * `o.available` (tests) stands in for the platform check.
  */
 export function sandboxRun(spec: SandboxRunSpec, o: { available?: () => boolean } = {}): Promise<SandboxRunResult> {
@@ -89,7 +148,7 @@ export function sandboxRun(spec: SandboxRunSpec, o: { available?: () => boolean 
 }
 
 async function runOne(spec: SandboxRunSpec, o: { available?: () => boolean }): Promise<SandboxRunResult> {
-  if (o.available && !o.available()) throw new Error("sandbox unavailable: turned off");
+  if (o.available && !o.available()) throw unavailable("off", "turned off");
   const sbx = await manager(spec.proxy);
   const commandId = randomBytes(16).toString("hex");
   // A temp folder of its own (TMPDIR), not the whole system temp: other runs' files stay out of reach.

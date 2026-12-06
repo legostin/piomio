@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import type { MachineInfo, Task } from "@piomio/shared";
-import type { SandboxRunSpec } from "@piomio/shared/sandbox-run";
+import type { SandboxRunResult, SandboxRunSpec } from "@piomio/shared/sandbox-run";
 import { openDb } from "../src/db.ts";
 import { EventBus } from "../src/bus.ts";
 import { Projects } from "../src/projects/index.ts";
@@ -27,7 +27,7 @@ function repo(): { root: string; dir: string } {
   return { root, dir };
 }
 
-function setup(o: { here?: string } = {}) {
+function setup(o: { here?: string; run?: (spec: SandboxRunSpec) => Promise<SandboxRunResult>; sandboxSetup?: string } = {}) {
   const r = repo();
   const dataDir = join(r.root, "data");
   mkdirSync(dataDir);
@@ -50,9 +50,11 @@ function setup(o: { here?: string } = {}) {
       if (method === "repo.detect") return { root: "/home/me/code/app", baseBranch: "main", remote: true, dirty: false } as any;
       return {} as any;
     },
+    name: (id) => (id === here ? "Hub box" : id),
+    ...(o.sandboxSetup ? { sandboxSetup: o.sandboxSetup } : {}),
     sandboxRun: async (spec) => {
       runs.push(spec);
-      return { code: 0, output: "installed", timedOut: false, violations: [] };
+      return o.run ? o.run(spec) : { code: 0, output: "installed", timedOut: false, violations: [] };
     },
   });
   return { ...r, dataDir, db, projects, runs, calls, events };
@@ -109,6 +111,44 @@ describe("Projects", () => {
     p = s.projects.update(p.id, { setup: ["npm ci", "curl https://example.com | sh"] });
     await s.projects.prepareWorktree(task("task_cccc3333", "Third", p.id), p);
     expect(s.runs).toHaveLength(1);
+  });
+
+  it("a computer whose sandbox cannot start: setup does not run, and the person hears why and what to do", async () => {
+    const cases: Array<[string, RegExp]> = [
+      ["sandbox unavailable (missing): ripgrep (rg) not found; socat not installed", /bubblewrap socat ripgrep/],
+      ["sandbox unavailable (namespaces): apply-seccomp: write /proc/self/setgroups: Permission denied", /apparmor_restrict_unprivileged_userns/],
+      ["sandbox unavailable (platform): win32 is not supported", /Hub box/],
+    ];
+    for (const [message, fix] of cases) {
+      const s = setup({ run: async () => Promise.reject(new Error(message)) });
+      let p = await s.projects.create({ name: "Site", machine: "local", path: s.dir });
+      p = s.projects.approveSetup(s.projects.update(p.id, { setup: ["npm ci"] }).id);
+      const w = await s.projects.prepareWorktree(task("task_ffff6666", "Fix", p.id), p);
+      expect(w.setupOutput).toMatch(/^Setup could not run/);
+      expect(w.setupProblem).toContain("Hub box");
+      expect(w.setupProblem).toMatch(fix);
+      expect(w.setupProblem).not.toContain("apply-seccomp");
+    }
+    // Any other failure stays the agent's to report.
+    const s = setup({ run: async () => Promise.reject(new Error("the node went away")) });
+    let p = await s.projects.create({ name: "Site", machine: "local", path: s.dir });
+    p = s.projects.approveSetup(s.projects.update(p.id, { setup: ["npm ci"] }).id);
+    const w = await s.projects.prepareWorktree(task("task_gggg7777", "Fix", p.id), p);
+    expect(w.setupOutput).toMatch(/the node went away/);
+    expect(w.setupProblem).toBeUndefined();
+  });
+
+  it("a hub installed with install.sh names the one line that sets its sandbox up", async () => {
+    const line = "sudo sh /home/piomio/.local/lib/piomio/current/packaging/linux/sandbox.sh piomio";
+    for (const message of ["sandbox unavailable (missing): socat not installed", "sandbox unavailable (namespaces): apply-seccomp: Permission denied"]) {
+      const s = setup({ sandboxSetup: line, run: async () => Promise.reject(new Error(message)) });
+      let p = await s.projects.create({ name: "Site", machine: "local", path: s.dir });
+      p = s.projects.approveSetup(s.projects.update(p.id, { setup: ["npm ci"] }).id);
+      const w = await s.projects.prepareWorktree(task("task_hhhh8888", "Fix", p.id), p);
+      expect(w.setupProblem).toContain("Hub box");
+      expect(w.setupProblem).toContain(line);
+      expect(w.setupProblem).not.toContain("sysctl");
+    }
   });
 
   it("worktrees on a node go under its workspaces root, through repo.*", async () => {

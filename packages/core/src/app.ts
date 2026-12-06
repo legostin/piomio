@@ -4,6 +4,7 @@ import { VoiceProviders } from "./speech/providers.ts";
 import { wireNetworkApprovals } from "./network-approvals.ts";
 import { NetworkDenied, networkPattern, privatePattern } from "./egress.ts";
 import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { userInfo } from "node:os";
 import { join } from "node:path";
 import type { AgentDef, AgentFolder, CatalogEntryState, Computer, ConnectionAccount, CoreMethod, DeviceNetwork, DevicePairing, Feed, GroupChat, Invite, MachineInfo, RuleCondition, SpendPeriod, SpendReport, TaskStatus, ThinkingView, WorkRuleView } from "@piomio/shared";
 import { DEFAULT_LOCALE, catalogLookup, formatBrainRef, localizeValue, modelLabel, normalizeLocale, parseBrainRef, toolPrefixOf } from "@piomio/shared";
@@ -369,6 +370,10 @@ export class Hub {
       name: (id) => (this.machines.canonical(id) === this.here() ? this.machines.localName() : this.machines.name(id)),
       // A setup reaches package registries only, through the egress proxy.
       proxy: () => `http://${(this.setupToken ??= this.egress.issueToken("project:setup", SETUP_EGRESS))}:x@127.0.0.1:${this.config.egressPort}`,
+      // A hub install.sh put on a Linux server ships packaging/linux/sandbox.sh, which root runs once for its user.
+      ...(config.installRoot && process.platform === "linux"
+        ? { sandboxSetup: `sudo sh ${join(config.installRoot, "current", "packaging", "linux", "sandbox.sh")} ${userInfo().username}` }
+        : {}),
     });
     this.machines.terminalEvents = {
       data: (id, p) => this.terminals.nodeData(id, p),
