@@ -30,8 +30,7 @@ round limit; person actions on any stage; templates; builder (visual + words) on
 of it; tasks from the project page; per-project agent access; terminal gone; tasks never hang.
 
 Non-goals (0.3): best-of-N competing implementations; the lead agent splitting goals into dependent tasks (`dependsOn`);
-line comments on a diff view; iOS project UI (iOS sees project tasks through their chats); GitLab/Bitbucket (GitHub
-through `gh` only; repos without a remote merge locally).
+line comments on a diff view; iOS project UI (iOS sees project tasks through their chats).
 
 Anti-goals: a YAML editor as the main way; a stage that silently hangs; a red stage with no explanation; merge or push
 done on words that came from a web page (tainted tasks ask first).
@@ -188,6 +187,18 @@ Templates pick brains the hub has (e.g. reviewer = a brain other than the coder'
   when in hub words, enabled) with "Add" opening the project's agent chat with a typed request.
 - Agents: any agent with access starts project tasks with a workflow, edits workflows and sets up such triggers in
   chat; workflow nodes are agents of the team.
+
+## Forges, cost per node, where a node runs (the person, 2026-12-07)
+
+- **Forges**: GitHub (`gh`), GitLab incl. self-hosted (`glab`), Bitbucket (REST v2 from the hub with a vault token:
+  `meta.forgeToken: "vault://…"`). `ProjectMeta.forge` is detected from the remote host and can be set. The engine talks
+  to a `Forge` interface (`prCreate/prView/prChecks/ciLog/merge`); words follow the forge (MR, Pipelines).
+- **Cost**: `JobRun.cost {usd?, tokens?}` — the node's spend (its conversation's spend rows between its start and end;
+  the code node sums its rounds); the strip shows it per node and the task's total.
+- **Where a node runs**: `WorkflowNode.machine` (default the project's computer). A node on another computer gets the
+  code through git: the branch is pushed before it, the hub keeps its own clone of the project on that computer
+  (fetch, worktree on the branch), and pushes back after it; the next node pulls. Needs a remote
+  (`machineNeedsRemote`). The groundwork for cloud runners later.
 
 ## Project info ("мета информация … в панели справа по кнопке инфо")
 
