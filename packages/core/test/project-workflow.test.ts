@@ -327,6 +327,25 @@ describe("workflow nodes on another computer (integration)", () => {
     await until(() => !existsSync(away) && !task(t.id).flow?.away && task(t.id), "box's worktree to go");
   }, 90_000);
 
+  it("a code node on box: the task's own turns think there, in its worktree there", async () => {
+    project = hub.projects.saveWorkflow(project.id, {
+      name: "Code on box",
+      maxRounds: 1,
+      stages: [
+        { id: "code", nodes: [{ id: "code", kind: "code", machine: "box" }] },
+        { id: "ship", nodes: [{ id: "ship", kind: "ship", ship: { pr: true, waitCi: false, merge: false } }] },
+      ],
+    });
+    const t = hub.runner.createTask({ agentId: "assistant", title: "Code there", goal: "Write it there.", background: true, createdBy: "user", projectId: project.id, flow: hub.runner.flows.runFor(project, "Code on box") as any });
+    const done = await until(() => ["done", "failed", "cancelled", "waiting_input"].includes(task(t.id).status) && task(t.id), "the task to end", 60_000);
+    expect(done.status, JSON.stringify(done.flow, null, 1)).toBe("done");
+    expect(done.machineId).toBe("mach_box");
+    const sessions = hub.db.prepare("select brain_ref from sessions where task_id = ?").all(t.id) as Array<{ brain_ref: string }>;
+    expect(sessions.map((x) => x.brain_ref)).toEqual(["fake@mach_box"]);
+    const away = join(realpathSync(boxWs), "projects", project.id, t.id);
+    await until(() => !existsSync(away) && !task(t.id).flow?.away && task(t.id), "box's worktree to go");
+  }, 90_000);
+
   it("waits while box is offline and says so, then goes on", async () => {
     project = hub.projects.saveWorkflow(project.id, {
       name: "Check on box",
