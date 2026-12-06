@@ -145,6 +145,8 @@ export class Hub {
   private quickToken?: string;
   /** The quick model plugins' tools read with (core method quick.ask): a line of its own, so reading never holds up the triggers' triage. */
   readers: QuickModel;
+  /** The quick model that writes a workflow from the person's words (the builder's draft); tests put a scripted one. */
+  workflowModel: QuickModel;
   agents: AgentRegistry;
   /** Pinned, archived and deleted built-in agents (agents-state.ts). */
   agentsState: AgentsStateStore;
@@ -551,6 +553,7 @@ export class Hub {
     this.streams = new Streams({ db: this.db, bus: this.bus, pluginIds: () => this.plugins.list().map((p) => p.id) });
     this.mcpClients = new McpClientManager({ config, registry: this.tools, vault: this.vault, audit: this.audit, egress: this.egress });
     this.readers = quickModel({ brains: this.brains, dataDir: config.dataDir, env: () => this.quickEnv(), spend: (e) => recordSpend(this.db, e) }, { maxInFlight: READERS_IN_FLIGHT });
+    this.workflowModel = this.readers;
     const coreCall = createCoreCall(this);
     this.plugins = new PluginHost({
       config,

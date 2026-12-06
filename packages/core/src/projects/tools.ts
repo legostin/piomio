@@ -5,6 +5,7 @@ import type { FolderCheck, Project, Task, ToolCallContext, ToolDescriptor, ToolR
 import type { Hub } from "../app.ts";
 import { hubLocale, tFor } from "../i18n.ts";
 import { LocalizedError } from "../i18n.ts";
+import { WORKFLOW_GUIDE } from "./draft.ts";
 import { FLOW_ACTIONS, nodeLabel, pipelineLine, stageLabel, type FlowAction } from "./workflow.ts";
 
 const text = (s: string, isError = false): ToolResult => ({ content: [{ type: "text", text: s }], ...(isError ? { isError: true } : {}) });
@@ -12,20 +13,6 @@ const errorText = (e: unknown): string => (e instanceof LocalizedError ? tFor("e
 
 /** The tools that ask the person on a card of their own: auto mode never decides for them. */
 export const PROJECT_CARD_TOOLS = ["project_create", "project_update", "project_archive", "project_delete", "project_workflow_save"];
-
-/** How agents learn to write a workflow from the person's words (project_workflow_save's description). */
-const WORKFLOW_GUIDE =
-  "A workflow is the pipeline every task of the project goes through: stages one after another, the nodes of a stage at the same time. Node kinds — agents, scripts, the person, delivery: " +
-  "\"code\": an agent writes the change (the task's own agent and session; every rework round keeps its context); " +
-  "\"review\": an agent reads the change and calls workflow_verdict pass / changes (back to the coder with notes) / fail — no verdict fails it; " +
-  "\"agent\": any agent of the team does any job in words with all its tools (\"deploy to staging and check the form in the browser\", \"tell the team in Telegram what shipped, with the PR link\") — it may call workflow_verdict to fail or send back; " +
-  "\"run\": a script — commands in the task's worktree, names from the project's run commands or literal ones (passes when each exits 0); " +
-  "\"gate\": the person approves or sends it back; " +
-  "\"ship\": delivery — commit what's left, push, open or reuse the PR, wait for CI, merge, as its `ship` options say ({pr, waitCi, merge, method: squash|merge|rebase}; default the whole way with a remote, a local merge without one). " +
-  "code/review/agent nodes take `agent` (any agent id of the team; default the task's), `thinking` ({brain, model, effort}, e.g. {\"brain\":\"claude-code\",\"model\":\"opus\",\"effort\":\"high\"} or {\"brain\":\"codex\"}) and `prompt` (the job in the person's words); each agent node gets what earlier nodes did. " +
-  "Any node: `title` (the person's name for it), `allowFailure` (red but the stage passes), `onFail` (a stage id to go back to, or \"stop\"; default: back to the nearest code stage — a failure means rework), `machine` (a computer id; another one than the project's needs a remote). " +
-  "Rules: ids [a-z0-9-] unique; at most one code/agent node per stage; ship alone in its stage and only once; PR and CI need a remote, CI needs the PR; 1–12 stages, 1–4 nodes each; maxRounds 1–10 (how many times work goes back before the task stops and asks the person). " +
-  "Example, \"Opus codes, Codex reviews, then PR, CI and merge\": {\"name\":\"Code + review + ship\",\"maxRounds\":3,\"stages\":[{\"id\":\"code\",\"nodes\":[{\"id\":\"code\",\"kind\":\"code\",\"thinking\":{\"brain\":\"claude-code\",\"model\":\"opus\",\"effort\":\"high\"}}]},{\"id\":\"review\",\"nodes\":[{\"id\":\"review\",\"kind\":\"review\",\"thinking\":{\"brain\":\"codex\"}}]},{\"id\":\"ship\",\"nodes\":[{\"id\":\"ship\",\"kind\":\"ship\",\"ship\":{\"pr\":true,\"waitCi\":true,\"merge\":true,\"method\":\"squash\"}}]}]}.";
 
 /** The person asked for it in their own words: the quote is in one of their last messages here (last half hour). */
 function personAsked(hub: Hub, ctx: ToolCallContext, quote: unknown): boolean {

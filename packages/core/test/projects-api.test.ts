@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { FolderCheck, Project } from "@piomio/shared";
+import type { FolderCheck, Project, ProjectSession, Task } from "@piomio/shared";
 import { freePort } from "@piomio/testkit";
 import { Hub, loadConfig } from "../src/index.ts";
 
@@ -116,5 +116,96 @@ describe("projects API", () => {
 
   it("taking a computer's permission back needs that computer", async () => {
     expect((await send("DELETE", `/api/machines/mach_nope/project-repos?path=${encodeURIComponent("/home/me/code")}`)).status).toBe(409);
+  });
+
+  describe("workflows over the API", () => {
+    let p: Project;
+    const json = async <T>(r: Response): Promise<T> => {
+      expect(r.status, await r.clone().text()).toBeLessThan(300);
+      return (await r.json()) as T;
+    };
+    const flow = { name: "Code then me", maxRounds: 2, stages: [{ id: "code", nodes: [{ id: "code", kind: "code" }] }, { id: "you", nodes: [{ id: "you", kind: "gate" }] }] };
+
+    beforeAll(async () => {
+      const dir = join(realpathSync(mkdtempSync(join(tmpdir(), "owl-papi-w-"))), "site");
+      mkdirSync(dir);
+      git(dir, "init", "-q", "-b", "main");
+      git(dir, "config", "user.email", "t@e.com");
+      git(dir, "config", "user.name", "T");
+      writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "site", version: "2.1.0" }));
+      git(dir, "add", "-A");
+      git(dir, "commit", "-q", "-m", "first");
+      p = await hub.projects.create({ name: "Flowsite", machine: "local", path: dir });
+    });
+
+    it("PATCH keeps a description and facts; info says what the repository says of itself", async () => {
+      const now = await json<Project>(await send("PATCH", `/api/projects/${p.id}`, { description: "The company site", meta: { links: [{ label: "Prod", url: "https://example.com" }], bogus: 1 } }));
+      expect(now).toMatchObject({ description: "The company site", meta: { links: [{ label: "Prod", url: "https://example.com" }] } });
+      expect((now.meta as Record<string, unknown>).bogus).toBeUndefined();
+      const info = await json<{ project: Project; detected: { version?: string; stack?: string[] }; stats: Record<string, number> }>(await get(`/api/projects/${p.id}/info`));
+      expect(info.detected).toMatchObject({ version: "2.1.0", stack: ["Node.js"] });
+      expect(info.stats).toEqual({ working: 0, needsYou: 0, done: 0, failed: 0 });
+    });
+
+    it("templates come in the reader's language, all valid", async () => {
+      const list = await json<Array<{ id: string; name: string; workflow: { stages: unknown[] } }>>(await fetch(`${base}/api/workflow-templates?project=${p.id}`, { headers: { ...headers, "x-piomio-locale": "ru" } }));
+      expect(list.map((x) => x.id)).toContain("classic-ci");
+      expect(list.find((x) => x.id === "code-review")?.name).toBe("Код + ревью");
+      for (const t of list) expect((await json<{ problems: unknown[] }>(await send("POST", `/api/projects/${p.id}/workflows/validate`, t.workflow))).problems, t.id).toEqual([]);
+    });
+
+    it("validate names the problems; POST, PUT and DELETE keep the project's list", async () => {
+      const v = await json<{ problems: Array<{ key: string }> }>(await send("POST", `/api/projects/${p.id}/workflows/validate`, { name: "x", maxRounds: 3, stages: [{ id: "s", nodes: [{ id: "ship", kind: "ship", ship: { pr: true, waitCi: true, merge: true } }] }] }));
+      expect(v.problems.map((x) => x.key)).toContain("noRemote");
+      const bad = await send("POST", `/api/projects/${p.id}/workflows`, { name: "", maxRounds: 3, stages: [] });
+      expect(bad.status).toBe(400);
+      let now = await json<Project>(await send("POST", `/api/projects/${p.id}/workflows`, { ...flow, id: "ignored" }));
+      expect(now.workflows?.map((w) => [w.id, !!w.isDefault])).toEqual([["code-then-me", true]]);
+      now = await json<Project>(await send("PUT", `/api/projects/${p.id}/workflows/code-then-me`, { ...flow, maxRounds: 4 }));
+      expect(now.workflows?.[0].maxRounds).toBe(4);
+      expect((await send("PUT", `/api/projects/${p.id}/workflows/nope`, flow)).status).toBe(404);
+      now = await json<Project>(await send("POST", `/api/projects/${p.id}/workflows`, { ...flow, name: "Spare" }));
+      now = await json<Project>(await send("DELETE", `/api/projects/${p.id}/workflows/spare`));
+      expect(now.workflows?.map((w) => w.id)).toEqual(["code-then-me"]);
+    });
+
+    it("draft: the quick model's broken answer is sent back once with its problems", async () => {
+      const asked: string[] = [];
+      const real = hub.workflowModel;
+      const answers = [
+        `{"workflow": {"name": "Bad", "maxRounds": 3, "stages": [{"id": "a", "nodes": [{"id": "r", "kind": "run", "commands": []}]}]}}`,
+        `Here: {"workflow": ${JSON.stringify({ ...flow, name: "From words" })}, "said": "Made it"}`,
+      ];
+      hub.workflowModel = { ask: async (prompt) => (asked.push(prompt), { text: answers.shift() ?? "", ref: "fake" }) };
+      try {
+        const r = await json<{ workflow: { name: string }; said?: string }>(await send("POST", `/api/projects/${p.id}/workflows/draft`, { text: "code, then I look" }));
+        expect(r).toMatchObject({ workflow: { name: "From words" }, said: "Made it" });
+        expect(asked).toHaveLength(2);
+        expect(asked[1]).toContain("run node has no commands");
+        answers.push("no json", "still none");
+        expect((await send("POST", `/api/projects/${p.id}/workflows/draft`, { text: "x" })).status).toBe(422);
+      } finally {
+        hub.workflowModel = real;
+      }
+    });
+
+    it("a task from the project's page goes through its workflow; the side column shows its stage; the person approves", async () => {
+      const t = await json<Task>(await send("POST", `/api/projects/${p.id}/tasks`, { goal: "Fix the footer" }));
+      expect(t.flow?.workflowId).toBe("code-then-me");
+      const waiting = async () => {
+        for (let i = 0; i < 150; i++) {
+          const s = (await json<ProjectSession[]>(await get("/api/projects/sessions"))).find((x) => x.id === t.id);
+          if (s?.stage?.status === "waiting") return s;
+          await new Promise((r) => setTimeout(r, 100));
+        }
+        throw new Error("the gate never waited");
+      };
+      expect((await waiting()).stage).toEqual({ title: "You decide", status: "waiting" });
+      expect((await send("POST", `/api/tasks/${t.id}/flow`, { action: "nope" })).status).toBe(400);
+      expect((await send("POST", `/api/tasks/${t.id}/flow`, { action: "skip", node: "code" })).status).toBe(409);
+      const done = await json<Task>(await send("POST", `/api/tasks/${t.id}/flow`, { action: "approve" }));
+      expect(done.status).toBe("done");
+      expect((await send("POST", `/api/projects/${p.id}/tasks`, { goal: "x", workflow: "nope" })).status).toBe(404);
+    });
   });
 });

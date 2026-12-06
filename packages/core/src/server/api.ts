@@ -8,7 +8,12 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { WebSocket } from "ws";
-import type { AgentDef, LibraryKind, ProjectSession, SpendPeriod, TaskStatus } from "@piomio/shared";
+import type { AgentDef, JobStatus, LibraryKind, ProjectSession, SpendPeriod, Task, TaskStatus } from "@piomio/shared";
+import { validateWorkflow } from "@piomio/shared";
+import { workflowTemplates } from "@piomio/shared/workflow-templates";
+import { cleanWorkflow } from "../projects/index.ts";
+import { draftWorkflow } from "../projects/draft.ts";
+import { FLOW_ACTIONS, stageLabel } from "../projects/workflow.ts";
 import { exactStarters, formatBrainRef, GROUP_MAX_MEMBERS, GROUP_MIN_MEMBERS, isWorkKind, LOCALES, parseBrainRef, SPEND_PERIODS, STARTER_MAX_LENGTH, STARTERS_MAX, type Locale, type ThinkingPatch } from "@piomio/shared";
 import { errorText, hubLocale, localizePluginValue, requestLocale, tFor } from "../i18n.ts";
 import type { Hub } from "../app.ts";
@@ -370,6 +375,28 @@ export async function registerApi(api: FastifyInstance, hub: Hub, opts: ApiOptio
   });
 
   // ----- projects (the Projects tab; made and set up in the chat, project_* tools) -----
+  /** Brain ids the hub has, for templates and drafts (claude-code, codex, …). */
+  const hubBrainIds = () => [...new Set(hub.brains.list().map((b) => b.brainId))];
+  /** Where a project task stands in its workflow, for the side column's dot (failed: it waits for the person). */
+  const sessionStage = (t: Task): ProjectSession["stage"] => {
+    const f = t.flow;
+    if (!f || f.at >= f.stages.length) return undefined;
+    const stage = f.stages[f.at];
+    const jobs = stage.nodes.map((n) => f.jobs[n.id]?.status ?? "pending");
+    const status: JobStatus = f.stopped || jobs.includes("failed") ? "failed" : jobs.includes("waiting") ? "waiting" : jobs.includes("running") ? "running" : "pending";
+    return { title: stageLabel(stage), status };
+  };
+  // The gallery: the popular ways to run agent work, in the reader's language, with the hub's brains (and the
+  // project's remote and run commands, given ?project=).
+  api.get("/api/workflow-templates", async (req) => {
+    const tr = tFor(requestLocale(req));
+    const p = hub.projects.get(String((req.query as { project?: string }).project ?? ""));
+    return workflowTemplates({ brains: hubBrainIds(), remote: p ? p.remote : true, run: p?.run ?? {} }).map((w) => {
+      const name = tr(`workflow.template.${w.id}.name`);
+      const description = tr(`workflow.template.${w.id}.description`);
+      return { id: w.id, name, description, workflow: { ...w, name, description } };
+    });
+  });
   api.get("/api/projects", async () => hub.projects.list());
   // The side column: each active project's open tasks, latest first, with the brain each thinks with (its session's,
   // else its agent's first).
@@ -379,7 +406,9 @@ export async function registerApi(api: FastifyInstance, hub: Hub, opts: ApiOptio
       if (p.archivedAt) continue;
       for (const t of hub.store.projectTasks(p.id, ["queued", "running", "waiting_approval", "waiting_input", "paused", "interrupted", "failed"])) {
         const ref = hub.store.activeSession(t.conversationId, t.agentId)?.brainRef ?? hub.agents.get(t.agentId)?.brains?.[0];
-        out.push({ id: t.id, projectId: p.id, title: t.title, status: t.status, ...(ref ? { brain: parseBrainRef(ref).brainId } : {}) });
+        if (t.kind === "stage") continue;
+        const stage = sessionStage(t);
+        out.push({ id: t.id, projectId: p.id, title: t.title, status: t.status, ...(ref ? { brain: parseBrainRef(ref).brainId } : {}), ...(stage ? { stage } : {}) });
       }
     }
     return out.sort((a, b) => (hub.store.getTask(b.id)?.updatedAt ?? "").localeCompare(hub.store.getTask(a.id)?.updatedAt ?? ""));
@@ -387,7 +416,67 @@ export async function registerApi(api: FastifyInstance, hub: Hub, opts: ApiOptio
   api.get("/api/projects/:id", async (req) => {
     const p = hub.projects.get((req.params as any).id);
     if (!p) throw new HttpError(404, "projects.notFound");
-    return { project: p, tasks: hub.store.projectTasks(p.id) };
+    // A workflow's nodes that run as tasks of their own (kind "stage") live inside their task's flow, not in the list.
+    return { project: p, tasks: hub.store.projectTasks(p.id).filter((t) => t.kind !== "stage") };
+  });
+  const mustProject = (req: FastifyRequest) => {
+    const p = hub.projects.get((req.params as { id: string }).id);
+    if (!p) throw new HttpError(404, "projects.notFound");
+    return p;
+  };
+  // The Info panel: what the person set, what the repository says of itself, and the tasks in four numbers.
+  api.get("/api/projects/:id/info", async (req) => {
+    const p = mustProject(req);
+    const info = await hub.projects.detect(p).catch(() => undefined);
+    const detected = info ? { ...(info.version ? { version: info.version } : {}), ...(info.repoUrl ? { repoUrl: info.repoUrl } : {}), ...(info.forge ? { forge: info.forge } : {}), ...(info.stack.length ? { stack: info.stack } : {}), ...(info.lastCommit ? { lastCommit: info.lastCommit } : {}) } : {};
+    const tasks = hub.store.projectTasks(p.id).filter((t) => t.kind !== "stage");
+    const n = (want: TaskStatus[]) => tasks.filter((t) => want.includes(t.status)).length;
+    return { project: p, detected, stats: { working: n(["queued", "running"]), needsYou: n(["waiting_input", "waiting_approval", "paused", "interrupted"]), done: n(["done"]), failed: n(["failed"]) } };
+  });
+  // The person's own changes to a project (the Info panel, the sheet): a setup list they set themselves runs without a card.
+  api.patch("/api/projects/:id", async (req) => {
+    const p = mustProject(req);
+    const b = (req.body ?? {}) as Record<string, unknown>;
+    const fields = ["name", "setup", "run", "instructions", "lead", "agents", "maxParallel", "description", "meta"] as const;
+    const patch = Object.fromEntries(fields.filter((k) => k in b).map((k) => [k, b[k]]));
+    let now = hub.projects.update(p.id, patch);
+    if ("setup" in patch && now.setup.length) now = hub.projects.approveSetup(now.id);
+    return now;
+  });
+  // Workflows: the builder saves them whole; the same is done in the chat with project_workflow_save.
+  api.post("/api/projects/:id/workflows/validate", async (req) => {
+    const p = mustProject(req);
+    return { problems: validateWorkflow(cleanWorkflow(req.body), { remote: p.remote, machine: p.machine }) };
+  });
+  api.post("/api/projects/:id/workflows/draft", async (req) => {
+    const p = mustProject(req);
+    const b = (req.body ?? {}) as { text?: unknown; workflow?: unknown };
+    const text = typeof b.text === "string" ? b.text.trim() : "";
+    if (!text) throw new HttpError(400, "projects.bad", { field: "text" });
+    return draftWorkflow(hub.workflowModel, p, text, { brains: hubBrainIds(), agents: hub.agents.list().map((a) => ({ id: a.id, name: a.name })) }, b.workflow);
+  });
+  api.post("/api/projects/:id/workflows", async (req) => {
+    const p = mustProject(req);
+    const body = { ...((req.body ?? {}) as Record<string, unknown>) };
+    delete body.id;
+    return hub.projects.saveWorkflow(p.id, body);
+  });
+  api.put("/api/projects/:id/workflows/:wid", async (req) => hub.projects.saveWorkflow(mustProject(req).id, req.body, { id: (req.params as { wid: string }).wid }));
+  api.delete("/api/projects/:id/workflows/:wid", async (req) => hub.projects.deleteWorkflow(mustProject(req).id, (req.params as { wid: string }).wid));
+  // A task from the project's page: the person's goal, through the workflow they picked (else the default).
+  api.post("/api/projects/:id/tasks", async (req) => {
+    const p = mustProject(req);
+    if (p.archivedAt) throw new HttpError(409, "projects.archived", { name: p.name });
+    const b = (req.body ?? {}) as { goal?: unknown; title?: unknown; workflow?: unknown; agent?: unknown };
+    const goal = typeof b.goal === "string" ? b.goal.trim() : "";
+    if (!goal) throw new HttpError(400, "task.goalRequired");
+    const flow = hub.runner.flows.runFor(p, typeof b.workflow === "string" ? b.workflow : undefined);
+    if ("error" in flow) throw new HttpError(404, "workflow.notFound");
+    const code = flow.stages.flatMap((s) => s.nodes).find((n) => n.kind === "code");
+    const named = typeof b.agent === "string" && hub.agents.get(b.agent) ? b.agent : undefined;
+    const agentId = named ?? (code?.agent && hub.agents.get(code.agent) ? code.agent : hub.settings.get().defaultAgent);
+    const title = typeof b.title === "string" && b.title.trim() ? b.title.trim() : goal;
+    return hub.runner.createTask({ agentId, goal, title: title.slice(0, 60), background: false, createdBy: "user", projectId: p.id, flow, ...(code?.thinking ? { thinking: code.thinking } : {}) });
   });
   // The person's own sheet: a folder picker on a computer, what adding a folder would do, then adding it. The same is
   // done in the chat with project_create (a card); a folder outside a paired computer's allowed ones goes in only
@@ -424,7 +513,7 @@ export async function registerApi(api: FastifyInstance, hub: Hub, opts: ApiOptio
   // ----- tasks -----
   api.get("/api/tasks", async (req) => {
     const q = req.query as { status?: string; limit?: string };
-    return hub.store.listTasks({ status: q.status ? (q.status.split(",") as TaskStatus[]) : undefined, limit: Math.min(Number(q.limit ?? 200), 1000) });
+    return hub.store.listTasks({ status: q.status ? (q.status.split(",") as TaskStatus[]) : undefined, limit: Math.min(Number(q.limit ?? 200), 1000) }).filter((t) => t.kind !== "stage");
   });
   api.post("/api/tasks", async (req) => {
     const b = (req.body ?? {}) as { goal?: string; title?: string; agentId?: string; background?: boolean };
@@ -437,6 +526,13 @@ export async function registerApi(api: FastifyInstance, hub: Hub, opts: ApiOptio
     const t = hub.store.getTask((req.params as any).id);
     if (!t) throw new HttpError(404, "task.notFound");
     return t;
+  });
+  // The person moves a project task along its workflow: rework, retry, skip, approve, finish.
+  api.post("/api/tasks/:id/flow", async (req) => {
+    const b = (req.body ?? {}) as { action?: unknown; node?: unknown; note?: unknown };
+    const action = FLOW_ACTIONS.find((a) => a === b.action);
+    if (!action) throw new HttpError(400, "projects.bad", { field: "action" });
+    return hub.runner.flows.act((req.params as { id: string }).id, action, { ...(typeof b.node === "string" ? { node: b.node } : {}), ...(typeof b.note === "string" ? { note: b.note } : {}) });
   });
   api.post("/api/tasks/:id/cancel", async (req) => hub.runner.cancelTask((req.params as any).id) ?? { error: "not found" });
   api.post("/api/tasks/:id/retry", async (req) => hub.runner.retryTask((req.params as any).id) ?? { error: "not found" });
