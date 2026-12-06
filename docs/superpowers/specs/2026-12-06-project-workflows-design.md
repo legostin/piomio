@@ -175,6 +175,20 @@ Templates pick brains the hub has (e.g. reviewer = a brain other than the coder'
 - The project page has a composer: "What should be done?" + workflow + agent → `POST /api/projects/:id/tasks`, no chat
   needed (the interface law still holds: the same can be said in any chat).
 
+## Triggers, schedules and agents (the person, 2026-12-07)
+
+- A trigger (`packages/core/src/signals/`: schedule, once, watch, heartbeat, event/webhook, plugin signals, Composio
+  events) gains `project?: { id: string; workflow?: string }` (TriggerInput: `project`, `workflow`; null clears). Its
+  wake then starts a **project task** (own branch + worktree, that workflow, the trigger's agent) instead of an
+  ordinary task; the goal is the trigger's prompt plus what came in (the signal's subject and data), as wakes carry
+  today. Examples: nightly "update dependencies" with "Classic CI"; a GitHub issue labelled bug → "Bugfix"; a failing
+  production webhook → "Hotfix". The trigger's agent needs access to the project.
+- `trigger_create`/`trigger_update` tool descriptions teach `project`/`workflow`; the core Triggers page's form gets a
+  project + workflow picker; the project page shows a **Runs** section listing the triggers that target it (name,
+  when in hub words, enabled) with "Add" opening the project's agent chat with a typed request.
+- Agents: any agent with access starts project tasks with a workflow, edits workflows and sets up such triggers in
+  chat; workflow nodes are agents of the team.
+
 ## Project info ("мета информация … в панели справа по кнопке инфо")
 
 - `Project.description` (what it is, a few lines), `Project.instructions` shown as **Working principles**, and
