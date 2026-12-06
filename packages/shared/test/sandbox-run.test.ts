@@ -4,10 +4,10 @@ import { describe, expect, it } from "vitest";
 import { spawnSync } from "node:child_process";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { sandboxRun } from "../src/sandbox-run.ts";
+import { ownBwrap, PIOMIO_BWRAP, sandboxRun, sandboxUnavailableReason } from "../src/sandbox-run.ts";
 
 const supported = process.platform === "darwin" || process.platform === "linux";
 // The sandbox's seccomp layer makes a user namespace inside bubblewrap's. Some Linux hosts refuse that whatever their
@@ -34,7 +34,7 @@ describe.skipIf(!supported)("sandboxRun", () => {
     expect(readFileSync(join(p.cwd, "out.txt"), "utf8").trim()).toBe("built");
   });
 
-  it("write outside is denied and reported", async () => {
+  it.skipIf(!nests)("write outside is denied and reported", async () => {
     const p = place();
     const r = await sandboxRun({ command: `echo x > ${join(p.outside, "bad.txt")}`, cwd: p.cwd, allowWrite: [p.cwd], denyRead: [], timeoutMs: 30_000 });
     expect(r.code).not.toBe(0);
@@ -70,7 +70,7 @@ describe.skipIf(!supported)("sandboxRun", () => {
     }
   });
 
-  it("without a proxy there is no network", async () => {
+  it.skipIf(!nests)("without a proxy there is no network", async () => {
     const p = place();
     const server: Server = createServer((_req, res) => res.end("reached"));
     await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
@@ -86,8 +86,9 @@ describe.skipIf(!supported)("sandboxRun", () => {
   it.skipIf(nests)("a host that refuses the sandbox's namespaces never runs the command", async () => {
     const p = place();
     const marker = join(p.cwd, "ran.txt");
-    const r = await sandboxRun({ command: `echo ran > ${marker}`, cwd: p.cwd, allowWrite: [p.cwd], denyRead: [], timeoutMs: 30_000 });
-    expect(r.code).not.toBe(0);
+    await expect(sandboxRun({ command: `echo ran > ${marker}`, cwd: p.cwd, allowWrite: [p.cwd], denyRead: [], timeoutMs: 30_000 })).rejects.toThrow(
+      /sandbox unavailable \((namespaces|missing)\)/,
+    );
     expect(existsSync(marker)).toBe(false);
   });
 
@@ -98,5 +99,31 @@ describe.skipIf(!supported)("sandboxRun", () => {
       sandboxRun({ command: `echo ran > ${marker}`, cwd: p.cwd, allowWrite: [p.cwd], denyRead: [], timeoutMs: 10_000 }, { available: () => false }),
     ).rejects.toThrow(/sandbox unavailable/);
     expect(existsSync(marker)).toBe(false);
+  });
+});
+
+describe("why the sandbox is unavailable", () => {
+  it("is read from the message, which crosses from a computer to the hub as text", () => {
+    expect(sandboxUnavailableReason("sandbox unavailable (missing): socat not installed")).toBe("missing");
+    expect(sandboxUnavailableReason("Error: sandbox unavailable (namespaces): apply-seccomp: …")).toBe("namespaces");
+    expect(sandboxUnavailableReason("sandbox unavailable (platform): win32 is not supported")).toBe("platform");
+    expect(sandboxUnavailableReason("sandbox unavailable (off): turned off")).toBe("off");
+    expect(sandboxUnavailableReason("the node went away")).toBeUndefined();
+  });
+});
+
+describe("Piomio's own bubblewrap", () => {
+  // On Ubuntu the installer puts a copy only Piomio's user may run, under an AppArmor profile that lets it make the
+  // user namespaces the sandbox needs: the sandbox takes that copy when it is there, the system's bwrap otherwise.
+  it("is used only when the installer put an executable there", () => {
+    expect(PIOMIO_BWRAP).toBe("/usr/local/lib/piomio/bwrap");
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "owl-bwrap-")));
+    const bwrap = join(dir, "bwrap");
+    expect(ownBwrap(bwrap)).toBeUndefined();
+    writeFileSync(bwrap, "#!/bin/sh\n");
+    chmodSync(bwrap, 0o644);
+    expect(ownBwrap(bwrap)).toBeUndefined();
+    chmodSync(bwrap, 0o750);
+    expect(ownBwrap(bwrap)).toBe(bwrap);
   });
 });
