@@ -1,7 +1,8 @@
 // The machines in the sidebar: closed, one line with a dot for each computer (and how many are at work); open, the hub's
 // computer and the paired ones, and under a busy one who works there and what they do right now. A row opens that
 // dialog, group chat or task. Kept current by "machines.activity". A machine with an update on offer (a server's hub, a
-// node or a hub replica older than the hub) has "Update" on its row, and a dot on the closed line.
+// node or a hub replica older than the hub) has "Update" on its row, and a dot on the closed line. The cup on a row keeps
+// that computer awake (AwakeButton); the hub's own computer's cup is on the closed line too.
 
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "wouter";
@@ -12,6 +13,7 @@ import { useStore } from "../lib/store";
 import { agentPath, groupPath } from "../lib/team";
 import { agents, ensureMachineActivity, machineActivity, session, team } from "../state/app";
 import { AgentAvatar } from "./AgentAvatar";
+import { AwakeButton } from "./AwakeButton";
 import { cx } from "./ui";
 import { t, type MessageKey } from "../i18n";
 import { api, errorText } from "../lib/api";
@@ -115,6 +117,7 @@ function MachineRow({ machine, byId, pathOf, onNavigate }: { machine: MachineAct
         <span className={cx("size-1.5 shrink-0 rounded-full", !machine.online ? "ring-1 ring-muted/60" : busy ? "live-dot" : "bg-success")} />
         <span className={cx("min-w-0 flex-1 truncate text-[13px]", machine.online ? "text-fg" : "text-muted")}>{machine.name}</span>
         <UpdateButton key={`${machine.update}:${!!machine.updating}`} machine={machine} />
+        <AwakeButton machine={machine} />
       </div>
       {machine.work.map((w) => (
         <WorkRow key={`${w.conversationId}:${w.agentId}`} work={w} agent={byId.get(w.agentId)} href={pathOf(w)} onNavigate={onNavigate} />
@@ -142,26 +145,31 @@ export function MachinesBlock({ onNavigate }: { onNavigate?: () => void }) {
 
   const working = list.reduce((n, m) => n + atWork(m), 0);
   const update = list.some((m) => m.update && !m.updating);
+  // The hub's own computer's cup stays on the closed line, so it is always at hand.
+  const self = list.find((m) => m.id === "local");
   return (
     <section aria-label={t("nav.machines")} className="max-h-[40%] shrink-0 overflow-y-auto px-2 pb-1">
-      <button
-        type="button"
-        onClick={() => setMachinesOpen(!open)}
-        aria-expanded={open}
-        className="press flex w-full items-center gap-2 rounded-xl py-1 pr-2.5 pl-3 text-left text-[12px] font-medium text-muted hover:bg-row-hover hover:text-fg"
-      >
-        <span>{t("nav.machines")}</span>
-        {!open && (
-          <span className="flex items-center gap-1" aria-hidden>
-            {list.map((m) => (
-              <span key={m.id} title={m.name} className={cx("size-1.5 rounded-full", !m.online ? "ring-1 ring-muted/60" : atWork(m) ? "live-dot" : "bg-success")} />
-            ))}
-          </span>
-        )}
-        <span className="min-w-0 flex-1 truncate text-right">{!open && working > 0 ? t("machines.working", { n: working }) : ""}</span>
-        {!open && update && <span className="size-1.5 shrink-0 rounded-full bg-info" title={t("machines.update")} />}
-        <ChevronRight className={cx("size-3.5 shrink-0 transition-transform", open && "rotate-90")} />
-      </button>
+      <div className="flex items-center">
+        <button
+          type="button"
+          onClick={() => setMachinesOpen(!open)}
+          aria-expanded={open}
+          className="press flex min-w-0 flex-1 items-center gap-2 rounded-xl py-1 pr-2.5 pl-3 text-left text-[12px] font-medium text-muted hover:bg-row-hover hover:text-fg"
+        >
+          <span>{t("nav.machines")}</span>
+          {!open && (
+            <span className="flex items-center gap-1" aria-hidden>
+              {list.map((m) => (
+                <span key={m.id} title={m.name} className={cx("size-1.5 rounded-full", !m.online ? "ring-1 ring-muted/60" : atWork(m) ? "live-dot" : "bg-success")} />
+              ))}
+            </span>
+          )}
+          <span className="min-w-0 flex-1 truncate text-right">{!open && working > 0 ? t("machines.working", { n: working }) : ""}</span>
+          {!open && update && <span className="size-1.5 shrink-0 rounded-full bg-info" title={t("machines.update")} />}
+          <ChevronRight className={cx("size-3.5 shrink-0 transition-transform", open && "rotate-90")} />
+        </button>
+        {!open && self && <AwakeButton machine={self} className="mr-1" />}
+      </div>
       {open && (
         <ul className="flex flex-col gap-0.5">
           {list.map((m) => (

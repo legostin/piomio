@@ -1442,6 +1442,10 @@ export interface MachineActivity {
   update?: string;
   /** That update is under way. */
   updating?: boolean;
+  /** Kept from sleeping (the cup): until `until` (ms since the epoch), or until turned off when it has none. */
+  awake?: { until?: number };
+  /** The cup can be offered: the hub's computer on a known system, or a machine online. */
+  canAwake?: boolean;
 }
 
 // ---------- Machines: brain setup, keys and spend (docs/superpowers/specs/2026-10-30-cluster-design.md) ----------
