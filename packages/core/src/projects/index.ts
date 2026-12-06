@@ -6,8 +6,10 @@
 import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, isAbsolute } from "node:path";
-import type { FolderCheck, Locale, MachineInfo, Project, Task } from "@piomio/shared";
-import { newId, nowIso, RpcCodes } from "@piomio/shared";
+import type { FolderCheck, Locale, MachineInfo, Project, ProjectMeta, ShipOptions, Task, Workflow, WorkflowNode, WorkflowStage } from "@piomio/shared";
+import { newId, nowIso, parseThinkingChoice, RpcCodes, validateWorkflow, WORKFLOW_NODE_KINDS } from "@piomio/shared";
+import type { Check, MergeMethod, PullRequest, RepoInfo } from "@piomio/shared/repo-flow";
+import { ciLog, deleteRemoteBranch, LOG_TAIL, prChecks, prCreate, prView, repoDiff, repoHead, repoInfo, repoMerge, repoPush, tail } from "@piomio/shared/repo-flow";
 import { folderPreview, listFolders, type FolderList } from "@piomio/shared/folders";
 import { branchesState, initRepo, repoCommit, repoDetect, worktreeAdd, worktreeRemove } from "@piomio/shared/repo";
 import type { SandboxRunResult, SandboxRunSpec } from "@piomio/shared/sandbox-run";
@@ -92,7 +94,148 @@ type Checked = FolderCheck & { error?: LocalizedError };
 
 const isOld = (e: unknown) => (e as { code?: unknown })?.code === RpcCodes.MethodNotFound;
 
-type Patch = Partial<Pick<Project, "name" | "setup" | "run" | "instructions" | "lead" | "agents" | "maxParallel">>;
+type Patch = Partial<Pick<Project, "name" | "setup" | "run" | "instructions" | "lead" | "agents" | "maxParallel" | "description" | "meta">>;
+
+/** One command of a workflow's run node, as it went. */
+export interface CommandRun {
+  command: string;
+  code: number;
+  output: string;
+  timedOut: boolean;
+  violations: string[];
+}
+
+/** How long one command of a workflow's run node may take. */
+export const RUN_TIMEOUT_MS = 30 * 60_000;
+
+const str = (v: unknown, max: number): string | undefined => (typeof v === "string" && v.trim() ? v.trim().slice(0, max) : undefined);
+const httpUrl = (v: unknown): string | undefined => {
+  const s = str(v, 2000);
+  return s && /^https?:\/\/\S+$/i.test(s) ? s : undefined;
+};
+
+/** The person's (or an agent's) project facts, only the known fields and sane sizes. */
+export function cleanMeta(v: unknown): ProjectMeta {
+  if (v === null || v === undefined) return {};
+  if (typeof v !== "object" || Array.isArray(v)) throw bad("meta");
+  const o = v as Record<string, unknown>;
+  const out: ProjectMeta = {};
+  const version = str(o.version, 60);
+  if (version) out.version = version;
+  const repoUrl = httpUrl(o.repoUrl);
+  if (o.repoUrl !== undefined && o.repoUrl !== "" && !repoUrl) throw bad("meta");
+  if (repoUrl) out.repoUrl = repoUrl;
+  if (Array.isArray(o.stack)) out.stack = o.stack.flatMap((x) => (str(x, 40) ? [str(x, 40)!] : [])).slice(0, 20);
+  if (Array.isArray(o.links)) {
+    out.links = o.links.slice(0, 20).flatMap((l) => {
+      const label = str((l as { label?: unknown })?.label, 80);
+      const url = httpUrl((l as { url?: unknown })?.url);
+      return label && url ? [{ label, url }] : [];
+    });
+  }
+  if (o.notes && typeof o.notes === "object" && !Array.isArray(o.notes)) {
+    const notes = Object.entries(o.notes as Record<string, unknown>).slice(0, 30).flatMap(([k, val]) => (str(k, 60) && str(val, 1000) ? [[str(k, 60)!, str(val, 1000)!] as const] : []));
+    if (notes.length) out.notes = Object.fromEntries(notes);
+  }
+  for (const k of ["stack", "links"] as const) if (out[k] && !out[k]!.length) delete out[k];
+  return out;
+}
+
+function cleanShip(o: Record<string, unknown>): ShipOptions {
+  const m = o.method;
+  return { pr: o.pr === true, waitCi: o.waitCi === true, merge: o.merge === true, ...(m === "merge" || m === "squash" || m === "rebase" ? { method: m } : {}) };
+}
+
+/** A workflow as given (by the builder, an agent, the quick model): only its known fields, the right types. */
+export function cleanWorkflow(v: unknown): Workflow {
+  if (!v || typeof v !== "object" || Array.isArray(v)) throw bad("workflow");
+  const o = v as Record<string, unknown>;
+  if (!Array.isArray(o.stages)) throw bad("workflow");
+  const node = (n: unknown): WorkflowNode => {
+    if (!n || typeof n !== "object") throw bad("workflow");
+    const x = n as Record<string, unknown>;
+    const kind = WORKFLOW_NODE_KINDS.find((k) => k === x.kind);
+    if (!kind) throw bad("workflow");
+    const thinking = parseThinkingChoice(x.thinking);
+    const commands = Array.isArray(x.commands) ? x.commands.flatMap((c) => (str(c, 2000) ? [str(c, 2000)!] : [])).slice(0, 20) : undefined;
+    return {
+      id: String(x.id ?? "").trim(),
+      kind,
+      ...(str(x.title, 80) ? { title: str(x.title, 80) } : {}),
+      ...(str(x.agent, 80) ? { agent: str(x.agent, 80) } : {}),
+      ...(thinking ? { thinking } : {}),
+      ...(str(x.prompt, 8000) ? { prompt: str(x.prompt, 8000) } : {}),
+      ...(commands?.length ? { commands } : kind === "run" ? { commands: [] } : {}),
+      ...(x.allowFailure === true ? { allowFailure: true } : {}),
+      ...(str(x.onFail, 40) ? { onFail: str(x.onFail, 40) } : {}),
+      ...(kind === "ship" && x.ship && typeof x.ship === "object" ? { ship: cleanShip(x.ship as Record<string, unknown>) } : {}),
+    };
+  };
+  const stages: WorkflowStage[] = o.stages.map((st) => {
+    if (!st || typeof st !== "object" || !Array.isArray((st as { nodes?: unknown }).nodes)) throw bad("workflow");
+    const x = st as Record<string, unknown>;
+    return { id: String(x.id ?? "").trim(), ...(str(x.title, 80) ? { title: str(x.title, 80) } : {}), nodes: (x.nodes as unknown[]).map(node) };
+  });
+  const rounds = Number(o.maxRounds ?? 3);
+  return {
+    id: typeof o.id === "string" ? o.id.trim() : "",
+    name: typeof o.name === "string" ? o.name.trim().slice(0, 80) : "",
+    ...(str(o.description, 2000) ? { description: str(o.description, 2000) } : {}),
+    stages,
+    maxRounds: Number.isFinite(rounds) ? rounds : 3,
+    ...(o.isDefault === true ? { isDefault: true } : {}),
+    ...(str(o.template, 40) ? { template: str(o.template, 40) } : {}),
+  };
+}
+
+const CYRILLIC_ID: Record<string, string> = {
+  а: "a", б: "b", в: "v", г: "g", д: "d", е: "e", ё: "e", ж: "zh", з: "z", и: "i", й: "y", к: "k", л: "l", м: "m", н: "n",
+  о: "o", п: "p", р: "r", с: "s", т: "t", у: "u", ф: "f", х: "h", ц: "ts", ч: "ch", ш: "sh", щ: "sch", ъ: "", ы: "y", ь: "",
+  э: "e", ю: "yu", я: "ya",
+};
+
+/** A workflow's id from its name ("Classic CI" → classic-ci), unique among `taken`. */
+export function workflowId(name: string, taken: string[]): string {
+  const base =
+    [...name.toLowerCase()]
+      .map((c) => CYRILLIC_ID[c] ?? c)
+      .join("")
+      .normalize("NFKD")
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 28)
+      .replace(/-+$/, "") || "workflow";
+  if (!taken.includes(base)) return base;
+  for (let i = 2; ; i++) if (!taken.includes(`${base}-${i}`)) return `${base}-${i}`;
+}
+
+/** Workflow problems in English, for an agent's tool result. */
+export function problemsText(problems: ReturnType<typeof validateWorkflow>): string {
+  const what: Record<string, string> = {
+    noStages: "it has no stages",
+    tooManyStages: "too many stages (at most {max})",
+    emptyStage: "a stage has no nodes",
+    tooManyNodes: "too many nodes in one stage (at most {max})",
+    badId: "an id is not 1–32 of a-z, 0-9 and -",
+    duplicateId: "an id is used twice",
+    twoWriters: "two nodes that change files (code/agent) in one stage",
+    alone: "a ship node needs a stage of its own",
+    twoShips: "a workflow ships once: one ship node at most",
+    needsPr: "a ship node that waits for CI needs pr: true",
+    noRemote: "the repository has no remote: a ship node cannot open a PR or wait for CI (it can merge locally)",
+    noCommands: "a run node has no commands",
+    badOnFail: "onFail must name this or an earlier stage, or \"stop\"",
+    rounds: "maxRounds must be 1–{max}",
+    noName: "it has no name",
+  };
+  return problems
+    .map((p) => {
+      const where = [p.stage ? `stage ${p.stage}` : "", p.node ? `node ${p.node}` : ""].filter(Boolean).join(", ");
+      const say = (what[p.key] ?? p.key).replace(/\{(\w+)\}/g, (_, k) => String(p.params?.[k] ?? ""));
+      return `- ${where ? `${where}: ` : ""}${say}`;
+    })
+    .join("\n");
+}
 
 const bad = (field: string) => new LocalizedError("projects.bad", { field }, 400);
 
@@ -127,6 +270,11 @@ function cleanPatch(patch: Patch): Patch {
     if (!Number.isInteger(patch.maxParallel) || patch.maxParallel < 1 || patch.maxParallel > MAX_PARALLEL) throw bad("maxParallel");
     out.maxParallel = patch.maxParallel;
   }
+  if (patch.description !== undefined) {
+    if (typeof patch.description !== "string" || patch.description.length > 4000) throw bad("description");
+    out.description = patch.description.trim();
+  }
+  if (patch.meta !== undefined) out.meta = cleanMeta(patch.meta);
   return out;
 }
 
@@ -320,7 +468,7 @@ export class Projects {
    * A folder made a project. A folder outside what its paired computer allows is added there first, only with
    * `allow` (the person's yes); a plain folder (or a repository without a commit) is made one, only with `init`.
    */
-  async create(o: { name?: string; machine?: string; path: string; init?: boolean; allow?: boolean }): Promise<Project> {
+  async create(o: { name?: string; machine?: string; path: string; init?: boolean; allow?: boolean; agents?: string[] }): Promise<Project> {
     const c = await this.examine(o);
     if (c.kind === "refused") throw c.error!;
     if (c.project) throw new LocalizedError("projects.exists", { name: c.project.name }, 409);
@@ -346,6 +494,7 @@ export class Projects {
       remote: found.remote,
       setup: [],
       run: {},
+      ...(o.agents?.length ? { agents: [...new Set(o.agents.filter(Boolean))] } : {}),
       maxParallel: DEFAULT_PARALLEL,
       createdAt: now,
       updatedAt: now,
@@ -370,8 +519,147 @@ export class Projects {
     const p = { ...this.must(id), ...cleanPatch(patch), updatedAt: nowIso() };
     if (p.lead === "") delete p.lead;
     if (p.instructions === "") delete p.instructions;
+    if (p.description === "") delete p.description;
+    if (p.meta && !Object.keys(p.meta).length) delete p.meta;
     this.store.put(p);
     return this.emit(p);
+  }
+
+  /** An agent may see and use the project: it is on the project's list, or the project has none (made before access). */
+  canUse(p: Pick<Project, "agents">, agentId: string): boolean {
+    return !p.agents?.length || p.agents.includes(agentId);
+  }
+
+  /**
+   * A workflow saved whole: checked (validateWorkflow), its id kept when it names one of the project's (else made from
+   * its name), and at most one default (the first saved is the default). Refused with the problems in English.
+   */
+  saveWorkflow(id: string, raw: unknown, o: { id?: string } = {}): Project {
+    const p = this.must(id);
+    const w = cleanWorkflow(raw);
+    const problems = validateWorkflow(w, { remote: p.remote });
+    if (problems.length) throw new LocalizedError("workflow.invalid", { problems: problemsText(problems) }, 400);
+    const list = [...(p.workflows ?? [])];
+    const wantId = o.id ?? w.id;
+    const at = wantId ? list.findIndex((x) => x.id === wantId) : -1;
+    if (o.id && at < 0) throw new LocalizedError("workflow.notFound", undefined, 404);
+    w.id = at >= 0 ? list[at].id : workflowId(w.name, list.map((x) => x.id));
+    if (at >= 0) list[at] = w;
+    else list.push(w);
+    if (w.isDefault) for (const x of list) if (x !== w) delete x.isDefault;
+    if (!list.some((x) => x.isDefault)) list[0].isDefault = true;
+    const next = { ...p, workflows: list.map((x) => (x.isDefault ? x : (({ isDefault: _, ...rest }) => rest)(x))), updatedAt: nowIso() };
+    this.store.put(next);
+    return this.emit(next);
+  }
+
+  deleteWorkflow(id: string, wid: string): Project {
+    const p = this.must(id);
+    const list = (p.workflows ?? []).filter((x) => x.id !== wid);
+    if (list.length === (p.workflows ?? []).length) throw new LocalizedError("workflow.notFound", undefined, 404);
+    if (list.length && !list.some((x) => x.isDefault)) list[0] = { ...list[0], isDefault: true };
+    const next: Project = { ...p, updatedAt: nowIso() };
+    if (list.length) next.workflows = list;
+    else delete next.workflows;
+    this.store.put(next);
+    return this.emit(next);
+  }
+
+  // ----- a workflow's steps on the project's computer (projects/workflow.ts) -----
+
+  private async there<T>(p: Project, local: () => Promise<T>, method: string, params: unknown, timeoutMs = 120_000): Promise<T> {
+    if (this.isLocal(p)) return local();
+    try {
+      return await this.h.call<T>(p.machine, method, params, timeoutMs);
+    } catch (e) {
+      if (isOld(e)) throw this.older(p.machine);
+      throw e;
+    }
+  }
+
+  /** A run node's commands (names from Project.run become their commands), in the worktree's sandbox, in order. */
+  async run(task: Pick<Task, "worktree">, p: Project, commands: string[]): Promise<CommandRun[]> {
+    const list = commands.map((c) => p.run[c] ?? c);
+    const worktree = task.worktree!;
+    const cache = cacheDir(worktree);
+    const local = this.isLocal(p);
+    if (!local) return (await this.there<{ results: CommandRun[] }>(p, async () => ({ results: [] }), "repo.run", { worktree, commands: list, allowWrite: [worktree, cache], env: cacheEnv(cache), timeoutMs: RUN_TIMEOUT_MS }, list.length * (RUN_TIMEOUT_MS + 60_000))).results;
+    mkdirSync(cache, { recursive: true });
+    const run = this.h.sandboxRun ?? (await import("@piomio/shared/sandbox-run")).sandboxRun;
+    const out: CommandRun[] = [];
+    for (const command of list) {
+      const r = await run({
+        command,
+        cwd: worktree,
+        allowWrite: [worktree, cache],
+        denyRead: privateDirs(this.h.home ?? homedir()),
+        ...(this.h.proxy?.() ? { proxy: this.h.proxy!() } : {}),
+        timeoutMs: RUN_TIMEOUT_MS,
+        env: cacheEnv(cache),
+      });
+      out.push({ command, code: r.code, output: tail(r.output, LOG_TAIL), timedOut: r.timedOut, violations: r.violations.slice(0, 10) });
+      if (r.code !== 0) break;
+    }
+    return out;
+  }
+
+  /** Tests and the hub's own wiring: the sandbox a run node uses on the hub's own computer. */
+  useSandbox(run: ProjectHost["sandboxRun"]): void {
+    this.h.sandboxRun = run;
+  }
+
+  async push(task: Pick<Task, "worktree" | "branch">, p: Project): Promise<void> {
+    const o = { worktree: task.worktree!, branch: task.branch! };
+    await this.there(p, () => repoPush(o), "repo.push", o);
+  }
+
+  async prView(task: Pick<Task, "worktree">, p: Project, pr: string | number): Promise<PullRequest | undefined> {
+    const o = { worktree: task.worktree!, pr };
+    if (this.isLocal(p)) return prView(o);
+    return (await this.there<{ pr: PullRequest | null }>(p, async () => ({ pr: null }), "repo.prView", o)).pr ?? undefined;
+  }
+
+  async prCreate(task: Pick<Task, "worktree" | "branch">, p: Project, o: { title: string; body: string }): Promise<PullRequest & { created: boolean }> {
+    const a = { worktree: task.worktree!, base: p.baseBranch, branch: task.branch!, title: o.title, body: o.body };
+    return this.there(p, () => prCreate(a), "repo.prCreate", a);
+  }
+
+  async prChecks(task: Pick<Task, "worktree">, p: Project, pr: number): Promise<{ checks: Check[]; none?: true }> {
+    const o = { worktree: task.worktree!, pr };
+    return this.there(p, () => prChecks(o), "repo.prChecks", o);
+  }
+
+  async ciLog(task: Pick<Task, "worktree">, p: Project, runs: string[]): Promise<string> {
+    const o = { worktree: task.worktree!, runs };
+    if (this.isLocal(p)) return ciLog(o);
+    return (await this.there<{ log: string }>(p, async () => ({ log: "" }), "repo.ciLog", o, 300_000)).log;
+  }
+
+  async merge(task: Pick<Task, "worktree" | "branch">, p: Project, o: { method?: MergeMethod; pr?: number; head?: string; message?: string }): Promise<{ merged: true; commit?: string; already?: true }> {
+    const a = { repo: p.path, worktree: task.worktree!, branch: task.branch!, base: p.baseBranch, ...o };
+    return this.there(p, () => repoMerge(a), "repo.merge", a);
+  }
+
+  async deleteRemote(task: Pick<Task, "worktree" | "branch">, p: Project): Promise<void> {
+    const o = { worktree: task.worktree!, branch: task.branch! };
+    await this.there(p, () => deleteRemoteBranch(o), "repo.deleteRemote", o).catch(() => undefined);
+  }
+
+  async diff(task: Pick<Task, "worktree">, p: Project): Promise<{ stat: string; diff: string; head: string }> {
+    const o = { worktree: task.worktree!, base: p.baseBranch };
+    return this.there(p, () => repoDiff(o), "repo.diff", o);
+  }
+
+  async head(task: Pick<Task, "worktree">, p: Project): Promise<string> {
+    const o = { worktree: task.worktree! };
+    if (this.isLocal(p)) return repoHead(o.worktree);
+    return (await this.there<{ head: string }>(p, async () => ({ head: "" }), "repo.head", o)).head;
+  }
+
+  /** What the Info panel shows detected from the repository (its computer must be reachable). */
+  async detect(p: Project): Promise<RepoInfo> {
+    const o = { repo: p.path, base: p.baseBranch };
+    return this.there(p, () => repoInfo(o), "repo.info", o, 30_000);
   }
 
   /** The person said yes to this setup list: it runs in new worktrees until the list changes. */

@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import type { MachineInfo, Project, Task } from "@piomio/shared";
+import type { MachineInfo, Project, Task, Workflow } from "@piomio/shared";
 import { RpcCodes } from "@piomio/shared";
 import type { SandboxRunResult, SandboxRunSpec } from "@piomio/shared/sandbox-run";
 import { openDb } from "../src/db.ts";
@@ -461,5 +461,106 @@ describe("the projects table", () => {
 describe("projects in a cluster", () => {
   it("every replica has the projects: the table is shared (tasks name their project)", () => {
     expect(MAIN_TABLES).toContainEqual({ name: "projects", pk: ["id"] });
+  });
+});
+
+describe("a project's workflows, description, facts and agents", () => {
+  const ship = (o: Partial<Workflow> = {}): Workflow => ({
+    id: "",
+    name: "Classic CI",
+    maxRounds: 3,
+    stages: [
+      { id: "code", nodes: [{ id: "code", kind: "code", thinking: { brain: "claude-code", model: "opus", effort: "high" } }] },
+      { id: "checks", nodes: [{ id: "checks", kind: "run", commands: ["test"] }] },
+      { id: "ship", nodes: [{ id: "ship", kind: "ship", ship: { pr: false, waitCi: false, merge: true } }] },
+    ],
+    ...o,
+  });
+
+  it("saves a whole workflow with an id from its name, one default, and refuses one with problems", async () => {
+    const s = setup();
+    const p = await s.projects.create({ name: "Site", machine: "local", path: s.dir });
+    const a = s.projects.saveWorkflow(p.id, { ...ship(), junk: 1, stages: ship().stages.map((st) => ({ ...st, extra: true })) });
+    expect(a.workflows).toHaveLength(1);
+    expect(a.workflows![0]).toMatchObject({ id: "classic-ci", name: "Classic CI", isDefault: true });
+    expect(a.workflows![0]).not.toHaveProperty("junk");
+    expect(a.workflows![0].stages[0]).not.toHaveProperty("extra");
+    const b = s.projects.saveWorkflow(p.id, ship({ name: "Classic CI", isDefault: true }));
+    expect(b.workflows!.map((w) => [w.id, !!w.isDefault])).toEqual([["classic-ci", false], ["classic-ci-2", true]]);
+    // Saved again by its id: replaced in place.
+    const c = s.projects.saveWorkflow(p.id, { ...b.workflows![0], name: "Renamed" }, { id: "classic-ci" });
+    expect(c.workflows!.map((w) => w.name)).toEqual(["Renamed", "Classic CI"]);
+    expect(() => s.projects.saveWorkflow(p.id, ship(), { id: "nope" })).toThrow(expect.objectContaining({ key: "workflow.notFound" }));
+    // A repository without a remote has no pull requests.
+    const bad = { ...ship(), stages: [...ship().stages.slice(0, 2), { id: "ship", nodes: [{ id: "ship", kind: "ship", ship: { pr: true, waitCi: true, merge: true, method: "squash", junk: 1 } }] }] };
+    expect(() => s.projects.saveWorkflow(p.id, bad)).toThrow(expect.objectContaining({ key: "workflow.invalid", params: { problems: expect.stringContaining("no remote") } }));
+    expect(() => s.projects.saveWorkflow(p.id, { name: "x" })).toThrow(expect.objectContaining({ key: "projects.bad" }));
+    // Deleting the default makes the next one the default; deleting the last leaves none (Quick).
+    const d = s.projects.deleteWorkflow(p.id, "classic-ci-2");
+    expect(d.workflows!.map((w) => [w.id, !!w.isDefault])).toEqual([["classic-ci", true]]);
+    expect(s.projects.deleteWorkflow(p.id, "classic-ci").workflows).toBeUndefined();
+    expect(() => s.projects.deleteWorkflow(p.id, "classic-ci")).toThrow(expect.objectContaining({ key: "workflow.notFound" }));
+    // Kept in the table.
+    s.projects.saveWorkflow(p.id, ship());
+    expect(new ProjectStore(s.db).get(p.id)?.workflows?.[0].stages[1].nodes[0]).toEqual({ id: "checks", kind: "run", commands: ["test"] });
+  });
+
+  it("description and facts change with update; facts keep only known fields", async () => {
+    const s = setup();
+    const p = await s.projects.create({ name: "Site", machine: "local", path: s.dir });
+    const u = s.projects.update(p.id, { description: " A shop. ", meta: { version: "2.0", repoUrl: "https://github.com/me/site", stack: ["TS", ""], links: [{ label: "Prod", url: "https://site.example" }, { label: "x", url: "ftp://x" }], notes: { owner: "me" }, junk: 1 } as any });
+    expect(u).toMatchObject({ description: "A shop.", meta: { version: "2.0", repoUrl: "https://github.com/me/site", stack: ["TS"], links: [{ label: "Prod", url: "https://site.example" }], notes: { owner: "me" } } });
+    expect(u.meta).not.toHaveProperty("junk");
+    expect(new ProjectStore(s.db).get(p.id)).toMatchObject({ description: "A shop.", meta: { version: "2.0" } });
+    expect(() => s.projects.update(p.id, { meta: { repoUrl: "javascript:alert(1)" } })).toThrow(expect.objectContaining({ key: "projects.bad" }));
+    const cleared = s.projects.update(p.id, { description: "", meta: {} });
+    expect(cleared.description).toBeUndefined();
+    expect(cleared.meta).toBeUndefined();
+  });
+
+  it("agents with access: the ones it was made with; a project made before access is open to all", async () => {
+    const s = setup();
+    const p = await s.projects.create({ name: "Site", machine: "local", path: s.dir, agents: ["assistant", "dev", "assistant"] });
+    expect(p.agents).toEqual(["assistant", "dev"]);
+    expect(s.projects.canUse(p, "dev")).toBe(true);
+    expect(s.projects.canUse(p, "writer")).toBe(false);
+    expect(s.projects.canUse({ agents: undefined }, "writer")).toBe(true);
+  });
+
+  it("a run node's commands: names from run become their commands, in the sandbox, stopping at the first failure", async () => {
+    const s = setup({ run: async (spec) => (spec.command === "npm test" ? { code: 1, output: "x".repeat(30_000), timedOut: false, violations: [] } : { code: 0, output: "ok", timedOut: false, violations: [] }) });
+    const p = s.projects.update((await s.projects.create({ name: "Site", machine: "local", path: s.dir })).id, { run: { test: "npm test" } });
+    const wt = join(s.dataDir, "worktrees", p.id, "t1");
+    mkdirSync(wt, { recursive: true });
+    const r = await s.projects.run({ worktree: wt }, p, ["npm run lint", "test", "npm run build"]);
+    expect(r.map((x) => [x.command, x.code])).toEqual([["npm run lint", 0], ["npm test", 1]]);
+    expect(r[1].output.length).toBeLessThanOrEqual(20_001);
+    expect(s.runs.map((x) => x.command)).toEqual(["npm run lint", "npm test"]);
+    expect(s.runs[0]).toMatchObject({ cwd: wt, allowWrite: [wt, join(dirname(wt), ".cache")] });
+    expect(s.runs[0].denyRead.length).toBeGreaterThan(0);
+  });
+
+  it("on a paired computer the steps go through repo.*", async () => {
+    const s = setup({
+      call: async (_m, method) => {
+        if (method === "repo.detect") return { root: "/home/me/code/app", baseBranch: "main", remote: true, dirty: false };
+        if (method === "repo.run") return { results: [{ command: "npm test", code: 0, output: "ok", timedOut: false, violations: [] }] };
+        if (method === "repo.prView") return { pr: null };
+        if (method === "repo.info") return { stack: ["Go"] };
+        return {};
+      },
+    });
+    const p = s.projects.update((await s.projects.create({ name: "App", machine: "PC", path: "/home/me/code/app" })).id, { run: { test: "npm test" } });
+    const t = { worktree: "/home/me/piomio/projects/x/t1", branch: "piomio/a-0001" };
+    expect(await s.projects.run(t, p, ["test"])).toEqual([{ command: "npm test", code: 0, output: "ok", timedOut: false, violations: [] }]);
+    expect(await s.projects.prView(t, p, "piomio/a-0001")).toBeUndefined();
+    await s.projects.push(t, p);
+    expect(await s.projects.detect(p)).toEqual({ stack: ["Go"] });
+    expect(s.calls.filter((c) => c.method !== "repo.detect").map((c) => [c.method, c.params])).toEqual([
+      ["repo.run", { worktree: t.worktree, commands: ["npm test"], allowWrite: [t.worktree, "/home/me/piomio/projects/x/.cache"], env: expect.any(Object), timeoutMs: 30 * 60_000 }],
+      ["repo.prView", { worktree: t.worktree, pr: "piomio/a-0001" }],
+      ["repo.push", { worktree: t.worktree, branch: "piomio/a-0001" }],
+      ["repo.info", { repo: "/home/me/code/app", base: "main" }],
+    ]);
   });
 });

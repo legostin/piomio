@@ -42,6 +42,8 @@ export default {
   "projects.runApproval": "Команды «{name}» (выполняются от вашего имени, без песочницы):\n{commands}",
   "projects.endedWithoutTerminal": "Завершена: задачи проектов больше не работают в терминале. Её работа — в её ветке.",
   "projects.notProjectTask": "Это задача не из проекта",
+  "workflow.invalid": "Воркфлоу нельзя сохранить:\n{problems}",
+  "workflow.notFound": "В этом проекте нет такого воркфлоу",
 
   // auth
   "auth.required": "Требуется вход",

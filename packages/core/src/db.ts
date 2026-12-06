@@ -227,6 +227,12 @@ const MIGRATIONS: string[] = [
   create index tasks_project on tasks(project_id);`,
   // An archived project (projects/): out of the list, back on Restore.
   `alter table projects add column archived_at text;`,
+  // Project workflows (projects/workflow.ts): a project's pipelines, what it is and its detected/set facts (JSON), and
+  // each task's way through its workflow (JSON).
+  `alter table projects add column workflows text;
+  alter table projects add column description text;
+  alter table projects add column meta text;
+  alter table tasks add column flow text;`,
 ];
 
 /**

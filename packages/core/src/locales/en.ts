@@ -43,6 +43,8 @@ export default {
   "projects.runApproval": "Commands for “{name}” (they run as you, not sandboxed):\n{commands}",
   "projects.endedWithoutTerminal": "Ended: project tasks no longer run in a terminal. Its work is on its branch.",
   "projects.notProjectTask": "This task is not a project’s task",
+  "workflow.invalid": "The workflow cannot be saved:\n{problems}",
+  "workflow.notFound": "No such workflow in this project",
 
   // auth
   "auth.required": "Sign-in required",
