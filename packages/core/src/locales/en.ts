@@ -67,6 +67,8 @@ export default {
   "permissions.alwaysAll": "Let every agent use {tools} without asking",
   "permissions.alwaysAgent": "Let {agent} use {tools} without asking",
   // skills the person taught by showing (hub_skill_save / hub_skill_delete cards)
+  "skills.notFound": "No such skill",
+  "skills.badAgents": "Agents must be a list of agent ids",
   "skills.save": "Save the skill «{name}»: {description}",
   "skills.update": "Update the skill «{name}»: {description}",
   "skills.allow": "Without asking: «{label}» on {site}{amount}",

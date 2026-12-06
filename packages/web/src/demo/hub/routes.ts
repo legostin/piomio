@@ -134,6 +134,8 @@ export function registerRoutes(hub: DemoHub, notInDemo: string): void {
     };
   });
   r.route("PUT", "/api/agents/:id/thinking/:kind", refuse);
+  // The agent's page saves at once: the demo's agents stay as they are, and the page says so.
+  r.route("PUT", "/api/agents/:id", refuse);
   r.route("GET", "/api/conversations", () => w().conversations.slice().sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1)));
   r.route("GET", "/api/conversations/:id", ({ params }) => hub.conversation(params.id) ?? refuse());
   r.route("PATCH", "/api/conversations/:id", refuse);
@@ -171,6 +173,7 @@ export function registerRoutes(hub: DemoHub, notInDemo: string): void {
   r.route("GET", "/api/notifications", () => []);
   r.route("GET", "/api/commands", () => []);
   r.route("GET", "/api/skills", () => []);
+  r.route("PUT", "/api/skills/:name/agents", refuse);
 
   // ----- hub settings: the Settings page and the Triggers section's Settings part (changes kept for the visit only) -----
   /** A change saved during the visit. */
