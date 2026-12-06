@@ -6,14 +6,18 @@
 // A failure goes back to rework by default (round + 1, a message into the task's conversation, the coder's session
 // continues); with nowhere to go back to, or the rounds used up, the task stops and asks the person. Every change of
 // the flow is saved on the task (tasks.flow) and so reaches the web with the task's update.
+// A node that names another computer than the project's gets the code through the repository's remote: before its
+// stage the branch is pushed from where the newest work is (`flow.head`) and fetched there (the hub's own clone of the
+// project on that computer, a worktree of it per task: `flow.away`); after it, what it made goes back the same way.
 
 import type { Approval, JobRun, JobStatus, Project, ShipOptions, ShipStep, ShipStepId, Task, ThinkingChoice, Workflow, WorkflowNode, WorkflowRun, WorkflowStage } from "@piomio/shared";
 import { nowIso, QUICK_WORKFLOW, reworkStage, shipDefaults, startRun, workflowFor } from "@piomio/shared";
 import { ghUnavailableReason, runIdsOf, type Check } from "@piomio/shared/repo-flow";
+import { NOT_FAST_FORWARD } from "@piomio/shared/repo";
 import type { Store } from "../store.ts";
 import type { ApprovalService } from "../approvals.ts";
 import type { AuditLog } from "../audit.ts";
-import { t } from "../i18n.ts";
+import { LocalizedError, t } from "../i18n.ts";
 import type { Projects } from "./index.ts";
 
 /** How often a ship node looks at the PR's checks. */
@@ -26,6 +30,9 @@ export const NO_CHECKS_MS = 3 * 60_000;
 const FAILURE_LOG = 4000;
 /** The "So far" block an agent node reads: every earlier node's summary and result. */
 const SO_FAR = 6000;
+/** How often a node waiting for its computer looks whether it came online, and how long it waits. */
+export const MACHINE_POLL_MS = 15_000;
+export const MACHINE_WAIT_MS = 24 * 60 * 60_000;
 /** The card a ship node of a tainted task asks on (not a tool: the engine answers it, runner.onDeferredApproved). */
 export const SHIP_CARD = "workflow_ship";
 
@@ -42,8 +49,8 @@ export interface FlowHost {
   computerName(id: string): string;
   /** A turn of the task's own agent with `text` (written into its conversation first): the code node. */
   codeTurn(task: Task, text: string): void;
-  /** A review/agent node's child task in the task's worktree, reporting to the engine. */
-  stageTask(parent: Task, o: { agentId: string; title: string; goal: string; thinking?: ThinkingChoice }): Task;
+  /** A review/agent node's child task in the task's worktree (or, on another computer, that one and its worktree there), reporting to the engine. */
+  stageTask(parent: Task, o: { agentId: string; title: string; goal: string; thinking?: ThinkingChoice; machineId?: string; worktree?: string }): Task;
   cancelTask(id: string): void;
   /** The task ended done: its starter hears, as of any task. */
   reportDone(task: Task): Promise<void>;
@@ -57,6 +64,8 @@ export interface FlowOptions {
   pollMs?: number;
   ciTimeoutMs?: number;
   noChecksMs?: number;
+  machinePollMs?: number;
+  machineWaitMs?: number;
 }
 
 interface Outcome {
@@ -121,6 +130,8 @@ export class WorkflowEngine {
   private pollMs: number;
   private ciTimeoutMs: number;
   private noChecksMs: number;
+  private machinePollMs: number;
+  private machineWaitMs: number;
   private chain = new Map<string, Promise<unknown>>();
   private timers = new Set<NodeJS.Timeout>();
   private stopped = false;
@@ -130,6 +141,8 @@ export class WorkflowEngine {
     this.pollMs = o.pollMs ?? CI_POLL_MS;
     this.ciTimeoutMs = o.ciTimeoutMs ?? CI_TIMEOUT_MS;
     this.noChecksMs = o.noChecksMs ?? NO_CHECKS_MS;
+    this.machinePollMs = o.machinePollMs ?? MACHINE_POLL_MS;
+    this.machineWaitMs = o.machineWaitMs ?? MACHINE_WAIT_MS;
   }
 
   /** Timings (tests poll CI fast). */
@@ -137,6 +150,8 @@ export class WorkflowEngine {
     if (o.pollMs !== undefined) this.pollMs = o.pollMs;
     if (o.ciTimeoutMs !== undefined) this.ciTimeoutMs = o.ciTimeoutMs;
     if (o.noChecksMs !== undefined) this.noChecksMs = o.noChecksMs;
+    if (o.machinePollMs !== undefined) this.machinePollMs = o.machinePollMs;
+    if (o.machineWaitMs !== undefined) this.machineWaitMs = o.machineWaitMs;
   }
 
   /** Changes to one task's flow, one at a time. */
@@ -195,6 +210,7 @@ export class WorkflowEngine {
   owns(task: Task): boolean {
     const f = task.flow;
     if (!f || task.kind === "stage" || f.at >= f.stages.length) return false;
+    if (f.moving) return true;
     const code = f.stages[f.at].nodes.find((n) => n.kind === "code");
     return !code || f.jobs[code.id]?.status !== "running";
   }
@@ -215,8 +231,11 @@ export class WorkflowEngine {
       const code = stage.nodes.find((n) => n.kind === "code");
       if (fresh) {
         const now = this.startStage(task, { ownTurn: true });
+        // Its code goes to another computer first: the engine runs the turn once it is there.
+        if (now.flow?.moving) return { turn: false };
         return code ? { turn: true, extra: this.codeBrief(now, code, { first: true }) } : { turn: false };
       }
+      if (f.moving) return { turn: false };
       if (code && ["running", "failed"].includes(f.jobs[code.id]?.status ?? "")) {
         if (f.jobs[code.id].status === "failed") {
           f.jobs[code.id] = { ...f.jobs[code.id], status: "running", attempts: f.jobs[code.id].attempts + 1, startedAt: nowIso() };
@@ -245,9 +264,16 @@ export class WorkflowEngine {
         return;
       }
       const verdict = job.verdict;
-      const failed = verdict === "fail" || verdict === "changes";
+      let failed = verdict === "fail" || verdict === "changes";
       const cost = addCost(job.cost, this.h.spent?.(task.conversationId, job.startedAt));
-      f.jobs[code.id] = { ...job, status: failed ? "failed" : "passed", endedAt: nowIso(), summary: firstLine(said) || t("workflow.done"), log: head(said, FAILURE_LOG), ...(cost ? { cost } : {}) };
+      let summary = firstLine(said) || t("workflow.done");
+      let log = head(said, FAILURE_LOG);
+      // On another computer: its work goes back to the remote before the flow goes on.
+      if (!failed) {
+        const back = await this.handBack(task, code);
+        if (back) [failed, summary, log] = [true, back.summary, back.log];
+      }
+      f.jobs[code.id] = { ...job, status: failed ? "failed" : "passed", endedAt: nowIso(), summary, log, ...(cost ? { cost } : {}) };
       const now = this.save(task, f, { result: said || task.result, status: "running" });
       this.advance(now);
     });
@@ -273,7 +299,7 @@ export class WorkflowEngine {
   stageTaskEnded(childId: string, r: { text: string; answer?: string; error?: string }): Promise<void> {
     const child = this.get(childId);
     if (!child?.parentTaskId) return Promise.resolve();
-    return this.locked(child.parentTaskId, () => {
+    return this.locked(child.parentTaskId, async () => {
       const task = this.get(child.parentTaskId!);
       const f = task?.flow;
       if (!task || !f || task.status === "cancelled") return;
@@ -289,6 +315,10 @@ export class WorkflowEngine {
       else if (job.verdict) out = { status: "failed", summary: job.summary || firstLine(said), log: head([job.log, said].filter(Boolean).join("\n\n"), FAILURE_LOG), verdict: job.verdict };
       else if (node.kind === "review") out = { status: "failed", summary: t("workflow.noVerdict"), log: head(said, FAILURE_LOG) };
       else out = { status: "passed", summary: firstLine(said) || t("workflow.done"), log: head(said, FAILURE_LOG) };
+      if (out.status === "passed") {
+        const back = await this.handBack(task, node);
+        if (back) out = { status: "failed", ...back };
+      }
       const cost = addCost(job.cost, this.h.spent?.(child.conversationId));
       if (cost) f.jobs[id] = { ...f.jobs[id], cost };
       this.apply(task, f, id, out);
@@ -330,6 +360,8 @@ export class WorkflowEngine {
   /** The current stage's nodes start (each one not passed yet). `ownTurn`: the runner runs the code node's turn itself. */
   private startStage(task: Task, o: { ownTurn?: boolean; codeText?: string } = {}): Task {
     const f = task.flow!;
+    // An earlier stage's move that never ended (the work went back meanwhile) is not this stage's.
+    delete f.moving;
     const stage = f.stages[f.at];
     const start: WorkflowNode[] = [];
     for (const n of stage.nodes) {
@@ -344,15 +376,270 @@ export class WorkflowEngine {
     if (code?.thinking) patch.thinking = code.thinking;
     let now = this.save(task, f, patch);
     if (gate) void this.h.notifyStopped(now, t("workflow.gate", { stage: stageLabel(stage) }));
+    const p = this.project(now);
+    if (p && this.mustMove(f, p, start)) {
+      // Its code goes to the computers its nodes run on first; they start once it is there.
+      f.moving = true;
+      const words = this.movingWords(p, start);
+      for (const n of start) if (n.kind !== "gate") f.jobs[n.id] = { ...f.jobs[n.id], summary: words };
+      now = this.save(now, f);
+      void this.move(now.id, start, { ...(o.codeText ? { codeText: o.codeText } : {}) });
+      return now;
+    }
+    return this.launch(now, start, o);
+  }
+
+  /** The stage's nodes start where they run. */
+  private launch(task: Task, start: WorkflowNode[], o: { ownTurn?: boolean; codeText?: string }): Task {
+    let now = task;
+    const f = now.flow!;
+    const p = this.project(now);
     for (const n of start) {
       const attempt = f.jobs[n.id].attempts;
       if (n.kind === "code") {
+        // The task's own turns run on the code node's computer (in its worktree there: runner placeOf).
+        const m = p ? this.machineOf(p, n) : undefined;
+        if (m && now.machineId !== m) now = this.h.store.updateTask(now.id, { machineId: m }) ?? now;
         if (!o.ownTurn) this.h.codeTurn(now, o.codeText ?? this.codeBrief(now, n, { first: !this.codeRan(now) }));
       } else if (n.kind === "review" || n.kind === "agent") now = this.startChild(now, n);
       else if (n.kind === "run") void this.runNode(now.id, n, attempt);
       else if (n.kind === "ship") void this.shipNode(now.id, n, attempt);
     }
     return now;
+  }
+
+  // ----- where nodes run -----
+
+  /** The computer a node runs on: the one it names, else the project's. */
+  private machineOf(p: Project, n: WorkflowNode): string {
+    return this.h.projects()!.nodeMachine(p, n.machine);
+  }
+
+  /** The computers the stage's code is wanted on (a gate needs none). */
+  private targets(p: Project, nodes: WorkflowNode[]): string[] {
+    return [...new Set(nodes.filter((n) => n.kind !== "gate").map((n) => this.machineOf(p, n)))];
+  }
+
+  /** Whose copy of the branch keeps the stage's work: its writer's, else its only computer's, else the project's. */
+  private keeper(p: Project, nodes: WorkflowNode[]): string {
+    const writer = nodes.find((n) => n.kind === "code" || n.kind === "agent");
+    if (writer) return this.machineOf(p, writer);
+    const all = this.targets(p, nodes);
+    return all.length === 1 ? all[0] : all.includes(p.machine) || !all.length ? p.machine : all[0];
+  }
+
+  /** Some node runs elsewhere than where the newest work is, or has no worktree there yet: the code travels first. */
+  private mustMove(f: WorkflowRun, p: Project, nodes: WorkflowNode[]): boolean {
+    const head = f.head ?? p.machine;
+    return this.targets(p, nodes).some((m) => m !== head || (m !== p.machine && !f.away?.[m]));
+  }
+
+  private movingWords(p: Project, nodes: WorkflowNode[]): string {
+    const projects = this.h.projects()!;
+    return t("workflow.away.moving", { computer: this.targets(p, nodes).map((m) => projects.computerOf(m)).join(", ") });
+  }
+
+  /** The task and its project as a node on `m` sees them: its worktree there, the hub's clone there as the repository. */
+  private view(task: Task, p: Project, m: string, away = task.flow?.away): { task: Task; p: Project } {
+    if (m === p.machine) return { task, p };
+    const worktree = away?.[m];
+    if (!worktree) throw new Error(`the task has no worktree on ${this.h.projects()!.computerOf(m)} yet`);
+    return { task: { ...task, worktree }, p: this.h.projects()!.awayView(p, m) };
+  }
+
+  /** What a node left uncommitted is committed with this message where it ran. */
+  private leftovers(task: Task, n?: WorkflowNode): string {
+    return `${task.title}${n ? ` (${n.title?.trim() || n.kind})` : ""}`;
+  }
+
+  /**
+   * The code goes to the computers of the stage's nodes: pushed from where the newest work is (what was left
+   * uncommitted there committed first), fetched on each of them (the hub's own clone there and the task's worktree of
+   * it, set up the first time; the project's own worktree fast-forwards). A computer that is offline is waited for. Then
+   * the nodes start; anything that fails turns them red with why.
+   */
+  private async move(taskId: string, nodes: WorkflowNode[], o: { codeText?: string }): Promise<void> {
+    const first = this.get(taskId);
+    const p = first && this.project(first);
+    if (!first?.flow || !p) return;
+    const at = first.flow.at;
+    const attempts = new Map(nodes.map((n) => [n.id, first.flow!.jobs[n.id]?.attempts ?? 0]));
+    /** The nodes still waiting for this move (one the person skipped meanwhile is not; a new attempt has a move of its own). */
+    const live = (): WorkflowNode[] => {
+      const now = this.get(taskId);
+      const f = now?.flow;
+      if (this.stopped || !now || !f || now.status === "cancelled" || f.at !== at) return [];
+      return nodes.filter((n) => f.jobs[n.id]?.attempts === attempts.get(n.id) && ["running", "waiting"].includes(f.jobs[n.id]?.status));
+    };
+    const current = (): boolean => live().length > 0;
+    const projects = this.h.projects()!;
+    const away = { ...(first.flow.away ?? {}) };
+    const keep = (): Promise<void> =>
+      this.locked(taskId, () => {
+        const now = this.get(taskId);
+        if (!now?.flow) return;
+        now.flow.away = { ...(now.flow.away ?? {}), ...away };
+        this.save(now, now.flow);
+      });
+    let where = p.machine;
+    try {
+      const targets = this.targets(p, nodes);
+      const head = first.flow.head ?? p.machine;
+      const pending = targets.filter((m) => m !== head || (m !== p.machine && !away[m]));
+      if (!p.remote) {
+        where = targets.find((m) => m !== p.machine) ?? head;
+        throw new LocalizedError("workflow.away.needsRemote", { computer: projects.computerOf(where) });
+      }
+      if (pending.some((m) => m !== head)) {
+        where = head;
+        if (!(await this.reach(taskId, nodes, head, current))) return;
+        const v = this.view(first, p, head, away);
+        await projects.commit(v.task, this.leftovers(first), undefined, v.p);
+        await projects.push(v.task, v.p);
+      }
+      for (const m of pending) {
+        where = m;
+        if (!(await this.reach(taskId, nodes, m, current))) return;
+        if (m === p.machine) {
+          await projects.catchUp(first, p);
+          continue;
+        }
+        const w = await projects.awayPrepare(first, p, m);
+        away[m] = w.worktree;
+        await keep();
+        if (w.setupOutput || w.setupProblem) {
+          this.h.store.addMessage({
+            conversationId: first.conversationId,
+            role: "system",
+            parts: [...(w.setupOutput ? [{ type: "text" as const, text: `[On ${projects.computerOf(m)}, worktree ${w.worktree}] ${w.setupOutput}` }] : []), ...(w.setupProblem ? [{ type: "error" as const, message: w.setupProblem }] : [])],
+            status: "complete",
+            taskId: first.id,
+          });
+        }
+      }
+    } catch (e) {
+      await keep();
+      const left = await this.locked(taskId, () => {
+        const still = live();
+        const now = this.get(taskId);
+        if (!still.length || !now?.flow?.moving) return still;
+        delete now.flow.moving;
+        this.save(now, now.flow);
+        return still;
+      });
+      const out: Outcome = { status: "failed", summary: this.why(e, p, { machine: where, branch: first.branch }), log: (e as Error).message };
+      for (const n of left) if (n.kind !== "gate") await this.done(taskId, n.id, attempts.get(n.id)!, out);
+      return;
+    }
+    await this.locked(taskId, () => {
+      const still = live();
+      if (!still.length) return;
+      const now = this.get(taskId)!;
+      const f = now.flow!;
+      delete f.moving;
+      f.away = { ...(f.away ?? {}), ...away };
+      if (!Object.keys(f.away).length) delete f.away;
+      f.head = this.keeper(p, nodes);
+      // A node started this round has no line of its own yet: the one it has is the move's.
+      for (const n of still) if (n.kind !== "gate" && f.jobs[n.id]) delete f.jobs[n.id].summary;
+      this.launch(this.save(now, f), still, o);
+    });
+  }
+
+  /** Waits for a computer to come online, the nodes saying so meanwhile. False: the stage changed (or the hub stopped). */
+  private async reach(taskId: string, nodes: WorkflowNode[], machine: string, current: () => boolean): Promise<boolean> {
+    const projects = this.h.projects()!;
+    if (!projects.known(machine)) throw new LocalizedError("workflow.away.unknown", { computer: machine });
+    const since = Date.now();
+    let said: string | undefined;
+    while (!projects.online(machine)) {
+      if (!current()) return false;
+      if (Date.now() - since > this.machineWaitMs) throw new LocalizedError("workflow.away.offline", { computer: projects.computerOf(machine), hours: Math.round(this.machineWaitMs / 3_600_000) });
+      if (!said) {
+        said = t("workflow.away.waiting", { computer: projects.computerOf(machine) });
+        await this.say(taskId, nodes, said);
+      }
+      await this.sleep(this.machinePollMs);
+    }
+    if (said) {
+      const p = this.project(this.get(taskId)!);
+      if (p) await this.say(taskId, nodes, this.movingWords(p, nodes));
+    }
+    return current();
+  }
+
+  /** A line on the nodes while they wait to start. */
+  private say(taskId: string, nodes: WorkflowNode[], words: string): Promise<void> {
+    return this.locked(taskId, () => {
+      const now = this.get(taskId);
+      const f = now?.flow;
+      if (!now || !f) return;
+      for (const n of nodes) if (n.kind !== "gate" && f.jobs[n.id]) f.jobs[n.id] = { ...f.jobs[n.id], summary: words };
+      this.save(now, f);
+    });
+  }
+
+  /**
+   * After a node on another computer that keeps the stage's work: what it left uncommitted is committed there and the
+   * branch goes back to the remote. Undefined when done (or nothing to do); else why it failed.
+   */
+  private async handBack(task: Task, n: WorkflowNode): Promise<{ summary: string; log: string } | undefined> {
+    const p = this.project(task);
+    const f = task.flow;
+    if (!p || !f) return undefined;
+    const m = this.machineOf(p, n);
+    if (m === p.machine || (f.head ?? p.machine) !== m || !f.away?.[m]) return undefined;
+    try {
+      const v = this.view(task, p, m);
+      const projects = this.h.projects()!;
+      await projects.commit(v.task, this.leftovers(task, n), undefined, v.p);
+      await projects.push(v.task, v.p);
+      return undefined;
+    } catch (e) {
+      return { summary: this.why(e, p, { machine: m, branch: task.branch }), log: (e as Error).message };
+    }
+  }
+
+  /**
+   * The task is over (done, cancelled, its project archived): its worktrees on other computers go. Work still only on
+   * one of them goes back to the remote first, and the project's own worktree catches up with it (both best effort).
+   */
+  async leave(taskId: string): Promise<void> {
+    const task = this.get(taskId);
+    const f = task?.flow;
+    const p = task && this.project(task);
+    if (!task || !f?.away || !p) return;
+    const projects = this.h.projects()!;
+    const head = f.head ?? p.machine;
+    if (head !== p.machine && f.away[head] && projects.online(head)) {
+      try {
+        const v = this.view(task, p, head);
+        await projects.commit(v.task, this.leftovers(task), undefined, v.p);
+        await projects.push(v.task, v.p);
+        if (task.worktree) await projects.catchUp(task, p);
+      } catch (e) {
+        this.h.audit.append("core", "workflow.away.handBack", task.id, { machine: head, error: (e as Error).message });
+      }
+    }
+    const gone: string[] = [];
+    for (const [m, worktree] of Object.entries(f.away)) {
+      try {
+        if (!projects.online(m)) throw new Error("offline");
+        await projects.awayRemove(task, p, m, worktree);
+        gone.push(m);
+      } catch (e) {
+        this.h.audit.append("core", "project.worktree.keep", task.id, { machine: m, worktree, error: (e as Error).message });
+      }
+    }
+    await this.locked(taskId, () => {
+      const now = this.get(taskId);
+      const nf = now?.flow;
+      if (!now || !nf?.away) return;
+      for (const m of gone) delete nf.away[m];
+      if (!Object.keys(nf.away).length) delete nf.away;
+      if (head !== p.machine && !nf.away?.[head]) delete nf.head;
+      this.save(now, nf);
+    });
   }
 
   /** The task's own agent has spoken in its conversation already (it knows the task's goal). */
@@ -399,7 +686,11 @@ export class WorkflowEngine {
     const p = this.project(task);
     const agentId = n.agent && this.h.hasAgent(n.agent) ? n.agent : task.agentId;
     const job = n.prompt?.trim();
-    const where = task.worktree ? `the task's git worktree ${task.worktree} (branch ${task.branch}, from ${p?.baseBranch ?? "the base"})` : "the task's worktree";
+    // On another computer than the project's: that computer, the task's worktree there.
+    const m = p ? this.machineOf(p, n) : undefined;
+    const away = p && m && m !== p.machine ? { machineId: m, worktree: f.away?.[m] } : undefined;
+    const worktree = away?.worktree ?? task.worktree;
+    const where = worktree ? `the task's git worktree ${worktree}${away ? ` on ${this.h.computerName(m!)}` : ""} (branch ${task.branch}, from ${p?.baseBranch ?? "the base"})` : "the task's worktree";
     const head = `This is one node of the workflow “${f.name}” of the project task “${task.title}”${p ? ` (project ${p.name})` : ""}: stage ${f.at + 1} of ${f.stages.length}, “${stageLabel(f.stages[f.at])}”${f.round ? `, rework round ${f.round}` : ""}.`;
     const goal =
       n.kind === "review"
@@ -419,7 +710,7 @@ export class WorkflowEngine {
             ...this.soFarLines(f),
             'When you are done, say what you did in a few lines. If the work must go back to the coder, call workflow_verdict with "changes" and notes; if this stage cannot pass, "fail" with why.',
           ];
-    const child = this.h.stageTask(task, { agentId, title: `${task.title} · ${nodeLabel(n)}`.slice(0, 60), goal: goal.join("\n\n"), ...(n.thinking ? { thinking: n.thinking } : {}) });
+    const child = this.h.stageTask(task, { agentId, title: `${task.title} · ${nodeLabel(n)}`.slice(0, 60), goal: goal.join("\n\n"), ...(n.thinking ? { thinking: n.thinking } : {}), ...(away?.worktree ? { machineId: away.machineId, worktree: away.worktree } : {}) });
     f.jobs[n.id] = { ...f.jobs[n.id], taskId: child.id };
     return this.save(task, f);
   }
@@ -534,6 +825,8 @@ export class WorkflowEngine {
     const result = [task.result?.trim(), shipped].filter(Boolean).join("\n\n");
     const now = this.save(task, f, { status: "done", result: result || t("workflow.done"), error: undefined, question: undefined });
     this.h.audit.append("core", "workflow.done", task.id, { workflow: f.workflowId, rounds: f.round });
+    // Its worktrees on other computers go (after this change of the flow is through).
+    void this.leave(task.id);
     await this.h.reportDone(now);
   }
 
@@ -554,26 +847,37 @@ export class WorkflowEngine {
     const task = this.get(taskId);
     const p = task && this.project(task);
     let out: Outcome;
+    const m = p ? this.machineOf(p, n) : undefined;
     try {
       if (!task || !p || !task.worktree) throw new Error(t("projects.notFound"));
-      const results = await this.h.projects()!.run(task, p, n.commands ?? []);
+      const v = this.view(task, p, m!);
+      const results = await this.h.projects()!.run(v.task, v.p, n.commands ?? []);
       const log = results.map((r) => `$ ${r.command}\n${r.output.trim()}${r.violations.length ? `\n[sandbox blocked: ${r.violations.join("; ")}]` : ""}`).join("\n\n");
       const bad = results.find((r) => r.code !== 0);
       out = bad
         ? { status: "failed", summary: bad.timedOut ? t("workflow.run.timedOut", { command: bad.command }) : t("workflow.run.failed", { command: bad.command, code: bad.code }), log: tailOf(log, 20_000) }
         : { status: "passed", summary: t("workflow.run.passed", { n: results.length }), log: tailOf(log, 20_000) };
+      if (out.status === "passed") {
+        const back = await this.handBack(this.get(taskId) ?? task, n);
+        if (back) out = { status: "failed", summary: back.summary, log: [out.log, back.log].filter(Boolean).join("\n\n") };
+      }
     } catch (e) {
-      out = { status: "failed", summary: this.why(e, p), log: (e as Error).message };
+      out = { status: "failed", summary: this.why(e, p, { machine: m, branch: task?.branch }), log: (e as Error).message };
     }
     await this.done(taskId, n.id, attempt, out);
   }
 
-  /** An error in words the person reads: gh missing or signed out says what to do on that computer. */
-  private why(e: unknown, p?: Project): string {
+  /**
+   * An error in words the person reads: gh missing or signed out says what to do on that computer, a branch that cannot
+   * fast-forward says where. `machine`: where it happened (default the project's computer).
+   */
+  private why(e: unknown, p?: Project, o: { machine?: string; branch?: string } = {}): string {
     const message = (e as Error)?.message ?? String(e);
     const gh = ghUnavailableReason(message);
-    const computer = p ? this.h.computerName(p.machine) : "";
+    const at = o.machine ?? p?.machine;
+    const computer = at ? this.h.computerName(at) : "";
     if (gh) return t(`workflow.gh.${gh}`, { computer });
+    if (message.includes(NOT_FAST_FORWARD)) return t("workflow.away.notFastForward", { branch: o.branch ?? "", computer });
     return firstLine(message, 300);
   }
 
@@ -618,20 +922,23 @@ export class WorkflowEngine {
     if (approved) await this.progress(taskId, n.id, attempt, { status: "running", summary: undefined });
     const projects = this.h.projects()!;
     let at: ShipStepId = "commit";
+    // Its git and forge steps run on its computer (another one than the project's: in the task's worktree there).
+    const m = this.machineOf(p, n);
     try {
+      const v = this.view(task, p, m);
       await set("commit", { status: "running" });
-      const c = await projects.commit(task, `${task.title}\n\n${firstLine(task.result ?? "", 400)}`.trim());
+      const c = await projects.commit(v.task, `${task.title}\n\n${firstLine(task.result ?? "", 400)}`.trim(), undefined, v.p);
       await set("commit", { status: "passed", summary: "nothing" in c ? t("workflow.ship.nothing") : t("workflow.ship.committed", { sha: c.commit.slice(0, 8) }) });
       let pr = task.flow?.pr;
       if (o.pr) {
         at = "push";
         await set("push", { status: "running" });
-        await projects.push(task, p);
+        await projects.push(v.task, v.p);
         await set("push", { status: "passed", summary: t("workflow.ship.pushed", { branch: task.branch ?? "" }) });
         at = "pr";
         await set("pr", { status: "running" });
         const body = [task.goal.trim(), task.result?.trim() ? `---\n${head(task.result.trim(), 4000)}` : "", "_Made with Piomio._"].filter(Boolean).join("\n\n");
-        const made = await projects.prCreate(task, p, { title: task.title, body });
+        const made = await projects.prCreate(v.task, v.p, { title: task.title, body });
         pr = { number: made.number, url: made.url };
         await set("pr", { status: "passed", summary: t("workflow.ship.pr", { number: made.number }), url: made.url }, { pr });
       }
@@ -639,7 +946,7 @@ export class WorkflowEngine {
       if (o.pr && o.waitCi && pr) {
         at = "ci";
         await set("ci", { status: "running", summary: t("workflow.ship.ciPending"), url: `${pr.url}/checks` });
-        const ci = await this.waitCi(taskId, n.id, attempt, task, p, pr.number);
+        const ci = await this.waitCi(taskId, n.id, attempt, v.task, v.p, pr.number);
         if (!ci) return; // stopped meanwhile
         headSha = ci.head;
         if (ci.failed) {
@@ -652,11 +959,16 @@ export class WorkflowEngine {
       if (o.merge) {
         at = "merge";
         await set("merge", { status: "running" });
-        const m = await projects.merge(task, p, { method: o.method ?? "squash", ...(pr ? { pr: pr.number } : {}), ...(headSha ? { head: headSha } : {}), message: task.title });
+        // Without a pull request it merges into the base of the project's own checkout: that worktree catches up first.
+        if (!pr && m !== p.machine) {
+          await projects.push(v.task, v.p);
+          await projects.catchUp(task, p);
+        }
+        const merged = await projects.merge(pr ? v.task : task, pr ? v.p : p, { method: o.method ?? "squash", ...(pr ? { pr: pr.number } : {}), ...(headSha ? { head: headSha } : {}), message: task.title });
         summary = pr ? t("workflow.ship.merged", { number: pr.number }) : t("workflow.ship.mergedLocal", { base: p.baseBranch });
-        await set("merge", { status: "passed", summary: m.commit ? `${summary} (${m.commit.slice(0, 8)})` : summary });
+        await set("merge", { status: "passed", summary: merged.commit ? `${summary} (${merged.commit.slice(0, 8)})` : summary });
         // What Piomio made for the task goes once its work is in the base.
-        if (pr) await projects.deleteRemote(task, p);
+        if (pr) await projects.deleteRemote(v.task, v.p);
         await projects.removeWorktree(task, { deleteBranch: true, force: true }).then(
           () => this.h.store.updateTask(task.id, { worktree: undefined }),
           (e) => this.h.audit.append("core", "project.worktree.keep", task.id, { error: (e as Error).message }),
@@ -664,7 +976,7 @@ export class WorkflowEngine {
       }
       await this.done(taskId, n.id, attempt, { status: "passed", summary, steps: [...steps], ...(pr ? { links: [{ label: `PR #${pr.number}`, url: pr.url }] } : {}) });
     } catch (e) {
-      const why = this.why(e, p);
+      const why = this.why(e, p, { machine: m, branch: task.branch });
       await set(at, { status: "failed", summary: why });
       await this.done(taskId, n.id, attempt, { status: "failed", summary: why, log: (e as Error).message, steps: [...steps] });
     }
@@ -752,7 +1064,9 @@ export class WorkflowEngine {
           }
         f.at = f.stages.length;
         delete f.stopped;
+        delete f.moving;
         const now = this.save(task, f, { status: "done", question: undefined, error: undefined, result: [task.result?.trim(), t("workflow.finished")].filter(Boolean).join("\n\n") });
+        void this.leave(task.id);
         await this.h.reportDone(now);
         return this.get(taskId)!;
       }
@@ -824,6 +1138,11 @@ export class WorkflowEngine {
         const task = this.get(r.id);
         const f = task?.flow;
         if (!task || !f || f.at >= f.stages.length || f.stopped) return;
+        // Its code was on its way to another computer: it goes again, then the stage's nodes start.
+        if (f.moving) {
+          void this.move(task.id, f.stages[f.at].nodes.filter((n) => n.kind !== "gate" && f.jobs[n.id]?.status === "running"), {});
+          return;
+        }
         for (const n of f.stages[f.at].nodes) {
           const j = f.jobs[n.id];
           if (!j) continue;

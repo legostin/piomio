@@ -32,6 +32,11 @@ export function worktreePath(o: { local: boolean; dataDir: string; workspacesRoo
   return o.local ? join(o.dataDir, "worktrees", o.projectId, o.taskId) : join(o.workspacesRoot ?? "", "projects", o.projectId, o.taskId);
 }
 
+/** The hub's own clone of a project on a computer other than the project's, beside the task worktrees made from it there. */
+export function mirrorPath(worktree: string): string {
+  return join(dirname(worktree), ".mirror");
+}
+
 /** The package caches a project's setups share (one download of the dependencies for all its tasks). */
 export function cacheDir(worktree: string): string {
   return join(dirname(worktree), ".cache");

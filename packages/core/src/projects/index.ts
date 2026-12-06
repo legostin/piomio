@@ -12,7 +12,7 @@ import type { Check, MergeMethod, PullRequest, RepoInfo } from "@piomio/shared/r
 import { deleteRemoteBranch, LOG_TAIL, repoDiff, repoHead, repoInfo, repoMerge, repoPush, tail } from "@piomio/shared/repo-flow";
 import { forgeFor, SUPPORTED_FORGES } from "@piomio/shared/forges";
 import { folderPreview, listFolders, type FolderList } from "@piomio/shared/folders";
-import { branchesState, initRepo, repoCommit, repoDetect, worktreeAdd, worktreeRemove } from "@piomio/shared/repo";
+import { awayRemove, awayWorktree, branchesState, initRepo, remoteUrl, repoCommit, repoDetect, worktreeAdd, worktreeCatchUp, worktreeRemove } from "@piomio/shared/repo";
 import type { SandboxRunResult, SandboxRunSpec } from "@piomio/shared/sandbox-run";
 import { sandboxUnavailableReason } from "@piomio/shared/sandbox-run";
 import type { Db } from "../db.ts";
@@ -21,7 +21,7 @@ import { checkLocalFolder } from "../agent-folders.ts";
 import { expandHome, privateDirs, within } from "../native-permissions.ts";
 import { LocalizedError, t, tFor } from "../i18n.ts";
 import { ProjectStore } from "./store.ts";
-import { branchFor, cacheDir, cacheEnv, setupHash, worktreePath } from "./worktrees.ts";
+import { branchFor, cacheDir, cacheEnv, mirrorPath, setupHash, worktreePath } from "./worktrees.ts";
 
 export { branchFor, setupHash, worktreePath } from "./worktrees.ts";
 
@@ -758,13 +758,81 @@ export class Projects {
     else await this.h.call(p.machine, "repo.worktreeRemove", rm, 120_000);
   }
 
-  /** Commits the task's work on its branch (only `files`, when given). */
-  async commit(task: Pick<Task, "projectId" | "worktree">, message: string, files?: string[]): Promise<{ commit: string } | { nothing: true }> {
+  /** Commits the task's work on its branch (only `files`, when given). `at`: the project as seen on another computer (awayView). */
+  async commit(task: Pick<Task, "projectId" | "worktree">, message: string, files?: string[], at?: Project): Promise<{ commit: string } | { nothing: true }> {
     if (!task.projectId || !task.worktree) throw new LocalizedError("projects.notProjectTask", undefined, 400);
-    const p = this.must(task.projectId);
+    const p = at ?? this.must(task.projectId);
     const c = { worktree: task.worktree, message, ...(files?.length ? { files } : {}) };
     if (this.isLocal(p)) return repoCommit(c);
     return this.h.call(p.machine, "repo.commit", c, 120_000);
+  }
+
+  // ----- a workflow node on another computer than the project's (projects/workflow.ts) -----
+  // The code travels through the repository's remote: the hub keeps its own clone of the project on that computer
+  // (<root>/<project>/.mirror, beside the task worktrees there) and a worktree of it per task.
+
+  /** The computer a workflow node runs on: the one it names, else the project's (the hub's own as the project names it). */
+  nodeMachine(p: Project, machine?: string): string {
+    const asked = machine?.trim();
+    if (!asked) return p.machine;
+    const m = this.h.resolve(asked) ?? asked;
+    if (this.isLocal({ machine: m })) return this.isLocal(p) ? p.machine : this.h.here();
+    return m;
+  }
+
+  /** A computer the hub knows: its own, or a paired one. */
+  known(machine: string): boolean {
+    return this.isLocal({ machine }) || this.h.resolve(machine) !== undefined;
+  }
+
+  /** The computer can be asked now. */
+  online(machine: string): boolean {
+    return this.isLocal({ machine }) || (this.h.online?.(machine) ?? true);
+  }
+
+  computerOf(machine: string): string {
+    return this.computerName(machine);
+  }
+
+  private awayPaths(p: Project, taskId: string, machine: string): { mirror: string; worktree: string } {
+    const local = this.isLocal({ machine });
+    const workspacesRoot = local ? undefined : this.h.info(machine)?.workspacesRoot;
+    if (!local && !workspacesRoot) throw new LocalizedError("projects.noWorktreeRoot", { computer: this.computerName(machine) });
+    const worktree = worktreePath({ local, dataDir: this.h.dataDir, workspacesRoot, projectId: p.id, taskId });
+    return { worktree, mirror: mirrorPath(worktree) };
+  }
+
+  /** The project as seen on another computer: its repository there is the hub's own clone (a node's git steps go through it). */
+  awayView(p: Project, machine: string): Project {
+    if (machine === p.machine) return p;
+    return { ...p, machine, path: this.awayPaths(p, "-", machine).mirror };
+  }
+
+  /**
+   * The task's branch on another computer: the hub's own clone there (cloned once with the address of the project's
+   * remote, fetched after; that computer's own git sign-in) and the task's worktree of it at the branch's remote head.
+   * A new worktree gets the project's setup, as the task's first one did.
+   */
+  async awayPrepare(task: Pick<Task, "id" | "branch">, p: Project, machine: string): Promise<{ worktree: string; setupOutput?: string; setupProblem?: string }> {
+    const url = this.isLocal(p) ? await remoteUrl(p.path) : (await this.there<{ url: string }>(p, async () => ({ url: "" }), "repo.remoteUrl", { repo: p.path }, 30_000)).url;
+    const { mirror, worktree } = this.awayPaths(p, task.id, machine);
+    const view: Project = { ...p, machine, path: mirror };
+    const o = { mirror, url, worktree, branch: task.branch! };
+    const r = await this.there(view, () => awayWorktree(o), "repo.away", o, 30 * 60_000);
+    const s = r.created ? await this.setup(view, worktree) : undefined;
+    return { worktree, ...(s?.output ? { setupOutput: s.output } : {}), ...(s?.problem ? { setupProblem: s.problem } : {}) };
+  }
+
+  /** The project's own worktree of the task takes what a node on another computer pushed (fast-forward only). */
+  async catchUp(task: Pick<Task, "worktree" | "branch">, p: Project): Promise<void> {
+    const o = { worktree: task.worktree!, branch: task.branch! };
+    await this.there(p, () => worktreeCatchUp(o), "repo.catchUp", o, 10 * 60_000);
+  }
+
+  /** The task's worktree on another computer goes; the hub's clone there stays for the project's next tasks. */
+  async awayRemove(task: Pick<Task, "id" | "branch">, p: Project, machine: string, worktree: string): Promise<void> {
+    const o = { mirror: this.awayPaths(p, task.id, machine).mirror, worktree, branch: task.branch! };
+    await this.there({ ...p, machine }, () => awayRemove(o), "repo.awayRemove", o);
   }
 
   /** A task cannot start in a project in the archive. */
