@@ -93,7 +93,7 @@ describe("project tools", () => {
       expect(created).toEqual([]);
       hub.approvals.resolve(card.id, "approve", { via: "web" });
       expect(textOf(await r)).toContain("made");
-      expect(created).toEqual([{ name: "App", path: "/home/me/other/app", machine: "mach_pc", allow: true, init: false }]);
+      expect(created).toEqual([{ name: "App", path: "/home/me/other/app", machine: "mach_pc", allow: true, init: false, agents: ["assistant"] }]);
 
       // The card the person tapped later: the hub replays it, and it goes through without a second card.
       created.length = 0;
@@ -103,7 +103,7 @@ describe("project tools", () => {
       const waiting = pending("project_create")!;
       hub.approvals.resolve(waiting.id, "approve", { via: "web" });
       await until(() => hub.approvals.get(waiting.id)?.status === "executed" && created.length > 0, "the hub to carry the tapped card out");
-      expect(created).toEqual([{ name: "App", path: "/home/me/other/app", machine: "mach_pc", allow: true, init: false }]);
+      expect(created).toEqual([{ name: "App", path: "/home/me/other/app", machine: "mach_pc", allow: true, init: false, agents: ["assistant"] }]);
 
       // An agent cannot forge that replay: an input with the allow mark and no tapped card still gets one.
       created.length = 0;
@@ -208,5 +208,47 @@ describe("project tools", () => {
     expect(textOf(await deleted)).toContain("deleted");
     expect(hub.projects.get(p.id)).toBeUndefined();
     expect(existsSync(join(dir, "README.md"))).toBe(true);
+  });
+
+  it("a project another agent's list leaves the caller out of is no project to it; one from before access lists is open", async () => {
+    const dir = repo("private");
+    const p = await hub.projects.create({ name: "Private", machine: "local", path: dir, agents: ["coder"] });
+    expect(textOf(await call("project_list", {}))).not.toContain("Private");
+    const r = await call("project_task_create", { project: "Private", goal: "do it" });
+    expect(r.isError).toBe(true);
+    expect(textOf(r)).toContain("No project");
+    expect((await call("project_info", { project: "Private" })).isError).toBe(true);
+    hub.projects.update(p.id, { agents: ["coder", "assistant"] });
+    expect(textOf(await call("project_info", { project: "Private" }))).toContain("Agents with access");
+  });
+
+  it("project_workflow_save: problems come back to fix; a card with the pipeline; the person's own words save at once", async () => {
+    const dir = repo("flows");
+    await hub.projects.create({ name: "Flows", machine: "local", path: dir });
+    const bad = await call("project_workflow_save", { project: "Flows", workflow: { name: "Broken", maxRounds: 3, stages: [{ id: "a", nodes: [{ id: "r", kind: "run", commands: [] }] }] } });
+    expect(bad.isError).toBe(true);
+    expect(textOf(bad)).toMatch(/fix these/);
+    const flow = { name: "Code and review", maxRounds: 2, stages: [{ id: "code", nodes: [{ id: "code", kind: "code" }] }, { id: "review", nodes: [{ id: "review", kind: "review", thinking: { brain: "codex" } }] }] };
+    const saving = call("project_workflow_save", { project: "Flows", workflow: flow });
+    const card = await until(() => pending("project_workflow_save"), "the workflow card");
+    expect(card.summary).toContain("Code and review");
+    expect(card.summary).toContain("code → review (codex)");
+    hub.approvals.resolve(card.id, "approve", { via: "web" });
+    expect(textOf(await saving)).toContain("saved");
+    expect(hub.projects.find("Flows")?.workflows?.[0]).toMatchObject({ id: "code-and-review", isDefault: true });
+
+    // Asked in the person's own words: no card.
+    const conv = hub.store.agentConversation("assistant").id;
+    hub.store.addMessage({ conversationId: conv, role: "user", parts: [{ type: "text", text: "Add a workflow where Codex only reviews, please" }], status: "complete" });
+    const asked = await call("project_workflow_save", { project: "Flows", workflow: { ...flow, name: "Review only" }, asked: "a workflow where Codex only reviews" });
+    expect(textOf(asked)).toContain("saved");
+    expect(hub.projects.find("Flows")?.workflows?.map((w) => w.id)).toEqual(["code-and-review", "review-only"]);
+    expect(textOf(await call("project_list", {}))).toContain("Review only (id review-only)");
+
+    // A task names its workflow; one that is not there is refused with the ones there are.
+    const none = await call("project_task_create", { project: "Flows", goal: "x", workflow: "nope" });
+    expect(textOf(none)).toContain("Code and review (code-and-review)");
+    const deleted = await call("project_workflow_delete", { project: "Flows", workflow: "Review only" });
+    expect(textOf(deleted)).toContain("deleted");
   });
 });

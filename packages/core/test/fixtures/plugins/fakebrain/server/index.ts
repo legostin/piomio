@@ -7,6 +7,8 @@
 // Brain `fake` takes input into such a turn (steer): the turn then ends with "fake also heard: <its last line>";
 // `fake2` cannot steer, so the hub sends it as the next turn.
 // "WHERE?" answers with the folder the session works in.
+// "VERDICTS <v1,v2,…>" anywhere in a workflow review's turn ("You review the change") calls workflow_verdict with the
+// next verdict of that list (the last repeats); elsewhere (the coder's turns) it is just words.
 // "QUIET?" answers "[quiet]" (a quiet look with nothing to say).
 // "TIME?" answers with the turn's "[Now: …]" line (or "none"); a turn with files answers with their paths and the note.
 // "SELF?" answers with the last "[You now]" block the session got (or "none"); "INPUT?" with the rest of the turn's input.
@@ -29,6 +31,8 @@ const steered = new Map<string, string[]>();
 const used = new Map<string, string[]>();
 /** Sessions the hub got ready ahead of a turn (warm). */
 const warmed = new Set<string>();
+/** How far each "VERDICTS" list has been used. */
+const verdictsUsed = new Map<string, number>();
 /** How many times the hub opened each session's brain. */
 const opens = new Map<string, number>();
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -256,6 +260,20 @@ export default {
             if (turn.text.includes("ECHO?")) {
               const seen = turn.text.split("\n").filter((l) => l.startsWith("["));
               yield { type: "text", delta: `${id} saw: ${seen.join(" | ")}` };
+              yield { type: "done", resumeToken: `${id}-resume` };
+              return;
+            }
+            const verdicts = /VERDICTS (\S+)/.exec(turn.text);
+            if (verdicts && turn.text.includes("You review the change")) {
+              const list = verdicts[1].split(",");
+              const n = verdictsUsed.get(verdicts[1]) ?? 0;
+              verdictsUsed.set(verdicts[1], n + 1);
+              const verdict = list[Math.min(n, list.length - 1)];
+              const args = { verdict, notes: verdict === "changes" ? "Rename the button to Save" : "Looks good" };
+              yield { type: "tool_call", id: "v1", name: "workflow_verdict", input: args };
+              const r = await mcpCall(o, "workflow_verdict", args);
+              yield { type: "tool_result", id: "v1", output: r.text, isError: r.isError };
+              yield { type: "text", delta: `review: ${verdict}${r.isError ? ` (refused: ${r.text})` : ""}` };
               yield { type: "done", resumeToken: `${id}-resume` };
               return;
             }

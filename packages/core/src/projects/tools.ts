@@ -1,16 +1,54 @@
 // The agents' tools for projects: making a repository a project (the person says yes on a card), its settings (a new
 // setup list asks on a card too), its tasks from any chat, and committing a task's work on its own branch.
 
-import type { FolderCheck, Project, ToolCallContext, ToolDescriptor, ToolResult } from "@piomio/shared";
+import type { FolderCheck, Project, Task, ToolCallContext, ToolDescriptor, ToolResult } from "@piomio/shared";
 import type { Hub } from "../app.ts";
 import { hubLocale, tFor } from "../i18n.ts";
 import { LocalizedError } from "../i18n.ts";
+import { FLOW_ACTIONS, nodeLabel, pipelineLine, stageLabel, type FlowAction } from "./workflow.ts";
 
 const text = (s: string, isError = false): ToolResult => ({ content: [{ type: "text", text: s }], ...(isError ? { isError: true } : {}) });
 const errorText = (e: unknown): string => (e instanceof LocalizedError ? tFor("en")(e.key, e.params) : ((e as Error)?.message ?? String(e)));
 
 /** The tools that ask the person on a card of their own: auto mode never decides for them. */
-export const PROJECT_CARD_TOOLS = ["project_create", "project_update", "project_archive", "project_delete"];
+export const PROJECT_CARD_TOOLS = ["project_create", "project_update", "project_archive", "project_delete", "project_workflow_save"];
+
+/** How agents learn to write a workflow from the person's words (project_workflow_save's description). */
+const WORKFLOW_GUIDE =
+  "A workflow is the pipeline every task of the project goes through: stages one after another, the nodes of a stage at the same time. Node kinds — agents, scripts, the person, delivery: " +
+  "\"code\": an agent writes the change (the task's own agent and session; every rework round keeps its context); " +
+  "\"review\": an agent reads the change and calls workflow_verdict pass / changes (back to the coder with notes) / fail — no verdict fails it; " +
+  "\"agent\": any agent of the team does any job in words with all its tools (\"deploy to staging and check the form in the browser\", \"tell the team in Telegram what shipped, with the PR link\") — it may call workflow_verdict to fail or send back; " +
+  "\"run\": a script — commands in the task's worktree, names from the project's run commands or literal ones (passes when each exits 0); " +
+  "\"gate\": the person approves or sends it back; " +
+  "\"ship\": delivery — commit what's left, push, open or reuse the PR, wait for CI, merge, as its `ship` options say ({pr, waitCi, merge, method: squash|merge|rebase}; default the whole way with a remote, a local merge without one). " +
+  "code/review/agent nodes take `agent` (any agent id of the team; default the task's), `thinking` ({brain, model, effort}, e.g. {\"brain\":\"claude-code\",\"model\":\"opus\",\"effort\":\"high\"} or {\"brain\":\"codex\"}) and `prompt` (the job in the person's words); each agent node gets what earlier nodes did. " +
+  "Any node: `title` (the person's name for it), `allowFailure` (red but the stage passes), `onFail` (a stage id to go back to, or \"stop\"; default: back to the nearest code stage — a failure means rework), `machine` (a computer id; another one than the project's needs a remote). " +
+  "Rules: ids [a-z0-9-] unique; at most one code/agent node per stage; ship alone in its stage and only once; PR and CI need a remote, CI needs the PR; 1–12 stages, 1–4 nodes each; maxRounds 1–10 (how many times work goes back before the task stops and asks the person). " +
+  "Example, \"Opus codes, Codex reviews, then PR, CI and merge\": {\"name\":\"Code + review + ship\",\"maxRounds\":3,\"stages\":[{\"id\":\"code\",\"nodes\":[{\"id\":\"code\",\"kind\":\"code\",\"thinking\":{\"brain\":\"claude-code\",\"model\":\"opus\",\"effort\":\"high\"}}]},{\"id\":\"review\",\"nodes\":[{\"id\":\"review\",\"kind\":\"review\",\"thinking\":{\"brain\":\"codex\"}}]},{\"id\":\"ship\",\"nodes\":[{\"id\":\"ship\",\"kind\":\"ship\",\"ship\":{\"pr\":true,\"waitCi\":true,\"merge\":true,\"method\":\"squash\"}}]}]}.";
+
+/** The person asked for it in their own words: the quote is in one of their last messages here (last half hour). */
+function personAsked(hub: Hub, ctx: ToolCallContext, quote: unknown): boolean {
+  const q = typeof quote === "string" ? norm(quote) : "";
+  if (q.length < 8 || ctx.tainted) return false;
+  const since = Date.now() - 30 * 60_000;
+  return hub.store
+    .listMessages(ctx.conversationId, { limit: 40 })
+    .filter((m) => m.role === "user" && !m.agentId && Date.parse(m.createdAt) >= since)
+    .slice(-3)
+    .some((m) => norm(m.parts.map((p) => (p.type === "text" ? p.text : "")).join(" ")).includes(q));
+}
+const norm = (s: string) => s.normalize("NFKC").toLowerCase().replace(/ё/g, "е").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+
+/** A task's place in its workflow, in a line: "stage 2/4 “Review” (running), round 1". */
+export function flowLine(t: Task): string {
+  const f = t.flow;
+  if (!f) return "";
+  if (f.at >= f.stages.length) return `workflow “${f.name}” finished${f.pr ? `, PR #${f.pr.number} ${f.pr.url}` : ""}`;
+  const stage = f.stages[f.at];
+  const states = stage.nodes.map((n) => `${nodeLabel(n)} ${f.jobs[n.id]?.status ?? "pending"}${f.jobs[n.id]?.summary ? ` — ${f.jobs[n.id].summary}` : ""}`).join("; ");
+  return `workflow “${f.name}” stage ${f.at + 1}/${f.stages.length} “${stageLabel(stage)}” (${states})${f.round ? `, rework round ${f.round}` : ""}${f.stopped ? `; STOPPED: ${f.stopped}` : ""}${f.pr ? `; PR #${f.pr.number} ${f.pr.url}` : ""}`;
+}
 
 /** "1.2 MB" in the hub's language. */
 function size(bytes: number, locale: string): string {
@@ -18,15 +56,29 @@ function size(bytes: number, locale: string): string {
   return new Intl.NumberFormat(locale, { style: "unit", unit, unitDisplay: "short", maximumFractionDigits: 1 }).format(n);
 }
 
+function workflowsLine(hub: Hub, p: Project): string {
+  const name = (id: string) => hub.agents.get(id)?.name ?? id;
+  const list = p.workflows?.length ? p.workflows : [];
+  if (!list.length) return "; workflows: none (tasks use Quick: code only)";
+  return `; workflows: ${list.map((w) => `${w.name} (id ${w.id}${w.isDefault ? ", default" : ""}): ${pipelineLine(w.stages, { remote: p.remote, agentName: name })}`).join(" | ")}`;
+}
+
 function projectLine(hub: Hub, p: Project): string {
-  const open = hub.store.projectTasks(p.id, ["queued", "running", "waiting_approval", "waiting_input", "paused"]);
+  const open = hub.store.projectTasks(p.id, ["queued", "running", "waiting_approval", "waiting_input", "paused"]).filter((t) => t.kind !== "stage");
   const running = open.filter((t) => t.status === "running").length;
   const setup = p.setup.length ? `; setup: ${p.setup.join(" && ")}${hub.projects.setupApproved(p) ? "" : " (waiting for the person's yes)"}` : "";
   const run = Object.keys(p.run).length ? `; run: ${Object.entries(p.run).map(([k, v]) => `${k}=${v}`).join(", ")}` : "";
-  return `- ${p.name} (id ${p.id}): ${p.path} on ${hub.runner.computerName(p.machine)}, base ${p.baseBranch}${p.remote ? " (has a remote)" : ""}; ${running} running, ${open.length - running} waiting, at most ${p.maxParallel} at once${setup}${run}${p.lead ? `; lead ${p.lead}` : ""}`;
+  const about = p.description ? ` — ${p.description.split("\n")[0].slice(0, 200)}` : "";
+  const agents = p.agents?.length ? `; agents with access: ${p.agents.join(", ")}` : "";
+  return `- ${p.name} (id ${p.id})${about}: ${p.path} on ${hub.runner.computerName(p.machine)}, base ${p.baseBranch}${p.remote ? " (has a remote)" : ""}; ${running} running, ${open.length - running} waiting, at most ${p.maxParallel} at once${setup}${run}${p.lead ? `; lead ${p.lead}` : ""}${agents}${workflowsLine(hub, p)}`;
 }
 
 export function registerProjectTools(hub: Hub): void {
+  /** A project this agent may see and use (by name or id); one it has no access to is "no such project". */
+  const projectFor = (ctx: ToolCallContext, key: unknown): Project | undefined => {
+    const p = hub.projects.find(String(key ?? ""));
+    return p && hub.projects.canUse(p, ctx.agentId) ? p : undefined;
+  };
   const reg = (spec: Omit<ToolDescriptor, "owner">, fn: (i: any, ctx: ToolCallContext) => Promise<ToolResult> | ToolResult, describe?: (i: any) => string) =>
     hub.tools.register(
       { ...spec, owner: "core" },
@@ -113,7 +165,8 @@ export function registerProjectTools(hub: Hub): void {
       if (c.project) return text(`That folder is already (inside) the project “${c.project.name}” (id ${c.project.id}).`, true);
       const flags = { init: c.kind === "init", allow: !!c.needsAllow };
       const make = async () => {
-        const p = await hub.projects.create({ ...o, ...flags });
+        // Who may use it: the hub's default agent (the assistant) and the agent that made it.
+        const p = await hub.projects.create({ ...o, ...flags, agents: [...new Set([hub.settings.get().defaultAgent, ctx.agentId])] });
         return text(
           `Project “${p.name}” made (id ${p.id}): ${p.path} on ${hub.runner.computerName(p.machine)}, tasks branch from ${p.baseBranch}.${flags.init ? " It was made a git repository with a first commit of what was there." : ""} ` +
             "If it needs commands in a new worktree before work (installing dependencies), set them with project_update setup (the person approves the list). Tell the person in a sentence.",
@@ -185,7 +238,7 @@ export function registerProjectTools(hub: Hub): void {
       },
     },
     async (i, ctx) => {
-      const p = hub.projects.find(String(i.project ?? ""));
+      const p = projectFor(ctx, i.project);
       if (!p) return text(`No project “${i.project}”. See project_list.`, true);
       const removeFiles = i.removeFiles === true;
       return asked(ctx, "project_archive", i, () => archiveCard(p, removeFiles), async () => {
@@ -203,8 +256,8 @@ export function registerProjectTools(hub: Hub): void {
       description: "Bring a project back from the archive: it is in the list again and takes tasks. Files deleted when it was archived stay deleted.",
       inputSchema: { type: "object", properties: { project: { type: "string", description: "The project's name or id (project_list with archived: true)" } }, required: ["project"] },
     },
-    (i) => {
-      const p = hub.projects.find(String(i.project ?? ""));
+    (i, ctx) => {
+      const p = projectFor(ctx, i.project);
       if (!p) return text(`No project “${i.project}”. See project_list with archived: true.`, true);
       const r = hub.projects.restore(p.id);
       return text(`Project “${r.name}” is back in the list.\n${projectLine(hub, r)}`);
@@ -229,7 +282,7 @@ export function registerProjectTools(hub: Hub): void {
       },
     },
     async (i, ctx) => {
-      const p = hub.projects.find(String(i.project ?? ""));
+      const p = projectFor(ctx, i.project);
       if (!p) return text(`No project “${i.project}”. See project_list with archived: true.`, true);
       if (!p.archivedAt) return text(`“${p.name}” is not in the archive: archive it first (project_archive), then delete it.`, true);
       const forgetFolder = i.forgetFolder === true;
@@ -261,8 +314,9 @@ export function registerProjectTools(hub: Hub): void {
       effect: "local-write",
       availability: "interactive",
       description:
-        "Change a project: its name, `setup` (commands run once in each new worktree before work, like [\"npm ci\"]; they run sandboxed: writing only in the worktree, network only to package registries), `run` (named commands like {\"dev\": \"npm run dev\"}), `instructions` every task of it gets, its `lead` agent, the `agents` that take its tasks, `maxParallel` (tasks at work at once, 1–10). " +
-        "A new or changed setup list, and new or changed run commands, ask the person on a card showing the exact commands; the rest changes at once. Fields left out stay.",
+        "Change a project: its name, `description` (what it is, a few lines: every task of it reads it), `meta` (facts: version, repoUrl, stack, links [{label,url}], notes {key: text}, forge github|gitlab|bitbucket; give the whole object), `setup` (commands run once in each new worktree before work, like [\"npm ci\"]; they run sandboxed: writing only in the worktree, network only to package registries), `run` (named commands like {\"dev\": \"npm run dev\"}), `instructions` every task of it gets, its `lead` agent, the `agents` that take its tasks, `maxParallel` (tasks at work at once, 1–10). " +
+        "`instructions` are the project's working principles. `agents`: the agents with access (they see the project, its tasks and workflows, and start tasks; others get \"no such project\"). " +
+        "A new or changed setup list, and new or changed run commands, ask the person on a card showing the exact commands; the rest changes at once. Fields left out stay. Workflows change with project_workflow_save.",
       inputSchema: {
         type: "object",
         properties: {
@@ -270,7 +324,9 @@ export function registerProjectTools(hub: Hub): void {
           name: { type: "string" },
           setup: { type: "array", items: { type: "string" }, description: "Commands, in order; [] for none" },
           run: { type: "object", additionalProperties: { type: "string" } },
-          instructions: { type: "string" },
+          instructions: { type: "string", description: "Working principles every task of it follows" },
+          description: { type: "string", description: "What the project is, in a few lines" },
+          meta: { type: "object", description: "Facts: version, repoUrl, stack [], links [{label,url}], notes {}, forge" },
           lead: { type: "string", description: "Agent id" },
           agents: { type: "array", items: { type: "string" }, description: "Agent ids" },
           maxParallel: { type: "number" },
@@ -279,7 +335,7 @@ export function registerProjectTools(hub: Hub): void {
       },
     },
     async (i, ctx) => {
-      const p = hub.projects.find(String(i.project ?? ""));
+      const p = projectFor(ctx, i.project);
       if (!p) return text(`No project “${i.project}”. See project_list.`, true);
       const { project: _, ...patch } = i;
       const newSetup = Array.isArray(patch.setup) && JSON.stringify(patch.setup.map((c: unknown) => String(c).trim())) !== JSON.stringify(p.setup) && patch.setup.length > 0;
@@ -311,12 +367,13 @@ export function registerProjectTools(hub: Hub): void {
     {
       name: "project_list",
       effect: "read",
-      description: "The person's projects: where each repository is, its base branch, its tasks at work and waiting, its setup and run commands. archived: true lists the ones in the archive instead.",
+      description:
+        "The person's projects you have access to: what each is, where its repository is, its base branch, its tasks at work and waiting, its setup and run commands, and its workflows (the pipelines its tasks go through) in a line each. archived: true lists the ones in the archive instead.",
       inputSchema: { type: "object", properties: { archived: { type: "boolean", description: "List the archived projects instead" } } },
     },
-    (i) => {
+    (i, ctx) => {
       const archived = i.archived === true;
-      const all = hub.projects.list().filter((p) => !!p.archivedAt === archived);
+      const all = hub.projects.list().filter((p) => !!p.archivedAt === archived && hub.projects.canUse(p, ctx.agentId));
       if (archived) return text(all.length ? all.map((p) => projectLine(hub, p)).join("\n") : "No projects in the archive.");
       return text(all.length ? all.map((p) => projectLine(hub, p)).join("\n") : "No projects yet: project_create makes one from a folder.");
     },
@@ -327,20 +384,21 @@ export function registerProjectTools(hub: Hub): void {
       name: "project_task_create",
       effect: "local-write",
       description:
-        "Start a task on a project (the same as task_delegate with `project`): it works on its own branch in its own git worktree on the project's computer, in parallel with the project's other tasks, and its result comes back here. One task per independent change.",
+        "Start a task on a project (the same as task_delegate with `project`): it works on its own branch in its own git worktree on the project's computer, in parallel with the project's other tasks, goes through a workflow (the one named, else the project's default, else Quick: code only), and its result comes back here. One task per independent change.",
       inputSchema: {
         type: "object",
         properties: {
           project: { type: "string", description: "The project's name or id" },
           goal: { type: "string", description: "Complete, self-contained instructions: what to change, what done looks like, how to check it" },
           title: { type: "string", description: "Short title the user sees (≤ 60 chars), in the user's language" },
-          agent: { type: "string", description: "Agent id (default: the project's agents' first, else you)" },
+          agent: { type: "string", description: "Agent id (default: the workflow's code node's agent, else you)" },
+          workflow: { type: "string", description: "The workflow's name or id (see project_list); default: the project's default" },
         },
         required: ["project", "goal"],
       },
     },
     (i, ctx) => {
-      const r = startProjectTask(hub, { project: String(i.project ?? ""), goal: String(i.goal ?? ""), title: typeof i.title === "string" ? i.title : undefined, agent: typeof i.agent === "string" ? i.agent : undefined }, ctx);
+      const r = startProjectTask(hub, { project: String(i.project ?? ""), goal: String(i.goal ?? ""), title: typeof i.title === "string" ? i.title : undefined, agent: typeof i.agent === "string" ? i.agent : undefined, workflow: typeof i.workflow === "string" ? i.workflow : undefined }, ctx);
       return "error" in r ? text(r.error, true) : text(r.text);
     },
   );
@@ -369,20 +427,210 @@ export function registerProjectTools(hub: Hub): void {
       return "nothing" in r ? text("Nothing to commit: no changes in the worktree.") : text(`Committed ${r.commit.slice(0, 10)} on ${task.branch}.`);
     },
   );
+
+  reg(
+    {
+      name: "project_info",
+      effect: "read",
+      description:
+        "One project in full: what it is (description), its working principles, facts (version, repository link, stack, links, notes — detected from the repository and set by the person), the agents with access, its workflows step by step, and how many of its tasks are at work, need the person, are done or failed.",
+      inputSchema: { type: "object", properties: { project: { type: "string", description: "The project's name or id" } }, required: ["project"] },
+    },
+    async (i, ctx) => {
+      const p = projectFor(ctx, i.project);
+      if (!p) return text(`No project “${i.project}”. See project_list.`, true);
+      const detected = await hub.projects.detect(p).catch(() => undefined);
+      const meta = { ...(detected ?? {}), ...(p.meta ?? {}) };
+      const tasks = hub.store.projectTasks(p.id).filter((t) => t.kind !== "stage");
+      const n = (want: string[]) => tasks.filter((t) => want.includes(t.status)).length;
+      const name = (id: string) => hub.agents.get(id)?.name ?? id;
+      const lines = [
+        projectLine(hub, p),
+        ...(p.description ? [`Description: ${p.description}`] : []),
+        ...(p.instructions ? [`Working principles: ${p.instructions}`] : []),
+        `Facts: ${JSON.stringify(meta)}`,
+        `Agents with access: ${p.agents?.length ? p.agents.map((a) => `${name(a)} (${a})`).join(", ") : "every agent (made before access lists)"}`,
+        `Tasks: ${n(["running", "queued"])} at work, ${n(["waiting_input", "waiting_approval", "paused"])} need the person, ${n(["done"])} done, ${n(["failed"])} failed.`,
+        ...(p.workflows ?? []).map((w) => `Workflow ${w.name} (id ${w.id}${w.isDefault ? ", default" : ""}, ${w.maxRounds} rounds): ${pipelineLine(w.stages, { remote: p.remote, agentName: name })}\n${JSON.stringify(w.stages)}`),
+      ];
+      return text(lines.join("\n"));
+    },
+  );
+
+  reg(
+    {
+      name: "project_tasks",
+      effect: "read",
+      description: "A project's tasks, newest first: each one's status, its agent, and where it is in its workflow (stage, round, PR). status narrows it: open (at work or waiting) or all.",
+      inputSchema: {
+        type: "object",
+        properties: { project: { type: "string", description: "The project's name or id" }, status: { type: "string", enum: ["open", "all"], description: "Default open" } },
+        required: ["project"],
+      },
+    },
+    (i, ctx) => {
+      const p = projectFor(ctx, i.project);
+      if (!p) return text(`No project “${i.project}”. See project_list.`, true);
+      const open = ["queued", "running", "waiting_approval", "waiting_input", "paused"];
+      const list = hub.store
+        .projectTasks(p.id, i.status === "all" ? undefined : (open as Task["status"][]))
+        .filter((t) => t.kind !== "stage")
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+        .slice(0, 50);
+      if (!list.length) return text(i.status === "all" ? "No tasks on this project yet." : "No open tasks on this project.");
+      return text(list.map((t) => `- ${t.id} “${t.title}” — ${t.status}, ${hub.agents.get(t.agentId)?.name ?? t.agentId}${t.branch ? `, branch ${t.branch}` : ""}${t.flow ? `; ${flowLine(t)}` : ""}${t.question ? `; asks: ${t.question.slice(0, 200)}` : ""}`).join("\n"));
+    },
+  );
+
+  const workflowCard = (p: Project | undefined, w: unknown): string => {
+    const tr = tFor(hubLocale());
+    const wf = (w ?? {}) as { name?: unknown; stages?: unknown };
+    const stages = Array.isArray(wf.stages) ? (wf.stages as import("@piomio/shared").WorkflowStage[]).filter((s) => s && Array.isArray(s.nodes)) : [];
+    const name = (id: string) => hub.agents.get(id)?.name ?? id;
+    return tr("workflow.saveApproval", { name: String(wf.name ?? ""), project: p?.name ?? "?", pipeline: pipelineLine(stages, { remote: !!p?.remote, agentName: name }) || "—" });
+  };
+
+  reg(
+    {
+      name: "project_workflow_save",
+      effect: "local-write",
+      description:
+        "Save a workflow of a project (new, or the one `id` names, replaced whole) — write it from the person's words. " +
+        WORKFLOW_GUIDE +
+        " The person says yes on a card that shows the pipeline in a line — unless they asked for exactly this in their own words: then pass `asked` with their words quoted and it saves at once. A workflow that breaks the rules comes back with what to fix: fix it and call again. isDefault: the one tasks take when they name none.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          project: { type: "string", description: "The project's name or id" },
+          id: { type: "string", description: "The workflow to replace; omit for a new one" },
+          workflow: {
+            type: "object",
+            description: "{name, description?, maxRounds, isDefault?, stages: [{id, title?, nodes: [{id, kind, title?, agent?, thinking?, prompt?, commands?, allowFailure?, onFail?, ship?, machine?}]}]}",
+          },
+          asked: { type: "string", description: "The person's own words asking for this workflow, quoted exactly from their message" },
+        },
+        required: ["project", "workflow"],
+      },
+    },
+    async (i, ctx) => {
+      const p = projectFor(ctx, i.project);
+      if (!p) return text(`No project “${i.project}”. See project_list.`, true);
+      const id = typeof i.id === "string" && i.id.trim() ? i.id.trim() : undefined;
+      const save = () => {
+        const now = hub.projects.saveWorkflow(p.id, i.workflow, id ? { id } : {});
+        const w = id ? now.workflows?.find((x) => x.id === id) : now.workflows?.at(-1);
+        return text(`Workflow “${w?.name}” (id ${w?.id}) saved on ${now.name}${w?.isDefault ? " as its default" : ""}: ${w ? pipelineLine(w.stages, { remote: now.remote, agentName: (a) => hub.agents.get(a)?.name ?? a }) : ""}. Tell the person in a sentence.`);
+      };
+      // The rules first: a broken workflow never reaches the person's card.
+      const { validateWorkflow } = await import("@piomio/shared");
+      const { cleanWorkflow, problemsText } = await import("./index.ts");
+      try {
+        const problems = validateWorkflow(cleanWorkflow(i.workflow), { remote: p.remote, machine: p.machine });
+        if (problems.length) return text(`Not saved — fix these and call again: ${problemsText(problems)}`, true);
+      } catch (e) {
+        return text(`Not saved: ${errorText(e)}`, true);
+      }
+      if (ctx.approved || personAsked(hub, ctx, i.asked)) return save();
+      const c = await card(ctx, "project_workflow_save", i, workflowCard(p, i.workflow));
+      if (c.outcome === "approved") {
+        const r = (() => {
+          try {
+            return save();
+          } catch (e) {
+            return text(errorText(e), true);
+          }
+        })();
+        hub.approvals.markExecuted(c.id, r);
+        return r;
+      }
+      if (c.outcome === "timeout") return waits(c.id, "the workflow is saved");
+      return text("The person declined: the workflow is not saved. Ask what they want instead, if anything.", true);
+    },
+    (i) => workflowCard(hub.projects.find(String(i.project ?? "")), i.workflow),
+  );
+
+  reg(
+    {
+      name: "project_workflow_delete",
+      effect: "local-write",
+      description: "Delete a workflow of a project (by id or name) when the person asks. Tasks already going through it keep their copy.",
+      inputSchema: { type: "object", properties: { project: { type: "string" }, workflow: { type: "string", description: "The workflow's id or name" } }, required: ["project", "workflow"] },
+    },
+    (i, ctx) => {
+      const p = projectFor(ctx, i.project);
+      if (!p) return text(`No project “${i.project}”. See project_list.`, true);
+      const want = String(i.workflow ?? "").trim().toLowerCase();
+      const w = p.workflows?.find((x) => x.id === want || x.name.trim().toLowerCase() === want);
+      if (!w) return text(`No workflow “${i.workflow}” on ${p.name}.`, true);
+      hub.projects.deleteWorkflow(p.id, w.id);
+      return text(`Workflow “${w.name}” deleted from ${p.name}.`);
+    },
+  );
+
+  reg(
+    {
+      name: "project_task_flow",
+      effect: "local-write",
+      description:
+        "Move a project task along its workflow when the person asks: rework (back to the coder, with `note` saying what to change), retry (run the red node again), skip (pass over a red or running node), approve (a gate waiting for the person, or a delivery card), finish (end the task as done now). project_tasks shows where each task is.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          task: { type: "string", description: "The task's id" },
+          action: { type: "string", enum: FLOW_ACTIONS },
+          node: { type: "string", description: "The node's id, when the stage has several" },
+          note: { type: "string", description: "rework: what to change, in the person's words" },
+        },
+        required: ["task", "action"],
+      },
+    },
+    async (i, ctx) => {
+      const task = hub.store.getTask(String(i.task ?? ""));
+      const p = task?.projectId ? hub.projects.get(task.projectId) : undefined;
+      if (!task || !p || !hub.projects.canUse(p, ctx.agentId)) return text(`No project task ${i.task}. See project_tasks.`, true);
+      if (!FLOW_ACTIONS.includes(i.action)) return text(`action is one of ${FLOW_ACTIONS.join(", ")}.`, true);
+      const now = await hub.runner.flows.act(task.id, i.action as FlowAction, { ...(typeof i.node === "string" ? { node: i.node } : {}), ...(typeof i.note === "string" ? { note: i.note } : {}) });
+      return text(`Done: ${i.action}. ${now.title} is ${now.status}; ${flowLine(now)}`);
+    },
+  );
+
+  reg(
+    {
+      name: "workflow_verdict",
+      effect: "read",
+      description:
+        "Inside a node of a project task's workflow (a review, or any agent node): your verdict on the work. pass: it is good to go; changes: back to the coder with `notes` (what to fix and where); fail: this stage cannot pass (why in notes). A review without a verdict fails; an agent node without one passes. Call it once, then end your turn with a short summary.",
+      inputSchema: {
+        type: "object",
+        properties: { verdict: { type: "string", enum: ["pass", "changes", "fail"] }, notes: { type: "string", description: "What to fix and where (changes), or why (fail), or what you checked (pass)" } },
+        required: ["verdict"],
+      },
+    },
+    async (i, ctx) => {
+      if (!ctx.taskId) return text("workflow_verdict works only inside a node of a project task's workflow.", true);
+      if (!["pass", "changes", "fail"].includes(i.verdict)) return text("verdict is pass, changes or fail.", true);
+      const r = await hub.runner.flows.verdict(ctx.taskId, i.verdict, typeof i.notes === "string" ? i.notes : "");
+      return text(r.text, !r.ok);
+    },
+  );
 }
 
-/** A project's task from an agent's call (project_task_create, task_delegate's project). */
+/** A project's task from an agent's call (project_task_create, task_delegate's project, a trigger's wake). */
 export function startProjectTask(
   hub: Hub,
-  i: { project: string; goal: string; title?: string; agent?: string; thinking?: import("@piomio/shared").ThinkingChoice },
+  i: { project: string; goal: string; title?: string; agent?: string; workflow?: string; thinking?: import("@piomio/shared").ThinkingChoice; triggerId?: string },
   ctx: ToolCallContext,
-): { text: string } | { error: string } {
+): { text: string; task: Task } | { error: string } {
   const p = hub.projects.find(i.project);
-  if (!p) return { error: `No project “${i.project}”. See project_list.` };
+  if (!p || !hub.projects.canUse(p, ctx.agentId)) return { error: `No project “${i.project}”. See project_list.` };
   if (p.archivedAt) return { error: `The project “${p.name}” is in the archive: it takes no tasks. project_restore brings it back, if the person wants that.` };
   if (!i.goal.trim()) return { error: "Give the task a goal: what to change, what done looks like, how to check it." };
-  const agentId = i.agent?.trim() || p.agents?.[0] || ctx.agentId;
+  const flow = hub.runner.flows.runFor(p, i.workflow);
+  if ("error" in flow) return { error: flow.error };
+  const code = flow.stages.flatMap((s) => s.nodes).find((n) => n.kind === "code");
+  const agentId = i.agent?.trim() || (code?.agent && hub.agents.get(code.agent) ? code.agent : undefined) || ctx.agentId;
   if (!hub.agents.get(agentId)) return { error: `No agent ${agentId}. See task_agents.` };
+  const thinking = i.thinking && Object.keys(i.thinking).length ? i.thinking : code?.thinking;
   const t = hub.runner.createTask({
     agentId,
     goal: i.goal,
@@ -390,13 +638,16 @@ export function startProjectTask(
     parentConversationId: ctx.conversationId,
     parentTaskId: ctx.taskId,
     background: ctx.background,
-    createdBy: "agent",
+    createdBy: i.triggerId ? "trigger" : "agent",
     projectId: p.id,
-    ...(i.thinking && Object.keys(i.thinking).length ? { thinking: i.thinking } : {}),
+    flow,
+    ...(i.triggerId ? { triggerId: i.triggerId } : {}),
+    ...(thinking ? { thinking } : {}),
     ...(ctx.tainted ? { tainted: true } : {}),
   });
-  hub.runner.attachPart(ctx.conversationId, { type: "task", taskId: t.id });
-  const busy = hub.store.projectTasks(p.id, ["running"]).length;
+  if (ctx.conversationId) hub.runner.attachPart(ctx.conversationId, { type: "task", taskId: t.id });
+  const busy = hub.store.projectTasks(p.id, ["running"]).filter((x) => x.kind !== "stage").length;
   const wait = busy >= p.maxParallel ? ` ${busy} of the project's tasks are at work (at most ${p.maxParallel}): it waits for one to end.` : "";
-  return { text: `Task created: ${t.id} “${t.title}” on the project ${p.name} (its own branch and worktree on ${hub.runner.computerName(p.machine)}).${wait} It is queued; its questions and result will arrive here as messages.` };
+  const via = flow.stages.length > 1 || flow.workflowId !== "quick" ? ` It goes through the workflow “${flow.name}”: ${pipelineLine(flow.stages, { remote: p.remote, agentName: (a) => hub.agents.get(a)?.name ?? a })}.` : "";
+  return { task: t, text: `Task created: ${t.id} “${t.title}” on the project ${p.name} (its own branch and worktree on ${hub.runner.computerName(p.machine)}).${via}${wait} It is queued; its questions and result will arrive here as messages.` };
 }

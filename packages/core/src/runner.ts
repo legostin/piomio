@@ -5,7 +5,7 @@ import { taskBrains, taskPlacement } from "./task-routing.ts";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
-import type { AgentDef, Approval, BrainEvent, BrainSessionOptions, ImageItem, BrainTurn, Conversation, Machine, Message, MessagePart, OutboundMedia, OutboundMessage, SecretRequest, Task, TaskStatus, ThinkingChoice, ToolResult, WorkKind, WorkRule } from "@piomio/shared";
+import type { AgentDef, Approval, BrainEvent, BrainSessionOptions, ImageItem, BrainTurn, Conversation, Machine, Message, MessagePart, Project, OutboundMedia, OutboundMessage, SecretRequest, Task, TaskStatus, ThinkingChoice, ToolResult, WorkKind, WorkRule } from "@piomio/shared";
 import { replyText, replyContext, bound, brainSpeed, brainsFor, expandBrains, formatBrainRef, goalLimit, GOAL_ROUNDS, newId, nowIso, onMachine, onMachines, parseBrainRef, resolveThinking, RpcCodes, RpcError, sameBrain, taskThinking, thinkingFor, truncate, workKind } from "@piomio/shared";
 import { cardBrief, cardCaption } from "./cards.ts";
 import { MAX_SYNC_FILE_BYTES } from "@piomio/replica";
@@ -35,7 +35,7 @@ import { urlsIn, type EgressGiven, type EgressGuard } from "./policy/egress.ts";
 import { markdownPictures, textLinks, type Pictures } from "./policy/pictures.ts";
 import { previewOf } from "./policy/previews.ts";
 import { DEFAULT_BRAIN_EGRESS } from "./settings.ts";
-import { briefingNote, buildSystemPrompt, dispatchBrief, goalPrompt, taskEnding } from "./prompt.ts";
+import { briefingNote, buildSystemPrompt, dispatchBrief, goalPrompt, taskEnding, type PromptContext } from "./prompt.ts";
 import { fingerprint, lifePlan, nextBase, type LifePlan } from "./session-life.ts";
 import { recordSpend } from "./spend.ts";
 import { humanFailure } from "./notifier.ts";
@@ -60,6 +60,7 @@ import type { QuickModel } from "./bare-ask.ts";
 import { heardParts, type HeardPrefix } from "./speech/interruption.ts";
 import { runSkillScript } from "./skill-scripts.ts";
 import type { Projects } from "./projects/index.ts";
+import { pipelineLine, SHIP_CARD, WorkflowEngine } from "./projects/workflow.ts";
 import { readSkillScript } from "./taught-skills.ts";
 import { SCRIPT_BRAIN, SCRIPT_RUN_MARK, scriptHandover, scriptMissing, scriptNoteIn, scriptStarted, scriptValue, scriptWaiting, scriptWords } from "./script-runs.ts";
 
@@ -360,8 +361,40 @@ export class SessionRunner {
   /** Timers that look at the tasks again when one waiting is due (cleared on stop, like the others). */
   private wakes = new Set<NodeJS.Timeout>();
 
+  /** Project tasks' workflows (projects/workflow.ts): the stages after and around a task's own turns. */
+  readonly flows: WorkflowEngine;
+
   constructor(deps: RunnerDeps) {
     this.d = deps;
+    this.flows = new WorkflowEngine({
+      store: deps.store,
+      projects: () => deps.projects?.(),
+      approvals: deps.approvals,
+      audit: deps.audit,
+      agentName: (id) => this.agentLabel(id),
+      hasAgent: (id) => !!deps.agents.get(id) && !deps.agents.isArchived(id),
+      computerName: (id) => this.computerName(id),
+      codeTurn: (task, text) => this.flowTurn(task, text),
+      stageTask: (parent, o) =>
+        this.createTask({
+          agentId: o.agentId,
+          goal: o.goal,
+          title: o.title,
+          parentTaskId: parent.id,
+          background: false,
+          createdBy: "agent",
+          kind: "stage",
+          projectId: parent.projectId,
+          branch: parent.branch,
+          worktree: parent.worktree,
+          ...(o.thinking ? { thinking: o.thinking } : {}),
+          ...(parent.tainted ? { tainted: true } : {}),
+        }),
+      cancelTask: (id) => void this.cancelTask(id),
+      reportDone: (task) => this.reportTaskDone(task),
+      notifyStopped: async (task, question) =>
+        void await this.d.notifier.notify({ level: "notify", title: t("workflow.stoppedTitle", { title: task.title }), body: question, agentId: task.agentId, taskId: task.id }),
+    });
     this.rules = new WorkRules(deps.settings, () => deps.bus.emit("settings.updated", { keys: ["workRules"] }));
     deps.approvals.onDeferredApproved = (a) => this.onDeferredApproved(a);
     deps.approvals.onBlockedAllowed = (a) => this.onBlockedAllowed(a);
@@ -382,7 +415,10 @@ export class SessionRunner {
     this.endTerminalLeftovers();
     // A card that never got into a chat (asked outside a turn by an older hub, or on another replica) gets one now.
     for (const a of this.d.approvals.list(["pending"], 200)) if (!this.hasApprovalPart(a)) this.attachApprovalPart(a);
-    for (const t of this.d.store.listTasks({ status: ["running", "waiting_approval", "interrupted"] })) this.d.store.updateTask(t.id, { status: "queued" });
+    // A project task whose workflow is past its own turn (a review, a script, shipping) goes on in the engine instead.
+    for (const t of this.d.store.listTasks({ status: ["running", "waiting_approval", "interrupted"], limit: 1000 })) if (!this.flows.owns(t)) this.d.store.updateTask(t.id, { status: "queued" });
+    this.flows.start();
+    this.flows.resume();
     this.timer = setInterval(() => {
       this.scheduleTasks();
       this.tidyErrands();
@@ -414,6 +450,7 @@ export class SessionRunner {
 
   async stop(): Promise<void> {
     this.stopped = true;
+    this.flows.stop();
     this.wakeBrainWaits();
     // Both timers go before the hub closes the database: a hub stopped within a second of starting would otherwise query a closed db.
     clearInterval(this.timer);
@@ -1025,6 +1062,11 @@ export class SessionRunner {
     thinking?: Task["thinking"];
     /** A project's task: it runs on the project's computer, on its own branch in its own worktree. */
     projectId?: string;
+    /** A workflow node's child task (kind "stage"): the parent's branch and worktree, no new ones. */
+    branch?: string;
+    worktree?: string;
+    /** A project task's way through its workflow (projects/workflow.ts). */
+    flow?: Task["flow"];
   }): Task {
     const project = t.projectId ? this.d.projects?.()?.get(t.projectId) : undefined;
     if (t.projectId && !project) throw new LocalizedError("projects.notFound", undefined, 404);
@@ -1074,6 +1116,12 @@ export class SessionRunner {
     if (!t) return { stopped: Promise.resolve() };
     this.interrupt(t.conversationId);
     const r = this.d.store.updateTask(id, { status: "cancelled" });
+    // A workflow's node tasks go with their task; a node task cancelled on its own turns its node red.
+    if (t.flow) for (const c of this.stageTasks(t.id)) this.cancel(c.id, { keepWorktree: true });
+    if (t.kind === "stage") {
+      this.flows.stageTaskCancelled(t.id);
+      return { task: r, stopped: this.stopWork(t) };
+    }
     const stopped = !t.projectId ? Promise.resolve() : o.keepWorktree || !t.worktree ? this.stopWork(t) : this.dropWorktree(t);
     return { task: r, stopped };
   }
@@ -1088,6 +1136,30 @@ export class SessionRunner {
       .all(projectId) as Array<{ id: string }>;
     await Promise.all(open.map((t) => this.cancel(t.id, { keepWorktree: true }).stopped));
     return open.length;
+  }
+
+  /** A project task's open node tasks (review and agent nodes of its workflow). */
+  private stageTasks(taskId: string): Array<{ id: string }> {
+    return this.d.store.db
+      .prepare("select id from tasks where parent_task_id = ? and kind = 'stage' and status in ('queued', 'running', 'paused', 'waiting_approval', 'waiting_input', 'interrupted')")
+      .all(taskId) as Array<{ id: string }>;
+  }
+
+  /**
+   * A turn of a project task's own agent that its workflow asks for (the code node: a new stage, a rework with what
+   * failed): written into the task's conversation, then run after whatever runs there now.
+   */
+  private flowTurn(task: Task, text: string): void {
+    const conv = this.d.store.getConversation(task.conversationId);
+    if (!conv) return;
+    this.d.store.addMessage({ conversationId: conv.id, role: "system", parts: [{ type: "text", text }], status: "complete", taskId: task.id });
+    void this.enqueue(conv.id, async () => {
+      const now = this.d.store.getTask(task.id);
+      if (!now || now.status === "cancelled" || this.stopped) return;
+      this.d.store.updateTask(now.id, { status: "running", resumeAt: undefined, error: undefined });
+      const r = await this.runTurn(conv, text, { task: now });
+      await this.afterTaskTurn(now.id, r);
+    });
   }
 
   /** The task's turn ends: nothing writes in its worktree after this. */
@@ -1122,17 +1194,40 @@ export class SessionRunner {
     return here ? p : undefined;
   }
 
+  /** A project task's (or a workflow node's) "## Project" block. */
+  private projectPrompt(project: Project, task: Task): NonNullable<PromptContext["project"]> {
+    const flowOf = task.kind === "stage" && task.parentTaskId ? this.d.store.getTask(task.parentTaskId)?.flow : task.flow;
+    const name = (id: string) => this.d.agents.get(id)?.name ?? id;
+    return {
+      name: project.name,
+      computer: this.computerName(project.machine),
+      branch: task.branch ?? "",
+      base: project.baseBranch,
+      worktree: task.worktree ?? "",
+      ...(project.instructions ? { instructions: project.instructions } : {}),
+      ...(project.description ? { description: project.description } : {}),
+      ...(flowOf && flowOf.workflowId !== "quick"
+        ? { workflow: { name: flowOf.name, line: pipelineLine(flowOf.stages, { remote: project.remote, agentName: name }), ships: flowOf.stages.some((s) => s.nodes.some((n) => n.kind === "ship")) } }
+        : {}),
+      ...(task.kind === "stage" ? { node: true } : {}),
+    };
+  }
+
   private projectList(): Array<{ name: string; computer: string; base: string }> {
     return (this.d.projects?.()?.list() ?? []).map((p) => ({ name: p.name, computer: this.computerName(p.machine), base: p.baseBranch }));
   }
 
   /** A project with as many tasks at work as it allows: its next queued task waits (with a line saying why). */
   private projectFull(task: Task): boolean {
-    if (!task.projectId) return false;
+    // A workflow's node task works in its task's slot.
+    if (!task.projectId || task.kind === "stage") return false;
     const p = this.d.projects?.()?.get(task.projectId);
     if (!p) return false;
-    const busy = new Set(this.d.store.projectTasks(p.id, ["running"]).map((x) => x.id));
-    for (const id of this.runningTasks) if (this.d.store.getTask(id)?.projectId === p.id) busy.add(id);
+    const busy = new Set(this.d.store.projectTasks(p.id, ["running"]).filter((x) => x.kind !== "stage").map((x) => x.id));
+    for (const id of this.runningTasks) {
+      const x = this.d.store.getTask(id);
+      if (x?.projectId === p.id && x.kind !== "stage") busy.add(id);
+    }
     busy.delete(task.id);
     const running = busy.size;
     if (running < p.maxParallel) return false;
@@ -1349,6 +1444,15 @@ export class SessionRunner {
         return;
       }
     }
+    // A project task's workflow: its first stage starts with the worktree; the task's own turn is its code node.
+    let stageNote: string | undefined;
+    if (fresh.flow && fresh.kind !== "stage") {
+      const go = await this.flows.enter(fresh.id);
+      if (!go.turn) return;
+      stageNote = go.extra;
+      const now = this.d.store.getTask(fresh.id);
+      if (now?.thinking) fresh.thinking = now.thinking;
+    }
 
     const history = this.d.store.listMessages(conv.id, { limit: 50 });
     const resumed = fresh.status === "paused" || history.some((m) => m.role === "assistant");
@@ -1378,6 +1482,7 @@ export class SessionRunner {
             ...(handover !== undefined ? ["", handover] : []),
             ...(setupNote ? ["", setupNote] : []),
             ...(notes.length ? ["", "Messages that came after the task was created:", ...notes] : []),
+            ...(stageNote ? ["", stageNote] : []),
             "",
             taskEnding(fresh),
           ].join("\n");
@@ -1551,6 +1656,9 @@ export class SessionRunner {
       // It waited for its brains (or tried again after they broke off) quietly: the chat says why it stopped now.
       if (r.errorCode === "brain-offline" || r.broken) this.d.store.addMessage({ conversationId: cur.conversationId, role: "system", parts: [{ type: "error", message: r.error }], status: "complete", taskId: cur.id });
       this.d.store.updateTask(cur.id, { status: "failed", error: r.error });
+      // A workflow's node task: its node is red (the engine decides what next); its task's code node: red too.
+      if (cur.kind === "stage") return this.flows.stageTaskEnded(cur.id, { text: r.text, error: r.error });
+      if (cur.flow) await this.flows.codeTurnFailed(cur.id, r.error);
       // A teammate who cannot answer tells the sender, not the user.
       if (cur.kind === "message") {
         await this.tellStarter(cur, `[System] ${this.agentLabel(cur.agentId)} could not answer your message (thread ${cur.id}): ${r.error}`);
@@ -1586,6 +1694,12 @@ export class SessionRunner {
       await this.reportTaskDone(this.d.store.getTask(cur.id)!);
       return;
     }
+    // A workflow's node task reports to the engine, not to a chat; a project task's turn goes on in its workflow.
+    if (cur.kind === "stage") {
+      this.d.store.updateTask(cur.id, { status: "done", result: r.answer || r.text, error: undefined });
+      return this.flows.stageTaskEnded(cur.id, { text: r.text, answer: r.answer });
+    }
+    if (cur.flow) return this.flows.codeTurnEnded(cur.id, { text: r.text, answer: r.answer });
     // A thread's reply, a report and the digest are what the person reads: the final answer, without the narration.
     this.d.store.updateTask(cur.id, { status: "done", result: cur.kind === "message" || cur.deliver ? r.answer || r.text : r.text, error: undefined });
     await this.reportTaskDone(this.d.store.getTask(cur.id)!);
@@ -1645,6 +1759,12 @@ export class SessionRunner {
   async wakeTask(task: Task, text: string, opts: Pick<TurnOpts, "replyChannel" | "quote" | "attachments" | "speech" | "taint" | "fromUser" | "inputMessageIds"> = {}): Promise<"steered" | "queued" | "started" | "cancelled"> {
     const cur = this.d.store.getTask(task.id) ?? task;
     const words = truncate((opts.quote ?? text).trim(), ADDED_CHARS);
+    // The person writing to a task stopped on a red stage (or at a gate): back to rework with their words.
+    if (opts.fromUser && this.flows.takesWords(cur)) {
+      for (const id of opts.inputMessageIds ?? []) this.inputStatus(id, "steered");
+      await this.flows.personWrote(cur.id, words);
+      return "started";
+    }
     if (cur.status === "cancelled") {
       if (!opts.fromUser) return "cancelled";
       const thread = this.d.store.getConversation(cur.conversationId);
@@ -1877,6 +1997,8 @@ export class SessionRunner {
   async askStarter(taskId: string, question: string): Promise<{ ok: boolean; text: string }> {
     const task = this.d.store.getTask(taskId);
     if (!task) return { ok: false, text: "This task no longer exists." };
+    if (task.kind === "stage")
+      return { ok: false, text: 'You run one node of a workflow on your own: nobody answers questions here. Decide yourself; if the job cannot be done, call workflow_verdict with "fail" (or "changes" for the coder) and say why.' };
     const parent = this.starterOf(task);
     if (!parent) return { ok: false, text: "Nobody to ask: the conversation that started this task is gone. Decide yourself, or say what you need in your result." };
     this.d.store.updateTask(task.id, { question });
@@ -2202,6 +2324,12 @@ export class SessionRunner {
   // ---------- deferred approvals ----------
 
   private async onDeferredApproved(a: Approval): Promise<void> {
+    // A ship node's card (a tainted task's delivery): the engine ships on the yes.
+    if (a.tool === SHIP_CARD) {
+      await this.flows.cardAnswered(a, true);
+      this.d.approvals.markExecuted(a.id, { content: [{ type: "text", text: "Shipping." }] });
+      return;
+    }
     const result = await this.d.gateway.executeApproved(a);
     const conv = this.d.store.getConversation(a.conversationId);
     if (!conv) return;
@@ -2244,6 +2372,7 @@ export class SessionRunner {
   }
 
   private async onDeferredDenied(a: Approval): Promise<void> {
+    if (a.tool === SHIP_CARD) return this.flows.cardAnswered(a, false);
     const conv = this.d.store.getConversation(a.conversationId);
     if (!conv) return;
     const note = `[System] The user declined the action “${a.summary}”.`;
@@ -2586,7 +2715,7 @@ export class SessionRunner {
       group: conv.kind === "group" ? { title: conv.title, members: this.groupMembers(conv) } : undefined,
       dispatch,
       ...(dispatch ? { projects: this.projectList() } : {}),
-      ...(project ? { project: { name: project.name, computer: this.computerName(project.machine), branch: task!.branch ?? "", base: project.baseBranch, worktree: task!.worktree!, ...(project.instructions ? { instructions: project.instructions } : {}) } } : {}),
+      ...(project ? { project: this.projectPrompt(project, task!) } : {}),
       thread: task?.kind === "message" ? this.threadSender(task) : undefined,
       making: conv.kind === "setup" && conv.purpose ? { purpose: conv.purpose, ...(conv.entity ? { entity: conv.entity } : {}) } : undefined,
       thinking: { brain: this.d.brains.list().find((b) => b.ref === formatBrainRef(ref))?.label ?? formatBrainRef(ref), kind, ...thinking },

@@ -38,7 +38,19 @@ export interface PromptContext {
     rules?: string[];
   };
   /** A project's task (projects/): the repository, its branch and worktree, and what the project tells its tasks. */
-  project?: { name: string; computer: string; branch: string; base: string; worktree: string; instructions?: string };
+  project?: {
+    name: string;
+    computer: string;
+    branch: string;
+    base: string;
+    worktree: string;
+    instructions?: string;
+    description?: string;
+    /** The task's workflow in a line ("code → review → ship (PR, CI, merge)"). */
+    workflow?: { name: string; line: string; ships: boolean };
+    /** This session is one node of the task's workflow (a review or an agent node), not the coder. */
+    node?: boolean;
+  };
   /** The person's projects (the agent's own dialog): by name, for task_delegate's `project`. */
   projects?: Array<{ name: string; computer: string; base: string }>;
   /** A thread where the agent answers a teammate who wrote to it (team_message): who that is. */
@@ -119,12 +131,19 @@ function howYouWork(c: PromptContext & { dispatch: NonNullable<PromptContext["di
 }
 
 function projectBlock(p: NonNullable<PromptContext["project"]>): string[] {
+  const w = p.workflow;
   return [
     `## Project: ${p.name}`,
+    ...(p.description?.trim() ? [p.description.trim(), ""] : []),
     `This task is part of the project "${p.name}" on ${p.computer}. You work in its git worktree ${p.worktree}, on the branch \`${p.branch}\` made from \`${p.base}\`; other tasks of the project work on their own branches at the same time, so stay in this worktree.`,
-    "- Commit your work with `project_commit` (a message, and files when only some should go in); never run `git commit` yourself (it fails in the sandbox). Do not push or merge: the person reviews the branch.",
-    "- Before you report done, run the project's checks you know of (tests, typecheck) in the worktree and say what passed.",
-    ...(p.instructions?.trim() ? ["", "What the project asks of its tasks:", p.instructions.trim()] : []),
+    ...(w ? [`- The task goes through the workflow “${w.name}”: ${w.line}. The hub moves it from stage to stage by itself; each stage's job comes to you in a message.`] : []),
+    ...(p.node
+      ? ["- You are one node of that workflow (not the coder): do this node's job, and use workflow_verdict when the job asks for a verdict."]
+      : [
+          `- Commit as you go with \`project_commit\` (a message, and files when only some should go in); never run \`git commit\` yourself (it fails in the sandbox). ${w?.ships ? "Do not push or merge yourself: the workflow's delivery stage does it." : "Do not push or merge: the person reviews the branch."}`,
+          "- End your turn when the stage's job is done. Before that, run the project's checks you know of (tests, typecheck) in the worktree and say what passed.",
+        ]),
+    ...(p.instructions?.trim() ? ["", "The project's working principles:", p.instructions.trim()] : []),
   ];
 }
 
