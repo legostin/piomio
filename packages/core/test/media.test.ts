@@ -210,10 +210,24 @@ describe("link cards", () => {
     expect(decodePage(Buffer.from("<meta charset=koi8-r>\xd0\xd2", "latin1"), "text/html")).toContain("пр");
   });
 
+  it("takes a shop's product picture when the page names none for sharing", () => {
+    const url = new URL("https://shop.example.com/p/brush-123/");
+    const ld = (v: unknown) => `<html><head><title>Brush</title></head><body><script>var x = "<script type=application/ld+json>"</script><script type="application/ld+json">${JSON.stringify(v)}</script></body></html>`;
+    expect(parseLinkPreview(ld({ "@context": "https://schema.org", "@type": "Product", name: "Brush", image: "/img/brush.jpg" }), url).image).toBe("https://shop.example.com/img/brush.jpg");
+    expect(parseLinkPreview(ld({ "@graph": [{ "@type": "BreadcrumbList" }, { "@type": ["Product"], image: [{ "@type": "ImageObject", url: "https://cdn.example.com/a.jpg" }, "https://cdn.example.com/b.jpg"] }] }), url).image).toBe("https://cdn.example.com/a.jpg");
+    // Not a product's: an organization's logo is no picture of the product.
+    expect(parseLinkPreview(ld({ "@type": "Organization", image: "https://cdn.example.com/logo.png" }), url).image).toBeUndefined();
+    // Open Graph still wins; broken JSON is skipped.
+    expect(parseLinkPreview(`<meta property="og:image" content="/og.jpg"><script type="application/ld+json">{oops</script>${ld({ "@type": "Product", image: "/ld.jpg" })}`, url).image).toBe("https://shop.example.com/og.jpg");
+    expect(parseLinkPreview(`<script type="application/ld+json">{oops</script><div itemscope itemtype="https://schema.org/Product"><img itemprop="image" src="/micro.jpg"></div>`, url).image).toBe("https://shop.example.com/micro.jpg");
+    expect(parseLinkPreview(`<head><link rel="image_src" href="https://cdn.example.com/src.jpg"></head>`, url).image).toBe("https://cdn.example.com/src.jpg");
+    expect(parseLinkPreview(ld({ "@type": "Product", image: "javascript:alert(1)" }), url).image).toBeUndefined();
+  });
+
   it("reads a hostile page in linear time", () => {
     const url = new URL("https://www.example.com/a/b?x=1");
     const start = performance.now();
-    const pages = ["<meta ".repeat(87_000), `${"<meta".repeat(100_000)}>`, `<meta ${"a".repeat(16_000)}>`.repeat(30), `<meta ${"a ".repeat(8000)}>`.repeat(30), `<meta a='${"b='".repeat(4000)}>`.repeat(30), "<title>".repeat(70_000), "<link ".repeat(80_000)];
+    const pages = ["<meta ".repeat(87_000), `${"<meta".repeat(100_000)}>`, `<meta ${"a".repeat(16_000)}>`.repeat(30), `<meta ${"a ".repeat(8000)}>`.repeat(30), `<meta a='${"b='".repeat(4000)}>`.repeat(30), "<title>".repeat(70_000), "<link ".repeat(80_000), "<script>".repeat(70_000), `<script type=application/ld+json>${"[".repeat(200_000)}`, "<img itemprop=image ".repeat(60_000)];
     for (const page of pages) {
       parseLinkPreview(page, url);
       decodePage(Buffer.from(page), "text/html");

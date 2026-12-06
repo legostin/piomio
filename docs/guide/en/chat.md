@@ -134,7 +134,7 @@ The hub loads every picture for the chat itself, so a picture's address reaches 
 
 ### Cards to choose from
 
-When you ask an agent to find options (places to eat, products, apps, plans), it shows them as cards you swipe through: a picture, the name, the price and rating, a mark such as **Best pick**.
+When you ask an agent to find options (places to eat, products, apps, plans), it shows them as cards you swipe through: a picture, the name, the price and rating, a mark such as **Best pick**. When the agent has no picture of an option but has its page, the hub takes the page's own picture: the one it names for sharing, else the shop's photo of the product. The page is read by the rule for links above, so an address that could carry data from the chat stays unread and the card goes without a picture.
 
 - Tap a card to open it full screen: more pictures, why it fits you, the description, the details, pros and cons, the address on a map with a route, links to its site. The arrows at the top go to the next option without going back to the chat.
 - **Choose** sends the option's name to the agent as your message, and the card stays marked. You can choose another one later, or just answer in words.

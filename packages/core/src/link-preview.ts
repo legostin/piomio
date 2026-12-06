@@ -1,6 +1,7 @@
 // What a link's card shows (LinkPreview): the page's own title, description, site name, picture and icon, read from
-// its <head> (Open Graph, Twitter cards, <title>, <link rel=icon>). The page is fetched by MediaService.link only for
-// addresses the hub decided may go out (policy/pictures.ts); nothing here goes out.
+// its <head> (Open Graph, Twitter cards, <title>, <link rel=icon>), a shop's product picture from the page when it names
+// none for sharing (JSON-LD, microdata). The page is fetched by MediaService.link only for addresses the hub decided
+// may go out (policy/pictures.ts); nothing here goes out.
 
 import type { LinkPreview } from "@piomio/shared";
 
@@ -102,6 +103,100 @@ function titleOf(head: string): string | undefined {
   return end ? head.slice(start + 1, end.index) : undefined;
 }
 
+/** How much of one JSON-LD block is read: a product's is a few kilobytes. */
+const MAX_LD = 256 * 1024;
+/** How many JSON-LD blocks a page may have looked at. */
+const MAX_LD_BLOCKS = 20;
+
+/** An image as JSON-LD gives it: an address, an ImageObject (`url`/`contentUrl`) or a list of them; the first. */
+function ldImage(v: unknown, depth = 0): string | undefined {
+  if (depth > 3) return undefined;
+  if (typeof v === "string") return v;
+  if (Array.isArray(v)) {
+    for (const x of v.slice(0, 20)) {
+      const found = ldImage(x, depth + 1);
+      if (found) return found;
+    }
+    return undefined;
+  }
+  if (v && typeof v === "object") {
+    const o = v as Record<string, unknown>;
+    return ldImage(o.url ?? o.contentUrl, depth + 1);
+  }
+  return undefined;
+}
+
+const isProduct = (t: unknown) => (Array.isArray(t) ? t : [t]).some((x) => typeof x === "string" && /^(?:https?:\/\/schema\.org\/)?(?:Product|ProductGroup|IndividualProduct|ProductModel)$/i.test(x));
+
+/** The picture of the first Product in a JSON-LD value (also inside `@graph`, lists and `mainEntity`). */
+function productImage(v: unknown, depth = 0): string | undefined {
+  if (depth > 6 || !v || typeof v !== "object") return undefined;
+  if (Array.isArray(v)) {
+    for (const x of v.slice(0, 50)) {
+      const found = productImage(x, depth + 1);
+      if (found) return found;
+    }
+    return undefined;
+  }
+  const o = v as Record<string, unknown>;
+  if (isProduct(o["@type"])) {
+    const img = ldImage(o.image);
+    if (img) return img;
+  }
+  return productImage(o["@graph"], depth + 1) ?? productImage(o.mainEntity, depth + 1) ?? productImage(o.itemListElement, depth + 1);
+}
+
+/** The text of each `<script type="application/ld+json">`, in one pass: a script's end is looked for once. */
+function ldBlocks(html: string): string[] {
+  const out: string[] = [];
+  const open = /<script(?![\w-])/gi;
+  const closing = /<\/script/gi;
+  for (let m = open.exec(html); m && out.length < MAX_LD_BLOCKS; m = open.exec(html)) {
+    const gt = html.indexOf(">", m.index);
+    if (gt < 0) break;
+    closing.lastIndex = gt;
+    const end = closing.exec(html)?.index ?? html.length;
+    open.lastIndex = end;
+    if (gt - m.index > MAX_TAG || !/ld\+json/i.test(attrs(html.slice(m.index, gt + 1)).type ?? "")) continue;
+    if (end - gt - 1 <= MAX_LD) out.push(html.slice(gt + 1, end));
+  }
+  return out;
+}
+
+/**
+ * A shop's picture of its product when the page names none for sharing: JSON-LD's Product `image`, then a microdata
+ * `itemprop="image"` (on a <meta>, <link> or <img>), then `<link rel="image_src">`. Looked for in the whole page.
+ */
+export function productPicture(html: string, base: URL): string | undefined {
+  for (const block of ldBlocks(html)) {
+    let data: unknown;
+    try {
+      data = JSON.parse(block.trim().replace(/^<!--|-->$/g, ""));
+    } catch {
+      continue;
+    }
+    const img = absolute(productImage(data), base);
+    if (img) return img;
+  }
+  for (const name of ["meta", "link", "img"]) {
+    for (const tag of tags(html, name)) {
+      const a = attrs(tag);
+      if ((a.itemprop ?? "").toLowerCase().split(/\s+/).includes("image")) {
+        const img = absolute(a.content ?? a.href ?? a.src, base);
+        if (img) return img;
+      }
+    }
+  }
+  for (const tag of tags(html, "link")) {
+    const a = attrs(tag);
+    if ((a.rel ?? "").toLowerCase().split(/\s+/).includes("image_src")) {
+      const img = absolute(a.href, base);
+      if (img) return img;
+    }
+  }
+  return undefined;
+}
+
 /** The card of a page fetched from `url` (after redirects: `base`). */
 export function parseLinkPreview(html: string, url: URL, base: URL = url): LinkPreview {
   const end = html.search(/<\/head\s*>|<body[\s>]/i);
@@ -129,7 +224,7 @@ export function parseLinkPreview(html: string, url: URL, base: URL = url): LinkP
     title,
     description: clean(first("og:description", "twitter:description", "description"), MAX_DESCRIPTION),
     site: clean(first("og:site_name", "application-name"), MAX_SITE),
-    image: absolute(first("og:image", "og:image:url", "og:image:secure_url", "twitter:image", "twitter:image:src"), base),
+    image: absolute(first("og:image", "og:image:url", "og:image:secure_url", "twitter:image", "twitter:image:src"), base) ?? productPicture(html, base),
     icon: icon ?? touch ?? absolute("/favicon.ico", base),
   };
 }

@@ -16,7 +16,15 @@ export interface CardToolDeps {
   startedWorkspaces?: (conversationId: string) => string[];
   /** <dataDir>/workspaces: `file:` image sources are relative to it. */
   workspacesRoot: string;
+  /**
+   * The picture a page names for itself (Open Graph, a shop's product picture), for a card the agent gave a link but
+   * no picture. Undefined when the hub may not read the page (policy/pictures.ts) or it names none.
+   */
+  linkPicture?: (url: string) => Promise<string | undefined>;
 }
+
+/** How long show_cards waits, in all, for the pages of cards without a picture. */
+export const LINK_PICTURE_WAIT_MS = 6000;
 
 export const MAX_CARDS = 12;
 const MAX_CARD_IMAGES = 8;
@@ -51,7 +59,7 @@ export function registerCardTools(d: CardToolDeps): void {
     description:
       "Show the user options as cards in the chat: places to go, products, apps, plans, anything they pick from or look through. Two or more are a " +
       "swipeable slider; a tap opens the position full screen with everything you gave it: photos, why it fits, the description, specs, pros and cons, " +
-      "the address with a map and a route, links. Give each what you know (only `title` is required), real pictures when you have them, and the same " +
+      "the address with a map and a route, links. Give each what you know (only `title` is required), real pictures when you have them (with none, give its page in `links`: the card takes the page's own picture), and the same " +
       "fields across the cards so they compare. Its page has a \"Choose\" button: the tap comes back as the user's message with the title (pick: false " +
       "when there is nothing to choose). When a position needs more than this (a comparison table, a day plan, something interactive), make a page with " +
       "page_create and pass it as `page`: the card opens it instead. When your reply also goes to the user's phone (Telegram), cards with a picture go " +
@@ -188,6 +196,27 @@ export function registerCardTools(d: CardToolDeps): void {
       items.push(it);
     }
     if (problems.length) return text(`Nothing shown. ${problems.join("; ")}.`, true);
+
+    // A card with a link and no picture: the page's own picture, read for all of them at once and waited for a while.
+    const bare = items.filter((it) => !it.images?.length && it.links?.length);
+    if (d.linkPicture && bare.length) {
+      const look = d.linkPicture;
+      // A page that answers after the wait no longer changes the card: it is on its way to the person.
+      let waiting = true;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const late = new Promise<void>((r) => (timer = setTimeout(r, LINK_PICTURE_WAIT_MS)));
+      await Promise.race([
+        Promise.all(
+          bare.map(async (it) => {
+            const src = await look(it.links![0].url).catch(() => undefined);
+            if (src && waiting && !it.images?.length) it.images = [{ src }];
+          }),
+        ),
+        late,
+      ]);
+      waiting = false;
+      clearTimeout(timer);
+    }
 
     const title = clip(i.title, 80);
     const pick = i.pick !== false;
