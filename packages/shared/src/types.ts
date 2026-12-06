@@ -1275,6 +1275,8 @@ export interface MachineInfo {
   arch: string;
   clis: Array<{ brainId: string } & ProbeResult>;
   allowedDirs: string[];
+  /** Repositories outside allowedDirs the person allowed for the hub's projects (git only); older daemons don't say. */
+  projectRepos?: string[];
   nodeVersion: string;
   /** Piomio's version of the machine's daemon (piomio-node.mjs); older daemons don't say. */
   version?: string;

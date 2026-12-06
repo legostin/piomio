@@ -74,11 +74,11 @@ function fakePeer() {
   };
 }
 
-function setup(commands: boolean) {
+function setup(commands: boolean, o: { projectRepos?: string[] } = {}) {
   const root = mkdtempSync(join(tmpdir(), "owl-node-term-"));
   const ws = join(root, "ws");
   mkdirSync(join(ws, "projects", "p1", "t1"), { recursive: true });
-  const policy: Policy = { ...defaultPolicy(root), allowedDirs: [join(root, "code")], workspacesRoot: ws, exec: { enabled: commands, allowCommands: [] } };
+  const policy: Policy = { ...defaultPolicy(root), allowedDirs: [join(root, "code")], workspacesRoot: ws, exec: { enabled: commands, allowCommands: [] }, projectRepos: o.projectRepos ?? [] };
   mkdirSync(join(root, "code"), { recursive: true });
   const pty = fakePty();
   const runs: any[] = [];
@@ -90,6 +90,7 @@ function setup(commands: boolean) {
       return { argv: ["claude", String(launch.firstPrompt)], env: { A: "1" }, cwd: state.cwd };
     },
     policy: () => policy,
+    home: root,
     guard: {},
     pty: async () => pty,
     log: () => {},
@@ -246,5 +247,46 @@ describe("piomio-pty download", () => {
     const dir = mkdtempSync(join(tmpdir(), "owl-ptybin-"));
     const bundled = join(fixtures, "data.txt");
     expect(await ensurePtyBinary({ version: "9.9.9", dir, fetch: fetchOf(sig), publicKey: pub, bundled })).toBe(bundled);
+  });
+
+});
+
+describe("project repositories on a node", () => {
+  const git = (cwd: string, ...a: string[]) => execFileSync("git", a, { cwd, encoding: "utf8" }).trim();
+  it("a repository the person allowed for projects is usable; one outside both lists is not", async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "owl-node-repos-")));
+    const site = join(root, "site");
+    mkdirSync(site);
+    git(site, "init", "-q", "-b", "main");
+    writeFileSync(join(site, "a.txt"), "a");
+    git(site, "add", "-A");
+    git(site, "-c", "user.email=t@example.com", "-c", "user.name=T", "commit", "-q", "-m", "first");
+    await expect(setup(false).peer.call("repo.detect", { path: site })).rejects.toThrow(/outside the allowed folders/);
+    await expect(setup(false, { projectRepos: [site] }).peer.call("repo.detect", { path: site })).resolves.toMatchObject({ root: site, baseBranch: "main" });
+  });
+
+  it("repo.folders lists names under the home only; repo.preview too", async () => {
+    const s = setup(false);
+    mkdirSync(join(s.root, "code", "site", ".git"), { recursive: true });
+    writeFileSync(join(s.root, "code", "a.txt"), "12");
+    const r = await s.peer.call("repo.folders", {});
+    expect(r.path).toBe(realpathSync(s.root));
+    expect(r.entries.map((e: any) => e.name)).toEqual(expect.arrayContaining(["code", "ws"]));
+    expect((await s.peer.call("repo.folders", { path: join(s.root, "code") })).entries).toEqual([{ name: "site", path: join(realpathSync(s.root), "code", "site"), repo: true }]);
+    await expect(s.peer.call("repo.folders", { path: tmpdir() })).rejects.toThrow(/outside/);
+    await expect(s.peer.call("repo.preview", { path: join(s.root, "code") })).resolves.toEqual({ files: 1, bytes: 2, capped: false });
+    await expect(s.peer.call("repo.preview", { path: "/" })).rejects.toThrow(/outside/);
+  });
+
+  it("repo.init makes a repository only in the allowed folders or the allowed project repositories", async () => {
+    const s = setup(false);
+    const plain = join(s.root, "code", "plain");
+    mkdirSync(plain);
+    writeFileSync(join(plain, "a.txt"), "a");
+    await expect(s.peer.call("repo.init", { path: plain })).resolves.toEqual({ root: realpathSync(plain), baseBranch: "main" });
+    const outside = join(s.root, "outside");
+    mkdirSync(outside);
+    await expect(s.peer.call("repo.init", { path: outside })).rejects.toThrow(/outside the allowed folders/);
+    expect(existsSync(join(outside, ".git"))).toBe(false);
   });
 });

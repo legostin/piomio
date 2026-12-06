@@ -152,7 +152,10 @@ export class NodeService {
     peer.handle(
       "node.policy",
       this.wrap("node.policy", (p: any) => {
-        if (typeof p?.commands !== "boolean") throw new Error("node.policy takes { commands: true | false }");
+        // A repository the person allowed for the hub's projects (their tap on the hub), or took back.
+        if (p?.projectRepo && typeof p.projectRepo.path === "string" && typeof p.projectRepo.on === "boolean")
+          return { projectRepos: this.policy.setProjectRepo(p.projectRepo.path, p.projectRepo.on).projectRepos };
+        if (typeof p?.commands !== "boolean") throw new Error("node.policy takes { commands: true | false } or { projectRepo: { path, on } }");
         return { commands: this.policy.setCommands(p.commands).exec.enabled };
       }),
     );

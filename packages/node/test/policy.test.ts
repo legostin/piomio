@@ -113,3 +113,38 @@ describe("commands from the hub's chat", () => {
     expect(store.get().exec.enabled).toBe(false);
   });
 });
+
+describe("project repositories allowed with the person's yes", () => {
+  it("defaults to none and expands ~", () => {
+    expect(defaultPolicy("/home/me").projectRepos).toEqual([]);
+    expect(normalizePolicy({ projectRepos: ["~/code/site"] }, "/home/me").projectRepos).toEqual(["/home/me/code/site"]);
+  });
+
+  it("adds and removes one folder, keeping the rest of the file as the person wrote it", () => {
+    const userHome = join(root, "user-repos");
+    const store = new PolicyStore(join(root, "home-repos"), { userHome });
+    writeFileSync(store.file, JSON.stringify({ ...JSON.parse(readFileSync(store.file, "utf8")), note: "mine" }));
+    const site = join(userHome, "code", "site");
+    expect(store.setProjectRepo(site, true).projectRepos).toEqual([site]);
+    expect(store.setProjectRepo(site, true).projectRepos).toEqual([site]);
+    const written = JSON.parse(readFileSync(store.file, "utf8"));
+    expect(written.projectRepos).toEqual([site]);
+    expect(written.note).toBe("mine");
+    expect(store.setProjectRepo(site, false).projectRepos).toEqual([]);
+  });
+
+  it("refuses the home, anything above it and the node's own folder", () => {
+    const userHome = join(root, "user-wide");
+    const home = join(userHome, ".piomio-node");
+    const store = new PolicyStore(home, { userHome });
+    for (const p of [userHome, root, "/", home, join(home, "x")]) expect(() => store.setProjectRepo(p, true), p).toThrow(/too wide|own folder/);
+    expect(store.get().projectRepos).toEqual([]);
+  });
+
+  it("is refused when the owner keeps the permissions on the computer", () => {
+    const userHome = join(root, "user-owner-repos");
+    const store = new PolicyStore(join(root, "home-owner-repos"), { userHome });
+    writeFileSync(store.file, JSON.stringify({ ...JSON.parse(readFileSync(store.file, "utf8")), hubChanges: false }));
+    expect(() => store.setProjectRepo(join(userHome, "code"), true)).toThrow(/keeps its permissions on the computer itself/);
+  });
+});

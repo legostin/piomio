@@ -80,6 +80,7 @@ export function createNodeDaemon(o: NodeDaemonOptions): NodeDaemon {
     agentLaunch: (launch, hubUrl) => brains.interactiveLaunch(launch, hubUrl),
     guard: { deny: [o.home] },
     log: o.log,
+    ...(o.userHome ? { home: o.userHome } : {}),
     pty: async () => {
       const current = ptyClient && (await ptyClient.catch(() => undefined));
       if (current && !current.isClosed) return current;

@@ -3,7 +3,7 @@
 
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, parse, resolve, sep } from "node:path";
 import { ensureHome, policyFile, UserError } from "./home.ts";
 import { t } from "./messages.ts";
 
@@ -39,6 +39,11 @@ export interface Policy {
    * (node.policy). False: this computer's permissions change only in this file.
    */
   hubChanges: boolean;
+  /**
+   * Repositories outside the allowed folders that the hub's projects may use (git only: detect, worktrees, commits,
+   * init), each added from the hub with the person's yes (node.policy). Agents' file and command tools don't get them.
+   */
+  projectRepos: string[];
 }
 
 /** Claude Code built-in tools allowed by default: file tools and web, but no Bash. */
@@ -59,6 +64,7 @@ export function defaultPolicy(userHome = homedir()): Policy {
     },
     workspacesRoot: ws,
     hubChanges: true,
+    projectRepos: [],
   };
 }
 
@@ -133,6 +139,7 @@ export function normalizePolicy(raw: any, userHome = homedir()): Policy {
     },
     workspacesRoot: raw.workspacesRoot === undefined ? (allowedDirs[0] ?? d.workspacesRoot) : expandPath(raw.workspacesRoot, userHome, "workspacesRoot"),
     hubChanges: bool(raw.hubChanges, true, "hubChanges"),
+    projectRepos: (strList(raw.projectRepos, "projectRepos") ?? []).map((p, i) => expandPath(p, userHome, `projectRepos[${i}]`)),
   };
 }
 
@@ -224,6 +231,30 @@ export class PolicyStore {
     return this.get();
   }
 
+  /**
+   * A repository the person allowed for the hub's projects (with their yes on the hub), or taken back. Only that list
+   * changes in the file. Refused when the owner keeps permissions here, and for this computer's home or anything above
+   * it and for piomio-node's own folder.
+   */
+  setProjectRepo(path: string, on: boolean): Policy {
+    const current = this.get();
+    if (!current.hubChanges) throw new Error("The owner of this computer keeps its permissions on the computer itself (hubChanges: false in its policy.json).");
+    const abs = resolve(expandPath(path, this.userHome, "projectRepo"));
+    const own = dirname(this.file);
+    if (on) {
+      if (abs === own || abs.startsWith(own + sep)) throw new Error(`${abs} is piomio-node's own folder`);
+      if (abs === parse(abs).root || this.userHome === abs || this.userHome.startsWith(abs + sep)) throw new Error(`${abs} is too wide: name the project's own folder`);
+    }
+    const raw = JSON.parse(readFileSync(this.file, "utf8"));
+    const list: string[] = (Array.isArray(raw.projectRepos) ? raw.projectRepos : []).filter((p: unknown): p is string => typeof p === "string");
+    const rest = list.filter((p) => resolve(expandPath(p, this.userHome, "projectRepo")) !== abs);
+    raw.projectRepos = on ? [...rest, abs] : rest;
+    normalizePolicy(raw, this.userHome);
+    writeFileSync(this.file, JSON.stringify(raw, null, 2) + "\n", { mode: 0o600 });
+    this.log(t(on ? "policy.projectRepoOn" : "policy.projectRepoOff", { path: abs }));
+    return this.get();
+  }
+
   onChange(cb: (p: Policy) => void): void {
     this.listeners.push(cb);
   }
@@ -252,6 +283,7 @@ export function policySummary(p: Policy): string[] {
         : t("policy.summary.noCommands"),
     }),
     t("policy.summary.hubChanges", { state: yes(p.hubChanges) }),
+    t("policy.summary.projectRepos", { dirs: p.projectRepos.length ? p.projectRepos.join(", ") : t("policy.summary.none") }),
     t("policy.summary.claude", { state: cc.enabled ? t("policy.summary.claudeOn", { tools: cc.allowedTools.join(", ") }) : t("policy.summary.off") }),
     t("policy.summary.codex", { state: p.brains.codex.enabled ? t("policy.summary.codexOn", { sandbox: p.brains.codex.sandbox }) : t("policy.summary.off") }),
     t("policy.summary.kimi", { state: p.brains.kimi.enabled ? t("policy.summary.kimiOn") : t("policy.summary.off") }),

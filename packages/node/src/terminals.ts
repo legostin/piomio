@@ -6,7 +6,8 @@ import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { privateDirs } from "@piomio/shared/private-dirs";
-import { repoCommit, repoDetect, repoStatus, worktreeAdd, worktreeRemove } from "@piomio/shared/repo";
+import { branchesState, initRepo, repoCommit, repoDetect, repoStatus, worktreeAdd, worktreeRemove } from "@piomio/shared/repo";
+import { folderPreview, listFolders } from "@piomio/shared/folders";
 import type { RpcPeer } from "@piomio/shared";
 import type { PtyLike } from "@piomio/shared/pty";
 import type { SandboxRunResult, SandboxRunSpec } from "@piomio/shared/sandbox-run";
@@ -35,6 +36,8 @@ export interface TerminalsOptions {
   sandboxRun?: (spec: SandboxRunSpec) => Promise<SandboxRunResult>;
   /** A project task's Claude Code (brains.ts interactiveLaunch): the command line its terminal starts. */
   agentLaunch?: (launch: Record<string, unknown>, hubUrl?: string) => { argv: string[]; env: Record<string, string>; cwd: string };
+  /** The computer's user home: the person's folder picker lists folders under it (tests pass their own). */
+  home?: string;
 }
 
 export class NodeTerminals {
@@ -69,9 +72,16 @@ export class NodeTerminals {
     return resolveAllowedPath(cwd, [...pol.allowedDirs, join(pol.workspacesRoot, "projects")], this.o.guard);
   }
 
-  /** A project's repository: inside the allowed folders. */
+  /** A project's repository: inside the allowed folders, or one the person allowed for projects (projectRepos). */
   private repoPath(path: unknown): string {
-    return resolveAllowedPath(path, this.o.policy().allowedDirs, this.o.guard);
+    const pol = this.o.policy();
+    return resolveAllowedPath(path, [...pol.allowedDirs, ...(pol.projectRepos ?? [])], this.o.guard);
+  }
+
+  /** A folder the person's picker may list (names only): anywhere under this computer's home. */
+  private pickerPath(path: unknown): string {
+    const home = this.o.home ?? homedir();
+    return resolveAllowedPath(path === undefined || path === null || path === "" ? home : path, [home], this.o.guard);
   }
 
   /** A task's worktree: under <workspacesRoot>/projects, nowhere else. */
@@ -161,7 +171,15 @@ export class NodeTerminals {
       return {};
     });
     peer.handle("repo.worktreeRemove", async (p: any) =>
-      worktreeRemove({ repo: this.repoPath(p?.repo), path: this.worktree(p?.path), branch: ref(p?.branch, true), deleteBranch: p?.deleteBranch === true }),
+      worktreeRemove({ repo: this.repoPath(p?.repo), path: this.worktree(p?.path), branch: ref(p?.branch, true), deleteBranch: p?.deleteBranch === true, force: p?.force === true }),
+    );
+    // The person's folder picker (names only, under the home) and what adding a plain folder would commit.
+    peer.handle("repo.folders", async (p: any) => listFolders(this.pickerPath(p?.path)));
+    peer.handle("repo.preview", async (p: any) => folderPreview(this.pickerPath(p?.path)));
+    // A plain folder made a repository, after the person's yes on the hub: only where projects may work.
+    peer.handle("repo.init", async (p: any) => initRepo(this.repoPath(p?.path)));
+    peer.handle("repo.branches", async (p: any) =>
+      branchesState(this.repoPath(p?.repo), ref(p?.base), (Array.isArray(p?.branches) ? p.branches : []).map((b: unknown) => ref(b, true))),
     );
     peer.handle("repo.commit", async (p: any) => {
       if (typeof p?.message !== "string" || !p.message.trim() || p.message.length > 5000) throw new Error("repo.commit: bad message");
