@@ -77,6 +77,7 @@ export const OWN_CARD_TOOLS: ReadonlySet<string> = new Set([...[...OWN_CARD].map
 /** Hub tools every agent sees (ToolGateway.visible): saving what the person taught is for whoever they showed it to. */
 export const HUB_TOOLS_FOR_EVERY_AGENT = [
   "hub_skill_save",
+  "hub_habit_dismiss",
   "hub_skill_delete",
   "hub_skills_list",
   "hub_skill_assign",
@@ -1600,6 +1601,9 @@ export function registerHubTools(hub: Hub): void {
         "Save a skill the person taught you by showing it in the browser or in an app on a Mac: after they showed a task with browser_teach or computer_teach and the recording arrived " +
         "(a note, and files in your workspace), once you retold the steps in a few lines and asked what was unclear; or to update a taught skill " +
         "after the person corrected it or showed a step again (pass replaces with its name: the old version and its pre-approvals are replaced). " +
+        "Also the way to keep a job the person asks for again and again (the [Habits] note before their request lists the earlier ones): pass `habit` with their ids; " +
+        "the hub checks that it is a repeat before the person is asked. When an errand or a teammate did the work, write the skill from that task's record; " +
+        "where the record does not show how, say what to produce and with which givens rather than inventing steps. " +
         "Also the way to keep a chain of tool calls the person wants again (a script you ran with code_execute that did the job): `script` is that " +
         "chain with `tools.*`, `instructions` say what it is for, what its input is and what to check, and `sites` may be left out. " +
         "The person sees an approval card with the skill and every pre-approval, and nothing is saved without their tap. " +
@@ -1661,6 +1665,11 @@ export function registerHubTools(hub: Hub): void {
           },
           replaces: { type: "string", description: "The name of the taught skill this one updates" },
           script: { type: "string", description: "The skill's script: export default async function (input, browser, tools) { … }; browser.* for pages, tools.<name>({…}) for your other tools" },
+          habit: {
+            type: "object",
+            properties: { entries: { type: "array", items: { type: "string" } } },
+            description: "For a skill made from the person's repeated requests: the ids of the earlier requests you consider the same job, from the [Habits] note",
+          },
         },
         ["name", "description", "instructions"],
       ),
@@ -1693,13 +1702,19 @@ export function registerHubTools(hub: Hub): void {
         const wrong = await checkSkillScript(skill.script);
         if (wrong !== undefined) return text(`Nothing was saved and nobody was asked, the script does not compile: ${wrong}`, true);
       }
+      // A skill for a repeated request: the hub counts the requests the agent named before the person is asked.
+      const repeat = skill.habit && !ctx.approved ? hub.habits.check(ctx.agentId, ctx.conversationId, skill.habit.entries) : undefined;
+      if (repeat && !repeat.ok) return text(`Nothing was saved and nobody was asked: ${repeat.why}`, true);
       const save = (via: string): ToolResult => {
         const holders = hub.skills.holders!;
         const had = skill.replaces ? holders.get(skill.replaces) : [];
         // Its computers as they are at the tap (the card may have waited): each gets the skill's rules.
         const on = skillComputers(skill);
         if ("error" in on) throw new Error(`Nothing was saved: ${on.error}`);
-        const saved = saveTaughtSkill(skill, check(), { skills: hub.skills, rules: hub.rules, skillsDir, agentId: ctx.agentId, machines: on.ids });
+        // The habit the card was shown for (the tap may come long after): the skill's file says where it came from.
+        const habit = skill.habit ? hub.habits.offeredFor(ctx.agentId, skill.habit.entries) : undefined;
+        const saved = saveTaughtSkill(skill, check(), { skills: hub.skills, rules: hub.rules, skillsDir, agentId: ctx.agentId, machines: on.ids, ...(habit ? { habit: habit.id } : {}) });
+        if (habit) hub.habits.saved(habit.id, skill.name);
         // A new skill is the one who learned it; an update keeps whoever had it (under its new name, when renamed).
         if (!skill.replaces) holders.set(skill.name, [ctx.agentId]);
         else if (skill.replaces !== skill.name) {
@@ -1734,7 +1749,7 @@ export function registerHubTools(hub: Hub): void {
         );
       };
       if (ctx.approved) return save("approved on its card");
-      const summary = skillSaveSummary(skill, hubLocale(), where.names);
+      const summary = skillSaveSummary(skill, hubLocale(), where.names, repeat?.ok ? hub.habits.asked(repeat.entries) : undefined);
       const approval = hub.approvals.create({
         sessionId: ctx.sessionId,
         conversationId: ctx.conversationId,
@@ -1746,6 +1761,7 @@ export function registerHubTools(hub: Hub): void {
         effect: "external",
         tainted: ctx.tainted,
       });
+      if (repeat?.ok) hub.habits.offered(ctx.agentId, ctx.conversationId, repeat.entries, approval.id);
       const outcome = await hub.approvals.wait(approval.id, hub.settings.get().approvalInlineWaitSec * 1000);
       if (outcome === "approved") {
         let r: ToolResult;
@@ -1770,6 +1786,25 @@ export function registerHubTools(hub: Hub): void {
       const skill = parseSkillSave(i);
       const where = skillComputers(skill);
       return skillSaveSummary(skill, hubLocale(), "error" in where ? undefined : where.names);
+    },
+  );
+
+  reg(
+    {
+      name: "habit_dismiss",
+      effect: "local-write",
+      description:
+        "The person said no, in words, to keeping a repeated job as a skill: record it so it is never offered again. With a card waiting, the card is withdrawn. " +
+        "`entries`: the ids from the [Habits] note, when you had not called hub_skill_save yet.",
+      inputSchema: obj({ entries: { type: "array", items: { type: "string" }, description: "The requests' ids from the [Habits] note" } }),
+    },
+    (i, ctx) => {
+      const r = hub.habits.dismiss(ctx.agentId, ctx.conversationId, Array.isArray(i?.entries) ? i.entries : undefined);
+      if (!r.habit) return text("Nothing to record: there is no offer here to say no to. Name the requests' ids from the [Habits] note in `entries`.", true);
+      // Its card, if it still waits, goes: the person has answered.
+      if (r.approvalId) hub.approvals.expire(r.approvalId);
+      hub.audit.append(`agent:${ctx.agentId}`, "habit.dismiss", r.habit.id, {});
+      return text("Recorded: this will not be offered again.");
     },
   );
 

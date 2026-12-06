@@ -449,6 +449,10 @@ export class Hub {
     // The person's request is journaled before its turn, and what the agent did for it (an errand, a skill) after each call.
     this.hooks.register("turn.context", "habits", async (p) => this.habits.context(p as Parameters<Habits["context"]>[0]));
     this.hooks.register("tool.after", "habits", async (p) => this.habits.toolAfter(p as Parameters<Habits["toolAfter"]>[0]));
+    // A no on the card of a skill offered for a repeated request ends that habit for good.
+    this.bus.on("approval.resolved", (a) => {
+      if (a) this.habits.resolved(a as Parameters<Habits["resolved"]>[0]);
+    });
     this.runner = new SessionRunner({
       config,
       store: this.store,

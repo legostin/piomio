@@ -75,6 +75,7 @@ export default {
   "skills.allowApp": "Без вопросов: «{label}» в {app} на {machine}{amount}",
   "skills.worksIn": "работает в {apps} на {machine}",
   "skills.withScript": "со скриптом, который проходит шаги сам",
+  "skills.fromRequests": "Из ваших просьб: вы просили об этом {count, plural, one {# раз} few {# раза} many {# раз} other {# раза}}",
   "skills.delete": "Удалить навык «{name}» и то, что ему можно без вопросов",
   "skills.assign": "Оставить навык «{name}» только у: {agents}",
   "skills.assignTeam": "Дать навык «{name}» всей команде",

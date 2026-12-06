@@ -52,12 +52,12 @@ describe("when the hint comes", () => {
     expect(said("как там на дорогах домой")).toBeUndefined();
     tick(2 * HOUR);
     const hint = said("сколько ехать домой")!;
-    expect(hint).toContain("[Habits] Earlier requests of the person to you that may be the same job as this one:");
+    expect(hint).toContain("[Habits] Earlier requests of the person to you that may be the same job as this one (this one is hq_3):");
     expect(hint).toContain("- hq_1 · Tue, 1 Dec, 18:20 · «пробки до дома»");
     expect(hint).toContain("- hq_2 · Tue, 1 Dec, 21:20 · «как там на дорогах домой»");
-    expect(hint).not.toContain("hq_3");
+    expect(hint).not.toContain("- hq_3");
     expect(hint).toContain(OFFER);
-    expect(hint).toContain("hub_skill_save with habit {entries: [the ids you mean]}");
+    expect(hint).toContain("hub_skill_save with habit {entries: [the ids you mean, this request's too]}");
     expect(hint).toContain("hub_habit_dismiss");
     expect(hint).not.toContain("grouped as one job");
   });
@@ -179,7 +179,7 @@ describe("groups the quick model made", () => {
     for (const id of ["hq_1", "hq_2"]) h.store.updateEntry(id, { groupId: "hg_1", seen: true });
     tick(DAY);
     const hint = said("что на Аль-Фараби")!;
-    expect(hint).toContain("[Habits] Earlier requests of the person to you that may be the same job as this one:");
+    expect(hint).toContain("[Habits] Earlier requests of the person to you that may be the same job as this one (this one is hq_3):");
     expect(hint).toContain("Requests the hub grouped as one job, whatever this request's words are:");
     expect(hint).toContain('- "traffic home": hq_1 · Tue, 1 Dec, 18:20 · «пробки до дома»; hq_2 · Wed, 2 Dec, 18:20 · «долго ли добираться вечером»');
     expect(hint).toContain(OFFER);
@@ -325,7 +325,8 @@ describe("the hint's text", () => {
       text: "слово ".repeat(50).trim(), goals: [], skills: [], failed: false, open: false, seen: false,
     });
     const groups = [1, 2, 3].map((g) => ({ label: `group ${g}`, entries: [e(10 * g), e(10 * g + 1), e(10 * g + 2)] }));
-    const hint = hintText({ entries: [1, 2, 3, 4, 5, 6].map(e), groups, timezone: "Asia/Almaty" });
+    const hint = hintText({ current: e(99).id, entries: [1, 2, 3, 4, 5, 6].map(e), groups, timezone: "Asia/Almaty" });
+    expect(hint).toContain(`(this one is ${e(99).id})`);
     expect(hint.length).toBeLessThanOrEqual(HINT_MAX_CHARS);
     expect(hint).toContain(OFFER);
     expect(hint.split("\n").every((l) => !l.startsWith("- ") || l.endsWith("»"))).toBe(true);

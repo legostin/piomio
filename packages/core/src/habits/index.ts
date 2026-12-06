@@ -10,7 +10,7 @@ import { newId as sharedNewId, stems } from "@piomio/shared";
 import type { QuickModel } from "../bare-ask.ts";
 import type { Db } from "../db.ts";
 import { HINT_GROUP_ENTRIES, HINT_MAX_ENTRIES, HINT_MAX_GROUPS, hintText } from "./hint.ts";
-import { alike, ENTRY_TEXT_MAX, isRepeat, KEEP_DAYS, localParts, OFFER_GAP_DAYS, sameAsSample } from "./rules.ts";
+import { alike, distinctAsks, ENTRY_TEXT_MAX, isRepeat, KEEP_DAYS, localParts, OFFER_GAP_DAYS, sameAsSample } from "./rules.ts";
 import { HabitStore, type Entry, type Habit } from "./store.ts";
 
 export { HabitStore } from "./store.ts";
@@ -23,6 +23,11 @@ const DAY_MS = 24 * HOUR_MS;
 const GOAL_AFTER_MINUTES = 10;
 /** An entry still open after this long was left by a turn that never ended (the hub died under it). */
 const STALE_OPEN_HOURS = 6;
+/** How many earlier requests an offer may name, and how many of their words a habit keeps as its sample. */
+const OFFER_MAX_ENTRIES = 20;
+const SAMPLE_MAX = 5;
+/** The name hub_skill_save's card is kept under (tools/hub-tools.ts HUB_TOOL_PREFIX + "skill_save"). */
+const SAVE_TOOL = "hub_skill_save";
 /** How many errand goals and skill names one entry keeps. */
 const GOALS_MAX = 8;
 const SKILLS_MAX = 8;
@@ -124,11 +129,9 @@ export class Habits {
     const all = this.store.entriesOf(agentId).filter((e) => e.id !== current.id);
     const live = (h: Habit) => h.status === "saved" && !!h.skill && this.d.hasSkill(agentId, h.skill);
     const closed = (h: Habit) => h.status === "refused" || (h.status === "saved" && !live(h));
-    const lately = (h: Habit) => h.status === "offered" && this.now().getTime() - Date.parse(h.offeredAt) < OFFER_GAP_DAYS * DAY_MS;
+    const lately = (h: Habit) => this.lately(h);
 
-    // The habit this request is in the words of: its sample, and what the journal still holds of it.
-    const wordsOf = (h: Habit) => [...h.sample, ...all.filter((e) => e.habitId === h.id).map((e) => e.text)];
-    const mine = habits.findLast((h) => sameAsSample(current.text, wordsOf(h)));
+    const mine = this.inWordsOf(current, habits, all);
     if (mine && !live(mine)) {
       if (current.habitId !== mine.id) this.store.updateEntry(current.id, { habitId: mine.id });
       if (closed(mine)) return { ...none, refused: mine };
@@ -183,7 +186,161 @@ export class Habits {
     // The requests found are listed only when, with this one, they are a repeat: an offer could follow.
     const entries = isRepeat([...c.entries, current]) ? c.entries : [];
     if (!entries.length && !c.groups.length) return undefined;
-    return hintText({ entries, groups: c.groups, timezone });
+    return hintText({ current: current.id, entries, groups: c.groups, timezone });
+  }
+
+  /**
+   * Before the card: the entries the agent named (and the one being answered, when its turn is still running) are a
+   * repeat the hub accepts. The ids come from a model: none is trusted beyond what is checked here.
+   */
+  check(agentId: string, conversationId: string, entryIds: string[]): { ok: true; entries: Entry[] } | { ok: false; why: string } {
+    try {
+      const no = (why: string) => ({ ok: false as const, why });
+      const ids = [...new Set(Array.isArray(entryIds) ? entryIds.slice(0, OFFER_MAX_ENTRIES).map((id) => String(id)) : [])];
+      const open = this.store.openEntry(conversationId);
+      if (open && open.agentId === agentId && !ids.includes(open.id)) ids.push(open.id);
+      if (!ids.length) return no("There is no request of the person here to save a skill from.");
+      const entries: Entry[] = [];
+      for (const id of ids) {
+        const e = this.store.entry(id);
+        if (!e || e.agentId !== agentId) return no(`Unknown entry ${id}: name only ids from the [Habits] note.`);
+        entries.push(e);
+      }
+      entries.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+      const habits = this.store.habitsOf(agentId);
+      const byId = new Map(habits.map((h) => [h.id, h]));
+      const all = this.store.entriesOf(agentId);
+      for (const e of entries) {
+        if (e.failed) return no(`${e.id} did not finish (it failed or was stopped): it does not count.`);
+        if (e.skills.length) return no(`${e.id} was done with a skill already.`);
+        const h = (e.habitId ? byId.get(e.habitId) : undefined) ?? this.inWordsOf(e, habits, all.filter((x) => x.id !== e.id));
+        if (!h) continue;
+        if (h.status === "refused") return no("The person said no to a skill for this before: do not offer it again.");
+        if (h.status === "saved") return no(`${e.id} was done with a skill already.`);
+        if (this.lately(h)) return no(`A skill for this was offered on ${this.dayOf(h.offeredAt)}: wait for the person's answer.`);
+      }
+      if (!isRepeat(entries)) {
+        return no("Not a repeat yet: the hub counts three requests in all or two on different days, the one you are answering included (name its id too).");
+      }
+      return { ok: true, entries };
+    } catch {
+      return { ok: false, why: "The hub could not count the requests now." };
+    }
+  }
+
+  /** How many requests an offer counts: asking again within minutes is one. */
+  asked(entries: Entry[]): number {
+    return distinctAsks(entries).length;
+  }
+
+  /** The card is up: a habit "offered" over those entries (their habitId set), its sample their words (the newest few). */
+  offered(agentId: string, conversationId: string, entries: Entry[], approvalId: string): Habit {
+    const habit: Habit = {
+      id: this.newId("hb_"),
+      agentId,
+      conversationId,
+      status: "offered",
+      approvalId,
+      offeredAt: this.now().toISOString(),
+      scheduleAsked: false,
+      sample: [...new Set(entries.map((e) => e.text))].slice(-SAMPLE_MAX),
+    };
+    this.store.addHabit(habit);
+    for (const e of entries) this.store.updateEntry(e.id, { habitId: habit.id });
+    return habit;
+  }
+
+  /** The habit still "offered" that the named entries belong to (the save may run long after the card went up). */
+  offeredFor(agentId: string, entryIds: string[]): Habit | undefined {
+    try {
+      for (const id of Array.isArray(entryIds) ? entryIds : []) {
+        const e = this.store.entry(String(id));
+        const h = e?.agentId === agentId && e.habitId ? this.store.habit(e.habitId) : undefined;
+        if (h?.status === "offered" && h.agentId === agentId) return h;
+      }
+    } catch {
+      // No habit: the skill is saved as any other.
+    }
+    return undefined;
+  }
+
+  /** The person tapped yes and the skill is written. */
+  saved(habitId: string, skill: string): void {
+    try {
+      this.store.updateHabit(habitId, { status: "saved", skill });
+    } catch {
+      // The skill is saved all the same.
+    }
+  }
+
+  /** approval.resolved of a save card: a no ends the habit for good; a card that expired stays an offer made. */
+  resolved(a: { id: string; tool: string; status: string }): void {
+    try {
+      if (a.tool !== SAVE_TOOL || a.status !== "denied") return;
+      const h = this.store.habitByApproval(a.id);
+      if (h?.status === "offered") this.store.updateHabit(h.id, { status: "refused" });
+    } catch {
+      // As above.
+    }
+  }
+
+  /**
+   * A no in words. The offer it answers becomes refused: the one the named entries belong to, else the dialog's
+   * newest; its card's id comes back to be withdrawn. With no offer yet, the named entries (and the request being
+   * answered) become a refused habit, so the job is not offered later either.
+   */
+  dismiss(agentId: string, conversationId: string, entryIds?: string[]): { habit?: Habit; approvalId?: string } {
+    try {
+      const named = (Array.isArray(entryIds) ? entryIds.slice(0, OFFER_MAX_ENTRIES) : [])
+        .map((id) => this.store.entry(String(id)))
+        .filter((e): e is Entry => !!e && e.agentId === agentId);
+      const offers = this.store.habitsOf(agentId).filter((h) => h.status === "offered");
+      const offer = offers.findLast((h) => named.some((e) => e.habitId === h.id)) ?? (named.length ? undefined : offers.findLast((h) => h.conversationId === conversationId));
+      if (offer) {
+        this.store.updateHabit(offer.id, { status: "refused" });
+        return { habit: this.store.habit(offer.id), ...(offer.approvalId ? { approvalId: offer.approvalId } : {}) };
+      }
+      if (!named.length) return {};
+      const open = this.store.openEntry(conversationId);
+      const entries = [...named, ...(open && open.agentId === agentId && !named.some((e) => e.id === open.id) ? [open] : [])]
+        .filter((e) => !e.habitId || this.store.habit(e.habitId)?.status === "offered")
+        .sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+      if (!entries.length) return {};
+      const habit: Habit = {
+        id: this.newId("hb_"),
+        agentId,
+        conversationId,
+        status: "refused",
+        offeredAt: this.now().toISOString(),
+        scheduleAsked: false,
+        sample: [...new Set(entries.map((e) => e.text))].slice(-SAMPLE_MAX),
+      };
+      this.store.addHabit(habit);
+      for (const e of entries) this.store.updateEntry(e.id, { habitId: habit.id });
+      return { habit };
+    } catch {
+      return {};
+    }
+  }
+
+  /** The habit a request is in the words of (strictly): its sample, and what the journal still holds of it. */
+  private inWordsOf(e: Entry, habits: Habit[], others: Entry[]): Habit | undefined {
+    return habits.findLast((h) => sameAsSample(e.text, [...h.sample, ...others.filter((x) => x.habitId === h.id).map((x) => x.text)]));
+  }
+
+  /** Offered less than seven days ago: not to be offered again yet. */
+  private lately(h: Habit): boolean {
+    return h.status === "offered" && this.now().getTime() - Date.parse(h.offeredAt) < OFFER_GAP_DAYS * DAY_MS;
+  }
+
+  /** "2 Dec", in the person's timezone. */
+  private dayOf(at: string): string {
+    const format = (timeZone: string) => new Intl.DateTimeFormat("en-GB", { timeZone, day: "numeric", month: "short" }).format(new Date(at));
+    try {
+      return format(this.d.settings().timezone);
+    } catch {
+      return format("UTC");
+    }
   }
 
   /** tool.after: an errand's goal, a skill used. */

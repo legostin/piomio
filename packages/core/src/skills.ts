@@ -20,6 +20,11 @@ export interface Skill {
   sites: string[];
   /** The apps it works in on a Mac (frontmatter `apps`): the bundle id, the name, the version it was taught in. */
   apps: SkillApp[];
+  /**
+   * Made from the person's repeated requests (frontmatter `from: requests`, `habit`, `learned`, written by
+   * hub_skill_save on their tap): when, and the habit it came from (habits/index.ts). Only the user's own skills.
+   */
+  origin?: { from: "requests"; at: string; habit: string };
 }
 
 /** An app a skill works in: its bundle id is what the rules and the tools name it by. */
@@ -152,7 +157,11 @@ export class SkillIndex {
             const { data } = parseFrontmatter(readFileSync(file, "utf8"));
             const name = String(data.name ?? d);
             const taught = r.source === USER_SKILLS && data.taught === true;
-            this.skills.set(name, { name, description: String(data.description ?? ""), dir, source: r.source, taught, sites: sitesOf(data.sites), apps: appsOf(data.apps) });
+            const origin =
+              r.source === USER_SKILLS && data.from === "requests" && typeof data.habit === "string" && data.habit
+                ? { from: "requests" as const, at: String(data.learned ?? data.created ?? ""), habit: data.habit }
+                : undefined;
+            this.skills.set(name, { name, description: String(data.description ?? ""), dir, source: r.source, taught, sites: sitesOf(data.sites), apps: appsOf(data.apps), ...(origin ? { origin } : {}) });
           } catch (e) {
             console.error(`[skills] bad SKILL.md in ${dir}:`, (e as Error).message);
           }

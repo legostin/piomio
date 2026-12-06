@@ -14,6 +14,8 @@ const GROUP_TEXT_MAX = 50;
 export const HINT_GROUP_ENTRIES = 2;
 
 export interface HintInput {
+  /** This request's id: the agent names it with the earlier ones. Not needed with a skill. */
+  current?: string;
   /** Earlier requests that look like this one, oldest first. */
   entries: Entry[];
   /** Groups that are a repeat by themselves, whatever this request's words are. */
@@ -25,12 +27,12 @@ export interface HintInput {
   timezone: string;
 }
 
-const HEAD = "[Habits] Earlier requests of the person to you that may be the same job as this one:";
+const HEAD = "[Habits] Earlier requests of the person to you that may be the same job as this one";
 const GROUPS_HEAD = "Requests the hub grouped as one job, whatever this request's words are:";
 const OFFER =
   "If this request is the same job as some of them (the same thing wanted, the same givens), then in the turn that gives the person the result " +
   "(also when an errand brings it back) add one line in their language offering to keep it as a skill, and call hub_skill_save with habit " +
-  "{entries: [the ids you mean]}. The hub counts them and refuses when it is not a repeat yet. If it is not the same job, say nothing about this. " +
+  "{entries: [the ids you mean, this request's too]}. The hub counts them and refuses when it is not a repeat yet. If it is not the same job, say nothing about this. " +
   "If the person says no in words, call hub_habit_dismiss.";
 
 function when(at: string, timeZone: string): string {
@@ -70,7 +72,8 @@ export function hintText(i: HintInput): string {
         .map((e) => line(e, i.timezone, GROUP_TEXT_MAX))
         .join("; ")}`,
   );
-  const build = () => [HEAD, ...entries, ...(groups.length ? [GROUPS_HEAD, ...groups] : []), OFFER].join("\n");
+  const head = `${HEAD}${i.current ? ` (this one is ${i.current})` : ""}:`;
+  const build = () => [head, ...entries, ...(groups.length ? [GROUPS_HEAD, ...groups] : []), OFFER].join("\n");
   // Over the cap: whole lines go, the groups' first (from the last one), then the oldest requests. The instruction stays.
   while (build().length > HINT_MAX_CHARS && (groups.length || entries.length)) {
     if (groups.length) groups.pop();
