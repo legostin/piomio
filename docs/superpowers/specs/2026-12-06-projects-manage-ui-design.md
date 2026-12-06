@@ -17,8 +17,7 @@ new interface action also exists in the chat, with the same card a chat action s
 
 ## Goals
 
-- Add a project in one or two taps from the Projects column: pick a computer, pick a found repository or browse to a
-  folder, confirm.
+- Add a project from the Projects column: pick a computer, pick the folder in a folder picker, confirm.
 - A folder without git is made a repository on the spot, after the person sees what that means.
 - Archive a project from its page or its row in the column, with a choice to also delete what Piomio made for it.
 - Archived projects leave the list, sit in a collapsed "Archive" part of the column, and come back with one action.
@@ -58,8 +57,9 @@ new interface action also exists in the chat, with the same card a chat action s
 ## Approaches considered (picking a folder)
 
 - **A. Path field + computer select.** Simplest, works everywhere, but the person must remember and type paths.
-- **B. A folder browser on the chosen computer, with found repositories first.** *Chosen by the person.* One tap in
-  the common case; works from a phone and for any paired computer. Needs a directory-listing API on the hub and nodes.
+- **B. A folder picker on the chosen computer.** *Chosen by the person*, who then set it as just a picker: no automatic
+  search for repositories, the person picks the folder they want. Works from a phone and for any paired computer.
+  Needs a directory-listing API on the hub and nodes.
 - **C. The OS folder dialog in the desktop app.** Familiar, but only for the hub's own Mac in the desktop app.
   Not built; B covers it.
 
@@ -75,25 +75,16 @@ chat route stays: the sheet has a quiet line "or ask in the chat" that does toda
 ```
 Add a project
 Computer  [ Mac ▾ ]                          ← computers that can hold projects (online, not Windows)
-Repositories on Mac                           ← found ones, newest activity first
-  ⎇ piomio      ~/claude-projects/open-bot   main
-  ⎇ legost.in   ~/sites/legost.in            master
-  ⎇ notes       ~/notes                      main     (already a project → shown dimmed, opens it)
-Or choose a folder
-  ~ / code / ▸                               ← breadcrumb; editable as a path line
-  📁 site      📁 tools  ⎇ api  …             ← subfolders; repos marked
+  ~ / code / ▸                               ← breadcrumb; editable as a path line (paste ~/… or /…)
+  📁 site      📁 tools   ⎇ api   ⎇ notes      ← subfolders; git repositories marked, added ones marked too
                                               [ Add "site" ]
 ```
 
-- **Found repositories:** the hub asks the chosen computer to look for `.git` under the home folder, at most 3 levels
-  deep, skipping heavy or hidden trees (`node_modules`, `Library`, `.cache`, dot-folders other than the repo's own
-  `.git`, the hub's data dir), with a time and count cap. Run on demand when the sheet opens for that computer, cached
-  for a short while. On macOS the scan also skips the folders the system guards (`~/Desktop`, `~/Documents`,
-  `~/Downloads`, iCloud Drive, `~/Library`), so opening the sheet never pops a stack of "allow access" prompts
-  *(builder check; my call)*; they stay reachable by browsing, where the system asks once when the person opens one.
-  Already-added repositories are marked and open their project instead.
-- **Browsing:** lists subfolders of a path on that computer (names only, a flag for "is a git repository", hidden
-  folders off). Starts at home. The path line accepts `~/…` and absolute paths.
+- **No automatic search.** The picker lists the subfolders of one folder at a time (names, a "git repository" flag
+  from a `.git` entry, an "already a project" flag; hidden folders off). It starts at the computer's home, or at the
+  folder last used on that computer. The path line accepts `~/…` and absolute paths. On macOS, opening a folder the
+  system guards (Documents, Desktop, Downloads, iCloud) may bring the system's one-time "allow access" prompt; that is
+  the person's own choice of folder, so it is fine. Choosing an already-added repository opens its project.
 - **Selecting** a folder shows below it what will happen, checked live through `repo.detect`:
   - a repository: name (folder name, editable inline), base branch → **Add**;
   - not a repository: "Not a git repository yet. Piomio will make it one: `git init` and a first commit of its N files
@@ -115,7 +106,7 @@ it is added **only with the person's explicit permission, given in the interface
   computer's workspaces root as today. *(My call: allowing a repository for projects should not hand agents general
   read/write there.)*
 - **Browsing to it.** The person's own sheet may list folder names anywhere under that computer's home (names and a
-  "git repository" flag only, never file contents) and run the repository search there. These calls exist only in the
+  "git repository" flag only, never file contents). These calls exist only in the
   person's interface API, not as agent tools. The node answers them as a read-only listing.
 - **Asking.** Choosing a folder outside the allowed ones shows, before **Add**:
   ```
@@ -186,19 +177,18 @@ it is added **only with the person's explicit permission, given in the interface
 
 ### Hub and node API (outline)
 
-- `GET /api/projects/places?machine=` — found repositories on a computer.
 - `GET /api/projects/folders?machine=&path=` — subfolders of a path.
 - `GET /api/projects/check?machine=&path=` — what adding that folder would do (repo / will init with N files, X MB /
   refused + reason).
 - `POST /api/projects` — add (with `init: true` when the person agreed to `git init`).
 - `POST /api/projects/:id/archive` `{ removeFiles }`, `POST /api/projects/:id/restore`, `DELETE /api/projects/:id`.
-- Node RPCs: `repo.find` (the found list), `repo.folders`, `repo.init` (+ the size/count preview inside `repo.detect`
+- Node RPCs: `repo.folders`, `repo.init` (+ the size/count preview inside `repo.detect`
   or its own call). The hub's own computer does the same in-process.
 
 ## Left to the builder
 
 - Exact component structure, the sheet vs page split on mobile, animations (within Graphite).
-- Caching and caps for the repository search (keep it cheap: the VPS once burned CPU on a 45k-file rescan).
+- Keep each listing cheap (one folder, no recursion; the VPS once burned CPU on a 45k-file rescan).
 - Whether the file count/size preview is part of `repo.detect` or a separate call.
 - RPC/endpoint names above are an outline; keep them consistent with existing naming.
-- Ordering of found repositories (by last commit time is the suggestion).
+- Sorting in the picker (repositories first, then folders, by name is the suggestion).
