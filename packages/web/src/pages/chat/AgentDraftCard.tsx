@@ -12,7 +12,7 @@ import { createFromDraft, updateDraft, useAgentDraft } from "../../state/agentDr
 import { toast } from "../../state/toast";
 import { AgentAvatar } from "../../components/AgentAvatar";
 import { Button, Spinner } from "../../components/ui";
-import { AvatarPicker, InitiativeChoice } from "../Agents";
+import { AvatarPicker, InitiativeChoice } from "../agents/parts";
 import { t } from "../../i18n";
 
 /** Draft id → the message holding its newest card. Older cards of the same draft fold into one line. */
