@@ -1,0 +1,303 @@
+// The demo's project (Projects mode): a shop's website with two workflows and tasks in every state a run can be in —
+// one in review, one stopped on failed checks, one at the person's gate, one shipping with CI running, one done and
+// one queued — plus the triggers that start tasks there. Kept apart from the chapters' tasks and conversations, so
+// the chapters' lists stay as they are.
+
+import type { Conversation, Message, Project, ProjectSession, Task } from "@piomio/shared";
+import type { JobRun, Workflow, WorkflowRun } from "@piomio/shared/workflows";
+import type { Content, Line } from "./content/types";
+import { HOUR, iso, message, MIN } from "./world";
+
+export const PROJECT_ID = "prj_shop";
+
+export interface ProjectTrigger {
+  id: string;
+  name: string;
+  kind: string;
+  when: string;
+  enabled: boolean;
+}
+
+export interface DemoProjects {
+  project: Project;
+  tasks: Task[];
+  conversations: Conversation[];
+  messages: Record<string, Message[]>;
+  triggers: ProjectTrigger[];
+}
+
+const RUN = { dev: "npm run dev", lint: "npm run lint", typecheck: "npm run typecheck", test: "npm test", build: "npm run build" };
+
+const FAILED_LOG = [
+  "> npm test",
+  "",
+  " ✓ src/cart/total.test.ts (18 tests)",
+  " ✓ src/menu/menu.test.tsx (41 tests)",
+  " ✗ src/checkout/checkout.test.tsx (12 tests | 2 failed)",
+  "   ✗ checkout › uses the dark palette when the phone is dark",
+  "     AssertionError: expected 'rgb(255, 255, 255)' to be 'rgb(24, 24, 27)'",
+  "       at checkout.test.tsx:88:41",
+  "   ✗ checkout › keeps the pay button readable in dark mode",
+  "     AssertionError: contrast 2.1 is below 4.5",
+  "       at checkout.test.tsx:104:12",
+  "",
+  " Test Files  1 failed | 23 passed (24)",
+  "      Tests  2 failed | 212 passed (214)",
+].join("\n");
+
+const CI_LOG = ["Run npm test", " Test Files  24 passed (24)", "      Tests  214 passed (214)", "Run npm run build", "vite v7.1.0 building for production...", "transforming (412) src/menu/MenuPage.tsx"].join("\n");
+
+function workflows(c: Content["project"]): Workflow[] {
+  return [
+    {
+      id: "review-ship",
+      name: c.workflows.main,
+      description: c.workflows.mainDescription,
+      isDefault: true,
+      template: "classic-ci",
+      maxRounds: 3,
+      stages: [
+        { id: "code", nodes: [{ id: "code", kind: "code", agent: "leo", thinking: { brain: "claude-code", model: "opus", effort: "high" } }] },
+        { id: "checks", nodes: [{ id: "checks", kind: "run", commands: ["lint", "test"] }] },
+        {
+          id: "review",
+          nodes: [
+            { id: "review", kind: "review", agent: "ada", thinking: { brain: "codex", effort: "high" } },
+            { id: "docs", kind: "agent", agent: "pio", title: "Docs", prompt: c.prompts.docs, thinking: { brain: "claude-code", model: "sonnet", effort: "medium" } },
+          ],
+        },
+        { id: "ship", nodes: [{ id: "ship", kind: "ship", ship: { pr: true, waitCi: true, merge: true, method: "squash" } }] },
+      ],
+    },
+    {
+      id: "i-decide",
+      name: c.workflows.decide,
+      description: c.workflows.decideDescription,
+      template: "i-decide",
+      maxRounds: 3,
+      stages: [
+        { id: "code", nodes: [{ id: "code", kind: "code", agent: "leo", thinking: { brain: "claude-code", model: "opus", effort: "high" } }] },
+        {
+          id: "checks",
+          nodes: [
+            { id: "checks", kind: "run", commands: ["lint", "test", "build"] },
+            { id: "screens", kind: "agent", agent: "bit", prompt: c.prompts.screens, machine: "macbook", thinking: { brain: "claude-code", model: "sonnet", effort: "low" } },
+          ],
+        },
+        { id: "you", nodes: [{ id: "you", kind: "gate" }] },
+        { id: "ship", nodes: [{ id: "ship", kind: "ship", ship: { pr: true, waitCi: false, merge: true, method: "squash" } }] },
+      ],
+    },
+  ];
+}
+
+/** A job that ran from `from` to `to` minutes ago. */
+const ran = (status: JobRun["status"], from: number, to: number | undefined, extra: Partial<JobRun> = {}): JobRun => ({
+  status,
+  attempts: 1,
+  startedAt: iso(from * MIN),
+  ...(to !== undefined ? { endedAt: iso(to * MIN) } : {}),
+  ...extra,
+});
+
+function run(w: Workflow, at: number, jobs: Record<string, JobRun>, extra: Partial<WorkflowRun> = {}): WorkflowRun {
+  return { workflowId: w.id, name: w.name, stages: w.stages, at, round: 0, maxRounds: w.maxRounds, jobs, ...extra };
+}
+
+export function makeProjects(content: Content): DemoProjects {
+  const c = content.project;
+  const [main, decide] = workflows(c);
+  const s = c.summaries;
+  const project: Project = {
+    id: PROJECT_ID,
+    name: c.name,
+    machine: "local",
+    path: "~/code/bakery-shop",
+    baseBranch: "main",
+    remote: true,
+    setup: ["npm ci"],
+    run: RUN,
+    instructions: c.instructions,
+    description: c.description,
+    meta: {
+      forge: "github",
+      version: "2.3.0",
+      repoUrl: "https://github.com/corner-bakery/shop",
+      stack: ["React", "TypeScript", "Vite", "Node"],
+      links: [{ label: "Shop", url: "https://shop.corner-bakery.example" }],
+      notes: c.notes,
+    },
+    workflows: [main, decide],
+    lead: "leo",
+    agents: ["pio", "leo", "ada", "bit"],
+    maxParallel: 3,
+    createdAt: iso(20 * 24 * HOUR),
+    updatedAt: iso(2 * HOUR),
+  };
+
+  const conversations: Conversation[] = [];
+  const messages: Record<string, Message[]> = {};
+  const tasks: Task[] = [];
+  const task = (id: string, spec: Omit<Task, "id" | "conversationId" | "background" | "createdBy" | "createdAt" | "updatedAt" | "projectId">, minutesAgo: number, lines: Line[] = []): Task => {
+    const conversationId = `conv_${id}`;
+    const t: Task = { id, conversationId, background: false, createdBy: "user", projectId: PROJECT_ID, createdAt: iso(minutesAgo * MIN + 30 * MIN), updatedAt: iso(minutesAgo * MIN), ...spec };
+    tasks.push(t);
+    conversations.push({ id: conversationId, kind: "task", title: t.title, agentId: t.agentId, taskId: t.id, createdAt: t.createdAt, updatedAt: t.updatedAt });
+    messages[conversationId] = lines.map((l, i) => message(conversationId, l.role, [{ type: "text", text: l.text }], { agentId: t.agentId, createdAt: iso(l.hoursAgo * HOUR - i * 1000) }));
+    return t;
+  };
+
+  // In review: the code and the checks passed, the reviewer reads (its own chat), the docs step is done.
+  const review = task("task_review", { agentId: "ada", title: c.tasks.signin.title, goal: c.tasks.signin.goal, status: "running", kind: "stage", parentTaskId: "task_signin" }, 2, c.reviewChat);
+  const docs = task("task_docs", { agentId: "pio", title: c.tasks.signin.title, goal: c.prompts.docs, status: "done", kind: "stage", parentTaskId: "task_signin" }, 12, [{ role: "assistant", text: c.docsDone, hoursAgo: 0.2 }]);
+  task(
+    "task_signin",
+    {
+      agentId: "leo",
+      title: c.tasks.signin.title,
+      goal: c.tasks.signin.goal,
+      status: "running",
+      branch: "piomio/sign-in-google",
+      flow: run(main, 2, {
+        code: ran("passed", 96, 66, { summary: s.code, cost: { usd: 1.84 } }),
+        checks: ran("passed", 66, 61, { summary: s.checks, log: "> npm run lint\n✔ no problems\n> npm test\n Tests  214 passed (214)" }),
+        review: ran("running", 20, undefined, { summary: s.reviewRunning, taskId: review.id, cost: { tokens: 38_000 } }),
+        docs: ran("passed", 20, 12, { summary: s.docs, taskId: docs.id, cost: { usd: 0.21 } }),
+      }),
+    },
+    1,
+    c.chat,
+  );
+
+  // Stopped: the checks failed after two rounds of rework; it waits for the person.
+  task(
+    "task_dark",
+    {
+      agentId: "leo",
+      title: c.tasks.darkMode.title,
+      goal: c.tasks.darkMode.goal,
+      status: "waiting_input",
+      branch: "piomio/checkout-dark-mode",
+      flow: run(
+        main,
+        1,
+        {
+          code: ran("passed", 140, 118, { summary: s.codeOther, attempts: 2, cost: { usd: 2.37 } }),
+          checks: ran("failed", 118, 115, { summary: s.checksFailed, attempts: 2, log: FAILED_LOG }),
+        },
+        { round: 2, stopped: c.stopped },
+      ),
+    },
+    115,
+  );
+
+  // At the person's gate: screens from the laptop are attached.
+  task(
+    "task_catering",
+    {
+      agentId: "leo",
+      title: c.tasks.pricing.title,
+      goal: c.tasks.pricing.goal,
+      status: "waiting_input",
+      question: c.question,
+      branch: "piomio/catering-page",
+      flow: run(decide, 2, {
+        code: ran("passed", 200, 170, { summary: s.codeOther, cost: { usd: 1.12 } }),
+        checks: ran("passed", 170, 164, { summary: s.checks }),
+        screens: ran("passed", 170, 158, { summary: s.screens, cost: { tokens: 21_500 } }),
+        you: ran("waiting", 158, undefined),
+      }),
+    },
+    158,
+  );
+
+  // Shipping: pushed, the PR is open, CI is running.
+  const pr = { number: 41, url: "https://github.com/corner-bakery/shop/pull/41" };
+  task(
+    "task_rounding",
+    {
+      agentId: "leo",
+      title: c.tasks.rounding.title,
+      goal: c.tasks.rounding.goal,
+      status: "running",
+      branch: "piomio/cart-rounding",
+      flow: run(
+        main,
+        3,
+        {
+          code: ran("passed", 75, 58, { summary: s.codeOther, cost: { usd: 0.64 } }),
+          checks: ran("passed", 58, 55, { summary: s.checks }),
+          review: ran("passed", 55, 40, { summary: s.review, cost: { usd: 0.42 } }),
+          docs: ran("passed", 55, 47, { summary: s.docs, cost: { usd: 0.09 } }),
+          ship: ran("running", 40, undefined, {
+            summary: `PR #${pr.number}`,
+            log: CI_LOG,
+            links: [{ label: `PR #${pr.number}`, url: pr.url }],
+            steps: [
+              { id: "commit", status: "passed" },
+              { id: "push", status: "passed" },
+              { id: "pr", status: "passed", summary: `#${pr.number}`, url: pr.url },
+              { id: "ci", status: "running", url: `${pr.url}/checks` },
+              { id: "merge", status: "pending" },
+            ],
+          }),
+        },
+        { pr },
+      ),
+    },
+    3,
+  );
+
+  // Done and merged.
+  task(
+    "task_footer",
+    {
+      agentId: "leo",
+      title: c.tasks.footer.title,
+      goal: c.tasks.footer.goal,
+      status: "done",
+      branch: "piomio/footer-hours",
+      flow: run(main, main.stages.length, {
+        code: ran("passed", 26 * 60, 25 * 60 + 40, { summary: s.codeOther, cost: { usd: 0.38 } }),
+        checks: ran("passed", 25 * 60 + 40, 25 * 60 + 36, { summary: s.checks }),
+        review: ran("passed", 25 * 60 + 36, 25 * 60 + 20, { summary: s.review, cost: { usd: 0.27 } }),
+        docs: ran("passed", 25 * 60 + 36, 25 * 60 + 30, { summary: s.docs, cost: { usd: 0.05 } }),
+        ship: ran("passed", 25 * 60 + 20, 25 * 60, {
+          summary: s.shipped,
+          steps: [
+            { id: "commit", status: "passed" },
+            { id: "push", status: "passed" },
+            { id: "pr", status: "passed", summary: "#38" },
+            { id: "ci", status: "passed" },
+            { id: "merge", status: "passed" },
+          ],
+        }),
+      }),
+    },
+    25 * 60,
+  );
+
+  // Queued behind the others (the project runs three at once).
+  task("task_search", { agentId: "leo", title: c.tasks.search.title, goal: c.tasks.search.goal, status: "queued", flow: run(main, 0, {}) }, 0.5);
+
+  return {
+    project,
+    tasks,
+    conversations,
+    messages,
+    triggers: c.triggers.map((x, i) => ({ id: `trg_shop_${i}`, name: x.name, kind: i === 0 ? "signal" : "schedule", when: x.when, enabled: i === 0 })),
+  };
+}
+
+/** The side column's line per open task, as GET /api/projects/sessions answers it. */
+export function sessionsOf(p: DemoProjects): ProjectSession[] {
+  return p.tasks
+    .filter((t) => t.kind !== "stage" && t.status !== "done" && t.status !== "cancelled")
+    .map((t) => {
+      const node = t.flow?.stages[t.flow.at]?.nodes;
+      const jobs = node?.map((n) => t.flow!.jobs[n.id]?.status ?? "pending") ?? [];
+      const status = jobs.find((x) => x === "failed") ?? jobs.find((x) => x === "waiting") ?? jobs.find((x) => x === "running") ?? jobs[0];
+      const title = t.flow?.stages[t.flow.at]?.id;
+      return { id: t.id, projectId: t.projectId!, title: t.title, status: t.status, brain: "claude-code", ...(title && status ? { stage: { title, status } } : {}) };
+    });
+}
