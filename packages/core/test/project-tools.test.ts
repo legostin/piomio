@@ -1,0 +1,159 @@
+// The chat's way to the Projects sheet (projects/tools.ts): project_create makes a plain folder a repository and asks
+// to allow a folder outside a paired computer's ones on a card only the person's tap answers; project_archive,
+// project_restore, project_delete; project_list hides the archive unless asked.
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { FolderCheck, Project, ToolCallContext, ToolResult } from "@piomio/shared";
+import { freePort } from "@piomio/testkit";
+import { Hub, loadConfig } from "../src/index.ts";
+
+const fixtures = join(import.meta.dirname, "fixtures");
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+const textOf = (r: ToolResult) => r.content.map((c) => (c.type === "text" ? c.text : "")).join("");
+
+async function until<T>(fn: () => T | undefined | false, what: string, timeoutMs = 10_000): Promise<T> {
+  const t0 = Date.now();
+  while (Date.now() - t0 < timeoutMs) {
+    const v = fn();
+    if (v) return v as T;
+    await sleep(50);
+  }
+  throw new Error(`timed out waiting for ${what}`);
+}
+
+function repo(name = "site"): string {
+  const dir = join(realpathSync(mkdtempSync(join(tmpdir(), "owl-ptool-"))), name);
+  mkdirSync(dir);
+  git(dir, "init", "-q", "-b", "main");
+  git(dir, "config", "user.email", "test@example.com");
+  git(dir, "config", "user.name", "Test");
+  writeFileSync(join(dir, "README.md"), "hello\n");
+  git(dir, "add", "-A");
+  git(dir, "commit", "-q", "-m", "first");
+  return dir;
+}
+
+describe("project tools", () => {
+  let hub: Hub;
+  let session: string;
+  const call = (name: string, input: unknown) => hub.gateway.call(session, name, input);
+  const pending = (tool: string) => hub.approvals.list(["pending"]).find((a) => a.tool === tool);
+
+  beforeAll(async () => {
+    const [port, consolePort, egressPort] = [await freePort(), await freePort(), await freePort()];
+    const config = loadConfig(
+      { PIOMIO_PORT: String(port), PIOMIO_DEVICES: "0", PIOMIO_CONSOLE_PORT: String(consolePort), PIOMIO_EGRESS_PORT: String(egressPort), TZ: "UTC" },
+      { dataDir: mkdtempSync(join(tmpdir(), "owl-ptools-")), builtinPluginsDirs: [join(fixtures, "plugins")], builtinAgentsDir: join(fixtures, "agents") },
+    );
+    hub = new Hub(config);
+    await hub.start();
+    await until(() => hub.brains.has("fake@local"), "the fake brain");
+    hub.settings.update({ approvalMode: "ask" });
+    session = hub.store.createSession({ conversationId: hub.store.agentConversation("assistant").id, agentId: "assistant", brainRef: "fake@local", background: false }).row.id;
+  });
+
+  afterAll(async () => {
+    await hub?.stop();
+  });
+
+  it("project_create on a plain folder shows the init card and makes it on yes", async () => {
+    const plain = join(realpathSync(mkdtempSync(join(tmpdir(), "owl-ptool-"))), "notes");
+    mkdirSync(plain);
+    writeFileSync(join(plain, "a.md"), "hello");
+    writeFileSync(join(plain, "b.md"), "world");
+    const made = call("project_create", { name: "Notes", path: plain });
+    const card = await until(() => pending("project_create"), "the card");
+    expect(card.summary).toContain("git init");
+    expect(card.summary).toContain("2 files");
+    expect(existsSync(join(plain, ".git"))).toBe(false);
+    hub.approvals.resolve(card.id, "approve", { via: "web" });
+    expect(textOf(await made)).toContain("Project “Notes” made");
+    expect(git(plain, "log", "--format=%s")).toBe("Start (Piomio)");
+  });
+
+  it("project_create outside a node's folders shows the allow card even when the call is pre-approved", async () => {
+    const check: FolderCheck = { machine: "mach_pc", path: "/home/me/other/app", name: "app", kind: "repo", root: "/home/me/other/app", baseBranch: "", needsAllow: { computer: "mach_pc", allowed: ["/home/me/piomio-workspace"] } };
+    const checkSpy = vi.spyOn(hub.projects, "check").mockResolvedValue(check);
+    const created: unknown[] = [];
+    const createSpy = vi.spyOn(hub.projects, "create").mockImplementation(async (o) => {
+      created.push(o);
+      return { id: "prj_x", name: "App", machine: "mach_pc", path: "/home/me/other/app", baseBranch: "main", remote: false, setup: [], run: {}, maxParallel: 3, createdAt: "", updatedAt: "" } as Project;
+    });
+    try {
+      const tool = hub.tools.get("project_create")!;
+      const ctx = { sessionId: session, conversationId: hub.store.agentConversation("assistant").id, agentId: "assistant", approved: true, tainted: false, background: false } as unknown as ToolCallContext;
+      const r = tool.invoke({ name: "App", path: "/home/me/other/app", machine: "mach_pc" }, ctx);
+      const card = await until(() => pending("project_create"), "the allow card");
+      expect(card.summary).toContain("/home/me/other/app");
+      expect(card.summary).toContain("only this folder");
+      expect(created).toEqual([]);
+      hub.approvals.resolve(card.id, "approve", { via: "web" });
+      expect(textOf(await r)).toContain("made");
+      expect(created).toEqual([{ name: "App", path: "/home/me/other/app", machine: "mach_pc", allow: true, init: false }]);
+
+      // The card the person tapped later: the hub replays it, and it goes through without a second card.
+      created.length = 0;
+      hub.settings.update({ approvalInlineWaitSec: 0 });
+      const later = await tool.invoke({ name: "App", path: "/home/me/other/app", machine: "mach_pc" }, { ...ctx, approved: false } as ToolCallContext);
+      expect(textOf(later)).toContain("card waits");
+      const waiting = pending("project_create")!;
+      hub.approvals.resolve(waiting.id, "approve", { via: "web" });
+      await until(() => hub.approvals.get(waiting.id)?.status === "executed" && created.length > 0, "the hub to carry the tapped card out");
+      expect(created).toEqual([{ name: "App", path: "/home/me/other/app", machine: "mach_pc", allow: true, init: false }]);
+
+      // An agent cannot forge that replay: an input with the allow mark and no tapped card still gets one.
+      created.length = 0;
+      const forged = await tool.invoke({ name: "App", path: "/home/me/other/app", machine: "mach_pc", allowFolder: "/home/me/elsewhere" }, ctx);
+      expect(textOf(forged)).toContain("card waits");
+      expect(created).toEqual([]);
+    } finally {
+      checkSpy.mockRestore();
+      createSpy.mockRestore();
+      hub.settings.update({ approvalInlineWaitSec: 30 });
+      for (const a of hub.approvals.list(["pending"])) hub.approvals.resolve(a.id, "deny", { via: "web" });
+    }
+  });
+
+  it("project_archive asks on a card and archives with removeFiles; project_restore brings it back", async () => {
+    const dir = repo();
+    const p = await hub.projects.create({ name: "Shelf", machine: "local", path: dir });
+    const archived = call("project_archive", { project: "Shelf", removeFiles: true });
+    const card = await until(() => pending("project_archive"), "the archive card");
+    expect(card.summary).toContain("Shelf");
+    expect(card.summary).toContain("Also delete");
+    hub.approvals.resolve(card.id, "approve", { via: "web" });
+    expect(textOf(await archived)).toContain("archive");
+    expect(hub.projects.get(p.id)?.archivedAt).toBeTruthy();
+    expect(textOf(await call("project_restore", { project: "Shelf" }))).toContain("back");
+    expect(hub.projects.get(p.id)?.archivedAt).toBeUndefined();
+  });
+
+  it("project_list hides archived unless asked; project_task_create refuses an archived project", async () => {
+    const p = await hub.projects.create({ name: "Old", machine: "local", path: repo("old") });
+    await hub.projects.archive(p.id, { removeFiles: false });
+    expect(textOf(await call("project_list", {}))).not.toContain("Old");
+    expect(textOf(await call("project_list", { archived: true }))).toContain("Old");
+    const r = await call("project_task_create", { project: "Old", goal: "do it" });
+    expect(r.isError).toBe(true);
+    expect(textOf(r)).toContain("archive");
+  });
+
+  it("project_delete asks on a card and deletes only an archived project", async () => {
+    const dir = repo("gone");
+    const p = await hub.projects.create({ name: "Gone", machine: "local", path: dir });
+    const early = await call("project_delete", { project: "Gone" });
+    expect(early.isError).toBe(true);
+    await hub.projects.archive(p.id, { removeFiles: false });
+    const deleted = call("project_delete", { project: "Gone" });
+    const card = await until(() => pending("project_delete"), "the delete card");
+    expect(card.summary).toContain("for good");
+    hub.approvals.resolve(card.id, "approve", { via: "web" });
+    expect(textOf(await deleted)).toContain("deleted");
+    expect(hub.projects.get(p.id)).toBeUndefined();
+    expect(existsSync(join(dir, "README.md"))).toBe(true);
+  });
+});

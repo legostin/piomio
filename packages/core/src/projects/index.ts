@@ -6,7 +6,7 @@
 import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, isAbsolute } from "node:path";
-import type { FolderCheck, MachineInfo, Project, Task } from "@piomio/shared";
+import type { FolderCheck, Locale, MachineInfo, Project, Task } from "@piomio/shared";
 import { newId, nowIso, RpcCodes } from "@piomio/shared";
 import { folderPreview, listFolders, type FolderList } from "@piomio/shared/folders";
 import { branchesState, initRepo, repoCommit, repoDetect, worktreeAdd, worktreeRemove } from "@piomio/shared/repo";
@@ -16,7 +16,7 @@ import type { Db } from "../db.ts";
 import type { EventBus } from "../bus.ts";
 import { checkLocalFolder } from "../agent-folders.ts";
 import { expandHome, privateDirs, within } from "../native-permissions.ts";
-import { LocalizedError, t } from "../i18n.ts";
+import { LocalizedError, t, tFor } from "../i18n.ts";
 import { ProjectStore } from "./store.ts";
 import { branchFor, cacheDir, cacheEnv, setupHash, worktreePath } from "./worktrees.ts";
 
@@ -247,10 +247,10 @@ export class Projects {
   }
 
   /** What adding this folder would do, checked on its computer; nothing changes there. */
-  async check(o: { machine?: string; path: string }): Promise<FolderCheck> {
+  async check(o: { machine?: string; path: string }, locale?: Locale): Promise<FolderCheck> {
     const { error, ...c } = await this.examine(o);
-    // The person's words for why not, in the hub's language (create throws the error itself).
-    return (c.kind === "refused" && error ? { ...c, reason: t(error.key, error.params) } : c) as FolderCheck;
+    // Why not, in the hub's language for the person (an agent's tool asks for English; create throws the error itself).
+    return (c.kind === "refused" && error ? { ...c, reason: locale ? tFor(locale)(error.key, error.params) : t(error.key, error.params) } : c) as FolderCheck;
   }
 
   private async examine(o: { machine?: string; path: string }): Promise<Checked> {

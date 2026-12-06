@@ -155,11 +155,10 @@ describe("project tasks (integration)", () => {
     const said = hub.store.listMessages(main.id, { limit: 50 }).filter((m) => m.role === "assistant").map(textOf).at(-1)!;
     expect(said).toMatch(/tool said: .*only in a project's task/i);
   });
-  it("project_create shows the repository's base branch on its card; a folder that is no repository gets no card", async () => {
+  it("project_create shows the repository's base branch on its card; a refused folder gets no card", async () => {
     hub.settings.update({ approvalMode: "ask" });
     const session = hub.store.createSession({ conversationId: hub.store.agentConversation("assistant").id, agentId: "assistant", brainRef: "fake@local", background: false }).row.id;
-    const notRepo = mkdtempSync(join(tmpdir(), "owl-pnot-"));
-    const refused = await hub.gateway.call(session, "project_create", { name: "Loose", path: notRepo });
+    const refused = await hub.gateway.call(session, "project_create", { name: "Loose", path: hub.config.dataDir });
     expect(refused.isError).toBe(true);
     expect(hub.approvals.list(["pending"]).filter((a) => a.tool === "project_create")).toEqual([]);
     const other = repo();

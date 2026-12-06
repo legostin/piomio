@@ -1,7 +1,7 @@
 // The agents' tools for projects: making a repository a project (the person says yes on a card), its settings (a new
 // setup list asks on a card too), its tasks from any chat, and committing a task's work on its own branch.
 
-import type { Project, ToolCallContext, ToolDescriptor, ToolResult } from "@piomio/shared";
+import type { FolderCheck, Project, ToolCallContext, ToolDescriptor, ToolResult } from "@piomio/shared";
 import type { Hub } from "../app.ts";
 import { hubLocale, tFor } from "../i18n.ts";
 import { LocalizedError } from "../i18n.ts";
@@ -10,7 +10,13 @@ const text = (s: string, isError = false): ToolResult => ({ content: [{ type: "t
 const errorText = (e: unknown): string => (e instanceof LocalizedError ? tFor("en")(e.key, e.params) : ((e as Error)?.message ?? String(e)));
 
 /** The tools that ask the person on a card of their own: auto mode never decides for them. */
-export const PROJECT_CARD_TOOLS = ["project_create", "project_update"];
+export const PROJECT_CARD_TOOLS = ["project_create", "project_update", "project_archive", "project_delete"];
+
+/** "1.2 MB" in the hub's language. */
+function size(bytes: number, locale: string): string {
+  const [n, unit] = bytes >= 1e9 ? [bytes / 1e9, "gigabyte"] : bytes >= 1e6 ? [bytes / 1e6, "megabyte"] : [Math.max(bytes / 1e3, bytes ? 0.1 : 0), "kilobyte"];
+  return new Intl.NumberFormat(locale, { style: "unit", unit, unitDisplay: "short", maximumFractionDigits: 1 }).format(n);
+}
 
 function projectLine(hub: Hub, p: Project): string {
   const open = hub.store.projectTasks(p.id, ["queued", "running", "waiting_approval", "waiting_input", "paused"]);
@@ -50,21 +56,48 @@ export function registerProjectTools(hub: Hub): void {
       computer: hub.runner.computerName(typeof i.machine === "string" && i.machine ? (hub.resolveComputer(i.machine) ?? i.machine) : "local"),
       base: base ?? "?",
     });
+  /** The card for adding a checked folder: allowing it on its computer, making it a repository, or as it is. */
+  const addCard = (name: string, c: FolderCheck): string => {
+    const locale = hubLocale();
+    const tr = tFor(locale);
+    const computer = hub.runner.computerName(c.machine);
+    const lines: string[] = [];
+    if (c.needsAllow) lines.push(tr("projects.createAllowApproval", { name, computer, path: c.path, allowed: c.needsAllow.allowed.join(", ") || "—" }));
+    if (c.kind === "init") {
+      const files = c.preview.capped ? tr("projects.filesMany", { n: c.preview.files }) : tr("projects.files", { n: c.preview.files });
+      lines.push(tr("projects.createInitApproval", { name, computer, path: c.path, files, size: size(c.preview.bytes, locale) }));
+    }
+    if (!lines.length && c.kind === "repo") lines.push(tr("projects.createApproval", { name, computer, path: c.root, base: c.baseBranch || "?" }));
+    return lines.join("\n\n");
+  };
+  /**
+   * A folder outside a paired computer's allowed ones goes in only on the person's tap on its own card: never on a
+   * standing rule or the "you asked" rule. A card tapped after the call returned comes back here as an approved call
+   * of the card's input (with allowFolder): it counts only while that very card is approved and not yet carried out.
+   */
+  const tappedAllow = (ctx: ToolCallContext, i: Record<string, unknown>, path: string): boolean => {
+    if (i.allowFolder !== path) return false;
+    const rows = hub.db
+      .prepare("select input from approvals where session_id = ? and tool = 'project_create' and status = 'approved' and resolved_via <> 'request' and auto is null")
+      .all(ctx.sessionId) as Array<{ input: string }>;
+    return rows.some((r) => JSON.stringify(JSON.parse(r.input)) === JSON.stringify(i));
+  };
 
   reg(
     {
       name: "project_create",
-      // Its own card, shown once the folder is known to be a repository: it names the base branch.
+      // Its own card, shown once the folder is checked: it names the base branch, or what making it one does.
       effect: "local-write",
       availability: "interactive",
       description:
-        "Make a git repository of the person's a project, when they want agents to work on its code (\"take my site in ~/code/site as a project\"): tasks of a project each work on their own branch in their own git worktree, several at once, and the person reviews each branch. " +
-        "The person says yes on a card that shows the repository, its computer and the base branch. A folder that is not a git repository is refused. machine: the computer it is on (name or id, see task_agents); left out, this hub's.",
+        "Make a folder of the person's a project, when they want agents to work on its code (\"take my site in ~/code/site as a project\"): tasks of a project each work on their own branch in their own git worktree, several at once, and the person reviews each branch. " +
+        "The person says yes on a card that shows the repository, its computer and the base branch. A folder that is not a git repository yet is made one on that yes (git init and a first commit of what is there; the card says how many files). " +
+        "A folder outside what a paired computer lets Piomio use is allowed there on the same card (only that folder). machine: the computer it is on (name or id, see task_agents); left out, this hub's.",
       inputSchema: {
         type: "object",
         properties: {
           name: { type: "string", description: "The project's name as the person calls it" },
-          path: { type: "string", description: "The repository's full path on that computer (~/… for the home)" },
+          path: { type: "string", description: "The folder's full path on that computer (~/… for the home)" },
           machine: { type: "string", description: "The computer it is on; omit for this hub's" },
         },
         required: ["name", "path"],
@@ -72,25 +105,134 @@ export function registerProjectTools(hub: Hub): void {
     },
     async (i, ctx) => {
       const o = { name: String(i.name ?? ""), path: String(i.path ?? ""), ...(typeof i.machine === "string" && i.machine ? { machine: i.machine } : {}) };
-      const found = await hub.projects.inspect(o);
+      const c = await hub.projects.check(o, "en");
+      if (c.kind === "refused") return text(c.reason, true);
+      if (c.project) return text(`That folder is already (inside) the project “${c.project.name}” (id ${c.project.id}).`, true);
+      const flags = { init: c.kind === "init", allow: !!c.needsAllow };
       const make = async () => {
-        const p = await hub.projects.create(o);
+        const p = await hub.projects.create({ ...o, ...flags });
         return text(
-          `Project “${p.name}” made (id ${p.id}): ${p.path} on ${hub.runner.computerName(p.machine)}, tasks branch from ${p.baseBranch}. ` +
+          `Project “${p.name}” made (id ${p.id}): ${p.path} on ${hub.runner.computerName(p.machine)}, tasks branch from ${p.baseBranch}.${flags.init ? " It was made a git repository with a first commit of what was there." : ""} ` +
             "If it needs commands in a new worktree before work (installing dependencies), set them with project_update setup (the person approves the list). Tell the person in a sentence.",
         );
       };
-      if (ctx.approved) return make();
-      const c = await card(ctx, "project_create", i, createCard(i, found.baseBranch));
-      if (c.outcome === "approved") {
+      if (ctx.approved && (!c.needsAllow || tappedAllow(ctx, i, c.path))) return make();
+      const k = await card(ctx, "project_create", c.needsAllow ? { ...o, allowFolder: c.path } : i, addCard(o.name || c.name, c));
+      if (k.outcome === "approved") {
         const r = await make().catch((e) => text(errorText(e), true));
-        hub.approvals.markExecuted(c.id, r);
+        hub.approvals.markExecuted(k.id, r);
         return r;
       }
-      if (c.outcome === "timeout") return waits(c.id, "the project is made");
+      if (k.outcome === "timeout") return waits(k.id, "the project is made");
       return text("The person declined: no project. Ask what they want instead, if anything.", true);
     },
     (i) => createCard(i),
+  );
+
+  /** The archive card: what stops, and what goes when the files go too. */
+  const archiveCard = async (p: Project, removeFiles: boolean): Promise<string> => {
+    const tr = tFor(hubLocale());
+    const s = await hub.projects.archiveSummary(p.id);
+    return [
+      tr("projects.archiveApproval", { name: p.name }),
+      ...(s.atWork ? [tr("projects.archiveStops", { n: s.atWork })] : []),
+      ...(removeFiles ? [tr("projects.archiveFiles", { copies: s.worktrees, branches: s.branches, unmerged: s.unmerged })] : []),
+    ].join(" ");
+  };
+  const deleteCard = async (p: Project, forget: boolean): Promise<string> => {
+    const tr = tFor(hubLocale());
+    const s = await hub.projects.archiveSummary(p.id);
+    return [
+      tr("projects.deleteApproval", { name: p.name }),
+      ...(s.worktrees || s.branches ? [tr("projects.archiveFiles", { copies: s.worktrees, branches: s.branches, unmerged: s.unmerged })] : []),
+      ...(forget ? [tr("projects.deleteForget", { computer: hub.runner.computerName(p.machine), path: p.path })] : []),
+    ].join(" ");
+  };
+  /** A project tool that asks on its card first (unless the call was approved already). */
+  const asked = async (ctx: ToolCallContext, tool: string, i: unknown, summary: () => Promise<string>, run: () => Promise<ToolResult>, what: string): Promise<ToolResult> => {
+    if (ctx.approved) return run();
+    const k = await card(ctx, tool, i, await summary());
+    if (k.outcome === "approved") {
+      const r = await run().catch((e) => text(errorText(e), true));
+      hub.approvals.markExecuted(k.id, r);
+      return r;
+    }
+    if (k.outcome === "timeout") return waits(k.id, what);
+    return text("The person declined: the project stays as it is. Ask what they want instead, if anything.", true);
+  };
+
+  reg(
+    {
+      name: "project_archive",
+      effect: "local-write",
+      availability: "interactive",
+      description:
+        "Put a project in the archive when the person is done with it: it leaves the project list (project_restore brings it back), and its unfinished tasks stop. " +
+        "removeFiles: also delete what Piomio made for it (each task's worktree and its piomio/… branch, unmerged work included); the person's repository itself is never touched. The person says yes on a card showing what goes.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          project: { type: "string", description: "The project's name or id (see project_list)" },
+          removeFiles: { type: "boolean", description: "Also delete the task worktrees and branches; default false" },
+        },
+        required: ["project"],
+      },
+    },
+    async (i, ctx) => {
+      const p = hub.projects.find(String(i.project ?? ""));
+      if (!p) return text(`No project “${i.project}”. See project_list.`, true);
+      const removeFiles = i.removeFiles === true;
+      return asked(ctx, "project_archive", i, () => archiveCard(p, removeFiles), async () => {
+        const a = await hub.projects.archive(p.id, { removeFiles });
+        return text(`Project “${a.name}” is in the archive${removeFiles ? ", and its task worktrees and branches are deleted" : ""}. project_restore brings it back. Tell the person in a sentence.`);
+      }, "the project goes to the archive");
+    },
+    (i) => tFor(hubLocale())("projects.archiveApproval", { name: String(i.project ?? "") }),
+  );
+
+  reg(
+    {
+      name: "project_restore",
+      effect: "local-write",
+      description: "Bring a project back from the archive: it is in the list again and takes tasks. Files deleted when it was archived stay deleted.",
+      inputSchema: { type: "object", properties: { project: { type: "string", description: "The project's name or id (project_list with archived: true)" } }, required: ["project"] },
+    },
+    (i) => {
+      const p = hub.projects.find(String(i.project ?? ""));
+      if (!p) return text(`No project “${i.project}”. See project_list with archived: true.`, true);
+      const r = hub.projects.restore(p.id);
+      return text(`Project “${r.name}” is back in the list.\n${projectLine(hub, r)}`);
+    },
+  );
+
+  reg(
+    {
+      name: "project_delete",
+      effect: "local-write",
+      availability: "interactive",
+      description:
+        "Delete a project in the archive for good (archive it first with project_archive): the project and its task list go, with any task worktrees and piomio/… branches left; its tasks stay in the task history. The person's repository is never touched. " +
+        "forgetFolder: on a paired computer, also stop letting projects use that repository there. The person says yes on a card.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          project: { type: "string", description: "The project's name or id (project_list with archived: true)" },
+          forgetFolder: { type: "boolean", description: "Also take back the computer's permission for that folder; default false" },
+        },
+        required: ["project"],
+      },
+    },
+    async (i, ctx) => {
+      const p = hub.projects.find(String(i.project ?? ""));
+      if (!p) return text(`No project “${i.project}”. See project_list with archived: true.`, true);
+      if (!p.archivedAt) return text(`“${p.name}” is not in the archive: archive it first (project_archive), then delete it.`, true);
+      const forgetFolder = i.forgetFolder === true;
+      return asked(ctx, "project_delete", i, () => deleteCard(p, forgetFolder), async () => {
+        await hub.projects.delete(p.id, { forgetFolder });
+        return text(`Project “${p.name}” is deleted for good; its repository stays as it was. Tell the person in a sentence.`);
+      }, "the project is deleted");
+    },
+    (i) => tFor(hubLocale())("projects.deleteApproval", { name: String(i.project ?? "") }),
   );
 
   /** Run commands the patch adds or changes: they run as the person, unsandboxed, when a shell tab opens them. */
@@ -160,10 +302,17 @@ export function registerProjectTools(hub: Hub): void {
   );
 
   reg(
-    { name: "project_list", effect: "read", description: "The person's projects: where each repository is, its base branch, its tasks at work and waiting, its setup and run commands.", inputSchema: { type: "object", properties: {} } },
-    () => {
-      const all = hub.projects.list();
-      return text(all.length ? all.map((p) => projectLine(hub, p)).join("\n") : "No projects yet: project_create makes one from a git repository.");
+    {
+      name: "project_list",
+      effect: "read",
+      description: "The person's projects: where each repository is, its base branch, its tasks at work and waiting, its setup and run commands. archived: true lists the ones in the archive instead.",
+      inputSchema: { type: "object", properties: { archived: { type: "boolean", description: "List the archived projects instead" } } },
+    },
+    (i) => {
+      const archived = i.archived === true;
+      const all = hub.projects.list().filter((p) => !!p.archivedAt === archived);
+      if (archived) return text(all.length ? all.map((p) => projectLine(hub, p)).join("\n") : "No projects in the archive.");
+      return text(all.length ? all.map((p) => projectLine(hub, p)).join("\n") : "No projects yet: project_create makes one from a folder.");
     },
   );
 
@@ -224,6 +373,7 @@ export function startProjectTask(
 ): { text: string } | { error: string } {
   const p = hub.projects.find(i.project);
   if (!p) return { error: `No project “${i.project}”. See project_list.` };
+  if (p.archivedAt) return { error: `The project “${p.name}” is in the archive: it takes no tasks. project_restore brings it back, if the person wants that.` };
   if (!i.goal.trim()) return { error: "Give the task a goal: what to change, what done looks like, how to check it." };
   const agentId = i.agent?.trim() || p.agents?.[0] || ctx.agentId;
   if (!hub.agents.get(agentId)) return { error: `No agent ${agentId}. See task_agents.` };
