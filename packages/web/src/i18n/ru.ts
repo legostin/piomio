@@ -128,6 +128,7 @@ export default {
   "projects.add.repo": "Git-репозиторий",
   "projects.add.isProject": "проект",
   "projects.add.checking": "Проверяю…",
+  "projects.add.pick": "Выберите папку проекта",
   "projects.add.name": "Название",
   "projects.add.repoLine": "Git-репозиторий · задачи ветвятся от {base}",
   "projects.add.files": "{n, plural, one {# файл} few {# файла} many {# файлов} other {# файла}}",

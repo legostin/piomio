@@ -128,6 +128,7 @@ export default {
   "projects.add.repo": "Git repository",
   "projects.add.isProject": "project",
   "projects.add.checking": "Checking…",
+  "projects.add.pick": "Pick the project’s folder",
   "projects.add.name": "Name",
   "projects.add.repoLine": "Git repository · tasks branch from {base}",
   "projects.add.files": "{n, plural, one {# file} other {# files}}",

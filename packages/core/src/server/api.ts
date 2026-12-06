@@ -389,7 +389,7 @@ export async function registerApi(api: FastifyInstance, hub: Hub, opts: ApiOptio
   });
   api.get("/api/projects/check", async (req) => {
     const q = req.query as { machine?: string; path?: string };
-    return hub.projects.check({ machine: str(q.machine), path: str(q.path) ?? "" });
+    return hub.projects.check({ machine: str(q.machine), path: str(q.path) ?? "" }, requestLocale(req));
   });
   api.post("/api/projects", async (req) => {
     const b = (req.body ?? {}) as { machine?: unknown; path?: unknown; name?: unknown; init?: unknown; allow?: unknown };

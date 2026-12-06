@@ -80,6 +80,13 @@ describe("projects API", () => {
     expect(existsSync(join(notes, ".git"))).toBe(true);
   });
 
+  it("a refusal is said in the person's language", async () => {
+    const r = await fetch(`${base}/api/projects/check?machine=local&path=${encodeURIComponent(hub.config.dataDir)}`, { headers: { ...headers, "x-piomio-locale": "ru" } });
+    const c = (await r.json()) as FolderCheck;
+    expect(c.kind).toBe("refused");
+    expect(c.kind === "refused" && c.reason).toContain("данные самого Piomio");
+  });
+
   it("taking a computer's permission back needs that computer", async () => {
     expect((await send("DELETE", `/api/machines/mach_nope/project-repos?path=${encodeURIComponent("/home/me/code")}`)).status).toBe(409);
   });

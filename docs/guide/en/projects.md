@@ -1,14 +1,24 @@
 ---
 title: Projects
 nav: Projects
-description: Agents working on the code of your git repositories, several tasks at once, each on its own branch in its own worktree; the Projects tab with a live terminal and a chat for each task, shell tabs, setup commands and what the first version does not do yet.
+description: Agents working on the code of your git repositories (added from a folder picker or in the chat, archived when done), several tasks at once, each on its own branch in its own worktree; the Projects tab with a live terminal and a chat for each task, shell tabs, setup commands and what the first version does not do yet.
 ---
 
 A project is one of your git repositories that agents work on. Each task of a project gets its own branch and its own copy of the code (a git worktree), so several agents can work at once without getting in each other's way, and you look at each branch when it is ready. The **Projects** tab shows your projects, their tasks and, for each task, its terminal and its chat.
 
-## Making a project
+## Adding a project
 
-Ask in the chat: "take my site in ~/code/site as a project". The agent shows a card with the repository, the computer it is on and its base branch; you say yes. A folder that is not a git repository is refused. The repository can be on any of your connected computers: "take ~/work/api on the MacBook as a project".
+Press **+** at the top of the Projects column. Pick the computer (this one, or a connected Mac or Linux computer that is online), then the folder: the list shows one folder's subfolders at a time, with git repositories marked. Double-click a folder (or its **›**) to go inside, **↑** to go up, or type a path such as `~/code/site` in the line above the list and press Enter. Piomio opens the folder you used last on that computer.
+
+The line under the list says what adding the chosen folder does, and the button says the same:
+
+- **Add**: a git repository. The project is named after the folder (change the name there), and its tasks branch from the repository's current branch.
+- **Make it a repository and add**: a folder that is not a git repository yet. Piomio runs `git init` there and makes a first commit of what is in it; the line says how many files that is and how big. It writes a `.gitignore` first only if the folder has none (leaving out `node_modules/`, `.env` files, `dist/`, `build/` and the like), and it pushes nothing anywhere. Your files stay as they are.
+- **Allow and add**: a folder on a connected computer outside the folders Piomio may work in there (by default only `~/piomio-workspace`). The line asks whether project tasks may use this folder. Your tap allows only this folder, and only for projects: agents' other tools on that computer get no new access. The computer's card in **Machines** lists such folders under **Project folders**, with **×** to take one back. A computer whose owner keeps its permissions to themselves (`hubChanges` off in its `policy.json`) refuses, and a computer with an older Piomio asks to be updated.
+
+A folder that already is a project opens that project instead. Your home folder or anything wider, system folders and the hub's own data are refused, with the reason in that line.
+
+All of this works in the chat too, from the sheet's **or ask in the chat** or any dialog: "take my site in ~/code/site as a project". The agent shows a card with the same words (the repository and its base branch, or that the folder becomes a repository, or that it will be allowed on that computer) and does it on your yes. Allowing a folder always takes your tap on that card, even when you asked for it in your own words.
 
 Then tell the agent what the project needs, in your own words, and it sets it up:
 
@@ -62,6 +72,16 @@ A shell tab is named by its command (`dev`) or "Shell", and closes with its **×
 - **⌘F** (Ctrl+Shift+F elsewhere) finds text in the output; **⌘K** (Ctrl+Shift+K) clears the screen; **⌘=**, **⌘-** and **⌘0** change the text size on this device.
 - Scrolled up while output keeps coming, a **New output** button takes you back down.
 - In the desktop app: **⌘T** opens a shell, **⌘W** closes it, **⌘1**–**⌘9** and **⌘⇧[** / **⌘⇧]** switch between the task's tabs (Ctrl+Shift+T, Ctrl+Shift+W, Ctrl+1–9 and Ctrl+PageUp / PageDown on Windows and Linux).
+
+## Archive, restore, delete
+
+A project you are done with goes to the archive from its **⋯** (on its row in the column, or at the top of its page; a right click or a long press on the row opens the same menu). The confirmation says how many of its tasks at work will stop, and offers **Also delete what Piomio made for it**: each task's copy of the code (its worktree) and its `piomio/…` branch. It also says how many of those branches hold work not merged into the base branch: tick the box and that work is lost. The box is off by default; without it nothing on disk changes. Archiving and deleting never touch your repository itself. If the project's computer is offline, the box stays off until it is back.
+
+An archived project leaves the list and waits under **Archive** at the bottom of the column. Its page opens read only, with **Restore** and **Delete**: it takes no new tasks and no new shell tabs until you restore it. Restoring brings it back as it was (files deleted when you archived it stay deleted).
+
+**Delete** removes the project for good: the project and its task list go, along with any task copies and branches still left; the tasks stay in the general task history. For a folder you allowed on a connected computer, the confirmation offers to stop allowing it there too.
+
+In the chat: "archive the site project", "archive it and delete its branches", "bring the site project back", "delete the site project for good". Archiving and deleting show a card with the same words first.
 
 ## What the first version does not do
 

@@ -261,7 +261,7 @@ export function AddProjectSheet({ open, onClose, onNavigate }: { open: boolean; 
 
         <div className="min-h-[3.25rem] text-[13px] leading-relaxed" aria-live="polite">
           {checking && <span className="text-muted">{t("projects.add.checking")}</span>}
-          {!checking && check && <CheckLine check={check} computer={computerName} name={name} onName={setName} />}
+          {!checking && check && <CheckLine check={check} here={check.path === list?.path} computer={computerName} name={name} onName={setName} />}
           {error && <div className="text-danger">{error}</div>}
         </div>
       </form>
@@ -269,8 +269,9 @@ export function AddProjectSheet({ open, onClose, onNavigate }: { open: boolean; 
   );
 }
 
-function CheckLine({ check, computer, name, onName }: { check: FolderCheck; computer: string; name: string; onName: (v: string) => void }) {
-  if (check.kind === "refused") return <div className="text-danger">{check.reason}</div>;
+/** `here`: the folder the picker is in, not one the person chose: a refusal there only asks to pick one. */
+function CheckLine({ check, here, computer, name, onName }: { check: FolderCheck; here: boolean; computer: string; name: string; onName: (v: string) => void }) {
+  if (check.kind === "refused") return here ? <div className="text-muted">{t("projects.add.pick")}</div> : <div className="text-danger">{check.reason}</div>;
   if (check.project) return <div className="text-muted">{t("projects.add.already", { name: check.project.name })}</div>;
   const files = check.kind === "init" ? (check.preview.capped ? t("projects.add.filesMany", { n: check.preview.files }) : t("projects.add.files", { n: check.preview.files })) : "";
   return (
