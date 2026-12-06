@@ -10,6 +10,7 @@
 import type { Approval, JobRun, JobStatus, Project, ShipOptions, ShipStep, ShipStepId, Task, ThinkingChoice, Workflow, WorkflowNode, WorkflowRun, WorkflowStage } from "@piomio/shared";
 import { nowIso, QUICK_WORKFLOW, reworkStage, shipDefaults, startRun, workflowFor } from "@piomio/shared";
 import { ghUnavailableReason, runIdsOf, type Check } from "@piomio/shared/repo-flow";
+import { forgeUnavailableReason } from "@piomio/shared/forges";
 import type { Store } from "../store.ts";
 import type { ApprovalService } from "../approvals.ts";
 import type { AuditLog } from "../audit.ts";
@@ -578,6 +579,8 @@ export class WorkflowEngine {
     const gh = ghUnavailableReason(message);
     const computer = p ? this.h.computerName(p.machine) : "";
     if (gh) return t(`workflow.gh.${gh}`, { computer });
+    const forge = forgeUnavailableReason(message);
+    if (forge) return t(`workflow.forge.${forge}`, { computer });
     return firstLine(message, 300);
   }
 

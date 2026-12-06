@@ -143,6 +143,11 @@ export interface ProjectMeta {
   repoUrl?: string;
   /** Where its pull requests and CI live: detected from the remote, or set by the person (default github). */
   forge?: ForgeKind;
+  /**
+   * The forge's credential when it runs in the hub (Bitbucket: an access token, or "user:app password"): only ever a
+   * vault reference, `vault://<id>` or `vault://<id>#<field>`, never the secret itself.
+   */
+  forgeToken?: string;
   stack?: string[];
   links?: { label: string; url: string }[];
   notes?: Record<string, string>;

@@ -21,11 +21,17 @@ export interface Check {
   state?: string;
   link?: string;
   workflow?: string;
+  /** What ciLog takes to read this check's log (a GitLab job id, a Bitbucket pipeline's number); GitHub's come from links. */
+  run?: string;
 }
 
-/** Every call runs in the task's worktree on the repository's computer. */
+/**
+ * Every call runs in the task's worktree on the repository's computer, except for a forge with `onHub`: it talks to
+ * the forge's web API from the hub's own process with a secret from the vault (Bitbucket), never on a paired computer.
+ */
 export interface Forge {
   kind: ForgeKind;
+  onHub?: true;
   /** By number or branch; undefined when there is none. */
   prView(o: { worktree: string; pr: string | number }): Promise<PullRequest | undefined>;
   /** From the branch into the base; an open one for the branch is reused (`created: false`). */
