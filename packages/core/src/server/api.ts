@@ -379,6 +379,38 @@ export async function registerApi(api: FastifyInstance, hub: Hub, opts: ApiOptio
     if (!p) throw new HttpError(404, "projects.notFound");
     return { project: p, tasks: hub.store.projectTasks(p.id), terminals: hub.terminals.list({ projectId: p.id }), shell: shellOn(p.machine) };
   });
+  // The person's own sheet: a folder picker on a computer, what adding a folder would do, then adding it. The same is
+  // done in the chat with project_create (a card); a folder outside a paired computer's allowed ones goes in only
+  // with `allow`, which only this sheet's button sends.
+  const str = (v: unknown) => (typeof v === "string" ? v : undefined);
+  api.get("/api/projects/folders", async (req) => {
+    const q = req.query as { machine?: string; path?: string };
+    return hub.projects.folders({ machine: str(q.machine), path: str(q.path) });
+  });
+  api.get("/api/projects/check", async (req) => {
+    const q = req.query as { machine?: string; path?: string };
+    return hub.projects.check({ machine: str(q.machine), path: str(q.path) ?? "" });
+  });
+  api.post("/api/projects", async (req) => {
+    const b = (req.body ?? {}) as { machine?: unknown; path?: unknown; name?: unknown; init?: unknown; allow?: unknown };
+    const name = str(b.name)?.trim();
+    return hub.projects.create({ machine: str(b.machine), path: str(b.path) ?? "", ...(name ? { name } : {}), init: b.init === true, allow: b.allow === true });
+  });
+  const projectId = (req: FastifyRequest) => (req.params as { id: string }).id;
+  api.get("/api/projects/:id/archive-summary", async (req) => hub.projects.archiveSummary(projectId(req)));
+  api.post("/api/projects/:id/archive", async (req) => hub.projects.archive(projectId(req), { removeFiles: (req.body as { removeFiles?: unknown } | undefined)?.removeFiles === true }));
+  api.post("/api/projects/:id/restore", async (req) => hub.projects.restore(projectId(req)));
+  api.delete("/api/projects/:id", async (req) => {
+    await hub.projects.delete(projectId(req), { forgetFolder: (req.query as { forgetFolder?: string }).forgetFolder === "1" });
+    return { ok: true };
+  });
+  // The person takes back a repository a paired computer let projects use.
+  api.delete("/api/machines/:id/project-repos", async (req) => {
+    const path = str((req.query as { path?: string }).path);
+    if (!path) throw new HttpError(400, "projects.bad", { field: "path" });
+    await hub.machines.setProjectRepo((req.params as { id: string }).id, path, false);
+    return { ok: true };
+  });
   // A shell tab in a task's worktree: a plain shell, or one of the project's run commands.
   api.post("/api/terminals", async (req) => {
     const b = (req.body ?? {}) as { taskId?: string; command?: string };
