@@ -116,8 +116,8 @@ export async function ciLog(o: { worktree: string; runs: string[] }): Promise<st
   return tail(parts.join("\n\n"));
 }
 
-/** The Actions run ids in check links (…/actions/runs/<id>/job/…). */
-export const runIdsOf = (checks: Check[]): string[] => [...new Set(checks.flatMap((c) => (c.link ? [/\/actions\/runs\/(\d+)/.exec(c.link)?.[1] ?? ""] : []).filter(Boolean)))];
+/** What ciLog takes for these checks: a check's own `run` (other forges), else the Actions run id in its link (…/actions/runs/<id>/job/…). */
+export const runIdsOf = (checks: Check[]): string[] => [...new Set(checks.flatMap((c) => (c.run ? [c.run] : c.link ? [/\/actions\/runs\/(\d+)/.exec(c.link)?.[1] ?? ""] : []).filter(Boolean)))];
 
 
 /** Merges the pull request (only the head that passed, when given); one merged already is done. */
