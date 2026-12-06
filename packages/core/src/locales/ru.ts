@@ -189,7 +189,7 @@ export default {
 
   // plugins
   "plugin.notFound": "Плагин не найден",
-  "plugin.crashLoop": "Плагин падал 5 раз за 10 минут и был остановлен",
+  "plugin.crashLoop": "Плагин падал или не запускался 5 раз за 10 минут и был остановлен",
   "plugin.dirNotFound": "Папка не найдена: {path}",
   "plugin.builtinCannotReplace": "Плагин {id} встроенный и не может быть заменён",
   "plugin.coreId": "«{id}» — часть самого Piomio, поэтому плагин не может взять себе это имя",

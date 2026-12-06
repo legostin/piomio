@@ -190,7 +190,7 @@ export default {
 
   // plugins
   "plugin.notFound": "Plugin not found",
-  "plugin.crashLoop": "The plugin crashed 5 times in 10 minutes and was stopped",
+  "plugin.crashLoop": "The plugin crashed or could not start 5 times in 10 minutes and was stopped",
   "plugin.dirNotFound": "Folder not found: {path}",
   "plugin.builtinCannotReplace": "{id} is a built-in plugin and cannot be replaced",
   "plugin.coreId": "“{id}” is part of Piomio itself, so a plugin can't use that id",
