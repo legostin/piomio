@@ -9,7 +9,7 @@ import { join } from "node:path";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { WebSocket } from "ws";
 import type { AgentDef, JobStatus, LibraryKind, ProjectSession, SpendPeriod, Task, TaskStatus } from "@piomio/shared";
-import { validateWorkflow } from "@piomio/shared";
+import { allRemote, validateWorkflow } from "@piomio/shared";
 import { workflowTemplates } from "@piomio/shared/workflow-templates";
 import { cleanWorkflow } from "../projects/index.ts";
 import { draftWorkflow } from "../projects/draft.ts";
@@ -448,7 +448,7 @@ export async function registerApi(api: FastifyInstance, hub: Hub, opts: ApiOptio
   // Workflows: the builder saves them whole; the same is done in the chat with project_workflow_save.
   api.post("/api/projects/:id/workflows/validate", async (req) => {
     const p = mustProject(req);
-    return { problems: validateWorkflow(cleanWorkflow(req.body), { remote: p.remote, machine: p.machine }) };
+    return { problems: validateWorkflow(cleanWorkflow(req.body), { remote: p.remote, allRemote: allRemote(p), machine: p.machine }) };
   });
   api.post("/api/projects/:id/workflows/draft", async (req) => {
     const p = mustProject(req);

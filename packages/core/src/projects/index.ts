@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, isAbsolute } from "node:path";
 import type { FolderCheck, Locale, MachineInfo, Project, ProjectMeta, ShipOptions, Task, Workflow, WorkflowNode, WorkflowStage } from "@piomio/shared";
-import { newId, nowIso, parseThinkingChoice, RpcCodes, validateWorkflow, WORKFLOW_NODE_KINDS } from "@piomio/shared";
+import { allRemote, newId, nowIso, parseThinkingChoice, RpcCodes, validateWorkflow, WORKFLOW_NODE_KINDS } from "@piomio/shared";
 import type { Check, MergeMethod, PullRequest, RepoInfo } from "@piomio/shared/repo-flow";
 import { deleteRemoteBranch, LOG_TAIL, repoDiff, repoHead, repoInfo, repoMerge, repoPush, tail } from "@piomio/shared/repo-flow";
 import { folderPreview, listFolders, type FolderList } from "@piomio/shared/folders";
@@ -557,7 +557,7 @@ export class Projects {
       if (m === p.machine) delete n.machine;
       else n.machine = m;
     }
-    const problems = validateWorkflow(w, { remote: p.remote, machine: p.machine });
+    const problems = validateWorkflow(w, { remote: p.remote, allRemote: allRemote(p), machine: p.machine });
     if (problems.length) throw new LocalizedError("workflow.invalid", { problems: problemsText(problems) }, 400);
     const list = [...(p.workflows ?? [])];
     const wantId = o.id ?? w.id;

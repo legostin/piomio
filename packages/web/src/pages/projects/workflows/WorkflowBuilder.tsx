@@ -11,7 +11,7 @@ import { createPortal } from "react-dom";
 import { useLocation } from "wouter";
 import { AlertCircle, ArrowLeft, ArrowRight, Check, CircleCheck, MessageSquare, Monitor, Plus, Redo2, Sparkles, Trash2, Undo2, X } from "lucide-react";
 import type { Project } from "@piomio/shared";
-import { nodeThinks, nodeWrites, validateWorkflow, type Workflow, type WorkflowNode, type WorkflowNodeKind, type WorkflowStage } from "@piomio/shared/workflows";
+import { allRemote, nodeThinks, nodeWrites, validateWorkflow, type Workflow, type WorkflowNode, type WorkflowNodeKind, type WorkflowStage } from "@piomio/shared/workflows";
 import {
   aloneKind,
   canAddNode,
@@ -77,7 +77,7 @@ export function WorkflowBuilder({ project, initial, onClose }: { project: Projec
   const [drafting, setDrafting] = useState(false);
   const [proposal, setProposal] = useState<{ workflow: Workflow; said?: string }>();
   const isNew = !initial.id;
-  const problems = useMemo(() => validateWorkflow(w, { remote: project.remote, machine: project.machine }), [w, project.remote, project.machine]);
+  const problems = useMemo(() => validateWorkflow(w, { remote: project.remote, allRemote: allRemote(project), machine: project.machine }), [w, project]);
   const dirty = isNew || !sameWorkflow(w, initial);
   const panel = useRef<HTMLDivElement>(null);
 

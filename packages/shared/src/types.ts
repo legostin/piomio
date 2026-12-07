@@ -689,7 +689,13 @@ export interface Task {
    */
   flow?: import("./workflows.ts").WorkflowRun;
   branch?: string;
+  /**
+   * Its worktree; for a project of many repositories, its workspace: one worktree per repository at the repository's
+   * path inside it, all on `branch`.
+   */
   worktree?: string;
+  /** A multi-repository project's task: the repository paths it has (fixed when it started). */
+  repos?: string[];
   /** A goal's rounds so far (kind "goal"): it pauses every GOAL_ROUNDS of them. */
   rounds?: number;
   /** A thread's other side (kind "message"): the teammate who wrote. `agentId` is the one answering. */
@@ -1336,6 +1342,8 @@ export type FolderCheck = {
 } & (
   | { kind: "repo"; root: string; baseBranch: string }
   | { kind: "init"; preview: { files: number; bytes: number; capped: boolean } }
+  /** A folder holding several repositories (the folder itself may be one of them, as "."): one project of all. */
+  | { kind: "repos"; repos: Array<{ path: string; baseBranch: string; remote: boolean }>; loose: string[] }
   | { kind: "refused"; reason: string }
 );
 
@@ -1365,6 +1373,11 @@ export interface Project {
   description?: string;
   /** Version, repository, stack, links and notes: detected from the repository, or set by the person. */
   meta?: import("./workflows.ts").ProjectMeta;
+  /**
+   * The repositories in the project's folder, in merge order (one is merged before those after it). Absent: the folder
+   * is one repository (path, baseBranch, remote above), as before. Read them through `reposOf`.
+   */
+  repos?: import("./workflows.ts").ProjectRepo[];
   /** Its workflows (pipelines its tasks go through); none: the built-in Quick. */
   workflows?: import("./workflows.ts").Workflow[];
   /** The agent that splits the project's goals into tasks. */

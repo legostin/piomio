@@ -524,10 +524,10 @@ export function registerProjectTools(hub: Hub): void {
         return text(`Workflow “${w?.name}” (id ${w?.id}) saved on ${now.name}${w?.isDefault ? " as its default" : ""}: ${w ? pipelineLine(w.stages, { remote: now.remote, agentName: (a) => hub.agents.get(a)?.name ?? a }) : ""}. Tell the person in a sentence.`);
       };
       // The rules first: a broken workflow never reaches the person's card.
-      const { validateWorkflow } = await import("@piomio/shared");
+      const { allRemote, validateWorkflow } = await import("@piomio/shared");
       const { cleanWorkflow, problemsText } = await import("./index.ts");
       try {
-        const problems = validateWorkflow(cleanWorkflow(i.workflow), { remote: p.remote, machine: p.machine });
+        const problems = validateWorkflow(cleanWorkflow(i.workflow), { remote: p.remote, allRemote: allRemote(p), machine: p.machine });
         if (problems.length) return text(`Not saved — fix these and call again: ${problemsText(problems)}`, true);
       } catch (e) {
         return text(`Not saved: ${errorText(e)}`, true);

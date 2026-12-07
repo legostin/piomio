@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { forgeOf, QUICK_WORKFLOW, reworkStage, validateWorkflow, workflowFor, type Workflow } from "../src/workflows.ts";
+import { allRemote, forgeOf, QUICK_WORKFLOW, reposOf, reworkStage, validateWorkflow, workflowFor, type Workflow } from "../src/workflows.ts";
 
 const wf = (stages: Workflow["stages"], more: Partial<Workflow> = {}): Workflow => ({ id: "w", name: "Flow", maxRounds: 3, stages, ...more });
 const keys = (w: Workflow, remote = true) => validateWorkflow(w, { remote }).map((p) => p.key);
@@ -110,5 +110,22 @@ describe("workflow templates", () => {
   });
   it("work with a single brain too", () => {
     for (const w of workflowTemplates({ brains: ["codex"], remote: false, run: {} })) expect(validateWorkflow(w, { remote: false }), w.id).toEqual([]);
+  });
+});
+
+describe("projects of many repositories", () => {
+  it("reposOf: a project without repos is its own one repository", () => {
+    const p = { baseBranch: "main", remote: true, meta: { forge: "gitlab" as const } };
+    expect(reposOf(p)).toEqual([{ path: ".", baseBranch: "main", remote: true, forge: "gitlab" }]);
+  });
+  it("allRemote is false when one repository has no remote", () => {
+    const p = { baseBranch: "main", remote: true, repos: [{ path: "api", baseBranch: "main", remote: true }, { path: "web", baseBranch: "main", remote: false }] };
+    expect(allRemote(p)).toBe(false);
+    expect(allRemote({ ...p, repos: [p.repos[0]] })).toBe(true);
+  });
+  it("a node on another computer needs every repository's remote", () => {
+    const w: Workflow = { ...QUICK_WORKFLOW, stages: [{ id: "code", nodes: [{ id: "code", kind: "code", machine: "box" }] }] };
+    expect(validateWorkflow(w, { remote: true, allRemote: false, machine: "here" }).map((x) => x.key)).toContain("machineNeedsRemote");
+    expect(validateWorkflow(w, { remote: true, machine: "here" }).map((x) => x.key)).not.toContain("machineNeedsRemote");
   });
 });
