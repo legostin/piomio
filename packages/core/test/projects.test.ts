@@ -106,6 +106,87 @@ describe("projects of many repositories: storage", () => {
   });
 });
 
+/** A repository with one commit at `dir`. */
+function gitRepo(dir: string): string {
+  mkdirSync(dir, { recursive: true });
+  git(dir, "init", "-q", "-b", "main");
+  git(dir, "config", "user.email", "test@example.com");
+  git(dir, "config", "user.name", "Test");
+  writeFileSync(join(dir, "README.md"), "hello\n");
+  git(dir, "add", "-A");
+  git(dir, "commit", "-q", "-m", "first");
+  return dir;
+}
+
+describe("projects of many repositories: adding, order, rescan", () => {
+  it("a folder of repositories becomes one project, merge order as given", async () => {
+    const s = setup();
+    const outside = join(s.root, "outside");
+    gitRepo(join(outside, "a"));
+    gitRepo(join(outside, "b"));
+    writeFileSync(join(outside, "notes.txt"), "x");
+    // A repository with no commit yet is left out.
+    mkdirSync(join(outside, "c"));
+    git(join(outside, "c"), "init", "-q", "-b", "main");
+    const c = await s.projects.check({ machine: "local", path: outside });
+    expect(c).toMatchObject({ kind: "repos", name: "outside", repos: [{ path: "a", baseBranch: "main", remote: false }, { path: "b" }], loose: ["notes.txt"] });
+    expect((c as { repos: unknown[] }).repos).toHaveLength(2);
+    await expect(s.projects.create({ machine: "local", path: outside, repos: ["a"] })).rejects.toMatchObject({ key: "projects.reposOrder" });
+    const p = await s.projects.create({ machine: "local", path: outside, repos: ["b", "a"] });
+    expect(p.repos!.map((r) => r.path)).toEqual(["b", "a"]);
+    expect(p).toMatchObject({ path: outside, baseBranch: "main", remote: false });
+    expect(await s.projects.setRepos(p.id, ["a", "b"])).toMatchObject({ repos: [{ path: "a" }, { path: "b" }] });
+    await expect(s.projects.setRepos(p.id, ["a"])).rejects.toMatchObject({ key: "projects.reposOrder" });
+  });
+
+  it("a repository holding gitignored repositories is a project of many with itself first", async () => {
+    const s = setup();
+    writeFileSync(join(s.dir, ".gitignore"), "api/\n");
+    gitRepo(join(s.dir, "api"));
+    expect(await s.projects.check({ machine: "local", path: s.dir })).toMatchObject({ kind: "repos", repos: [{ path: "." }, { path: "api" }] });
+  });
+
+  it("a single repository stays single until the person switches it; then reorders", async () => {
+    const s = setup();
+    const p = await s.projects.create({ machine: "local", path: s.dir });
+    expect(p.repos).toBeUndefined();
+    writeFileSync(join(s.dir, ".gitignore"), "nested/\n");
+    gitRepo(join(s.dir, "nested"));
+    const calls = s.calls.length;
+    expect((await s.projects.refreshRepos(s.projects.get(p.id)!)).repos).toBeUndefined();
+    expect(s.calls.length).toBe(calls);
+    const m = await s.projects.setRepos(p.id, [".", "nested"], { switch: true });
+    expect(m.repos!.map((r) => r.path)).toEqual([".", "nested"]);
+    expect((await s.projects.setRepos(p.id, ["nested", "."])).repos!.map((r) => r.path)).toEqual(["nested", "."]);
+    const solo = gitRepo(join(s.root, "solo"));
+    const q = await s.projects.create({ machine: "local", path: solo });
+    await expect(s.projects.setRepos(q.id, ["."], { switch: true })).rejects.toMatchObject({ key: "projects.repos.notMany" });
+  });
+
+  it("refreshRepos adds a new repository at the end and drops a vanished one", async () => {
+    const s = setup();
+    const outside = join(s.root, "outside");
+    gitRepo(join(outside, "a"));
+    gitRepo(join(outside, "b"));
+    const p = await s.projects.create({ machine: "local", path: outside, repos: ["b", "a"] });
+    gitRepo(join(outside, "c"));
+    rmSync(join(outside, "b"), { recursive: true, force: true });
+    const r = await s.projects.refreshRepos(p);
+    expect(r.repos!.map((x) => x.path)).toEqual(["a", "c"]);
+    expect(r.meta?.notes?.repos).toMatch(/c/);
+    expect(s.projects.get(p.id)!.repos!.map((x) => x.path)).toEqual(["a", "c"]);
+    // Nothing changed: the same project back, no note rewritten.
+    expect(await s.projects.refreshRepos(r)).toEqual(r);
+  });
+
+  it("a folder with too many repositories is refused", async () => {
+    const s = setup();
+    const many = join(s.root, "many");
+    for (let i = 0; i < 51; i++) mkdirSync(join(many, `r${String(i).padStart(2, "0")}`, ".git"), { recursive: true });
+    expect(await s.projects.check({ machine: "local", path: many })).toMatchObject({ kind: "refused", reason: expect.stringContaining("50") });
+  });
+});
+
 describe("Projects", () => {
   it("create refuses a non-repo and folders agent-folders refuses", async () => {
     const s = setup();
@@ -592,7 +673,7 @@ describe("a project's workflows, description, facts and agents", () => {
     expect(await s.projects.prView(t, gitlab, 41)).toBeUndefined();
     const bitbucket = s.projects.update(p.id, { meta: { forge: "bitbucket", repoUrl: "https://bitbucket.org/team/app" } });
     await expect(s.projects.prView(t, bitbucket, 41)).rejects.toThrow(/bitbucket unavailable \(token\)/);
-    expect(s.calls.filter((c) => c.method !== "repo.detect").map((c) => [c.method, c.params])).toEqual([
+    expect(s.calls.filter((c) => c.method !== "repo.detect" && c.method !== "repo.scan").map((c) => [c.method, c.params])).toEqual([
       ["repo.run", { worktree: t.worktree, commands: ["npm test"], allowWrite: [t.worktree, "/home/me/piomio/projects/x/.cache"], env: expect.any(Object), timeoutMs: 30 * 60_000 }],
       // No forge set: the remote's host decides (none known here: GitHub).
       ["repo.info", { repo: "/home/me/code/app", base: "main" }],

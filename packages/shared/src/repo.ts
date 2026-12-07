@@ -112,8 +112,9 @@ export async function repoScan(path: string, o: { depth?: number; max?: number }
   found.sort((a, b) => (a === "." ? -1 : b === "." ? 1 : a < b ? -1 : a > b ? 1 : 0));
   const repos = [];
   for (const rel of found) {
-    const d = await repoDetect(rel === "." ? top : join(top, rel));
-    repos.push({ path: rel, root: d.root, baseBranch: d.baseBranch, remote: d.remote, empty: d.empty });
+    // A broken .git (no branch, not a repository after all) is no repository of the project.
+    const d = await repoDetect(rel === "." ? top : join(top, rel)).catch(() => undefined);
+    if (d) repos.push({ path: rel, root: d.root, baseBranch: d.baseBranch, remote: d.remote, empty: d.empty });
   }
   const loose = found.includes(".")
     ? []

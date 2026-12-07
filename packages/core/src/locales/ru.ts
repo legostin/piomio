@@ -10,6 +10,11 @@ export default {
   "network.badPrivateList": "Укажите имена хостов, шаблоны *.домен или IP-адреса своей сети. URL, пути и порты не допускаются.",
 
   "projects.notFound": "Нет такого проекта",
+  "projects.tooWide": "В этой папке больше {max} репозиториев: выбери папку поуже",
+  "projects.reposOrder": "Назови все репозитории проекта, каждый по одному разу",
+  "projects.repos.changed": "Репозитории изменились: добавлены {added}; убраны {removed}",
+  "projects.repos.none": "нет",
+  "projects.repos.notMany": "Здесь только один репозиторий: переключать нечего",
   "projects.notRepo": "{path} — не git-репозиторий",
   "projects.exists": "Этот репозиторий уже проект «{name}»",
   "projects.bad": "В проекте неверно поле {field}",

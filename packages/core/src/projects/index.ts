@@ -6,12 +6,12 @@
 import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, isAbsolute } from "node:path";
-import type { FolderCheck, Locale, MachineInfo, Project, ProjectMeta, ShipOptions, Task, Workflow, WorkflowNode, WorkflowStage } from "@piomio/shared";
+import type { FolderCheck, Locale, MachineInfo, Project, ProjectMeta, ProjectRepo, ShipOptions, Task, Workflow, WorkflowNode, WorkflowStage } from "@piomio/shared";
 import { allRemote, newId, nowIso, parseThinkingChoice, RpcCodes, validateWorkflow, WORKFLOW_NODE_KINDS } from "@piomio/shared";
 import type { Check, MergeMethod, PullRequest, RepoInfo } from "@piomio/shared/repo-flow";
 import { deleteRemoteBranch, LOG_TAIL, repoDiff, repoHead, repoInfo, repoMerge, repoPush, tail } from "@piomio/shared/repo-flow";
 import { folderPreview, listFolders, type FolderList } from "@piomio/shared/folders";
-import { awayRemove, awayWorktree, branchesState, initRepo, remoteUrl, repoCommit, repoDetect, worktreeAdd, worktreeCatchUp, worktreeRemove } from "@piomio/shared/repo";
+import { awayRemove, awayWorktree, branchesState, initRepo, remoteUrl, repoCommit, repoDetect, repoScan, SCAN_MAX, worktreeAdd, worktreeCatchUp, worktreeRemove } from "@piomio/shared/repo";
 import type { SandboxRunResult, SandboxRunSpec } from "@piomio/shared/sandbox-run";
 import { sandboxUnavailableReason } from "@piomio/shared/sandbox-run";
 import type { Db } from "../db.ts";
@@ -96,6 +96,15 @@ interface TaskRow {
 type Checked = FolderCheck & { error?: LocalizedError };
 
 const isOld = (e: unknown) => (e as { code?: unknown })?.code === RpcCodes.MethodNotFound;
+
+type Scanned = Awaited<ReturnType<typeof repoScan>>;
+
+/** The repositories of a scan a project can have (one with no commit yet cannot branch). */
+const usable = (sc: Scanned): ProjectRepo[] => sc.repos.filter((r) => !r.empty).map((r) => ({ path: r.path, baseBranch: r.baseBranch, remote: r.remote }));
+
+/** `order` names each of `paths` exactly once. */
+const permutation = (order: unknown, paths: string[]): order is string[] =>
+  Array.isArray(order) && order.length === paths.length && new Set(order).size === order.length && order.every((x) => typeof x === "string" && paths.includes(x));
 
 type Patch = Partial<Pick<Project, "name" | "setup" | "run" | "instructions" | "lead" | "agents" | "maxParallel" | "description" | "meta">>;
 
@@ -439,8 +448,21 @@ export class Projects {
       const root = checkLocalFolder(found.root, { dataDir: this.h.dataDir, home: this.h.home });
       if ("error" in root) return refused(machine, new LocalizedError(`agents.folder.${root.code}`, root.params, 400), found.root);
     }
+    // A repository's root or a plain folder may hold repositories of their own: one project of all of them.
+    if (!found || found.root === folder.path) {
+      const many = this.many(machine, folder.path, await repoScan(folder.path), refused);
+      if (many) return many;
+    }
     if (found && !found.empty) return { machine, path: folder.path, name: basename(target), kind: "repo", root: found.root, baseBranch: found.baseBranch };
     return { machine, path: target, name: basename(target), kind: "init", preview: await folderPreview(target) };
+  }
+
+  /** A scan's verdict: a project of many repositories, refused as too wide, or undefined (one repository, or none). */
+  private many(machine: string, path: string, sc: Scanned, refused: (m: string, e: LocalizedError, path?: string) => Checked): Checked | undefined {
+    if (sc.wide) return refused(machine, new LocalizedError("projects.tooWide", { max: SCAN_MAX }, 400), path);
+    const repos = usable(sc);
+    if (!repos.length || (repos.length === 1 && repos[0].path === ".")) return undefined;
+    return { machine, path, name: basename(path), kind: "repos", repos, loose: sc.loose };
   }
 
   private async examineThere(machine: string, asked: string, refused: (m: string, e: LocalizedError, path?: string) => Checked): Promise<Checked> {
@@ -453,6 +475,15 @@ export class Projects {
       if (/outside the allowed folders/i.test(message)) outside = true;
       else if (/does not exist/i.test(message)) return refused(machine, new LocalizedError("agents.folder.missing", { path: asked }, 400));
       else if (!/not a git repository/i.test(message)) throw e;
+    }
+    // A computer from before repo.scan is asked nothing more: its folders are one repository each, as before.
+    if (!outside && (!found || found.root === asked)) {
+      const sc = await this.h.call<Scanned>(machine, "repo.scan", { path: found?.root ?? asked }, 60_000).catch((e) => {
+        if (isOld(e)) return undefined;
+        throw e;
+      });
+      const many = Array.isArray(sc?.repos) && this.many(machine, found?.root ?? asked, sc!, refused);
+      if (many) return many;
     }
     if (found && !found.empty) return { machine, path: asked, name: basename(found.root), kind: "repo", root: found.root, baseBranch: found.baseBranch };
     let pv: { files: number; bytes: number; capped: boolean; path: string; repo: boolean };
@@ -479,10 +510,11 @@ export class Projects {
    * A folder made a project. A folder outside what its paired computer allows is added there first, only with
    * `allow` (the person's yes); a plain folder (or a repository without a commit) is made one, only with `init`.
    */
-  async create(o: { name?: string; machine?: string; path: string; init?: boolean; allow?: boolean; agents?: string[] }): Promise<Project> {
+  async create(o: { name?: string; machine?: string; path: string; init?: boolean; allow?: boolean; agents?: string[]; repos?: string[] }): Promise<Project> {
     const c = await this.examine(o);
     if (c.kind === "refused") throw c.error!;
     if (c.project) throw new LocalizedError("projects.exists", { name: c.project.name }, 409);
+    if (c.kind === "repos") return this.createMany(c, o);
     if (c.kind === "init" && !o.init) throw new LocalizedError("projects.notRepo", { path: o.path }, 400);
     if (c.needsAllow) {
       if (!o.allow) throw new LocalizedError("projects.needsAllow", { computer: this.computerName(c.machine), path: c.path }, 400);
@@ -512,6 +544,78 @@ export class Projects {
     };
     this.store.put(p);
     return this.emit(p);
+  }
+
+  /** A folder of repositories made one project: its repositories in the order given (else the scan's). */
+  private createMany(c: Extract<Checked, { kind: "repos" }>, o: { name?: string; agents?: string[]; repos?: string[] }): Project {
+    const order = o.repos ?? c.repos.map((r) => r.path);
+    if (!permutation(order, c.repos.map((r) => r.path))) throw new LocalizedError("projects.reposOrder", undefined, 400);
+    const repos = order.map((path) => c.repos.find((r) => r.path === path)!);
+    const now = nowIso();
+    const p: Project = {
+      id: newId("prj_"),
+      name: (String(o.name ?? "").trim() || c.name).slice(0, 80),
+      machine: c.machine,
+      path: c.path,
+      baseBranch: repos[0].baseBranch,
+      remote: repos.some((r) => r.remote),
+      repos,
+      setup: [],
+      run: {},
+      ...(o.agents?.length ? { agents: [...new Set(o.agents.filter(Boolean))] } : {}),
+      maxParallel: DEFAULT_PARALLEL,
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.store.put(p);
+    return this.emit(p);
+  }
+
+  /** The repositories in the project's folder now, on its computer. */
+  async scan(p: Project): Promise<{ repos: ProjectRepo[]; loose: string[] }> {
+    const sc = this.isLocal(p) ? await repoScan(p.path) : await this.there<Scanned>(p, async () => ({ repos: [], loose: [] }), "repo.scan", { path: p.path }, 60_000);
+    return { repos: usable(sc), loose: sc.loose };
+  }
+
+  /**
+   * The project's repositories in a new merge order (each named once). `switch`: a single-repository project whose
+   * folder now holds several becomes a project of all of them (the person's yes; `order` names what a scan finds).
+   */
+  async setRepos(id: string, order: string[], o: { switch?: boolean } = {}): Promise<Project> {
+    const p = this.must(id);
+    let known = p.repos;
+    if (o.switch) {
+      known = (await this.scan(p)).repos;
+      if (known.length < 2) throw new LocalizedError("projects.repos.notMany", undefined, 400);
+    } else if (!known?.length) throw new LocalizedError("projects.reposOrder", undefined, 400);
+    if (!permutation(order, known.map((r) => r.path))) throw new LocalizedError("projects.reposOrder", undefined, 400);
+    const repos = order.map((path) => known!.find((r) => r.path === path)!);
+    const next: Project = { ...p, repos, baseBranch: repos[0].baseBranch, remote: repos.some((r) => r.remote), updatedAt: nowIso() };
+    this.store.put(next);
+    this.forges.forget(id);
+    return this.emit(next);
+  }
+
+  /**
+   * A project of many repositories as its folder is now (a task starting): a new repository goes to the end of the
+   * order, a vanished one goes (tasks already running keep theirs). A single-repository project is never scanned; a
+   * computer that cannot be asked leaves the project as it was.
+   */
+  async refreshRepos(p: Project): Promise<Project> {
+    if (!p.repos?.length) return p;
+    const now = await this.scan(p).catch(() => undefined);
+    if (!now?.repos.length) return p;
+    const kept = p.repos.filter((r) => now.repos.some((x) => x.path === r.path));
+    const added = now.repos.filter((x) => !p.repos!.some((r) => r.path === x.path));
+    const removed = p.repos.filter((r) => !kept.includes(r));
+    if (!added.length && !removed.length) return p;
+    const repos = [...kept, ...added];
+    const none = t("projects.repos.none");
+    const note = t("projects.repos.changed", { added: added.map((r) => r.path).join(", ") || none, removed: removed.map((r) => r.path).join(", ") || none });
+    const next: Project = { ...p, repos, baseBranch: repos[0].baseBranch, remote: repos.some((r) => r.remote), meta: { ...p.meta, notes: { ...p.meta?.notes, repos: note } }, updatedAt: nowIso() };
+    this.store.put(next);
+    this.forges.forget(p.id);
+    return this.emit(next);
   }
 
   private checkLocal(path: string): string {

@@ -11,6 +11,11 @@ export default {
   "network.badPrivateList": "Enter host names, *.domain wildcards or IP addresses of your own network. URLs, paths and ports are not allowed.",
 
   "projects.notFound": "No such project",
+  "projects.tooWide": "More than {max} repositories in this folder: pick a narrower one",
+  "projects.reposOrder": "Name every repository of the project, each once",
+  "projects.repos.changed": "Repositories changed: added {added}; removed {removed}",
+  "projects.repos.none": "none",
+  "projects.repos.notMany": "Only one repository here: nothing to switch",
   "projects.notRepo": "{path} is not a git repository",
   "projects.exists": "This repository is already the project “{name}”",
   "projects.bad": "A project’s {field} is not right",
