@@ -2,7 +2,7 @@
 // forges/bitbucket.ts against a local stand-in for api.bitbucket.org (testkit).
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fakeBitbucket, fakeGlab, type FakeBitbucket, type FakeGlab } from "@piomio/testkit";
@@ -129,7 +129,10 @@ describe("forges", () => {
       expect(forgeUnavailableReason(String(signedOut))).toBe("glab.auth");
       glab.set({ auth: true });
       const path = process.env.PATH;
-      process.env.PATH = dirname(execFileSync("which", ["git"], { encoding: "utf8" }).trim());
+      // A PATH with git alone (a runner may have the real CLI next to git).
+      const onlyGit = mkdtempSync(join(tmpdir(), "only-git-"));
+      symlinkSync(execFileSync("which", ["git"], { encoding: "utf8" }).trim(), join(onlyGit, "git"));
+      process.env.PATH = onlyGit;
       try {
         const missing = await gitlab.prView({ worktree: wt, pr: "piomio/fix-1" }).catch((e: Error) => e.message);
         expect(forgeUnavailableReason(String(missing))).toBe("glab.missing");

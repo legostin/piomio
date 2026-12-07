@@ -2,9 +2,9 @@
 // fake `gh` (testkit) on PATH.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { fakeGh, type FakeGh } from "@piomio/testkit";
 import { worktreeAdd } from "../src/repo.ts";
 import { ciLog, ghUnavailableReason, prChecks, prCreate, prView, repoDiff, repoInfo, repoMerge, repoPush, repoWebUrl, runIdsOf } from "../src/repo-flow.ts";
@@ -120,7 +120,10 @@ describe("repo-flow", () => {
     expect(ghUnavailableReason(String(signedOut))).toBe("auth");
     gh.set({ auth: true });
     const path = process.env.PATH;
-    process.env.PATH = dirname(execFileSync("which", ["git"], { encoding: "utf8" }).trim());
+    // A PATH with git alone (on Linux runners gh sits next to git in /usr/bin).
+    const onlyGit = mkdtempSync(join(tmpdir(), "only-git-"));
+    symlinkSync(execFileSync("which", ["git"], { encoding: "utf8" }).trim(), join(onlyGit, "git"));
+    process.env.PATH = onlyGit;
     try {
       const missing = await prView({ worktree: wt, pr: "piomio/fix-1" }).catch((e: Error) => e.message);
       expect(ghUnavailableReason(String(missing))).toBe("missing");
