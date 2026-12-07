@@ -158,6 +158,8 @@ class CodexSession implements BrainSessionImpl {
   private sandbox(): "read-only" | "workspace-write" | "danger-full-access" {
     // A dialog's front desk only looks: commands that change things are a task's (BrainSessionOptions.frontDesk).
     if (this.o.frontDesk) return "read-only";
+    // Nothing limits it (BrainSessionOptions.unrestricted): no sandbox, whatever this computer's setting says.
+    if (this.o.unrestricted && !this.o.confine) return "danger-full-access";
     const chosen = this.p.sandbox?.() ?? "danger-full-access";
     // Confined by the hub: never wider than the workspace (BrainSessionOptions.confine).
     return this.o.confine ? (chosen === "read-only" ? "read-only" : "workspace-write") : chosen;
@@ -225,8 +227,11 @@ class CodexSession implements BrainSessionImpl {
    * tool a paired computer's brain asks with. Nobody: Codex is told no.
    */
   private askConnection(): ((tool: string, input: Record<string, unknown>) => Promise<HubAnswer>) | undefined {
+    if (!this.o.connections?.length || this.o.bare) return undefined;
+    // Nothing limits it: a connection's tool does what it was asked, as the CLI's own tools do.
+    if (this.o.unrestricted && !this.o.confine) return async () => ({ allow: true });
     const tool = this.o.confine?.permissionTool ?? this.o.askTool;
-    return tool && this.o.connections?.length && !this.o.bare ? (name, input) => askHub(this.o.mcp, tool, name, input) : undefined;
+    return tool ? (name, input) => askHub(this.o.mcp, tool, name, input) : undefined;
   }
 
   /** A bare session (auto mode's reviewer): no hub, no tools, none of the person's MCP servers, plugins or memories. */

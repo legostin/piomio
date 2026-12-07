@@ -1562,6 +1562,8 @@ export default {
   "agentPage.toolsNone": "Пока ничего не выбрано: у агента по-прежнему все инструменты.",
   "agentPage.strict": "Строгий режим",
   "agentPage.strictHint": "Перед каждым изменением на компьютере спрашивает вас",
+  "agentPage.unrestricted": "Без ограничений",
+  "agentPage.unrestrictedHint": "Как --dangerously-skip-permissions: без карточек одобрения, песочницы и фильтра сети. На компьютерах хаба выполняет любые команды, меняет любые файлы и открывает любые адреса, ничего не спрашивая. Ваши правила «Всегда запрещать» действуют",
   "agentPage.profileNamed": "Профиль политики: {name}",
   "agentProfile.title": "Как я выгляжу",
   "agentProfile.hint": "Имя и характер — просто скажите мне в чате.",

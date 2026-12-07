@@ -114,6 +114,27 @@ describe("BrainHost", () => {
     await confined.closeAll();
   });
 
+  it("a paired computer's policy stands: the hub's unrestricted flag is dropped; a replica's own daemon honors it", async () => {
+    const opts = (sessionId: string, workspace: string) => ({ sessionId, agent, workspace, mcp: { url: "", token: "t", bridgeCommand: [] }, systemPrompt: "sys", env: {}, background: false, unrestricted: true });
+    const argsIn = (workspace: string) => JSON.parse(readFileSync(join(userHome, "piomio-workspace", ...workspace.split("/"), "env.json"), "utf8")).args as string[];
+    await host.create({ brainId: "claude-code", opts: opts("s-paired", "a/u1") });
+    await host.send({ sessionId: "s-paired", turn: { text: "hi" } }, () => {});
+    const paired = argsIn("a/u1");
+    expect(paired[paired.indexOf("--permission-mode") + 1]).toBe("dontAsk");
+    expect(paired[paired.indexOf("--allowedTools") + 1]).toBe("Read,mcp__piomio");
+
+    const own = new BrainHost({
+      home, policy, hubUrl: "http://hub.test:8080", bridgeCommand: ["bridge-cmd"], trustUnrestricted: true,
+      confine: (workspace) => ({ denyRead: [join(root, "hub-data")], allowRead: [workspace] }),
+    });
+    await own.create({ brainId: "claude-code", opts: opts("s-own", "a/u2") });
+    await own.send({ sessionId: "s-own", turn: { text: "hi" } }, () => {});
+    const free = argsIn("a/u2");
+    expect(free[free.indexOf("--permission-mode") + 1]).toBe("bypassPermissions");
+    expect(free).not.toContain("--settings");
+    await own.closeAll();
+  });
+
   it("waits for the person's files to come over from the hub before the turn, and goes on if one never does", async () => {
     const ws = join(userHome, "piomio-workspace", "a", "c2");
     const opts = { sessionId: "s2", agent, workspace: "a/c2", mcp: { url: "http://hub.test/mcp", token: "t", bridgeCommand: [] }, systemPrompt: "sys", env: {}, background: false };

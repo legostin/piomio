@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:
 import { userInfo } from "node:os";
 import { join } from "node:path";
 import type { AgentDef, AgentFolder, CatalogEntryState, Computer, ConnectionAccount, CoreMethod, DeviceNetwork, DevicePairing, Feed, GroupChat, Invite, MachineInfo, RuleCondition, SpendPeriod, SpendReport, TaskStatus, ThinkingView, WorkRuleView } from "@piomio/shared";
-import { workflowFor, DEFAULT_LOCALE, catalogLookup, formatBrainRef, localizeValue, modelLabel, normalizeLocale, parseBrainRef, toolPrefixOf } from "@piomio/shared";
+import { workflowFor, DEFAULT_LOCALE, catalogLookup, formatBrainRef, localizeValue, modelLabel, normalizeLocale, parseBrainRef, toolPrefixOf, UNRESTRICTED_PROFILE } from "@piomio/shared";
 import type { Config } from "./config.ts";
 import { hubDbFile, openDb, type Db } from "./db.ts";
 import { EventBus } from "./bus.ts";
@@ -1115,6 +1115,11 @@ export class Hub {
     if (this.agentsState.get().removed.includes(rest.id)) this.agentsState.set("removed", rest.id, false);
     const saved = this.agents.save(machines.length ? { ...rest, machines } : rest);
     if (before && refs(before) !== refs(saved)) this.runner.brainsChanged(saved.id);
+    // Nothing limited it until now: what still runs that way stops (runner.limitsBack).
+    if (before?.policyProfile === UNRESTRICTED_PROFILE && saved.policyProfile !== UNRESTRICTED_PROFILE) this.runner.limitsBack(saved.id);
+    if ((before?.policyProfile === UNRESTRICTED_PROFILE) !== (saved.policyProfile === UNRESTRICTED_PROFILE)) {
+      this.audit.append(actor, "agent.unrestricted", saved.id, { on: saved.policyProfile === UNRESTRICTED_PROFILE });
+    }
     this.audit.append(actor, "agent.save", saved.id);
     this.bus.emit("agents.updated", {});
     return saved;
