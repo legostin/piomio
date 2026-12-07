@@ -261,6 +261,13 @@ export class WorkflowEngine {
       const stage = f.stages[f.at];
       const code = stage?.nodes.find((n) => n.kind === "code");
       const job = code ? f.jobs[code.id] : undefined;
+      if (code && job?.staleTurns) {
+        // The end of a turn from before a rework: the rework's own turn is still to come.
+        f.jobs[code.id] = { ...job, staleTurns: job.staleTurns - 1 };
+        if (!f.jobs[code.id].staleTurns) delete f.jobs[code.id].staleTurns;
+        this.save(task, f);
+        return;
+      }
       if (!code || job?.status !== "running") {
         // A turn in between (the person or the starter wrote to it): the flow stands where it was.
         this.save(task, f, { ...this.settled(f), ...(f.at >= f.stages.length ? {} : { result: said || task.result }) });
@@ -370,7 +377,7 @@ export class WorkflowEngine {
     for (const n of stage.nodes) {
       const was = f.jobs[n.id] ?? { status: "pending", attempts: 0 };
       if (was.status === "passed" || was.status === "skipped") continue;
-      f.jobs[n.id] = { status: n.kind === "gate" ? "waiting" : "running", attempts: was.attempts + 1, startedAt: nowIso(), ...(was.cost ? { cost: was.cost } : {}) };
+      f.jobs[n.id] = { status: n.kind === "gate" ? "waiting" : "running", attempts: was.attempts + 1, startedAt: nowIso(), ...(was.cost ? { cost: was.cost } : {}), ...(was.staleTurns ? { staleTurns: was.staleTurns } : {}) };
       start.push(n);
     }
     const code = stage.nodes.find((n) => n.kind === "code" && start.includes(n));
@@ -620,6 +627,8 @@ export class WorkflowEngine {
     if (!task || !f?.away || !p) return;
     const projects = this.h.projects()!;
     const head = f.head ?? p.machine;
+    // The computer with the newest work keeps its worktree until that work is safely on the remote.
+    let unsafe = head !== p.machine && !!f.away[head] && !projects.online(head);
     if (head !== p.machine && f.away[head] && projects.online(head)) {
       try {
         const v = this.view(task, p, head);
@@ -628,10 +637,15 @@ export class WorkflowEngine {
         if (task.worktree) await projects.catchUp(task, p);
       } catch (e) {
         this.h.audit.append("core", "workflow.away.handBack", task.id, { machine: head, error: (e as Error).message });
+        unsafe = true;
       }
     }
     const gone: string[] = [];
     for (const [m, worktree] of Object.entries(f.away)) {
+      if (unsafe && m === head) {
+        this.h.audit.append("core", "project.worktree.keep", task.id, { machine: m, worktree, error: "its work is not on the remote yet" });
+        continue;
+      }
       try {
         if (!projects.online(m)) throw new Error("offline");
         await projects.awayRemove(task, p, m, worktree);
@@ -806,8 +820,10 @@ export class WorkflowEngine {
       for (const n of f.stages[i].nodes) {
         const j = f.jobs[n.id];
         if (j?.taskId && j.status === "running") this.cancelChild(j.taskId);
+        // A coder's turn still running ends after this: its end is not the new attempt's.
+        const stale = (j?.staleTurns ?? 0) + (n.kind === "code" && j?.status === "running" && i === f.at && !f.moving ? 1 : 0);
         // What the node spent stays with it across rounds.
-        f.jobs[n.id] = { status: "pending", attempts: j?.attempts ?? 0, ...(j?.cost ? { cost: j.cost } : {}) };
+        f.jobs[n.id] = { status: "pending", attempts: j?.attempts ?? 0, ...(j?.cost ? { cost: j.cost } : {}), ...(stale ? { staleTurns: stale } : {}) };
       }
     }
     f.round++;
@@ -1000,7 +1016,8 @@ export class WorkflowEngine {
   /** Polls the PR's checks for the commit just pushed: undefined when the node stopped meanwhile. */
   private async waitCi(taskId: string, nodeId: string, attempt: number, task: Task, p: Project, pr: number): Promise<{ failed: boolean; summary: string; log?: string; head?: string } | undefined> {
     const projects = this.h.projects()!;
-    const since = Date.parse(this.get(taskId)?.flow?.jobs[nodeId]?.startedAt ?? "") || Date.now();
+    // From the push (now), not the node's start: a late yes on the card must still give CI its time to show up.
+    const since = Date.now();
     const mine = await projects.head(task, p).catch(() => undefined);
     for (;;) {
       if (this.stopped) return undefined;
@@ -1040,7 +1057,13 @@ export class WorkflowEngine {
         void this.shipNode(task.id, node, j.attempts, true);
         return;
       }
-      this.apply(task, f, node.id, { status: "failed", summary: t("workflow.ship.declined") });
+      // No is the person's word: the task stops here (Retry asks again), no round of rework.
+      const summary = t("workflow.ship.declined");
+      f.jobs[node.id] = { ...j, status: "failed", endedAt: nowIso(), summary };
+      const question = t("workflow.stopped", { stage: stageLabel(f.stages[f.at]), summary });
+      f.stopped = question;
+      this.save(task, f, { status: "waiting_input", question });
+      this.h.audit.append("user", "workflow.ship.declined", task.id, { node: node.id });
     });
   }
 
@@ -1125,6 +1148,8 @@ export class WorkflowEngine {
       if (action === "skip") {
         const n = pick((_, j) => j?.status === "failed" || j?.status === "running" || j?.status === "waiting");
         if (!n) throw new LocalizedError("workflow.nothingToSkip", undefined, 409);
+        // The coder's turn would go on writing while the next stage starts: wait for it, or send it back.
+        if (n.kind === "code" && f.jobs[n.id].status === "running" && !f.moving) throw new LocalizedError("workflow.codeRunning", undefined, 409);
         const j = f.jobs[n.id];
         if (j.taskId && j.status === "running") this.cancelChild(j.taskId);
         delete f.stopped;

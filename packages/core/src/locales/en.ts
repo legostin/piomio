@@ -86,6 +86,7 @@ export default {
   "workflow.away.waiting": "Waiting for {computer} to come online",
   "workflow.away.offline": "{computer} did not come online in {hours} h",
   "workflow.away.notFastForward": "The branch {branch} on {computer} cannot fast-forward to what was pushed from another computer: the two went apart. Bring them together there, then retry",
+  "workflow.codeRunning": "The coder is still at work: wait for its turn to end, or send it back to rework",
   "workflow.cardIsYours": "The delivery card waits for the person: they answer it on the card",
   "workflow.ship.card": "Ship “{title}” (branch {branch}): {what}. The work read outside content, so it goes out only on your yes.",
   "workflow.ship.waitsYes": "Waits for your yes",

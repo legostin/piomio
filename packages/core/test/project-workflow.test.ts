@@ -5,7 +5,7 @@
 // fake plugin's): the code goes there through the remote and comes back, and a branch that went apart stops the flow.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { execFile, execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Message, Project, RpcPeer, Workflow } from "@piomio/shared";
@@ -184,6 +184,52 @@ describe("a project task through its workflow (integration)", () => {
     // The card is the person's: the agent's approve does not answer it.
     expect((await call({ task: t.id, action: "approve", asked: "approve the gated task" })).isError).toBe(true);
     expect(hub.approvals.get(waiting.flow!.jobs.ship.approvalId!)?.status).toBe("pending");
+    await hub.runner.flows.act(t.id, "finish");
+  }, 60_000);
+
+  it("a declined ship card stops the task (no rework); after a late yes the no-checks wait counts from the push, not the node", async () => {
+    project = hub.projects.saveWorkflow(project.id, { name: "Ship with CI", maxRounds: 2, stages: [{ id: "code", nodes: [{ id: "code", kind: "code" }] }, { id: "ship", nodes: [{ id: "ship", kind: "ship", ship: { pr: true, waitCi: true, merge: true } }] }] });
+    const t = hub.runner.createTask({ agentId: "assistant", title: "Late yes", goal: "Touch it.", background: true, createdBy: "user", tainted: true, projectId: project.id, flow: hub.runner.flows.runFor(project, "Ship with CI") as any });
+    const card1 = await until(() => task(t.id).flow?.jobs.ship?.status === "waiting" && task(t.id).flow!.jobs.ship.approvalId, "the first card");
+    hub.approvals.resolve(card1, "deny", { via: "web" });
+    const stopped = await until(() => task(t.id).flow?.jobs.ship?.status === "failed" && task(t.id), "the decline");
+    await sleep(300);
+    expect(task(t.id).flow!.round).toBe(0);
+    expect(task(t.id).flow!.stopped).toBeTruthy();
+    expect(task(t.id).status).toBe("waiting_input");
+    expect(stopped.flow!.jobs.code.attempts).toBe(1);
+
+    await hub.runner.flows.act(t.id, "retry");
+    const card2 = await until(() => task(t.id).flow?.jobs.ship?.status === "waiting" && task(t.id).flow!.jobs.ship.approvalId !== card1 && task(t.id).flow!.jobs.ship.approvalId, "the second card");
+    await sleep(500); // longer than the no-checks wait (200 ms)
+    gh.set({ checks: [[], [], [{ name: "test", bucket: "fail" }]], checksAt: 0 });
+    hub.approvals.resolve(card2, "approve", { via: "web" });
+    // CI showed up late and failed: back to the coder (a round), the request never merged.
+    await until(() => task(t.id).flow!.round === 1 && task(t.id), "the way back after red CI").catch((e) => { throw new Error(`${e.message} ${JSON.stringify({ f: task(t.id).flow!.jobs.ship, st: task(t.id).status, prs: gh.state().prs!.map((x) => [x.number, x.head, x.state]) })}`.slice(0, 3000)); });
+    const mine = gh.state().prs!.find((x) => x.head === task(t.id).branch)!;
+    expect(mine.state).toBe("OPEN");
+    expect(gh.state().calls!.some((c) => c[0] === "pr" && c[1] === "merge" && c[2] === String(mine.number))).toBe(false);
+    await hub.runner.flows.act(t.id, "finish");
+  }, 60_000);
+
+  it("rework while the coder's turn runs: the old turn's end does not pass the new attempt", async () => {
+    project = hub.projects.saveWorkflow(project.id, { name: "Code then look", maxRounds: 3, stages: [{ id: "code", nodes: [{ id: "code", kind: "code" }] }, { id: "you", nodes: [{ id: "you", kind: "gate" }] }] });
+    const t = hub.runner.createTask({ agentId: "assistant", title: "Slow coder", goal: "Take your time. LINGER", background: true, createdBy: "user", projectId: project.id, flow: hub.runner.flows.runFor(project, "Code then look") as any });
+    await until(() => task(t.id).flow?.jobs.code?.status === "running" && task(t.id), "the first turn").catch((e) => { throw new Error(`${e.message}: ${JSON.stringify({ s: task(t.id).status, e: task(t.id).error, f: task(t.id).flow?.jobs })}`); });
+    await expect(hub.runner.flows.act(t.id, "skip", { node: "code" })).rejects.toThrow(/still at work/);
+    await hub.runner.flows.act(t.id, "rework", { note: "Use the other approach" });
+    expect(task(t.id).flow!.jobs.code.attempts).toBe(2);
+    // The first turn ends: the second (the rework) still has to run before the gate.
+    const seen: string[] = [];
+    const gate = await until(() => {
+      const f = task(t.id).flow!;
+      seen.push(`${f.jobs.code.status}/${f.jobs.you?.status}`);
+      return f.jobs.you?.status === "waiting" && task(t.id);
+    }, "the gate", 30_000);
+    const said = hub.store.listMessages(gate.conversationId, { limit: 100 }).filter((m) => m.role === "assistant");
+    expect(said.length).toBeGreaterThanOrEqual(2);
+    // The gate opened only after the rework's own turn: its answer is the last one.
+    expect(Date.parse(said.at(-1)!.createdAt), JSON.stringify({ said: said.map((m) => [m.createdAt, m.parts]), code: gate.flow!.jobs.code, seen: [...new Set(seen)] })).toBeLessThanOrEqual(Date.parse(gate.flow!.jobs.code.endedAt!));
     await hub.runner.flows.act(t.id, "finish");
   }, 60_000);
 
@@ -395,6 +441,32 @@ describe("workflow nodes on another computer (integration)", () => {
     expect(git(site.origin, "branch", "--list", stopped.branch!)).toBe("");
     await hub.runner.flows.act(t.id, "finish");
   }, 60_000);
+
+  it("a task that ends while box's work cannot reach the remote keeps box's worktree", async () => {
+    project = hub.projects.saveWorkflow(project.id, {
+      name: "Code on box, then look",
+      maxRounds: 1,
+      stages: [
+        { id: "code", nodes: [{ id: "code", kind: "code", machine: "box" }] },
+        { id: "you", nodes: [{ id: "you", kind: "gate" }] },
+      ],
+    });
+    const t = hub.runner.createTask({ agentId: "assistant", title: "Keep box", goal: "Write it there.", background: true, createdBy: "user", projectId: project.id, flow: hub.runner.flows.runFor(project, "Code on box, then look") as any });
+    await until(() => task(t.id).flow?.jobs.you?.status === "waiting" && task(t.id), "the gate", 60_000);
+    const away = join(realpathSync(boxWs), "projects", project.id, t.id);
+    expect(existsSync(away)).toBe(true);
+    writeFileSync(join(away, "late.txt"), "written after the code node\n");
+    const hook = join(site.origin, "hooks", "pre-receive");
+    writeFileSync(hook, "#!/bin/sh\necho refused >&2\nexit 1\n", { mode: 0o755 });
+    try {
+      await hub.runner.flows.act(t.id, "finish");
+      await sleep(1500);
+      expect(existsSync(join(away, "late.txt"))).toBe(true);
+      expect(task(t.id).flow?.away?.mach_box).toBe(away);
+    } finally {
+      rmSync(hook, { force: true });
+    }
+  }, 90_000);
 
   it("waits while box is offline and says so, then goes on", async () => {
     project = hub.projects.saveWorkflow(project.id, {

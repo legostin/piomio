@@ -2,7 +2,8 @@
 // "CALL <tool> <json>" calls a hub tool over MCP; "PICTURE <token>" shows a picture whose address it made; "LIMIT" makes brain `fake` hit its limit; "PROMPT?" echoes the instructions.
 // Group chats: "HANDOFF <id>" on the last line replies "over to @<id>"; "ECHO?" anywhere echoes the turn's "[...]" lines,
 // "WHOLE?" the whole of the turn's text;
-// "SLOW" at the end of the last line keeps the turn going until it is interrupted (or 5 s pass), "BRIEF" for 0.8 s;
+// "SLOW" at the end of the last line keeps the turn going until it is interrupted (or 5 s pass), "BRIEF" for 0.8 s
+// ("LINGER" anywhere in the turn does what "BRIEF" does);
 // "CRASH" there breaks the turn off after a first word, the way a brain whose process died does.
 // Brain `fake` takes input into such a turn (steer): the turn then ends with "fake also heard: <its last line>";
 // `fake2` cannot steer, so the hub sends it as the next turn.
@@ -225,7 +226,7 @@ export default {
               yield { type: "error", message: "RPC peer closed", fatal: true };
               return;
             }
-            if (last.endsWith("SLOW") || last.endsWith("BRIEF")) {
+            if (last.endsWith("SLOW") || last.endsWith("BRIEF") || turn.text.includes("LINGER")) {
               yield { type: "text", delta: `${id} is thinking` };
               await new Promise<void>((resolve) => {
                 slow.set(o.sessionId, resolve);

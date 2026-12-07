@@ -85,6 +85,7 @@ export default {
   "workflow.away.waiting": "Ждёт, когда {computer} появится в сети",
   "workflow.away.offline": "{computer} не появился в сети за {hours} ч",
   "workflow.away.notFastForward": "Ветку {branch} на {computer} нельзя перемотать вперёд до того, что пришло с другого компьютера: они разошлись. Сведите их там и повторите",
+  "workflow.codeRunning": "Код ещё пишется: дождитесь конца хода или отправьте на доработку",
   "workflow.cardIsYours": "Карточка отправки ждёт человека: он отвечает на ней сам",
   "workflow.ship.card": "Отправить «{title}» (ветка {branch}): {what}. Работа читала внешний контент, поэтому уходит только после вашего «да».",
   "workflow.ship.waitsYes": "Ждёт вашего «да»",

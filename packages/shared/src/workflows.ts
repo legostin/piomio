@@ -106,6 +106,8 @@ export interface JobRun {
   approvalId?: string;
   /** What the node spent (its brain's turns; a code node's across rounds). */
   cost?: { usd?: number; tokens?: number };
+  /** code: turns of an earlier attempt still to end (a rework came while one ran); their ends do not count. */
+  staleTurns?: number;
 }
 
 /** A task's way through its workflow. */
