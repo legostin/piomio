@@ -11,32 +11,12 @@ import { homedir } from "node:os";
 import { dirname, isAbsolute } from "node:path";
 import type { AgentFolder } from "@piomio/shared";
 import { realPath } from "@piomio/shared/agent-workspaces";
+import { SYSTEM_DIRS as SYSTEM } from "@piomio/shared/private-dirs";
 import { expandHome, privateDirs, shownPath, within } from "./native-permissions.ts";
 
 /** Most folders an agent keeps. */
 export const MAX_FOLDERS = 30;
 
-/** System folders no project lives in (macOS, Linux, Windows); temp folders are writable anyway. */
-const SYSTEM = [
-  "/System",
-  "/Library",
-  "/Applications",
-  "/usr",
-  "/bin",
-  "/sbin",
-  "/etc",
-  "/private/etc",
-  "/var/db",
-  "/private/var/db",
-  "/var/root",
-  "/private/var/root",
-  "/dev",
-  "/proc",
-  "/sys",
-  "/boot",
-  "C:\\Windows",
-  "C:\\Program Files",
-];
 
 const str = (v: unknown): string | undefined => (typeof v === "string" && v.trim() ? v.trim() : undefined);
 

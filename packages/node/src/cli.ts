@@ -194,11 +194,6 @@ async function main(): Promise<void> {
       return cmdPolicy();
     case "uninstall":
       return cmdUninstall();
-    case "hook": {
-      // Internal: an interactive Claude Code's hooks (piomio-hook <event>), for the single-file download.
-      const { hookMain } = await import("@piomio/mcp-bridge/hook");
-      return hookMain(positional[0] ?? "");
-    }
     case "mcp-bridge":
       // Internal: the stdio MCP bridge brain CLIs spawn (keeps the single-file download self-contained).
       await import("@piomio/mcp-bridge");

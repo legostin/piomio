@@ -112,13 +112,6 @@ export class MachineHub {
   boundTo?: (agentId: string) => string[] | undefined;
   /** This hub's own computer: its id for agents ("local", or its replica id) and its name (app.ts). */
   here?: () => { id: string; name: string };
-  /** Terminals on paired computers (terminals.ts): their output and exits, and the computers coming and going. */
-  terminalEvents?: {
-    data(machineId: string, p: any): void;
-    exit(machineId: string, p: any): void;
-    online(machineId: string): void;
-    offline(machineId: string): void;
-  };
   /** This hub's version: machine_list says which computers run an older Piomio. */
   version?: string;
   private host?: HostIdentity;
@@ -193,6 +186,33 @@ export class MachineHub {
     const m = this.get(machineId);
     if (m) this.bus.emit("machine.updated", m);
     return { commands: r.commands };
+  }
+
+  /**
+   * A repository the machine lets the hub's projects use (its policy's projectRepos), or not any more: only after the
+   * person's yes in the Projects sheet, a project_create card, or a project's deletion. The machine refuses a folder
+   * too wide or when its owner keeps its permissions there; a daemon from before this cannot do it at all.
+   */
+  async setProjectRepo(machineId: string, path: string, on: boolean): Promise<void> {
+    const peer = this.peers.get(machineId);
+    const computer = this.name(machineId) ?? machineId;
+    if (!peer || peer.closed) throw new LocalizedError("projects.offline", { computer }, 409);
+    let r: { projectRepos?: string[] };
+    try {
+      r = await peer.request<{ projectRepos?: string[] }>("node.policy", { projectRepo: { path, on } }, { timeoutMs: 30_000 });
+    } catch (e: any) {
+      // A daemon from before projectRepos knows node.policy only as the commands switch.
+      if (e?.code === RpcCodes.MethodNotFound || /takes \{ commands: true \| false \}$/.test(String(e?.message))) throw new LocalizedError("projects.olderComputer", { computer }, 409);
+      throw new Error(String(e?.message ?? e));
+    }
+    // A daemon from before projectRepos took the request for a commands switch it did not get: nothing changed.
+    if (!Array.isArray(r?.projectRepos)) throw new LocalizedError("projects.olderComputer", { computer }, 409);
+    const row = this.db.prepare("select info from machines where id = ?").get(machineId) as { info: string | null } | undefined;
+    const info = row?.info ? JSON.parse(row.info) : undefined;
+    if (info) this.db.prepare("update machines set info = ? where id = ?").run(JSON.stringify({ ...info, projectRepos: r.projectRepos }), machineId);
+    this.audit.append("core", "machine.projectRepo", machineId, { path, on });
+    const m = this.get(machineId);
+    if (m) this.bus.emit("machine.updated", m);
   }
 
   /** Has a machine inside the desktop app install the app's update (node.appUpdate); it restarts and says hello again. */
@@ -367,10 +387,7 @@ export class MachineHub {
       this.bus.emit("machine.updated", m);
       this.bus.emit("brains.updated", {});
       // After the hello's answer: the daemon then takes requests.
-      setTimeout(() => {
-        void this.pushSetup(id);
-        this.terminalEvents?.online(id);
-      }, 0);
+      setTimeout(() => void this.pushSetup(id), 0);
       return { machineId: id, name: m.name, language: hubLocale() };
     });
     // The machine's workspaces folder and the hub's are one: each side pulls what the other changed.
@@ -396,8 +413,6 @@ export class MachineHub {
     }, 5_000);
     timer.unref();
     this.fileTimers.set(id, timer);
-    peer.onNotification("pty.data", (p: unknown) => this.terminalEvents?.data(id, p));
-    peer.onNotification("pty.exit", (p: unknown) => this.terminalEvents?.exit(id, p));
     peer.onNotification("node.usage", (u: MachineUsage) => {
       if (!this.setups || !u || typeof u !== "object") return;
       const before = this.setups.checkLimit(id);
@@ -422,7 +437,6 @@ export class MachineHub {
         const m = this.get(id);
         if (m) this.bus.emit("machine.updated", m);
         this.bus.emit("brains.updated", {});
-        this.terminalEvents?.offline(id);
         this.audit.append(`machine:${id}`, "machine.offline", id);
       }
     });

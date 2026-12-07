@@ -30,7 +30,7 @@ export interface CoreToolDeps {
   notifier: Notifier;
   agents: AgentRegistry;
   /** A project's task (projects/tools.ts startProjectTask). */
-  projectTask?: (i: { project: string; goal: string; title?: string; agent?: string; thinking?: ThinkingChoice }, ctx: ToolCallContext) => { text: string } | { error: string };
+  projectTask?: (i: { project: string; goal: string; title?: string; agent?: string; workflow?: string; thinking?: ThinkingChoice }, ctx: ToolCallContext) => { text: string } | { error: string };
   createTask: (t: { agentId: string; goal: string; title: string; parentConversationId?: string; parentTaskId?: string; background: boolean; createdBy: "agent"; machineId?: string; tainted?: boolean; thinking?: ThinkingChoice; kind?: "errand" }) => { id: string; title: string };
   /** The live line between tasks and whoever started them (SessionRunner). */
   tasks: TaskLine;
@@ -397,7 +397,8 @@ export function registerCoreTools(d: CoreToolDeps): void {
           brain: { type: "string", description: "Only to insist on one brain (\"Brains here\" in your instructions); normally leave it to the hub." },
           model: { type: "string", description: "Only when the user named an exact model for this task (\"do it on Opus\"): its id or name. The hub finds the brain that has it; it wins over depth." },
           effort: { type: "string", enum: EFFORT_SCALE, description: "Only when the user said how long to think on this task (\"high effort\"); it wins over depth's effort." },
-          project: { type: "string", description: "A project's name or id (see project_list): the task works on its own branch in its own git worktree of that repository, in parallel with the project's other tasks." },
+          project: { type: "string", description: "A project's name or id (see project_list): the task works on its own branch in its own git worktree of that repository, in parallel with the project's other tasks, and goes through the project's workflow." },
+          workflow: { type: "string", description: "With project: the workflow's name or id (see project_list); default: the project's default." },
           quick: {
             type: "boolean",
             description:
@@ -449,7 +450,18 @@ export function registerCoreTools(d: CoreToolDeps): void {
       };
       if (typeof i.project === "string" && i.project.trim()) {
         if (!d.projectTask) return text("Projects are not available here.", true);
-        const r = d.projectTask({ project: i.project, goal, title: typeof i.title === "string" ? i.title : undefined, agent: agentId, ...(Object.keys(thinking).length ? { thinking } : {}) }, ctx);
+        const r = d.projectTask(
+          {
+            project: i.project,
+            goal,
+            title: typeof i.title === "string" ? i.title : undefined,
+            // No agent named: the workflow's code node's agent, else the caller.
+            ...(i.agent ? { agent: agentId } : {}),
+            ...(typeof i.workflow === "string" && i.workflow.trim() ? { workflow: i.workflow } : {}),
+            ...(Object.keys(thinking).length ? { thinking } : {}),
+          },
+          ctx,
+        );
         return "error" in r ? text(r.error, true) : text(r.text);
       }
       const t = d.createTask({

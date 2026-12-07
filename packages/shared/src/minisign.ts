@@ -7,7 +7,7 @@ import { createHash, createPublicKey, verify, type KeyObject } from "node:crypto
 import { createReadStream, readFileSync } from "node:fs";
 
 /** The key the desktop app's updates are signed with (packages/desktop/src-tauri/tauri.conf.json); also the Linux
- *  archives' and the piomio-pty release assets'. */
+ *  archives'. */
 export const UPDATE_PUBKEY =
   "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDI3NTJCNDM2RjNDOTMyQzYKUldUR01zbnpOclJTSjQvaWhSbDRGOXdYZURoVU8rUWFUblhMQlM3RDY2TmVLa0p6emo5Umt4VVoK";
 

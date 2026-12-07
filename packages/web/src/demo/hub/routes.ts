@@ -6,8 +6,11 @@ import browserEn from "../../../../../plugins/browser/.piomio-plugin/locales/en.
 import browserRu from "../../../../../plugins/browser/.piomio-plugin/locales/ru.json";
 import memoryEn from "../../../../../plugins/memory/.piomio-plugin/locales/en.json";
 import memoryRu from "../../../../../plugins/memory/.piomio-plugin/locales/ru.json";
-import type { TriggerSettings } from "../../lib/triggers";
+import type { TriggerSettings, TriggerView } from "../../lib/triggers";
 import type { CoreSettings } from "../../pages/Settings";
+import { workflowTemplates } from "@piomio/shared/workflow-templates";
+import type { Workflow } from "@piomio/shared/workflows";
+import { sessionsOf } from "../projects";
 import { HOUR, iso } from "../world";
 import type { DemoHub } from "./hub";
 import { DemoError } from "./router";
@@ -137,7 +140,7 @@ export function registerRoutes(hub: DemoHub, notInDemo: string): void {
   // The agent's page saves at once: the demo's agents stay as they are, and the page says so.
   r.route("PUT", "/api/agents/:id", refuse);
   r.route("GET", "/api/conversations", () => w().conversations.slice().sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1)));
-  r.route("GET", "/api/conversations/:id", ({ params }) => hub.conversation(params.id) ?? refuse());
+  r.route("GET", "/api/conversations/:id", ({ params }) => hub.conversation(params.id) ?? w().projects.conversations.find((c) => c.id === params.id) ?? refuse());
   r.route("PATCH", "/api/conversations/:id", refuse);
   r.route("GET", "/api/conversations/:id/messages", ({ params, query }) => {
     const limit = Math.min(Number(query.get("limit") ?? 100), 500);
@@ -168,7 +171,7 @@ export function registerRoutes(hub: DemoHub, notInDemo: string): void {
 
   // ----- tasks, machines, notifications -----
   r.route("GET", "/api/tasks", () => w().tasks.slice().sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1)));
-  r.route("GET", "/api/tasks/:id", ({ params }) => w().tasks.find((t) => t.id === params.id) ?? refuse());
+  r.route("GET", "/api/tasks/:id", ({ params }) => w().tasks.find((t) => t.id === params.id) ?? w().projects.tasks.find((t) => t.id === params.id) ?? refuse());
   r.route("GET", "/api/machines/activity", () => w().machines);
   r.route("GET", "/api/notifications", () => []);
   r.route("GET", "/api/commands", () => []);
@@ -184,6 +187,63 @@ export function registerRoutes(hub: DemoHub, notInDemo: string): void {
     ];
   });
   r.route("PUT", "/api/skills/:name/agents", refuse);
+
+  // ----- projects: one project to look around in; what would change it is not in the demo -----
+  const project = (id: string) => (w().projects.project.id === id ? w().projects.project : refuse());
+  r.route("GET", "/api/projects", () => [w().projects.project]);
+  r.route("GET", "/api/projects/sessions", () => sessionsOf(w().projects));
+  // A workflow's own step tasks (kind "stage") are reached through their job's taskId, not listed.
+  r.route("GET", "/api/projects/:id", ({ params }) => ({ project: project(params.id), tasks: w().projects.tasks.filter((t) => t.kind !== "stage") }));
+  r.route("GET", "/api/projects/:id/info", ({ params }) => {
+    const p = project(params.id);
+    const tasks = w().projects.tasks.filter((t) => t.kind !== "stage");
+    const count = (...st: string[]) => tasks.filter((t) => st.includes(t.status)).length;
+    return {
+      project: p,
+      detected: {
+        forge: "github",
+        version: p.meta?.version,
+        repoUrl: p.meta?.repoUrl,
+        stack: p.meta?.stack?.slice(0, 3),
+        lastCommit: { sha: "4f2a9c1e7b0d3a5c8e6f1b2d4a7c9e0f3b5d8a1c", subject: w().content.project.tasks.footer.title, at: iso(25 * 3_600_000) },
+      },
+      stats: { working: count("running", "queued"), needsYou: count("waiting_input", "waiting_approval", "paused", "interrupted"), done: count("done"), failed: count("failed") },
+    };
+  });
+  r.route("GET", "/api/projects/:id/triggers", ({ params }) => (project(params.id), w().projects.triggers));
+  r.route("GET", "/api/workflow-templates", () => {
+    // ?project=<id>: made for that project (the demo has one).
+    const p = w().projects.project;
+    return workflowTemplates({ brains: ["claude-code", "codex", "kimi"], remote: p.remote, run: p.run }).map((x) => ({ id: x.id, name: x.name, description: "", workflow: x }));
+  });
+  // "Describe a change" in the builder: the demo's quick model always adds a second reviewer and the build.
+  r.route("POST", "/api/projects/:id/workflows/draft", ({ body }) => {
+    const base = body?.workflow as Workflow | undefined;
+    if (!base) refuse();
+    const stages = base!.stages.map((st) => {
+      if (st.nodes.some((n) => n.kind === "review") && st.nodes.length < 4)
+        return { ...st, nodes: [...st.nodes, { id: "review-kimi", kind: "review" as const, title: "Kimi", thinking: { brain: "kimi", effort: "high" } }] };
+      return { ...st, nodes: st.nodes.map((n) => (n.kind === "run" && !n.commands?.includes("build") ? { ...n, commands: [...(n.commands ?? []), "build"] } : n)) };
+    });
+    return { workflow: { ...base!, stages }, said: w().content.project.draftSaid };
+  });
+  for (const [method, path] of [
+    ["POST", "/api/projects"],
+    ["PATCH", "/api/projects/:id"],
+    ["DELETE", "/api/projects/:id"],
+    ["GET", "/api/projects/folders"],
+    ["GET", "/api/projects/check"],
+    ["GET", "/api/projects/:id/archive-summary"],
+    ["POST", "/api/projects/:id/archive"],
+    ["POST", "/api/projects/:id/restore"],
+    ["POST", "/api/projects/:id/tasks"],
+    ["POST", "/api/projects/:id/workflows"],
+    ["PUT", "/api/projects/:id/workflows/:wf"],
+    ["DELETE", "/api/projects/:id/workflows/:wf"],
+    ["POST", "/api/tasks/:id/flow"],
+    ["POST", "/api/tasks/:id/cancel"],
+  ] as const)
+    r.route(method, path, refuse);
 
   // ----- hub settings: the Settings page and the Triggers section's Settings part (changes kept for the visit only) -----
   /** A change saved during the visit. */
@@ -238,8 +298,31 @@ export function registerRoutes(hub: DemoHub, notInDemo: string): void {
   });
 
   // ----- triggers: the Triggers section and the Tasks page ask /api/triggers; the old plugin address answers the same -----
+  // The project's triggers: each run starts a task there through a workflow.
+  const triggerViews = (): TriggerView[] =>
+    w().projects.triggers.map((x, i) => ({
+      id: x.id,
+      kind: x.kind as TriggerView["kind"],
+      name: x.name,
+      prompt: x.name,
+      agentId: "leo",
+      enabled: x.enabled,
+      maxRunsPerDay: 10,
+      project: { id: w().projects.project.id, ...(i === 1 ? { workflow: "i-decide" } : {}) },
+      ...(x.kind === "schedule" ? { cron: "0 9 * * 1" } : {}),
+      on: x.kind === "signal" ? [{ type: "mail.received" }] : [],
+      batch: null,
+      script: null,
+      triage: null,
+      triagePerDay: null,
+      nextRunAt: x.kind === "schedule" ? iso(-3 * 24 * 3_600_000) : null,
+      webhookUrl: null,
+      whenText: x.when,
+      lastErrorText: null,
+      state: {},
+    }));
   const triggerList = () => ({
-    triggers: [],
+    triggers: triggerViews(),
     timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     publicUrl: location.origin,
     agents: w().agents.map((a) => ({ id: a.id, name: a.name })),
@@ -248,7 +331,7 @@ export function registerRoutes(hub: DemoHub, notInDemo: string): void {
   for (const base of ["/api/triggers", "/api/plugins/triggers/http/triggers"]) {
     r.route("GET", base, triggerList);
     r.route("POST", base, refuse);
-    r.route("GET", `${base}/:id`, refuse);
+    r.route("GET", `${base}/:id`, ({ params }) => triggerViews().find((x) => x.id === params.id) ?? refuse());
     r.route("PATCH", `${base}/:id`, refuse);
     r.route("DELETE", `${base}/:id`, refuse);
     r.route("GET", `${base}/:id/runs`, () => ({ runs: [] }));

@@ -36,11 +36,6 @@ export interface CoreSettings {
   language: Locale;
   /** Access from anywhere: the hub runs its Tailscale node and the Funnel link (remote.ts). */
   remoteAccess: boolean;
-  /**
-   * Commands on the hub's own computer for the person's shell tabs (terminals.ts), as policy.exec.enabled is on a
-   * paired one: turned on and off by hub_machine_commands with the person's yes on a card, or in the settings.
-   */
-  hubCommands: boolean;
   /** Speech to text for voice messages (transcribe.ts). */
   transcription: TranscriptionSettings;
   /** The local engine's voice and speed (speech/): unset, the hub language's default voice at normal speed. */
@@ -143,7 +138,6 @@ export function defaultSettings(timezone: string, language: Locale = localeFromE
     approvalMode: "auto",
     language,
     remoteAccess: false,
-    hubCommands: false,
     transcription: DEFAULT_TRANSCRIPTION,
     voice: DEFAULT_VOICE_SETTINGS,
     triggersAllowPrivateUrls: false,

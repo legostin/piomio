@@ -92,7 +92,7 @@ const taskFrom = (r: any): Task => ({
   question: r.question ?? undefined,
   ...(r.progress ? { progress: { text: r.progress, at: r.progress_at ?? r.updated_at } } : {}),
   ...(r.owes_reply ? { owesReply: true } : {}),
-  ...(r.kind === "message" || r.kind === "goal" || r.kind === "errand" ? { kind: r.kind as NonNullable<Task["kind"]> } : {}),
+  ...(r.kind === "message" || r.kind === "goal" || r.kind === "errand" || r.kind === "stage" ? { kind: r.kind as NonNullable<Task["kind"]> } : {}),
   ...(r.kind === "goal" ? { rounds: r.rounds ?? 0 } : {}),
   ...(r.from_agent ? { from: r.from_agent } : {}),
   ...(r.tainted ? { tainted: true } : {}),
@@ -104,7 +104,7 @@ const taskFrom = (r: any): Task => ({
   ...(r.project_id ? { projectId: r.project_id } : {}),
   ...(r.branch ? { branch: r.branch } : {}),
   ...(r.worktree ? { worktree: r.worktree } : {}),
-  ...(r.terminal_id ? { terminalId: r.terminal_id } : {}),
+  ...(r.flow ? { flow: json<NonNullable<Task["flow"]>>(r.flow, undefined as never) } : {}),
   ...(parseThinkingChoice(json(r.thinking, undefined)) ? { thinking: parseThinkingChoice(json(r.thinking, undefined)) } : {}),
   createdAt: r.created_at,
   updatedAt: r.updated_at,
@@ -455,14 +455,10 @@ export class Store {
     return r ? msgFrom(r) : undefined;
   }
 
-  /** Mark leftover streaming messages as errored (after a crash); those of `goesOn` (a CLI that outlived the hub) just end. */
-  failStreamingMessages(goesOn: (m: Message) => boolean = () => false): void {
+  /** Mark leftover streaming messages as errored (after a crash). */
+  failStreamingMessages(): void {
     const rows = this.db.prepare("select * from messages where status = 'streaming'").all().map(msgFrom);
     for (const m of rows) {
-      if (goesOn(m)) {
-        this.updateMessage(m.id, { status: "complete" }, false);
-        continue;
-      }
       this.updateMessage(m.id, { status: "error", parts: [...m.parts, { type: "error", message: t("message.interruptedByRestart") }] }, false);
     }
     const inputs = this.db.prepare("select * from messages where role = 'user' and instr(parts, 'input_status') > 0").all().map(msgFrom);
@@ -481,7 +477,7 @@ export class Store {
     const task: Task = { ...t, id, conversationId: conv.id, status: t.status ?? "queued", createdAt: now, updatedAt: now };
     this.db
       .prepare(
-        "insert into tasks(id, conversation_id, parent_conversation_id, parent_task_id, agent_id, title, goal, status, brain_ref, created_by, trigger_id, background, result, error, resume_at, kind, tainted, from_agent, feed_id, thinking, skill, script, deliver, machine_id, project_id, branch, worktree, terminal_id, created_at, updated_at) values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        "insert into tasks(id, conversation_id, parent_conversation_id, parent_task_id, agent_id, title, goal, status, brain_ref, created_by, trigger_id, background, result, error, resume_at, kind, tainted, from_agent, feed_id, thinking, skill, script, deliver, machine_id, project_id, branch, worktree, flow, created_at, updated_at) values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
       )
       .run(
         task.id,
@@ -511,7 +507,7 @@ export class Store {
         task.projectId ?? null,
         task.branch ?? null,
         task.worktree ?? null,
-        task.terminalId ?? null,
+        task.flow ? JSON.stringify(task.flow) : null,
         now,
         now,
       );
@@ -548,8 +544,8 @@ export class Store {
     return this.db.prepare(q).all(agentId, limit).map(taskFrom);
   }
 
-  updateTask(id: string, patch: Partial<Pick<Task, "status" | "brainRef" | "machineId" | "result" | "error" | "resumeAt" | "title" | "question" | "tainted" | "rounds" | "kind" | "rule" | "thinking" | "progress" | "owesReply" | "branch" | "worktree" | "terminalId">>): Task | undefined {
-    const cols: Record<string, string> = { status: "status", brainRef: "brain_ref", machineId: "machine_id", result: "result", error: "error", resumeAt: "resume_at", title: "title", question: "question", rounds: "rounds", kind: "kind", rule: "rule", branch: "branch", worktree: "worktree", terminalId: "terminal_id" };
+  updateTask(id: string, patch: Partial<Pick<Task, "status" | "brainRef" | "machineId" | "result" | "error" | "resumeAt" | "title" | "question" | "tainted" | "rounds" | "kind" | "rule" | "thinking" | "progress" | "owesReply" | "branch" | "worktree" | "flow">>): Task | undefined {
+    const cols: Record<string, string> = { status: "status", brainRef: "brain_ref", machineId: "machine_id", result: "result", error: "error", resumeAt: "resume_at", title: "title", question: "question", rounds: "rounds", kind: "kind", rule: "rule", branch: "branch", worktree: "worktree" };
     for (const [k, col] of Object.entries(cols)) {
       if (k in patch) this.db.prepare(`update tasks set ${col} = ? where id = ?`).run((patch as any)[k] ?? null, id);
     }
@@ -557,6 +553,7 @@ export class Store {
     if (patch.tainted !== undefined) this.db.prepare("update tasks set tainted = ? where id = ?").run(patch.tainted ? 1 : 0, id);
     if ("progress" in patch) this.db.prepare("update tasks set progress = ?, progress_at = ? where id = ?").run(patch.progress?.text ?? null, patch.progress?.at ?? null, id);
     if (patch.owesReply !== undefined) this.db.prepare("update tasks set owes_reply = ? where id = ?").run(patch.owesReply ? 1 : 0, id);
+    if ("flow" in patch) this.db.prepare("update tasks set flow = ? where id = ?").run(patch.flow ? JSON.stringify(patch.flow) : null, id);
     this.db.prepare("update tasks set updated_at = ? where id = ?").run(nowIso(), id);
     const t = this.getTask(id);
     if (t) this.bus.emit("task.updated", t);

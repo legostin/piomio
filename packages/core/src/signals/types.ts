@@ -104,6 +104,11 @@ export interface Trigger {
    * takes a run only when its script stops.
    */
   scriptRun?: { input: Record<string, unknown> };
+  /**
+   * Each run starts a task of this project (its own branch and worktree, through `workflow` — unset: the project's
+   * default) instead of a plain task; the agent must have access to the project.
+   */
+  project?: { id: string; workflow?: string };
   /** schedule: 5-field cron in the user's timezone. */
   cron?: string;
   /** once: ISO datetime. */
@@ -169,6 +174,10 @@ export interface TriggerInput {
   scriptRun?: { input?: Record<string, unknown> } | boolean | null;
   /** schedule, once: true when each run's final reply is a report delivered as is; unset takes the default. */
   report?: boolean;
+  /** A project's name or id: each run starts a task of it; null or "" clears it. */
+  project?: string | null;
+  /** With project: its workflow's name or id; null or "" is the project's default. */
+  workflow?: string | null;
   cron?: string;
   at?: string;
   url?: string;

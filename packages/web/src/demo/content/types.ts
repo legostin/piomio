@@ -146,6 +146,51 @@ export interface ChannelsText {
   issueIntro: string;
 }
 
+/** The demo's project (Projects mode): a shop's website with its workflows, tasks in every state and the triggers that start them. */
+export interface ProjectText {
+  name: string;
+  description: string;
+  instructions: string;
+  notes: Record<string, string>;
+  workflows: { main: string; mainDescription: string; decide: string; decideDescription: string };
+  /** Agent steps' jobs (the person's words in the builder). */
+  prompts: { docs: string; screens: string };
+  /** The docs step's short name. */
+  docsName: string;
+  tasks: {
+    signin: { title: string; goal: string };
+    darkMode: { title: string; goal: string };
+    pricing: { title: string; goal: string };
+    rounding: { title: string; goal: string };
+    footer: { title: string; goal: string };
+    search: { title: string; goal: string };
+  };
+  /** The one-line results steps leave on their cards. */
+  summaries: {
+    code: string;
+    /** The other tasks' code steps. */
+    codeOther: string;
+    checks: string;
+    checksFailed: string;
+    review: string;
+    reviewRunning: string;
+    docs: string;
+    screens: string;
+    shipped: string;
+  };
+  /** The coding agent's chat on the running task and the reviewer's notes. */
+  chat: Line[];
+  reviewChat: Line[];
+  /** The docs step's report. */
+  docsDone: string;
+  /** What the gate is waiting for. */
+  question: string;
+  stopped: string;
+  triggers: Array<{ name: string; when: string }>;
+  /** What the demo's quick model says about a described change in the builder. */
+  draftSaid: string;
+}
+
 export interface Content {
   locale: Locale;
   cast: Cast;
@@ -162,6 +207,7 @@ export interface Content {
   integrations: IntegrationView[];
   /** The Skills page: the first was made from the person's requests, the last has gone unused (routes.ts gives them their facts). */
   skills: [DemoSkill, DemoSkill, DemoSkill];
+  project: ProjectText;
   chapters: {
     morning: MorningText;
     mail: MailText;

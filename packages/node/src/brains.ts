@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import type { BrainConnection, BrainEvent, BrainSessionOptions, BrainTurn, MachineBrainId, MachineInfo, MachineModel, NodeSetup, ProbeResult } from "@piomio/shared";
 import { brainWire, cheapestModel, keyProvider, profileFrom } from "@piomio/shared";
 import type { BrainProviderImpl, BrainSessionImpl } from "@piomio/plugin-sdk";
-import { claudeInteractiveLaunch, codexChooser, createClaudeCodeProvider, createCodexProvider, createKimiProvider } from "@piomio/brains-cli";
+import { codexChooser, createClaudeCodeProvider, createCodexProvider, createKimiProvider } from "@piomio/brains-cli";
 import type { Policy, PolicyStore } from "./policy.ts";
 import { resolveAllowedPath, resolveWorkspace } from "./guard.ts";
 import { checkCommand } from "./exec.ts";
@@ -75,18 +75,6 @@ export function defaultBridgeCommand(): string[] {
     entry = fileURLToPath(new URL("../../mcp-bridge/src/index.ts", import.meta.url));
   }
   if (!existsSync(entry)) return [process.execPath, fileURLToPath(import.meta.url), "mcp-bridge"];
-  return [process.execPath, "--disable-warning=ExperimentalWarning", entry];
-}
-
-/** Command that runs piomio-hook (an interactive Claude Code's hooks): the checkout's, or this file's `hook` command in the single-file download. */
-export function defaultHookCommand(): string[] {
-  let entry: string | undefined;
-  try {
-    entry = fileURLToPath(new URL("./hook-bin.ts", import.meta.resolve("@piomio/mcp-bridge/hook")));
-  } catch {
-    entry = fileURLToPath(new URL("../../mcp-bridge/src/hook-bin.ts", import.meta.url));
-  }
-  if (!existsSync(entry)) return [process.execPath, fileURLToPath(import.meta.url), "hook"];
   return [process.execPath, "--disable-warning=ExperimentalWarning", entry];
 }
 
@@ -380,40 +368,6 @@ export class BrainHost {
     const session = await provider.createSession(local);
     this.sessions.set(opts.sessionId, { brainId, session, workspace, owner });
     return { workspace };
-  }
-
-  /**
-   * A project task's Claude Code in a terminal (pty.openAgent): what `create` gives a headless session (the
-   * workspace under this computer's root, its own MCP bridge, safe arguments, this computer's sandbox), plus the
-   * hub's hooks. Returns the command line the terminal starts.
-   */
-  interactiveLaunch(l: Record<string, any>, hubUrl?: string): { argv: string[]; env: Record<string, string>; cwd: string } {
-    this.provider("claude-code");
-    if (typeof l?.sessionId !== "string" || !/^[\w-]{1,80}$/.test(l.sessionId)) throw new Error("sessionId is required");
-    const policy = this.o.policy.get();
-    const workspace = resolveWorkspace(l.workspace, policy.workspacesRoot);
-    const env: Record<string, string> = {};
-    for (const [k, v] of Object.entries(l.env ?? {})) if (SAFE_ENV.test(k) && typeof v === "string") env[k] = v;
-    const allowed = this.allowed("claude-code");
-    let model = safeArg(l.model, "model");
-    if (allowed.length && !allowed.some((m) => m.id === model)) model = cheapestModel(allowed)?.id;
-    if (this.keyMode("claude-code")) Object.assign(env, this.keyEnv("claude-code", l.sessionId, model));
-    const url = (hubUrl ?? this.o.hubUrl) ? `${(hubUrl ?? this.o.hubUrl)!.replace(/\/$/, "")}/mcp` : String(l.mcp?.url ?? "");
-    return claudeInteractiveLaunch({
-      sessionId: l.sessionId,
-      stateDir: join(this.o.home, "brains", "claude-code"),
-      claudePath: resolveCli(policy.brains["claude-code"].command ?? DEFAULT_COMMANDS["claude-code"]),
-      workspace,
-      mcp: { url, token: String(l.mcp?.token ?? ""), bridgeCommand: this.o.bridgeCommand ?? defaultBridgeCommand() },
-      systemPrompt: typeof l.systemPrompt === "string" ? l.systemPrompt : "",
-      hookCommand: defaultHookCommand(),
-      model,
-      effort: safeArg(l.effort, "effort"),
-      env,
-      ...(this.o.confine ? { confine: this.o.confine(workspace, "claude-code") } : {}),
-      ...(typeof l.firstPrompt === "string" && l.firstPrompt ? { firstPrompt: l.firstPrompt } : {}),
-      ...(l.resumeCliSession ? { resumeCliSession: safeArg(l.resumeCliSession, "resume") } : {}),
-    });
   }
 
   /** The env a key-mode session gets: the gateway and its own token, never a key. */

@@ -3,20 +3,25 @@
 // through the node's repo.* RPCs for a paired one. A project's setup commands run once in each new worktree, only
 // after the person approved that exact list, and only in the sandbox (sandbox-run.ts / the node's sandbox.run).
 
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
-import type { MachineInfo, Project, Task } from "@piomio/shared";
-import { newId, nowIso } from "@piomio/shared";
-import { repoCommit, repoDetect, worktreeAdd, worktreeRemove } from "@piomio/shared/repo";
+import { basename, isAbsolute } from "node:path";
+import type { FolderCheck, Locale, MachineInfo, Project, ProjectMeta, ShipOptions, Task, Workflow, WorkflowNode, WorkflowStage } from "@piomio/shared";
+import { newId, nowIso, parseThinkingChoice, RpcCodes, validateWorkflow, WORKFLOW_NODE_KINDS } from "@piomio/shared";
+import type { Check, MergeMethod, PullRequest, RepoInfo } from "@piomio/shared/repo-flow";
+import { deleteRemoteBranch, LOG_TAIL, repoDiff, repoHead, repoInfo, repoMerge, repoPush, tail } from "@piomio/shared/repo-flow";
+import { folderPreview, listFolders, type FolderList } from "@piomio/shared/folders";
+import { awayRemove, awayWorktree, branchesState, initRepo, remoteUrl, repoCommit, repoDetect, worktreeAdd, worktreeCatchUp, worktreeRemove } from "@piomio/shared/repo";
 import type { SandboxRunResult, SandboxRunSpec } from "@piomio/shared/sandbox-run";
 import { sandboxUnavailableReason } from "@piomio/shared/sandbox-run";
 import type { Db } from "../db.ts";
 import type { EventBus } from "../bus.ts";
 import { checkLocalFolder } from "../agent-folders.ts";
-import { privateDirs } from "../native-permissions.ts";
-import { LocalizedError, t } from "../i18n.ts";
+import { expandHome, privateDirs, within } from "../native-permissions.ts";
+import { LocalizedError, t, tFor } from "../i18n.ts";
 import { ProjectStore } from "./store.ts";
-import { branchFor, cacheDir, cacheEnv, setupHash, worktreePath } from "./worktrees.ts";
+import { cleanForgeToken, ProjectForges } from "./forges.ts";
+import { branchFor, cacheDir, cacheEnv, mirrorPath, setupHash, worktreePath } from "./worktrees.ts";
 
 export { branchFor, setupHash, worktreePath } from "./worktrees.ts";
 
@@ -63,9 +68,182 @@ export interface ProjectHost {
   home?: string;
   /** On a hub install.sh put on a Linux server: the root line that sets up the sandbox of its own computer. */
   sandboxSetup?: string;
+  /** A paired computer's connection is open now (unset: every computer counts as reachable). */
+  online?(id: string): boolean;
+  /**
+   * Cancels the project's unfinished tasks and resolves once their CLIs are stopped and their turns ended (the
+   * runner's stopProjectTasks): their worktrees stay; archive removes them itself when asked. How many it stopped.
+   */
+  stopTasks?(projectId: string): Promise<number>;
+  /** A repository a paired computer lets the hub's projects use (its policy's projectRepos), after the person's yes. */
+  setProjectRepo?(machine: string, path: string, on: boolean): Promise<void>;
+  /** A vault item's fields for the hub itself: a forge's token (projects/forges.ts), never sent to a computer. */
+  vaultFields?(id: string): Record<string, string>;
 }
 
-type Patch = Partial<Pick<Project, "name" | "setup" | "run" | "instructions" | "lead" | "agents" | "maxParallel">>;
+/** Task statuses that are still at work (archiving a project stops them). */
+const OPEN = new Set(["queued", "running", "paused", "waiting_approval", "waiting_input", "interrupted"]);
+
+interface TaskRow {
+  id: string;
+  title: string;
+  status: string;
+  worktree: string | null;
+  branch: string | null;
+}
+
+/** A refused check keeps its error, so create throws the same words check shows. */
+type Checked = FolderCheck & { error?: LocalizedError };
+
+const isOld = (e: unknown) => (e as { code?: unknown })?.code === RpcCodes.MethodNotFound;
+
+type Patch = Partial<Pick<Project, "name" | "setup" | "run" | "instructions" | "lead" | "agents" | "maxParallel" | "description" | "meta">>;
+
+/** One command of a workflow's run node, as it went. */
+export interface CommandRun {
+  command: string;
+  code: number;
+  output: string;
+  timedOut: boolean;
+  violations: string[];
+}
+
+/** How long one command of a workflow's run node may take. */
+export const RUN_TIMEOUT_MS = 30 * 60_000;
+
+const str = (v: unknown, max: number): string | undefined => (typeof v === "string" && v.trim() ? v.trim().slice(0, max) : undefined);
+const httpUrl = (v: unknown): string | undefined => {
+  const s = str(v, 2000);
+  return s && /^https?:\/\/\S+$/i.test(s) ? s : undefined;
+};
+
+/** The person's (or an agent's) project facts, only the known fields and sane sizes. */
+export function cleanMeta(v: unknown): ProjectMeta {
+  if (v === null || v === undefined) return {};
+  if (typeof v !== "object" || Array.isArray(v)) throw bad("meta");
+  const o = v as Record<string, unknown>;
+  const out: ProjectMeta = {};
+  const version = str(o.version, 60);
+  if (version) out.version = version;
+  const repoUrl = httpUrl(o.repoUrl);
+  if (o.repoUrl !== undefined && o.repoUrl !== "" && !repoUrl) throw bad("meta");
+  if (repoUrl) out.repoUrl = repoUrl;
+  if (o.forge === "github" || o.forge === "gitlab" || o.forge === "bitbucket") out.forge = o.forge;
+  const forgeToken = cleanForgeToken(o.forgeToken);
+  if (forgeToken) out.forgeToken = forgeToken;
+  if (Array.isArray(o.stack)) out.stack = o.stack.flatMap((x) => (str(x, 40) ? [str(x, 40)!] : [])).slice(0, 20);
+  if (Array.isArray(o.links)) {
+    out.links = o.links.slice(0, 20).flatMap((l) => {
+      const label = str((l as { label?: unknown })?.label, 80);
+      const url = httpUrl((l as { url?: unknown })?.url);
+      return label && url ? [{ label, url }] : [];
+    });
+  }
+  if (o.notes && typeof o.notes === "object" && !Array.isArray(o.notes)) {
+    const notes = Object.entries(o.notes as Record<string, unknown>).slice(0, 30).flatMap(([k, val]) => (str(k, 60) && str(val, 1000) ? [[str(k, 60)!, str(val, 1000)!] as const] : []));
+    if (notes.length) out.notes = Object.fromEntries(notes);
+  }
+  for (const k of ["stack", "links"] as const) if (out[k] && !out[k]!.length) delete out[k];
+  return out;
+}
+
+function cleanShip(o: Record<string, unknown>): ShipOptions {
+  const m = o.method;
+  return { pr: o.pr === true, waitCi: o.waitCi === true, merge: o.merge === true, ...(m === "merge" || m === "squash" || m === "rebase" ? { method: m } : {}) };
+}
+
+/** A workflow as given (by the builder, an agent, the quick model): only its known fields, the right types. */
+export function cleanWorkflow(v: unknown): Workflow {
+  if (!v || typeof v !== "object" || Array.isArray(v)) throw bad("workflow");
+  const o = v as Record<string, unknown>;
+  if (!Array.isArray(o.stages)) throw bad("workflow");
+  const node = (n: unknown): WorkflowNode => {
+    if (!n || typeof n !== "object") throw bad("workflow");
+    const x = n as Record<string, unknown>;
+    const kind = WORKFLOW_NODE_KINDS.find((k) => k === x.kind);
+    if (!kind) throw bad("workflow");
+    const thinking = parseThinkingChoice(x.thinking);
+    const commands = Array.isArray(x.commands) ? x.commands.flatMap((c) => (str(c, 2000) ? [str(c, 2000)!] : [])).slice(0, 20) : undefined;
+    return {
+      id: String(x.id ?? "").trim(),
+      kind,
+      ...(str(x.title, 80) ? { title: str(x.title, 80) } : {}),
+      ...(str(x.agent, 80) ? { agent: str(x.agent, 80) } : {}),
+      ...(thinking ? { thinking } : {}),
+      ...(str(x.prompt, 8000) ? { prompt: str(x.prompt, 8000) } : {}),
+      ...(commands?.length ? { commands } : kind === "run" ? { commands: [] } : {}),
+      ...(x.allowFailure === true ? { allowFailure: true } : {}),
+      ...(str(x.onFail, 40) ? { onFail: str(x.onFail, 40) } : {}),
+      ...(str(x.machine, 80) ? { machine: str(x.machine, 80) } : {}),
+      ...(kind === "ship" && x.ship && typeof x.ship === "object" ? { ship: cleanShip(x.ship as Record<string, unknown>) } : {}),
+    };
+  };
+  const stages: WorkflowStage[] = o.stages.map((st) => {
+    if (!st || typeof st !== "object" || !Array.isArray((st as { nodes?: unknown }).nodes)) throw bad("workflow");
+    const x = st as Record<string, unknown>;
+    return { id: String(x.id ?? "").trim(), ...(str(x.title, 80) ? { title: str(x.title, 80) } : {}), nodes: (x.nodes as unknown[]).map(node) };
+  });
+  const rounds = Number(o.maxRounds ?? 3);
+  return {
+    id: typeof o.id === "string" ? o.id.trim() : "",
+    name: typeof o.name === "string" ? o.name.trim().slice(0, 80) : "",
+    ...(str(o.description, 2000) ? { description: str(o.description, 2000) } : {}),
+    stages,
+    maxRounds: Number.isFinite(rounds) ? rounds : 3,
+    ...(o.isDefault === true ? { isDefault: true } : {}),
+    ...(str(o.template, 40) ? { template: str(o.template, 40) } : {}),
+  };
+}
+
+const CYRILLIC_ID: Record<string, string> = {
+  а: "a", б: "b", в: "v", г: "g", д: "d", е: "e", ё: "e", ж: "zh", з: "z", и: "i", й: "y", к: "k", л: "l", м: "m", н: "n",
+  о: "o", п: "p", р: "r", с: "s", т: "t", у: "u", ф: "f", х: "h", ц: "ts", ч: "ch", ш: "sh", щ: "sch", ъ: "", ы: "y", ь: "",
+  э: "e", ю: "yu", я: "ya",
+};
+
+/** A workflow's id from its name ("Classic CI" → classic-ci), unique among `taken`. */
+export function workflowId(name: string, taken: string[]): string {
+  const base =
+    [...name.toLowerCase()]
+      .map((c) => CYRILLIC_ID[c] ?? c)
+      .join("")
+      .normalize("NFKD")
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 28)
+      .replace(/-+$/, "") || "workflow";
+  if (!taken.includes(base)) return base;
+  for (let i = 2; ; i++) if (!taken.includes(`${base}-${i}`)) return `${base}-${i}`;
+}
+
+/** Workflow problems in English, for an agent's tool result. */
+export function problemsText(problems: ReturnType<typeof validateWorkflow>): string {
+  const what: Record<string, string> = {
+    noStages: "it has no stages",
+    tooManyStages: "too many stages (at most {max})",
+    emptyStage: "a stage has no nodes",
+    tooManyNodes: "too many nodes in one stage (at most {max})",
+    badId: "an id is not 1–32 of a-z, 0-9 and -",
+    duplicateId: "an id is used twice",
+    twoWriters: "two nodes that change files (code/agent) in one stage",
+    alone: "a ship node needs a stage of its own",
+    twoShips: "a workflow ships once: one ship node at most",
+    machineNeedsRemote: "a node on another computer than the project's needs the repository's remote",
+    needsPr: "a ship node that waits for CI needs pr: true",
+    noRemote: "the repository has no remote: a ship node cannot open a PR or wait for CI (it can merge locally)",
+    noCommands: "a run node has no commands",
+    badOnFail: "onFail must name this or an earlier stage, or \"stop\"",
+    rounds: "maxRounds must be 1–{max}",
+    noName: "it has no name",
+  };
+  return problems
+    .map((p) => {
+      const where = [p.stage ? `stage ${p.stage}` : "", p.node ? `node ${p.node}` : ""].filter(Boolean).join(", ");
+      const say = (what[p.key] ?? p.key).replace(/\{(\w+)\}/g, (_, k) => String(p.params?.[k] ?? ""));
+      return `- ${where ? `${where}: ` : ""}${say}`;
+    })
+    .join("\n");
+}
 
 const bad = (field: string) => new LocalizedError("projects.bad", { field }, 400);
 
@@ -100,16 +278,24 @@ function cleanPatch(patch: Patch): Patch {
     if (!Number.isInteger(patch.maxParallel) || patch.maxParallel < 1 || patch.maxParallel > MAX_PARALLEL) throw bad("maxParallel");
     out.maxParallel = patch.maxParallel;
   }
+  if (patch.description !== undefined) {
+    if (typeof patch.description !== "string" || patch.description.length > 4000) throw bad("description");
+    out.description = patch.description.trim();
+  }
+  if (patch.meta !== undefined) out.meta = cleanMeta(patch.meta);
   return out;
 }
 
 export class Projects {
   private readonly h: ProjectHost;
   private readonly store: ProjectStore;
+  /** Where each project's pull requests go (projects/forges.ts). */
+  readonly forges: ProjectForges;
 
   constructor(h: ProjectHost) {
     this.h = h;
     this.store = new ProjectStore(h.db);
+    this.forges = new ProjectForges({ detect: (p) => this.detect(p), vaultFields: h.vaultFields });
   }
 
   get(id: string): Project | undefined {
@@ -145,15 +331,8 @@ export class Projects {
    * What making this folder a project would make, checked (the card shows it before anything is kept): its computer,
    * the repository's root there, the base branch and whether it has a remote.
    */
-  async inspect(o: { name: string; machine?: string; path: string }): Promise<{ name: string; machine: string; root: string; baseBranch: string; remote: boolean }> {
-    const name = String(o.name ?? "").trim();
-    if (!name) throw new LocalizedError("agents.folder.name", undefined, 400);
-    const asked = String(o.machine ?? "").trim() || "local";
-    const machine = this.h.resolve(asked);
-    if (!machine) throw new LocalizedError("agents.folder.computer", { computer: asked }, 400);
-    // Terminals and worktrees need a PTY and POSIX paths: not on Windows yet.
-    const windows = this.isLocal({ machine }) ? process.platform === "win32" : /windows/i.test(this.h.info(machine)?.os ?? "");
-    if (windows) throw new LocalizedError("projects.windows", { computer: this.computerName(machine) }, 400);
+  async inspect(o: { name?: string; machine?: string; path: string }): Promise<{ name: string; machine: string; root: string; baseBranch: string; remote: boolean }> {
+    const machine = this.machineFor(o.machine);
     let found: { root: string; baseBranch: string; remote: boolean };
     if (this.isLocal({ machine })) {
       const folder = this.checkLocal(o.path);
@@ -174,11 +353,146 @@ export class Projects {
     }
     const twin = this.list().find((p) => p.machine === machine && p.path === found.root);
     if (twin) throw new LocalizedError("projects.exists", { name: twin.name }, 409);
+    const name = String(o.name ?? "").trim() || basename(found.root);
     return { name: name.slice(0, 80), machine, root: found.root, baseBranch: found.baseBranch, remote: found.remote };
   }
 
-  async create(o: { name: string; machine?: string; path: string }): Promise<Project> {
-    const found = await this.inspect(o);
+  /** The computer a person or agent named, refused when unknown or (for projects) Windows. */
+  private machineFor(asked?: string): string {
+    const name = String(asked ?? "").trim() || "local";
+    const machine = this.h.resolve(name);
+    if (!machine) throw new LocalizedError("agents.folder.computer", { computer: name }, 400);
+    // Worktrees need POSIX paths: not on Windows yet.
+    const windows = this.isLocal({ machine }) ? process.platform === "win32" : /windows/i.test(this.h.info(machine)?.os ?? "");
+    if (windows) throw new LocalizedError("projects.windows", { computer: this.computerName(machine) }, 400);
+    return machine;
+  }
+
+  private older(machine: string): LocalizedError {
+    return new LocalizedError("projects.olderComputer", { computer: this.computerName(machine) }, 409);
+  }
+
+  /**
+   * The subfolders of one folder on a computer, for the person's picker (names and a "git repository" mark only; no
+   * agent tool reaches this). The hub's own computer starts at the home; a paired one lists only under its home.
+   */
+  async folders(o: { machine?: string; path?: string }): Promise<{ machine: string; path: string; parent?: string; entries: Array<{ name: string; path: string; repo: boolean; projectId?: string }> }> {
+    const machine = this.machineFor(o.machine);
+    const asked = String(o.path ?? "").trim();
+    let list: FolderList;
+    if (this.isLocal({ machine })) {
+      const home = this.h.home ?? homedir();
+      const path = expandHome(asked || home, home);
+      if (!isAbsolute(path)) throw new LocalizedError("agents.folder.relative", { path: asked }, 400);
+      try {
+        list = listFolders(path);
+      } catch {
+        throw new LocalizedError("agents.folder.missing", { path: asked || path }, 404);
+      }
+    } else {
+      try {
+        list = await this.h.call<FolderList>(machine, "repo.folders", asked ? { path: asked } : {}, 30_000);
+      } catch (e) {
+        if (isOld(e)) throw this.older(machine);
+        throw e;
+      }
+    }
+    const here = this.list().filter((p) => p.machine === machine);
+    const entries = list.entries.map((e) => {
+      const p = here.find((x) => x.path === e.path);
+      return { ...e, ...(p ? { projectId: p.id } : {}) };
+    });
+    return { machine, path: list.path, ...(list.parent ? { parent: list.parent } : {}), entries };
+  }
+
+  /** What adding this folder would do, checked on its computer; nothing changes there. */
+  async check(o: { machine?: string; path: string }, locale?: Locale): Promise<FolderCheck> {
+    const { error, ...c } = await this.examine(o);
+    // Why not, in the hub's language for the person (an agent's tool asks for English; create throws the error itself).
+    return (c.kind === "refused" && error ? { ...c, reason: locale ? tFor(locale)(error.key, error.params) : t(error.key, error.params) } : c) as FolderCheck;
+  }
+
+  private async examine(o: { machine?: string; path: string }): Promise<Checked> {
+    const asked = String(o.path ?? "").trim();
+    const refused = (machine: string, error: LocalizedError, path = asked): Checked => ({ machine, path, name: basename(path), kind: "refused", reason: error.message, error });
+    let machine: string;
+    try {
+      machine = this.machineFor(o.machine);
+    } catch (e) {
+      if (e instanceof LocalizedError && e.key === "projects.windows") return refused(String(o.machine ?? ""), e);
+      throw e;
+    }
+    const c = this.isLocal({ machine }) ? await this.examineHere(machine, asked, refused) : await this.examineThere(machine, asked, refused);
+    if (c.kind === "refused") return c;
+    const root = c.kind === "repo" ? c.root : c.path;
+    const p = this.list().find((x) => x.machine === machine && (within(root, x.path) || within(x.path, root)));
+    return p ? { ...c, project: { id: p.id, name: p.name } } : c;
+  }
+
+  private async examineHere(machine: string, asked: string, refused: (m: string, e: LocalizedError, path?: string) => Checked): Promise<Checked> {
+    const folder = checkLocalFolder(asked, { dataDir: this.h.dataDir, home: this.h.home });
+    if ("error" in folder) return refused(machine, new LocalizedError(`agents.folder.${folder.code}`, folder.params, 400));
+    const found = await repoDetect(folder.path).catch(() => undefined);
+    const target = found?.root ?? folder.path;
+    // The repository may start above the folder given: it has to pass the same checks.
+    if (found) {
+      const root = checkLocalFolder(found.root, { dataDir: this.h.dataDir, home: this.h.home });
+      if ("error" in root) return refused(machine, new LocalizedError(`agents.folder.${root.code}`, root.params, 400), found.root);
+    }
+    if (found && !found.empty) return { machine, path: folder.path, name: basename(target), kind: "repo", root: found.root, baseBranch: found.baseBranch };
+    return { machine, path: target, name: basename(target), kind: "init", preview: await folderPreview(target) };
+  }
+
+  private async examineThere(machine: string, asked: string, refused: (m: string, e: LocalizedError, path?: string) => Checked): Promise<Checked> {
+    let found: { root: string; baseBranch: string; empty?: boolean } | undefined;
+    let outside = false;
+    try {
+      found = await this.h.call(machine, "repo.detect", { path: asked }, 30_000);
+    } catch (e) {
+      const message = (e as Error).message;
+      if (/outside the allowed folders/i.test(message)) outside = true;
+      else if (/does not exist/i.test(message)) return refused(machine, new LocalizedError("agents.folder.missing", { path: asked }, 400));
+      else if (!/not a git repository/i.test(message)) throw e;
+    }
+    if (found && !found.empty) return { machine, path: asked, name: basename(found.root), kind: "repo", root: found.root, baseBranch: found.baseBranch };
+    let pv: { files: number; bytes: number; capped: boolean; path: string; repo: boolean };
+    try {
+      pv = await this.h.call(machine, "repo.preview", { path: found?.root ?? asked }, 60_000);
+    } catch (e) {
+      if (isOld(e)) return refused(machine, this.older(machine));
+      if (/outside/i.test((e as Error).message)) return refused(machine, new LocalizedError("agents.folder.wide", { path: asked }, 400));
+      throw e;
+    }
+    const preview = { files: pv.files, bytes: pv.bytes, capped: pv.capped };
+    const base = { machine, path: pv.path, name: basename(pv.path) };
+    if (!outside) return { ...base, kind: "init", preview };
+    // A daemon from before projectRepos cannot be asked: only its allowed folders.
+    const info = this.h.info(machine);
+    if (!info?.projectRepos || !this.h.setProjectRepo) return refused(machine, this.older(machine), pv.path);
+    const needsAllow = { computer: machine, allowed: info.allowedDirs ?? [] };
+    // Its base branch is read once the computer lets the hub in (create).
+    if (pv.repo) return { ...base, kind: "repo", root: pv.path, baseBranch: "", needsAllow };
+    return { ...base, kind: "init", preview, needsAllow };
+  }
+
+  /**
+   * A folder made a project. A folder outside what its paired computer allows is added there first, only with
+   * `allow` (the person's yes); a plain folder (or a repository without a commit) is made one, only with `init`.
+   */
+  async create(o: { name?: string; machine?: string; path: string; init?: boolean; allow?: boolean; agents?: string[] }): Promise<Project> {
+    const c = await this.examine(o);
+    if (c.kind === "refused") throw c.error!;
+    if (c.project) throw new LocalizedError("projects.exists", { name: c.project.name }, 409);
+    if (c.kind === "init" && !o.init) throw new LocalizedError("projects.notRepo", { path: o.path }, 400);
+    if (c.needsAllow) {
+      if (!o.allow) throw new LocalizedError("projects.needsAllow", { computer: this.computerName(c.machine), path: c.path }, 400);
+      await this.h.setProjectRepo!(c.machine, c.path, true);
+    }
+    if (c.kind === "init") {
+      if (this.isLocal({ machine: c.machine })) await initRepo(c.path);
+      else await this.h.call(c.machine, "repo.init", { path: c.path }, 120_000);
+    }
+    const found = await this.inspect({ ...(o.name ? { name: o.name } : {}), machine: c.machine, path: c.kind === "repo" ? c.root : c.path });
     const machine = found.machine;
     const name = found.name;
     const now = nowIso();
@@ -191,6 +505,7 @@ export class Projects {
       remote: found.remote,
       setup: [],
       run: {},
+      ...(o.agents?.length ? { agents: [...new Set(o.agents.filter(Boolean))] } : {}),
       maxParallel: DEFAULT_PARALLEL,
       createdAt: now,
       updatedAt: now,
@@ -215,8 +530,169 @@ export class Projects {
     const p = { ...this.must(id), ...cleanPatch(patch), updatedAt: nowIso() };
     if (p.lead === "") delete p.lead;
     if (p.instructions === "") delete p.instructions;
+    if (p.description === "") delete p.description;
+    if (p.meta && !Object.keys(p.meta).length) delete p.meta;
+    if (patch.meta !== undefined) this.forges.forget(id);
     this.store.put(p);
     return this.emit(p);
+  }
+
+  /** An agent may see and use the project: it is on the project's list, or the project has none (made before access). */
+  canUse(p: Pick<Project, "agents">, agentId: string): boolean {
+    return !p.agents?.length || p.agents.includes(agentId);
+  }
+
+  /**
+   * A workflow saved whole: checked (validateWorkflow), its id kept when it names one of the project's (else made from
+   * its name), and at most one default (the first saved is the default). Refused with the problems in English.
+   */
+  saveWorkflow(id: string, raw: unknown, o: { id?: string } = {}): Project {
+    const p = this.must(id);
+    const w = cleanWorkflow(raw);
+    // A node's computer by its id (a name is fine to give); the project's own is no computer of its own.
+    for (const n of w.stages.flatMap((s) => s.nodes)) {
+      if (!n.machine) continue;
+      if (!this.known(n.machine)) throw new LocalizedError("agents.folder.computer", { computer: n.machine }, 400);
+      const m = this.nodeMachine(p, n.machine);
+      if (m === p.machine) delete n.machine;
+      else n.machine = m;
+    }
+    const problems = validateWorkflow(w, { remote: p.remote, machine: p.machine });
+    if (problems.length) throw new LocalizedError("workflow.invalid", { problems: problemsText(problems) }, 400);
+    const list = [...(p.workflows ?? [])];
+    const wantId = o.id ?? w.id;
+    const at = wantId ? list.findIndex((x) => x.id === wantId) : -1;
+    if (o.id && at < 0) throw new LocalizedError("workflow.notFound", undefined, 404);
+    w.id = at >= 0 ? list[at].id : workflowId(w.name, list.map((x) => x.id));
+    if (at >= 0) list[at] = w;
+    else list.push(w);
+    if (w.isDefault) for (const x of list) if (x !== w) delete x.isDefault;
+    if (!list.some((x) => x.isDefault)) list[0].isDefault = true;
+    const next = { ...p, workflows: list.map((x) => (x.isDefault ? x : (({ isDefault: _, ...rest }) => rest)(x))), updatedAt: nowIso() };
+    this.store.put(next);
+    return this.emit(next);
+  }
+
+  deleteWorkflow(id: string, wid: string): Project {
+    const p = this.must(id);
+    const list = (p.workflows ?? []).filter((x) => x.id !== wid);
+    if (list.length === (p.workflows ?? []).length) throw new LocalizedError("workflow.notFound", undefined, 404);
+    if (list.length && !list.some((x) => x.isDefault)) list[0] = { ...list[0], isDefault: true };
+    const next: Project = { ...p, updatedAt: nowIso() };
+    if (list.length) next.workflows = list;
+    else delete next.workflows;
+    this.store.put(next);
+    return this.emit(next);
+  }
+
+  // ----- a workflow's steps on the project's computer (projects/workflow.ts) -----
+
+  private async there<T>(p: Project, local: () => Promise<T>, method: string, params: unknown, timeoutMs = 120_000): Promise<T> {
+    if (this.isLocal(p)) return local();
+    try {
+      return await this.h.call<T>(p.machine, method, params, timeoutMs);
+    } catch (e) {
+      if (isOld(e)) throw this.older(p.machine);
+      throw e;
+    }
+  }
+
+  /** A run node's commands (names from Project.run become their commands), in the worktree's sandbox, in order. */
+  async run(task: Pick<Task, "worktree">, p: Project, commands: string[]): Promise<CommandRun[]> {
+    const list = commands.map((c) => p.run[c] ?? c);
+    const worktree = task.worktree!;
+    const cache = cacheDir(worktree);
+    const local = this.isLocal(p);
+    if (!local) return (await this.there<{ results: CommandRun[] }>(p, async () => ({ results: [] }), "repo.run", { worktree, commands: list, allowWrite: [worktree, cache], env: cacheEnv(cache), timeoutMs: RUN_TIMEOUT_MS }, list.length * (RUN_TIMEOUT_MS + 60_000))).results;
+    mkdirSync(cache, { recursive: true });
+    const run = this.h.sandboxRun ?? (await import("@piomio/shared/sandbox-run")).sandboxRun;
+    const out: CommandRun[] = [];
+    for (const command of list) {
+      const r = await run({
+        command,
+        cwd: worktree,
+        allowWrite: [worktree, cache],
+        denyRead: privateDirs(this.h.home ?? homedir()),
+        ...(this.h.proxy?.() ? { proxy: this.h.proxy!() } : {}),
+        timeoutMs: RUN_TIMEOUT_MS,
+        env: cacheEnv(cache),
+      });
+      out.push({ command, code: r.code, output: tail(r.output, LOG_TAIL), timedOut: r.timedOut, violations: r.violations.slice(0, 10) });
+      if (r.code !== 0) break;
+    }
+    return out;
+  }
+
+  /** Tests and the hub's own wiring: the sandbox a run node uses on the hub's own computer. */
+  useSandbox(run: ProjectHost["sandboxRun"]): void {
+    this.h.sandboxRun = run;
+  }
+
+  async push(task: Pick<Task, "worktree" | "branch">, p: Project): Promise<void> {
+    const o = { worktree: task.worktree!, branch: task.branch! };
+    await this.there(p, () => repoPush(o), "repo.push", o);
+  }
+
+  /** Where the project's pull requests live (projects/forges.ts); one not supported yet is refused in the person's words. */
+  private forge(p: Project) {
+    return this.forges.of(p);
+  }
+
+  async prView(task: Pick<Task, "worktree">, p: Project, pr: string | number): Promise<PullRequest | undefined> {
+    const f = await this.forge(p);
+    const o = { worktree: task.worktree!, pr, forge: f.kind };
+    if (f.onHub || this.isLocal(p)) return f.prView(o);
+    return (await this.there<{ pr: PullRequest | null }>(p, async () => ({ pr: null }), "repo.prView", o)).pr ?? undefined;
+  }
+
+  async prCreate(task: Pick<Task, "worktree" | "branch">, p: Project, o: { title: string; body: string }): Promise<PullRequest & { created: boolean }> {
+    const f = await this.forge(p);
+    const a = { worktree: task.worktree!, base: p.baseBranch, branch: task.branch!, title: o.title, body: o.body, forge: f.kind };
+    if (f.onHub) return f.prCreate(a);
+    return this.there(p, () => f.prCreate(a), "repo.prCreate", a);
+  }
+
+  async prChecks(task: Pick<Task, "worktree">, p: Project, pr: number): Promise<{ checks: Check[]; none?: true }> {
+    const f = await this.forge(p);
+    const o = { worktree: task.worktree!, pr, forge: f.kind };
+    if (f.onHub) return f.prChecks(o);
+    return this.there(p, () => f.prChecks(o), "repo.prChecks", o);
+  }
+
+  async ciLog(task: Pick<Task, "worktree">, p: Project, runs: string[]): Promise<string> {
+    const f = await this.forge(p);
+    const o = { worktree: task.worktree!, runs, forge: f.kind };
+    if (f.onHub || this.isLocal(p)) return f.ciLog(o);
+    return (await this.there<{ log: string }>(p, async () => ({ log: "" }), "repo.ciLog", o, 300_000)).log;
+  }
+
+  async merge(task: Pick<Task, "worktree" | "branch">, p: Project, o: { method?: MergeMethod; pr?: number; head?: string; message?: string }): Promise<{ merged: true; commit?: string; already?: true }> {
+    const f = o.pr ? await this.forge(p) : undefined;
+    if (f?.onHub) return f.merge({ worktree: task.worktree!, pr: o.pr!, method: o.method ?? "squash", ...(o.head ? { head: o.head } : {}) });
+    const a = { repo: p.path, worktree: task.worktree!, branch: task.branch!, base: p.baseBranch, ...o, ...(f ? { forge: f.kind } : {}) };
+    return this.there(p, () => repoMerge(a), "repo.merge", a);
+  }
+
+  async deleteRemote(task: Pick<Task, "worktree" | "branch">, p: Project): Promise<void> {
+    const o = { worktree: task.worktree!, branch: task.branch! };
+    await this.there(p, () => deleteRemoteBranch(o), "repo.deleteRemote", o).catch(() => undefined);
+  }
+
+  async diff(task: Pick<Task, "worktree">, p: Project): Promise<{ stat: string; diff: string; head: string }> {
+    const o = { worktree: task.worktree!, base: p.baseBranch };
+    return this.there(p, () => repoDiff(o), "repo.diff", o);
+  }
+
+  async head(task: Pick<Task, "worktree">, p: Project): Promise<string> {
+    const o = { worktree: task.worktree! };
+    if (this.isLocal(p)) return repoHead(o.worktree);
+    return (await this.there<{ head: string }>(p, async () => ({ head: "" }), "repo.head", o)).head;
+  }
+
+  /** What the Info panel shows detected from the repository (its computer must be reachable). */
+  async detect(p: Project): Promise<RepoInfo> {
+    const o = { repo: p.path, base: p.baseBranch };
+    return this.there(p, () => repoInfo(o), "repo.info", o, 30_000);
   }
 
   /** The person said yes to this setup list: it runs in new worktrees until the list changes. */
@@ -292,20 +768,203 @@ export class Projects {
   }
 
   /** The task's worktree goes; its branch too when asked and merged. */
-  async removeWorktree(task: Pick<Task, "projectId" | "worktree" | "branch">, o: { deleteBranch: boolean }): Promise<void> {
+  async removeWorktree(task: Pick<Task, "projectId" | "worktree" | "branch">, o: { deleteBranch: boolean; force?: boolean }): Promise<void> {
     if (!task.projectId || !task.worktree || !task.branch) return;
     const p = this.must(task.projectId);
-    const rm = { repo: p.path, path: task.worktree, branch: task.branch, deleteBranch: o.deleteBranch };
+    const rm = { repo: p.path, path: task.worktree, branch: task.branch, deleteBranch: o.deleteBranch, ...(o.force ? { force: true } : {}) };
     if (this.isLocal(p)) await worktreeRemove(rm);
     else await this.h.call(p.machine, "repo.worktreeRemove", rm, 120_000);
   }
 
-  /** Commits the task's work on its branch (only `files`, when given). */
-  async commit(task: Pick<Task, "projectId" | "worktree">, message: string, files?: string[]): Promise<{ commit: string } | { nothing: true }> {
+  /** Commits the task's work on its branch (only `files`, when given). `at`: the project as seen on another computer (awayView). */
+  async commit(task: Pick<Task, "projectId" | "worktree">, message: string, files?: string[], at?: Project): Promise<{ commit: string } | { nothing: true }> {
     if (!task.projectId || !task.worktree) throw new LocalizedError("projects.notProjectTask", undefined, 400);
-    const p = this.must(task.projectId);
+    const p = at ?? this.must(task.projectId);
     const c = { worktree: task.worktree, message, ...(files?.length ? { files } : {}) };
     if (this.isLocal(p)) return repoCommit(c);
     return this.h.call(p.machine, "repo.commit", c, 120_000);
+  }
+
+  // ----- a workflow node on another computer than the project's (projects/workflow.ts) -----
+  // The code travels through the repository's remote: the hub keeps its own clone of the project on that computer
+  // (<root>/<project>/.mirror, beside the task worktrees there) and a worktree of it per task.
+
+  /** The computer a workflow node runs on: the one it names, else the project's (the hub's own as the project names it). */
+  nodeMachine(p: Project, machine?: string): string {
+    const asked = machine?.trim();
+    if (!asked) return p.machine;
+    const m = this.h.resolve(asked) ?? asked;
+    if (this.isLocal({ machine: m })) return this.isLocal(p) ? p.machine : this.h.here();
+    return m;
+  }
+
+  /** A computer the hub knows: its own, or a paired one. */
+  known(machine: string): boolean {
+    return this.isLocal({ machine }) || this.h.resolve(machine) !== undefined;
+  }
+
+  /** The computer can be asked now. */
+  online(machine: string): boolean {
+    return this.isLocal({ machine }) || (this.h.online?.(machine) ?? true);
+  }
+
+  computerOf(machine: string): string {
+    return this.computerName(machine);
+  }
+
+  private awayPaths(p: Project, taskId: string, machine: string): { mirror: string; worktree: string } {
+    const local = this.isLocal({ machine });
+    const workspacesRoot = local ? undefined : this.h.info(machine)?.workspacesRoot;
+    if (!local && !workspacesRoot) throw new LocalizedError("projects.noWorktreeRoot", { computer: this.computerName(machine) });
+    const worktree = worktreePath({ local, dataDir: this.h.dataDir, workspacesRoot, projectId: p.id, taskId });
+    return { worktree, mirror: mirrorPath(worktree) };
+  }
+
+  /** The project as seen on another computer: its repository there is the hub's own clone (a node's git steps go through it). */
+  awayView(p: Project, machine: string): Project {
+    if (machine === p.machine) return p;
+    return { ...p, machine, path: this.awayPaths(p, "-", machine).mirror };
+  }
+
+  /**
+   * The task's branch on another computer: the hub's own clone there (cloned once with the address of the project's
+   * remote, fetched after; that computer's own git sign-in) and the task's worktree of it at the branch's remote head.
+   * A new worktree gets the project's setup, as the task's first one did.
+   */
+  async awayPrepare(task: Pick<Task, "id" | "branch">, p: Project, machine: string): Promise<{ worktree: string; setupOutput?: string; setupProblem?: string }> {
+    const url = this.isLocal(p) ? await remoteUrl(p.path) : (await this.there<{ url: string }>(p, async () => ({ url: "" }), "repo.remoteUrl", { repo: p.path }, 30_000)).url;
+    const { mirror, worktree } = this.awayPaths(p, task.id, machine);
+    const view: Project = { ...p, machine, path: mirror };
+    const o = { mirror, url, worktree, branch: task.branch! };
+    const r = await this.there(view, () => awayWorktree(o), "repo.away", o, 30 * 60_000);
+    const s = r.created ? await this.setup(view, worktree) : undefined;
+    return { worktree, ...(s?.output ? { setupOutput: s.output } : {}), ...(s?.problem ? { setupProblem: s.problem } : {}) };
+  }
+
+  /** The project's own worktree of the task takes what a node on another computer pushed (fast-forward only). */
+  async catchUp(task: Pick<Task, "worktree" | "branch">, p: Project): Promise<void> {
+    const o = { worktree: task.worktree!, branch: task.branch! };
+    await this.there(p, () => worktreeCatchUp(o), "repo.catchUp", o, 10 * 60_000);
+  }
+
+  /** The task's worktree on another computer goes; the hub's clone there stays for the project's next tasks. */
+  async awayRemove(task: Pick<Task, "id" | "branch">, p: Project, machine: string, worktree: string): Promise<void> {
+    const o = { mirror: this.awayPaths(p, task.id, machine).mirror, worktree, branch: task.branch! };
+    await this.there({ ...p, machine }, () => awayRemove(o), "repo.awayRemove", o);
+  }
+
+  /** A task cannot start in a project in the archive. */
+  assertActive(p: Project): void {
+    if (p.archivedAt) throw new LocalizedError("projects.archived", { name: p.name }, 409);
+  }
+
+  private taskRows(projectId: string): TaskRow[] {
+    return this.h.db.prepare("select id, title, status, worktree, branch from tasks where project_id = ?").all(projectId) as unknown as TaskRow[];
+  }
+
+  private reachable(p: Project): boolean {
+    return this.isLocal(p) || (this.h.online?.(p.machine) ?? true);
+  }
+
+  /**
+   * What archiving with "also delete" would take: tasks still at work, the task worktrees, the task branches that
+   * still exist and how many of them hold work not merged into the base. `reachable`: the computer can be asked now.
+   */
+  async archiveSummary(id: string): Promise<{ atWork: number; worktrees: number; branches: number; unmerged: number; reachable: boolean }> {
+    const p = this.must(id);
+    const rows = this.taskRows(id);
+    const named = [...new Set(rows.flatMap((r) => (r.branch ? [r.branch] : [])))];
+    let reachable = this.reachable(p);
+    let branches = named.length;
+    let unmerged = 0;
+    if (reachable && named.length) {
+      try {
+        const st: Array<{ exists: boolean; merged: boolean }> = this.isLocal(p)
+          ? await branchesState(p.path, p.baseBranch, named)
+          : await this.h.call(p.machine, "repo.branches", { repo: p.path, base: p.baseBranch, branches: named }, 30_000);
+        branches = st.filter((b) => b.exists).length;
+        unmerged = st.filter((b) => b.exists && !b.merged).length;
+      } catch {
+        // The repository went away here (nothing left to count), or the computer cannot say (older or gone).
+        if (this.isLocal(p)) branches = 0;
+        else reachable = false;
+      }
+    }
+    return { atWork: rows.filter((r) => OPEN.has(r.status)).length, worktrees: rows.filter((r) => r.worktree).length, branches, unmerged, reachable };
+  }
+
+  /**
+   * The project leaves the list. Its unfinished tasks stop (their CLIs first). With `removeFiles`, what Piomio made
+   * for it goes too: each task's worktree and its piomio/… branch, merged or not; the repository itself never.
+   */
+  async archive(id: string, o: { removeFiles: boolean }): Promise<Project> {
+    const p = this.must(id);
+    if (o.removeFiles && !(await this.archiveSummary(id)).reachable) throw new LocalizedError("projects.offline", { computer: this.computerName(p.machine) }, 409);
+    // Archived first: no task starts in it while its work stops and its files go.
+    const now = nowIso();
+    const a = { ...p, archivedAt: p.archivedAt ?? now, updatedAt: now };
+    this.store.put(a);
+    this.emit(a);
+    await this.h.stopTasks?.(id);
+    if (o.removeFiles) {
+      const left = await this.removeFiles(a);
+      if (left.length) throw new LocalizedError("projects.filesLeft", { n: left.length }, 500);
+    }
+    return a;
+  }
+
+  restore(id: string): Project {
+    const p = this.must(id);
+    if (!p.archivedAt) return p;
+    const { archivedAt: _archivedAt, ...rest } = p;
+    const r = { ...rest, updatedAt: nowIso() };
+    this.store.put(r);
+    return this.emit(r);
+  }
+
+  /**
+   * An archived project goes for good: what Piomio made for it first (refused while its computer that still holds
+   * task worktrees is away), then the row; its tasks stay in the task history without a project. `forgetFolder`: a
+   * paired computer stops letting projects use the repository.
+   */
+  async delete(id: string, o: { forgetFolder: boolean }): Promise<void> {
+    const p = this.must(id);
+    if (!p.archivedAt) throw new LocalizedError("projects.notArchived", undefined, 409);
+    const reachable = this.reachable(p);
+    const offline = () => new LocalizedError("projects.offline", { computer: this.computerName(p.machine) }, 409);
+    const forget = o.forgetFolder && !this.isLocal(p) && (this.h.info(p.machine)?.projectRepos ?? []).includes(p.path);
+    if (!reachable && (forget || this.taskRows(id).some((r) => r.worktree))) throw offline();
+    // Best effort: a repository the person deleted or took back leaves nothing to keep the project for.
+    if (reachable) await this.removeFiles(p);
+    if (forget) await this.h.setProjectRepo!(p.machine, p.path, false);
+    this.h.db.prepare("update tasks set project_id = null, worktree = null where project_id = ?").run(id);
+    this.store.delete(id);
+    this.h.bus.emit("project.removed", { id });
+  }
+
+  /**
+   * Each task's worktree and branch, unmerged work included (the person ticked it, or deletes the project). A task copy
+   * on the hub's own computer that git cannot remove (its repository gone) is deleted as a folder. What could not go.
+   */
+  private async removeFiles(p: Project): Promise<string[]> {
+    const failed: string[] = [];
+    for (const r of this.taskRows(p.id)) {
+      if (!r.worktree && !r.branch) continue;
+      try {
+        const rm = { repo: p.path, path: r.worktree ?? this.where(r, p), branch: r.branch ?? branchFor(r), deleteBranch: !!r.branch, force: true };
+        if (this.isLocal(p)) await worktreeRemove(rm);
+        else await this.h.call(p.machine, "repo.worktreeRemove", rm, 120_000);
+        this.h.db.prepare("update tasks set worktree = null where id = ?").run(r.id);
+      } catch (e) {
+        const own = this.isLocal(p) ? this.where(r, p) : undefined;
+        if (own && (r.worktree ?? own) === own && !existsSync(p.path)) {
+          rmSync(own, { recursive: true, force: true });
+          this.h.db.prepare("update tasks set worktree = null where id = ?").run(r.id);
+          continue;
+        }
+        failed.push(`${r.id}: ${(e as Error).message}`);
+      }
+    }
+    return failed;
   }
 }
