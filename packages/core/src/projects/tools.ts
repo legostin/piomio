@@ -286,9 +286,22 @@ export function registerProjectTools(hub: Hub): void {
     if (!run || typeof run !== "object" || Array.isArray(run)) return {};
     return Object.fromEntries(Object.entries(run as Record<string, unknown>).map(([k, v]) => [k, String(v)]).filter(([k, v]) => p?.run[k] !== v));
   };
-  const updateCard = (p: Project | undefined, setup: unknown, run: unknown) => {
+  /** Changes that steer every later task of the project (who works on it, how, with which secret): the person's to make. */
+  const guardedChanges = (p: Project | undefined, patch: Record<string, any>) => {
+    const out: { agents?: string[]; instructions?: string; forgeToken?: string } = {};
+    if (Array.isArray(patch.agents) && JSON.stringify([...patch.agents].map(String).sort()) !== JSON.stringify([...(p?.agents ?? [])].sort())) out.agents = patch.agents.map(String);
+    if (typeof patch.instructions === "string" && patch.instructions.trim() !== (p?.instructions ?? "").trim()) out.instructions = patch.instructions.trim();
+    const token = patch.meta && typeof patch.meta === "object" ? patch.meta.forgeToken : undefined;
+    if (typeof token === "string" && token.trim() && token.trim() !== (p?.meta?.forgeToken ?? "")) out.forgeToken = token.trim();
+    return out;
+  };
+  const updateCard = (p: Project | undefined, setup: unknown, run: unknown, patch: Record<string, any> = {}) => {
     const tr = tFor(hubLocale());
     const lines: string[] = [];
+    const g = guardedChanges(p, patch);
+    if (g.agents) lines.push(tr("projects.agentsApproval", { name: p?.name ?? "?", agents: g.agents.length ? g.agents.map((a) => hub.agents.get(a)?.name ?? a).join(", ") : tr("projects.everyAgent") }));
+    if (g.instructions !== undefined) lines.push(tr("projects.instructionsApproval", { name: p?.name ?? "?", text: g.instructions || "—" }));
+    if (g.forgeToken) lines.push(tr("projects.forgeTokenApproval", { name: p?.name ?? "?", ref: g.forgeToken }));
     if (Array.isArray(setup) && setup.length) lines.push(tr("projects.setupApproval", { name: p?.name ?? "?", commands: setup.map(String).join("\n") }));
     const added = newRun(p, run);
     if (Object.keys(added).length) lines.push(tr("projects.runApproval", { name: p?.name ?? "?", commands: Object.entries(added).map(([k, v]) => `${k}: ${v}`).join("\n") }));
@@ -303,7 +316,7 @@ export function registerProjectTools(hub: Hub): void {
       description:
         "Change a project: its name, `description` (what it is, a few lines: every task of it reads it), `meta` (facts: version, repoUrl, stack, links [{label,url}], notes {key: text}, forge github|gitlab|bitbucket (detected from the remote when unset), forgeToken: for Bitbucket only, the vault reference of the person's Bitbucket token as vault://<id> (never the token itself; ask for a missing one with hub_secret_request); give the whole object), `setup` (commands run once in each new worktree before work, like [\"npm ci\"]; they run sandboxed: writing only in the worktree, network only to package registries), `run` (named commands like {\"dev\": \"npm run dev\"}), `instructions` every task of it gets, its `lead` agent, the `agents` that take its tasks, `maxParallel` (tasks at work at once, 1–10). " +
         "`instructions` are the project's working principles. `agents`: the agents with access (they see the project, its tasks and workflows, and start tasks; others get \"no such project\"). " +
-        "A new or changed setup list, and new or changed run commands, ask the person on a card showing the exact commands; the rest changes at once. Fields left out stay. Workflows change with project_workflow_save.",
+        "A new or changed setup list, new or changed run commands, who has access, the working principles and the forge token ask the person on a card (no card when you quote their own words asking for it in `asked`); the rest changes at once. Fields left out stay. Workflows change with project_workflow_save.",
       inputSchema: {
         type: "object",
         properties: {
@@ -317,6 +330,7 @@ export function registerProjectTools(hub: Hub): void {
           lead: { type: "string", description: "Agent id" },
           agents: { type: "array", items: { type: "string" }, description: "Agent ids" },
           maxParallel: { type: "number" },
+          asked: { type: "string", description: "The person's own words asking for this change, quoted exactly from their message" },
         },
         required: ["project"],
       },
@@ -324,7 +338,7 @@ export function registerProjectTools(hub: Hub): void {
     async (i, ctx) => {
       const p = projectFor(ctx, i.project);
       if (!p) return text(`No project “${i.project}”. See project_list.`, true);
-      const { project: _, ...patch } = i;
+      const { project: _, asked: words, ...patch } = i;
       const newSetup = Array.isArray(patch.setup) && JSON.stringify(patch.setup.map((c: unknown) => String(c).trim())) !== JSON.stringify(p.setup) && patch.setup.length > 0;
       const runAdded = Object.keys(newRun(p, patch.run)).length > 0;
       const save = () => {
@@ -332,8 +346,9 @@ export function registerProjectTools(hub: Hub): void {
         if (newSetup) now = hub.projects.approveSetup(now.id);
         return text(`Project “${now.name}” updated.${newSetup ? " Its setup runs in each new worktree from now on." : ""}\n${projectLine(hub, now)}`);
       };
-      if ((!newSetup && !runAdded) || ctx.approved) return save();
-      const c = await card(ctx, "project_update", i, updateCard(p, newSetup ? patch.setup : undefined, patch.run));
+      const guarded = Object.keys(guardedChanges(p, patch)).length > 0 && !personAsked(hub, ctx, words);
+      if ((!newSetup && !runAdded && !guarded) || ctx.approved) return save();
+      const c = await card(ctx, "project_update", i, updateCard(p, newSetup ? patch.setup : undefined, patch.run, patch));
       if (c.outcome === "approved") {
         let r: ToolResult;
         try {
@@ -347,7 +362,7 @@ export function registerProjectTools(hub: Hub): void {
       if (c.outcome === "timeout") return waits(c.id, "the change is saved");
       return text("The person declined: the project stays as it was. Ask what they want instead, if anything.", true);
     },
-    (i) => updateCard(hub.projects.find(String(i.project ?? "")), i.setup, i.run),
+    (i) => updateCard(hub.projects.find(String(i.project ?? "")), i.setup, i.run, i),
   );
 
   reg(

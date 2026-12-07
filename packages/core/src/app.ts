@@ -350,7 +350,7 @@ export class Hub {
       stopTasks: (projectId) => this.runner.stopProjectTasks(projectId),
       setProjectRepo: (machine, path, on) => this.machines.setProjectRepo(machine, path, on),
       // A forge's token (Bitbucket) is resolved here and used by the hub itself, never sent to a computer.
-      vaultFields: (id) => this.vault.access(id, { actor: "core:projects" }),
+      vaultFields: (id) => this.vault.access(id, { actor: "core:projects", domain: "api.bitbucket.org" }),
       // A setup reaches package registries only, through the egress proxy.
       proxy: () => `http://${(this.setupToken ??= this.egress.issueToken("project:setup", SETUP_EGRESS))}:x@127.0.0.1:${this.config.egressPort}`,
       // A hub install.sh put on a Linux server ships packaging/linux/sandbox.sh, which root runs once for its user.

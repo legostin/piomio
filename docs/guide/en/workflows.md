@@ -68,14 +68,14 @@ In the chat: "send the footer task back: the button should say Save", "skip the 
 
 ## Shipping
 
-The ship node works on the project's computer with the GitHub command line, `gh`, signed in with your own account there (`gh auth login`). If `gh` is not installed or not signed in, the node fails and says so. Pull requests work with GitHub for now.
+The ship node opens the pull request on the service your repository lives on: GitHub through `gh` and GitLab through `glab` on the project's computer, signed in with your own account there; Bitbucket from the hub with a token in the vault (see [Projects](projects.md#gitlab-and-bitbucket)). If something is missing, the node fails and says what to do.
 
 - It pushes the task's branch, opens a pull request with the task's goal and result, or reuses the one already open.
 - It waits for the pull request's checks, up to 90 minutes. Failing checks send the work back to the coder with the failing runs' log; the next pass pushes again to the same pull request. A pull request with no checks after 3 minutes counts as passed.
 - It merges the pull request (squash by default; merge or rebase if the workflow says so), only at the commit that passed. Then the task's branch and worktree are removed.
 - Without a remote it merges the branch into the base branch in your repository's folder. That folder must have the base branch checked out and no uncommitted changes, or the node fails and says why.
 
-A workflow you set up is your say-so for the push, pull request and merge in it. A task that read something from outside (a web page, an email, a webhook) asks on a card before it pushes or merges.
+A workflow you set up is your say-so for the push, pull request and merge in it. When the task's work read something from outside (a web page, an email, a webhook), in its own turns or in any of its reviews, the ship node asks on a card before it pushes or merges, and such work is not moved to another computer. Declining the card stops the task; **Retry** asks again. Agents send work back or retry a node when you ask; approving a gate, skipping a node or finishing the task they do only on your own words in the chat, and a delivery card only you answer.
 
 ## Where a node runs
 
