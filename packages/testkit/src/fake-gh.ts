@@ -23,6 +23,8 @@ export interface FakeGhPr {
   state: "OPEN" | "CLOSED" | "MERGED";
   mergedWith?: string;
   mergedAt?: string;
+  /** The repository it was opened in: its origin's folder name without `.git` (absent when that is "origin"). */
+  repo?: string;
 }
 
 export interface FakeGhState {
@@ -35,6 +37,13 @@ export interface FakeGhState {
   checksAt?: number;
   /** What `run view --log-failed` prints. */
   failLog?: string;
+  /** A check plan for the pull requests of one repository (by `FakeGhPr.repo`), used instead of `checks`. */
+  checksBy?: Record<string, FakeGhCheck[][]>;
+  checksAtBy?: Record<string, number>;
+  /** Merged pull requests' repositories (or "?"), in the order they merged. */
+  merges?: string[];
+  /** Repositories whose next merge is refused once. */
+  refuseMerge?: string[];
 }
 
 export interface FakeGh {
@@ -62,6 +71,11 @@ const out = (v) => { save(); process.stdout.write(typeof v === "string" ? v : JS
 const fail = (msg, code = 1) => { save(); process.stderr.write(msg + "\n"); process.exit(code); };
 if (s.auth === false) fail("To get started with GitHub CLI, please run:  gh auth login", 4);
 const flag = (n) => { const i = args.indexOf(n); return i >= 0 ? args[i + 1] : undefined; };
+// The repository gh runs in, by its origin's folder name ("origin.git" and none: unnamed).
+let repo;
+try { repo = execFileSync("git", ["remote", "get-url", "origin"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim().split(/[\\/:]/).pop().replace(/\.git$/, ""); } catch {}
+if (repo === "origin") repo = undefined;
+const mine = (p) => !repo || !p.repo || p.repo === repo;
 const view = (pr) => {
   let headRefOid;
   try { headRefOid = execFileSync("git", ["rev-parse", "refs/remotes/origin/" + pr.head], { encoding: "utf8" }).trim(); } catch {}
@@ -70,19 +84,22 @@ const view = (pr) => {
 const [a, b, c] = args;
 if (a === "pr" && b === "create") {
   const n = 41 + s.prs.length;
-  const pr = { number: n, url: "https://github.com/me/site/pull/" + n, head: flag("--head"), base: flag("--base"), title: flag("--title"), body: flag("--body"), state: "OPEN" };
+  const pr = { number: n, url: "https://github.com/me/" + (repo ?? "site") + "/pull/" + n, head: flag("--head"), base: flag("--base"), title: flag("--title"), body: flag("--body"), state: "OPEN", ...(repo ? { repo } : {}) };
   s.prs.push(pr);
   out(pr.url + "\n");
 }
 if (a === "pr" && b === "view") {
-  const pr = s.prs.find((p) => String(p.number) === c || p.head === c);
+  const pr = s.prs.find((p) => String(p.number) === c || (p.head === c && mine(p)));
   if (!pr) fail('no pull requests found for branch "' + c + '"');
   out(view(pr));
 }
 if (a === "pr" && b === "checks") {
-  const plan = s.checks ?? [[]];
-  const i = s.checksAt ?? 0;
-  s.checksAt = i + 1;
+  const owner = s.prs.find((p) => String(p.number) === c)?.repo;
+  const by = owner && s.checksBy?.[owner];
+  const plan = by || (s.checks ?? [[]]);
+  const i = by ? (s.checksAtBy?.[owner] ?? 0) : (s.checksAt ?? 0);
+  if (by) s.checksAtBy = { ...(s.checksAtBy ?? {}), [owner]: i + 1 };
+  else s.checksAt = i + 1;
   const now = plan[Math.min(i, plan.length - 1)];
   if (!now.length) fail("no checks reported on the 'x' branch");
   const failing = now.some((x) => x.bucket === "fail");
@@ -101,6 +118,11 @@ if (a === "pr" && b === "merge") {
   const pr = s.prs.find((p) => String(p.number) === c);
   if (!pr) fail("no pull request " + c);
   if (pr.state === "MERGED") fail("Pull request #" + c + " was already merged");
+  if (pr.repo && s.refuseMerge?.includes(pr.repo)) {
+    s.refuseMerge = s.refuseMerge.filter((x) => x !== pr.repo);
+    fail("Pull request #" + c + " is not mergeable: the merge commit cannot be cleanly created");
+  }
+  s.merges = [...(s.merges ?? []), pr.repo ?? "?"];
   pr.state = "MERGED";
   pr.mergedAt = new Date().toISOString();
   pr.mergedWith = args.find((x) => x === "--squash" || x === "--merge" || x === "--rebase");

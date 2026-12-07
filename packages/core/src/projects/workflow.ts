@@ -10,8 +10,8 @@
 // stage the branch is pushed from where the newest work is (`flow.head`) and fetched there (the hub's own clone of the
 // project on that computer, a worktree of it per task: `flow.away`); after it, what it made goes back the same way.
 
-import type { Approval, JobRun, JobStatus, Project, ShipOptions, ShipStep, ShipStepId, Task, ThinkingChoice, Workflow, WorkflowNode, WorkflowRun, WorkflowStage } from "@piomio/shared";
-import { nowIso, QUICK_WORKFLOW, reworkStage, shipDefaults, startRun, workflowFor } from "@piomio/shared";
+import type { Approval, JobRun, JobStatus, Project, ProjectRepo, ShipOptions, ShipStep, ShipStepId, Task, ThinkingChoice, Workflow, WorkflowNode, WorkflowRun, WorkflowStage } from "@piomio/shared";
+import { allRemote, nowIso, QUICK_WORKFLOW, reworkStage, shipDefaults, startRun, workflowFor } from "@piomio/shared";
 import { ghUnavailableReason, runIdsOf, type Check } from "@piomio/shared/repo-flow";
 import { checksUrl, forgeUnavailableReason, reviewLabel } from "@piomio/shared/forges";
 import { NOT_FAST_FORWARD } from "@piomio/shared/repo";
@@ -80,6 +80,8 @@ interface Outcome {
   verdict?: JobRun["verdict"];
 }
 
+/** A line about one of a project's repositories: "web: PR #41 merged". */
+const inRepo = (repo: string, what: string): string => t("workflow.ship.cardRepo", { repo, what });
 const firstLine = (s: string, n = 200): string => {
   const l = s.trim().split("\n").find((x) => x.trim())?.trim() ?? "";
   return l.length > n ? `${l.slice(0, n - 1)}…` : l;
@@ -496,7 +498,7 @@ export class WorkflowEngine {
       const targets = this.targets(p, nodes);
       const head = first.flow.head ?? p.machine;
       const pending = targets.filter((m) => m !== head || (m !== p.machine && !away[m]));
-      if (!p.remote) {
+      if (!allRemote(p)) {
         where = targets.find((m) => m !== p.machine) ?? head;
         throw new LocalizedError("workflow.away.needsRemote", { computer: projects.computerOf(where) });
       }
@@ -795,8 +797,10 @@ export class WorkflowEngine {
     // "changes": back to the coder whatever onFail says about red; "fail" and the rest go by onFail.
     const target = job.verdict === "changes" ? reworkStage(f.stages, f.at, { ...node, onFail: node.onFail === "stop" ? undefined : node.onFail }) : reworkStage(f.stages, f.at, node);
     const what = `${stageLabel(stage)}${stage.nodes.length > 1 ? ` / ${nodeLabel(node)}` : ""}`;
-    if (target === undefined || f.round >= f.maxRounds) {
-      const question = f.round >= f.maxRounds && target !== undefined ? t("workflow.roundsUsed", { stage: what, summary: job.summary ?? "", n: f.maxRounds }) : t("workflow.stopped", { stage: what, summary: job.summary ?? "" });
+    // Some of a project's repositories are merged already: no way back to the coder, the person says what next.
+    const partly = node.kind === "ship" && !!f.merged?.length;
+    if (target === undefined || f.round >= f.maxRounds || partly) {
+      const question = f.round >= f.maxRounds && target !== undefined && !partly ? t("workflow.roundsUsed", { stage: what, summary: job.summary ?? "", n: f.maxRounds }) : t("workflow.stopped", { stage: what, summary: job.summary ?? "" });
       f.stopped = question;
       const now = this.save(task, f, { status: "waiting_input", question });
       this.h.audit.append("core", "workflow.stop", task.id, { stage: stage.id, node: node.id });
@@ -934,7 +938,12 @@ export class WorkflowEngine {
       if (a && (a.status === "approved" || a.status === "executed")) approved = true;
       else if (a?.status === "pending") return void (await this.progress(taskId, n.id, attempt, { status: "waiting", summary: t("workflow.ship.waitsYes") }));
       else {
-        const what = [o.pr ? t("workflow.ship.step.pr") : "", o.waitCi && o.pr ? t("workflow.ship.step.ci") : "", o.merge ? (o.pr ? t("workflow.ship.step.merge") : t("workflow.ship.step.mergeLocal", { base: p.baseBranch })) : ""].filter(Boolean).join(", ");
+        const doing = (r: ProjectRepo) => {
+          const pr = o.pr && r.remote;
+          return [pr ? t("workflow.ship.step.pr") : "", o.waitCi && pr ? t("workflow.ship.step.ci") : "", o.merge ? (pr ? t("workflow.ship.step.merge") : t("workflow.ship.step.mergeLocal", { base: r.baseBranch })) : ""].filter(Boolean).join(", ") || t("workflow.ship.step.commit");
+        };
+        // A project of many repositories: what happens in each of the task's repositories.
+        const what = task.repos?.length ? this.h.projects()!.perRepo(task, p).map((x) => inRepo(x.r.path, doing(x.r))).join("; ") : doing({ path: ".", baseBranch: p.baseBranch, remote: p.remote });
         const card = this.h.approvals.create({
           sessionId: `flow:${task.id}`,
           conversationId: task.conversationId,
@@ -942,7 +951,7 @@ export class WorkflowEngine {
           agentId: task.agentId,
           tool: SHIP_CARD,
           input: { task: task.id, node: n.id, attempt },
-          summary: t("workflow.ship.card", { title: task.title, branch: task.branch ?? "", what: what || t("workflow.ship.step.commit") }),
+          summary: t("workflow.ship.card", { title: task.title, branch: task.branch ?? "", what }),
           effect: "external",
           tainted: true,
         });
@@ -955,6 +964,7 @@ export class WorkflowEngine {
     let at: ShipStepId = "commit";
     // Its git and forge steps run on its computer (another one than the project's: in the task's worktree there).
     const m = this.machineOf(p, n);
+    if (task.repos?.length) return this.shipRepos(taskId, n, attempt, o, steps, set, task, p, m);
     try {
       const v = this.view(task, p, m);
       await set("commit", { status: "running" });
@@ -1010,6 +1020,133 @@ export class WorkflowEngine {
       const why = this.why(e, p, { machine: m, branch: task.branch });
       await set(at, { status: "failed", summary: why });
       await this.done(taskId, n.id, attempt, { status: "failed", summary: why, log: (e as Error).message, steps: [...steps] });
+    }
+  }
+
+  /**
+   * Ship for a project of many repositories: what the task changed in each one is committed and pushed, a pull request
+   * opened in each (they name each other), their CI waited for one after the other, then each merged in the project's
+   * order (a repository without a remote merges locally). Once one merged, a failure stops and asks: what merged stays
+   * merged (`flow.merged`), and a retry goes on with the rest.
+   */
+  private async shipRepos(
+    taskId: string,
+    n: WorkflowNode,
+    attempt: number,
+    o: ShipOptions,
+    steps: ShipStep[],
+    set: (id: ShipStepId, s: Partial<ShipStep>, flowPatch?: Partial<WorkflowRun>) => Promise<boolean>,
+    task: Task,
+    p: Project,
+    m: string,
+  ): Promise<void> {
+    const projects = this.h.projects()!;
+    const merged = [...(task.flow?.merged ?? [])];
+    const prs = { ...(task.flow?.prs ?? {}) };
+    const links = () => Object.entries(prs).map(([path, pr]) => ({ label: inRepo(path, reviewLabel(pr)), url: pr.url }));
+    const finish = (out: Outcome) => this.done(taskId, n.id, attempt, { ...out, steps: [...steps], ...(Object.keys(prs).length ? { links: links() } : {}) });
+    let at: ShipStepId = "commit";
+    try {
+      const v = this.view(task, p, m);
+      await set("commit", { status: "running" });
+      const c = await projects.commit(v.task, `${task.title}\n\n${firstLine(task.result ?? "", 400)}`.trim(), undefined, v.p);
+      await set("commit", { status: "passed", summary: "nothing" in c ? t("workflow.ship.nothing") : (c.repos ?? []).map((x) => inRepo(x.path, t("workflow.ship.committed", { sha: x.commit.slice(0, 8) }))).join(" · ") });
+      // The repositories the task changed and that are not merged yet (a retry after a partial merge: the rest).
+      const changed = new Set((await projects.changed(v.task, v.p)).map((r) => r.path));
+      const targets = projects.perRepo(v.task, v.p).filter((x) => changed.has(x.r.path) && !merged.includes(x.r.path));
+      if (!targets.length) {
+        for (const s of steps) if (s.status === "pending") await set(s.id, { status: "skipped" });
+        return finish({ status: "passed", summary: merged.length ? inRepo(merged.join(", "), t("workflow.ship.ciMerged")) : t("workflow.ship.nothingChanged") });
+      }
+      const viaPr = (r: ProjectRepo) => !!o.pr && r.remote;
+      const withPr = targets.filter((x) => viaPr(x.r));
+      if ((o.pr || o.waitCi) && !withPr.length) throw new Error(t("workflow.ship.noRemoteRepos"));
+      const prLine = () => withPr.flatMap((x) => (prs[x.r.path] ? [inRepo(x.r.path, reviewLabel(prs[x.r.path]))] : [])).join(" · ");
+      if (o.pr) {
+        at = "push";
+        await set("push", { status: "running" });
+        for (const x of withPr) await projects.push(x.task, x.p);
+        await set("push", { status: "passed", summary: t("workflow.ship.pushed", { branch: task.branch ?? "" }) });
+        at = "pr";
+        await set("pr", { status: "running" });
+        const body = [task.goal.trim(), task.result?.trim() ? `---\n${head(task.result.trim(), 4000)}` : "", "_Made with Piomio._"].filter(Boolean).join("\n\n");
+        for (const x of withPr) {
+          const made = await projects.prCreate(x.task, x.p, { title: task.title, body });
+          prs[x.r.path] = { number: made.number, url: made.url };
+          await set("pr", { status: "running", summary: prLine() }, { prs: { ...prs } });
+        }
+        // The pull requests of one task name each other (for the reviewers: English).
+        if (withPr.length > 1)
+          for (const x of withPr) {
+            const others = withPr.filter((y) => y !== x).map((y) => `${y.r.path}: ${reviewLabel(prs[y.r.path])} ${prs[y.r.path].url}`);
+            await projects.prEdit(x.task, x.p, prs[x.r.path].number, `${body}\n\nTogether with: ${others.join(", ")}`);
+          }
+        await set("pr", { status: "passed", summary: prLine(), url: prs[withPr[0].r.path].url });
+      }
+      // The head each pull request's CI passed at: it merges at that one.
+      const heads: Record<string, string> = {};
+      if (o.pr && o.waitCi) {
+        at = "ci";
+        await set("ci", { status: "running", summary: t("workflow.ship.ciPending"), url: checksUrl(prs[withPr[0].r.path]) });
+        const passed: string[] = [];
+        for (const x of withPr) {
+          const pr = prs[x.r.path];
+          const ci = await this.waitCi(taskId, n.id, attempt, x.task, x.p, pr.number);
+          if (!ci) return; // stopped meanwhile
+          if (ci.head) heads[x.r.path] = ci.head;
+          if (ci.failed) {
+            const summary = t("workflow.ship.repoCi", { repo: x.r.path, summary: ci.summary });
+            await set("ci", { status: "failed", summary, url: checksUrl(pr) });
+            return finish({ status: "failed", summary, log: ci.log });
+          }
+          passed.push(inRepo(x.r.path, ci.summary));
+          await set("ci", { status: "running", summary: passed.join(" · ") });
+        }
+        await set("ci", { status: "passed", summary: passed.join(" · ") });
+      }
+      let summary = prLine() || steps[0].summary!;
+      if (o.merge) {
+        at = "merge";
+        await set("merge", { status: "running" });
+        const local = new Map(projects.perRepo(task, p).map((x) => [x.r.path, x]));
+        // Without a pull request a repository merges into the base of the project's own checkout: it catches up first.
+        const bare = targets.filter((x) => !viaPr(x.r));
+        if (bare.length && m !== p.machine) {
+          for (const x of bare) await projects.push(x.task, x.p);
+          await projects.catchUp(task, p);
+        }
+        const lines: string[] = [];
+        for (const x of targets) {
+          const pr = viaPr(x.r) ? prs[x.r.path] : undefined;
+          const here = local.get(x.r.path)!;
+          try {
+            await projects.merge(pr ? x.task : here.task, pr ? x.p : here.p, { method: o.method ?? "squash", ...(pr ? { pr: pr.number } : {}), ...(pr && heads[x.r.path] ? { head: heads[x.r.path] } : {}), message: task.title });
+          } catch (e) {
+            // Nothing merged yet: a failure like any other. Some merged: say what is where and stop.
+            if (!merged.length) throw e;
+            const left = targets.filter((y) => !merged.includes(y.r.path)).map((y) => y.r.path);
+            const partial = t("workflow.ship.partial", { merged: merged.join(", "), left: left.join(", "), why: this.why(e, p, { machine: m, branch: task.branch }) });
+            await set("merge", { status: "failed", summary: partial });
+            return finish({ status: "failed", summary: partial, log: (e as Error).message });
+          }
+          merged.push(x.r.path);
+          lines.push(inRepo(x.r.path, pr ? t("workflow.ship.merged", { pr: reviewLabel(pr) }) : t("workflow.ship.mergedLocal", { base: x.r.baseBranch })));
+          await set("merge", { status: "running", summary: lines.join(" · ") }, { merged: [...merged] });
+        }
+        summary = lines.join(" · ");
+        await set("merge", { status: "passed", summary });
+        // What Piomio made for the task goes once all of its work is in the bases.
+        for (const x of projects.perRepo(v.task, v.p)) if (prs[x.r.path]) await projects.deleteRemote(x.task, x.p);
+        await projects.removeWorktree(task, { deleteBranch: true, force: true }).then(
+          () => this.h.store.updateTask(task.id, { worktree: undefined }),
+          (e) => this.h.audit.append("core", "project.worktree.keep", task.id, { error: (e as Error).message }),
+        );
+      }
+      await finish({ status: "passed", summary });
+    } catch (e) {
+      const why = this.why(e, p, { machine: m, branch: task.branch });
+      await set(at, { status: "failed", summary: why });
+      await finish({ status: "failed", summary: why, log: (e as Error).message });
     }
   }
 

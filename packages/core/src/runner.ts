@@ -1511,8 +1511,10 @@ export class SessionRunner {
         if (!projects || !project) throw new LocalizedError("projects.notFound");
         projects.assertActive(project);
         const w = await projects.prepareWorktree(fresh, project);
-        Object.assign(fresh, { branch: w.branch, worktree: w.worktree });
-        this.d.store.updateTask(fresh.id, { branch: w.branch, worktree: w.worktree });
+        // A project of many repositories: the ones the task has a worktree of (its later steps go by these).
+        const made = { branch: w.branch, worktree: w.worktree, ...(w.repos ? { repos: w.repos } : {}) };
+        Object.assign(fresh, made);
+        this.d.store.updateTask(fresh.id, made);
         setupNote = w.setupOutput;
         // The project's computer cannot run the setup at all: the person reads why, and what to change there.
         if (w.setupProblem) this.d.store.addMessage({ conversationId: fresh.conversationId, role: "system", parts: [{ type: "error", message: w.setupProblem }], status: "complete", taskId: fresh.id });
