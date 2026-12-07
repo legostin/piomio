@@ -11,6 +11,7 @@ import { Button, cx, Input, Modal, Select, Spinner } from "../../components/ui";
 import { session } from "../../state/app";
 import { addProject, checkFolder, listFolders, type FolderList } from "../../state/projects";
 import { typeInChat } from "./type-in-chat";
+import { RepoList } from "./RepoList";
 import { t } from "../../i18n";
 
 const HERE = "local";
@@ -54,6 +55,8 @@ export function AddProjectSheet({ open, onClose, onNavigate }: { open: boolean; 
   const [check, setCheck] = useState<FolderCheck | null>(null);
   const [checking, setChecking] = useState(false);
   const [name, setName] = useState("");
+  // A folder of repositories: the order their work merges in (the person may change it).
+  const [order, setOrder] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const checkSeq = useRef(0);
@@ -70,6 +73,7 @@ export function AddProjectSheet({ open, onClose, onNavigate }: { open: boolean; 
         if (seq !== checkSeq.current) return;
         setCheck(c);
         setName(c.name);
+        setOrder(c.kind === "repos" ? c.repos.map((r) => r.path) : []);
       })
       .catch((e) => seq === checkSeq.current && setError(errorText(e)))
       .finally(() => seq === checkSeq.current && setChecking(false));
@@ -134,6 +138,7 @@ export function AddProjectSheet({ open, onClose, onNavigate }: { open: boolean; 
         ...(name.trim() && name.trim() !== check.name ? { name: name.trim() } : {}),
         init: check.kind === "init",
         allow: !!check.needsAllow,
+        ...(check.kind === "repos" ? { repos: order } : {}),
       });
       openProject(p.id);
     } catch (err) {
@@ -261,7 +266,7 @@ export function AddProjectSheet({ open, onClose, onNavigate }: { open: boolean; 
 
         <div className="min-h-[3.25rem] text-[13px] leading-relaxed" aria-live="polite">
           {checking && <span className="text-muted">{t("projects.add.checking")}</span>}
-          {!checking && check && <CheckLine check={check} here={check.path === list?.path} computer={computerName} name={name} onName={setName} />}
+          {!checking && check && <CheckLine check={check} here={check.path === list?.path} computer={computerName} name={name} onName={setName} order={order} onOrder={setOrder} />}
           {error && <div className="text-danger">{error}</div>}
         </div>
       </form>
@@ -270,7 +275,7 @@ export function AddProjectSheet({ open, onClose, onNavigate }: { open: boolean; 
 }
 
 /** `here`: the folder the picker is in, not one the person chose: a refusal there only asks to pick one. */
-function CheckLine({ check, here, computer, name, onName }: { check: FolderCheck; here: boolean; computer: string; name: string; onName: (v: string) => void }) {
+function CheckLine({ check, here, computer, name, onName, order, onOrder }: { check: FolderCheck; here: boolean; computer: string; name: string; onName: (v: string) => void; order: string[]; onOrder: (v: string[]) => void }) {
   if (check.kind === "refused") return here ? <div className="text-muted">{t("projects.add.pick")}</div> : <div className="text-danger">{check.reason}</div>;
   if (check.project) return <div className="text-muted">{t("projects.add.already", { name: check.project.name })}</div>;
   // A capped walk counted only part of the folder: both numbers are a floor.
@@ -284,6 +289,13 @@ function CheckLine({ check, here, computer, name, onName }: { check: FolderCheck
       </label>
       {check.kind === "repo" && check.baseBranch && <div className="text-muted">{t("projects.add.repoLine", { base: check.baseBranch })}</div>}
       {check.kind === "init" && <div className="text-muted">{t("projects.add.initLine", { files, size: capped ? t("projects.add.sizeAtLeast", { size: size(check.preview.bytes) }) : size(check.preview.bytes) })}</div>}
+      {check.kind === "repos" && (
+        <>
+          <div className="text-muted">{t("projects.add.reposLine", { n: check.repos.length })}</div>
+          <RepoList repos={order.flatMap((path) => check.repos.filter((r) => r.path === path))} onOrder={onOrder} />
+          {check.loose.length > 0 && <div className="text-[12px] text-muted">{t("projects.repos.loose", { files: check.loose.join(", ") })}</div>}
+        </>
+      )}
       {check.needsAllow && <div>{t("projects.add.allowLine", { computer, allowed: check.needsAllow.allowed.join(", ") || "—" })}</div>}
     </div>
   );
