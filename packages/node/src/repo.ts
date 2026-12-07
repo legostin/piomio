@@ -115,7 +115,8 @@ export class NodeRepo {
     peer.handle("repo.commit", async (p: any) => {
       if (typeof p?.message !== "string" || !p.message.trim() || p.message.length > 5000) throw new Error("repo.commit: bad message");
       const files = Array.isArray(p.files) ? p.files.filter((f: unknown): f is string => typeof f === "string" && !!f) : undefined;
-      return repoCommit({ worktree: this.worktree(p.worktree), message: p.message, ...(files?.length ? { files } : {}) });
+      const exclude = Array.isArray(p.exclude) ? p.exclude.filter((f: unknown): f is string => typeof f === "string" && !!f && !f.startsWith("-")) : undefined;
+      return repoCommit({ worktree: this.worktree(p.worktree), message: p.message, ...(files?.length ? { files } : {}), ...(exclude?.length ? { exclude } : {}) });
     });
     peer.handle("repo.status", async (p: any) => repoStatus(this.worktree(p?.worktree), p?.base === undefined ? undefined : ref(p.base)));
     // A workflow's steps (the hub's projects/workflow.ts): its commands in the sandbox, one after another, stopping at

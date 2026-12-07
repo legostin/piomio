@@ -189,9 +189,13 @@ export async function branchesState(repo: string, base: string, branches: string
   return out;
 }
 
-/** Commits what changed in the worktree (or only `files`) on its branch. */
-export async function repoCommit(o: { worktree: string; message: string; files?: string[] }): Promise<{ commit: string } | { nothing: true }> {
-  await git(o.worktree, o.files?.length ? ["add", "--", ...o.files] : ["add", "-A"]);
+/**
+ * Commits what changed in the worktree (or only `files`) on its branch. `exclude`: folders inside it that are other
+ * repositories' worktrees (a project of many with the folder itself a repository): never added, not even as a link.
+ */
+export async function repoCommit(o: { worktree: string; message: string; files?: string[]; exclude?: string[] }): Promise<{ commit: string } | { nothing: true }> {
+  const skip = (o.exclude ?? []).map((x) => `:(exclude,top)${x}`);
+  await git(o.worktree, o.files?.length ? ["add", "--", ...o.files] : ["add", "-A", "--", ".", ...skip]);
   const staged = await git(o.worktree, ["diff", "--cached", "--quiet"], { ok: [1] });
   if (staged.code === 0) return { nothing: true };
   await git(o.worktree, [...(await identity(o.worktree)), "commit", "--quiet", "--no-verify", "-m", o.message]);

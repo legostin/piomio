@@ -7,6 +7,7 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { MachineInfo, Project, Task, Workflow } from "@piomio/shared";
 import { RpcCodes } from "@piomio/shared";
+import { awayRemove, awayWorktree, remoteUrl } from "@piomio/shared/repo";
 import type { SandboxRunResult, SandboxRunSpec } from "@piomio/shared/sandbox-run";
 import { openDb } from "../src/db.ts";
 import { EventBus } from "../src/bus.ts";
@@ -184,6 +185,93 @@ describe("projects of many repositories: adding, order, rescan", () => {
     const many = join(s.root, "many");
     for (let i = 0; i < 51; i++) mkdirSync(join(many, `r${String(i).padStart(2, "0")}`, ".git"), { recursive: true });
     expect(await s.projects.check({ machine: "local", path: many })).toMatchObject({ kind: "refused", reason: expect.stringContaining("50") });
+  });
+});
+
+/** A folder `many` with repositories api and web, each with a bare origin. */
+function manyRepos(root: string): string {
+  const many = join(root, "many");
+  for (const n of ["api", "web"]) {
+    const d = gitRepo(join(many, n));
+    const origin = join(root, "origins", `${n}.git`);
+    mkdirSync(dirname(origin), { recursive: true });
+    git(root, "clone", "-q", "--bare", d, origin);
+    git(d, "remote", "add", "origin", origin);
+    git(d, "fetch", "-q", "origin");
+    git(d, "remote", "set-head", "origin", "main");
+  }
+  return many;
+}
+
+describe("projects of many repositories: a task's workspace", () => {
+  it("a task gets one workspace with a worktree per repository; changed and commit go per repository; removal takes all", async () => {
+    const s = setup();
+    const p = await s.projects.create({ machine: "local", path: manyRepos(s.root) });
+    expect(p.repos!.map((r) => r.path)).toEqual(["api", "web"]);
+    const t = task("t_many1", "Change both", p.id);
+    const w = await s.projects.prepareWorktree(t, p);
+    expect(w.repos).toEqual(["api", "web"]);
+    for (const n of ["api", "web"]) expect(git(join(w.worktree, n), "rev-parse", "--abbrev-ref", "HEAD")).toBe(w.branch);
+    const tw = { ...t, worktree: w.worktree, branch: w.branch, repos: w.repos };
+    expect(await s.projects.changed(tw, p)).toEqual([]);
+    writeFileSync(join(w.worktree, "web", "page.html"), "<p>hi</p>");
+    const c = await s.projects.commit(tw, "Web page");
+    expect("repos" in c && c.repos!.map((x) => x.path)).toEqual(["web"]);
+    expect((await s.projects.changed(tw, p)).map((r) => r.path)).toEqual(["web"]);
+    expect(await s.projects.commit(tw, "again")).toEqual({ nothing: true });
+    await s.projects.push(tw, p);
+    expect(git(join(s.root, "origins", "web.git"), "rev-parse", "--verify", `refs/heads/${w.branch}`)).toMatch(/^[0-9a-f]{40}$/);
+    await s.projects.removeWorktree(tw, { deleteBranch: true, force: true });
+    expect(existsSync(w.worktree)).toBe(false);
+    expect(git(join(s.root, "many", "web"), "branch", "--list", w.branch)).toBe("");
+  });
+
+  it("with the root a repository: files go to the longest matching repository, and the root never takes a nested one", async () => {
+    const s = setup();
+    writeFileSync(join(s.dir, "README.md"), "root\n"); // not ignored on purpose: the root's .gitignore does not list api
+    gitRepo(join(s.dir, "api"));
+    const p = await s.projects.create({ machine: "local", path: s.dir });
+    expect(p.repos!.map((r) => r.path)).toEqual([".", "api"]);
+    const t = task("t_many2", "Nested", p.id);
+    const w = await s.projects.prepareWorktree(t, p);
+    const tw = { ...t, worktree: w.worktree, branch: w.branch, repos: w.repos };
+    mkdirSync(join(w.worktree, "api", "src"));
+    writeFileSync(join(w.worktree, "api", "src", "x.ts"), "export {};\n");
+    writeFileSync(join(w.worktree, "top.txt"), "top\n");
+    const c = await s.projects.commit(tw, "Only api", ["api/src/x.ts"]);
+    expect("repos" in c && c.repos!.map((x) => x.path)).toEqual(["api"]);
+    expect(git(join(w.worktree, "api"), "show", "--name-only", "--format=", "HEAD")).toBe("src/x.ts");
+    const all = await s.projects.commit(tw, "The rest");
+    expect("repos" in all && all.repos!.map((x) => x.path)).toEqual(["."]);
+    // The root's commit holds top.txt and README, never the nested worktree as a gitlink.
+    expect(git(w.worktree, "ls-tree", "--name-only", "HEAD")).not.toMatch(/^api$/m);
+    expect(git(w.worktree, "ls-tree", "--name-only", "HEAD")).toMatch(/^top\.txt$/m);
+    await s.projects.removeWorktree(tw, { deleteBranch: false, force: true });
+    expect(existsSync(w.worktree)).toBe(false);
+  });
+
+  it("on another computer each repository is cloned beside the others and checked out in one workspace there", async () => {
+    const away = realpathSync(mkdtempSync(join(tmpdir(), "owl-away-")));
+    const s = setup({
+      info: { workspacesRoot: away },
+      call: async (_m, method, params) => {
+        if (method === "repo.remoteUrl") return { url: await remoteUrl(params.repo) };
+        if (method === "repo.away") return awayWorktree(params);
+        if (method === "repo.awayRemove") return awayRemove(params);
+        throw new Error(`unexpected ${method}`);
+      },
+    });
+    const p = await s.projects.create({ machine: "local", path: manyRepos(s.root) });
+    const t = task("t_many3", "Away", p.id);
+    const w = await s.projects.prepareWorktree(t, p);
+    const tw = { ...t, worktree: w.worktree, branch: w.branch, repos: w.repos };
+    await s.projects.push(tw, p);
+    const a = await s.projects.awayPrepare(tw, p, "mach_pc");
+    for (const n of ["api", "web"]) expect(git(join(a.worktree, n), "rev-parse", "--abbrev-ref", "HEAD")).toBe(w.branch);
+    const view = s.projects.awayView(p, "mach_pc");
+    expect(existsSync(join(s.projects.repoView(view, p.repos![0]).path, ".git"))).toBe(true);
+    await s.projects.awayRemove(tw, p, "mach_pc", a.worktree);
+    expect(existsSync(join(a.worktree, "api"))).toBe(false);
   });
 });
 
