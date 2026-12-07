@@ -802,6 +802,11 @@ export interface AgentDef {
   /** Tool name globs. ["*"] = all. */
   tools: string[];
   skills: string[];
+  /**
+   * How much the agent asks first: "default"; "strict" (every change asks); "unrestricted" (UNRESTRICTED_PROFILE: like
+   * a CLI's --dangerously-skip-permissions, nothing asks and nothing is sandboxed). Another name, from the agent's file,
+   * reads as "default".
+   */
   policyProfile: string;
   budget: { backgroundRunsPerDay: number; tokensPerDay?: number };
   prompt: string;
@@ -835,6 +840,15 @@ export interface AgentDef {
   /** Tool name globs that stay on the list at codeMode "first"; unset: browser_* and memory_*. */
   codeKeep?: string[];
 }
+
+/**
+ * The policy profile (AgentDef.policyProfile) of an agent nothing limits, the hub's --dangerously-skip-permissions: no
+ * approval card, no outside-content check or auto mode review for its tools, and on the hub's own computers its brains
+ * run with no sandbox, proxy or permission questions (BrainSessionOptions.unrestricted). The person's own "deny" rules,
+ * the agent's initiative, the cards that only the person answers (plugins, folders, deleting agents) and a paired
+ * computer's own policy still stand. Only the person turns it on: on the agent's page, or with a tap on a card.
+ */
+export const UNRESTRICTED_PROFILE = "unrestricted";
 
 /** One of an agent's project folders (AgentDef.folders). */
 export interface AgentFolder {
@@ -1069,6 +1083,14 @@ export interface BrainSessionOptions {
     /** Local sandbox routes these hosts to the authenticated hub proxy. ["*"] lets the hub ask about new hosts. */
     network?: { allowedDomains: string[] };
   };
+  /**
+   * Nothing limits the brain (an agent with UNRESTRICTED_PROFILE): no sandbox (`confine` is unset), its own tools run
+   * without asking (Claude Code's bypassPermissions, Codex's danger-full-access with approvals never, Kimi's yolo).
+   * `askTool`, when set, still gets what is for the person (Claude Code's questions and plans). A dialog's front desk
+   * stays one. Only computers that trust the hub with it honor it: the hub's own and a replica's own daemon; a paired
+   * computer's policy drops it (node brains.ts).
+   */
+  unrestricted?: boolean;
   /**
    * The hub's MCP tool a brain on a paired computer asks about what that computer's policy does not let it do by
    * itself, when the policy allows commands there (a node's Claude Code: Bash); auto mode or the person answers.

@@ -1,4 +1,5 @@
 import type { AgentDef, AgentFolder, Locale, Task, ThinkingPreset, WorkKind } from "@piomio/shared";
+import { UNRESTRICTED_PROFILE } from "@piomio/shared";
 import { folderLine } from "./agent-folders.ts";
 
 /** Language names for the system prompt (English, since prompts are English). */
@@ -287,14 +288,27 @@ export function buildSystemPrompt(c: PromptContext): string {
     );
   }
   if (c.task) lines.push(...(c.thread ? inAThread(c.thread) : IN_A_TASK));
-  if (!c.machine || c.machine.local) {
+  if (!c.background) {
+    lines.push(
+      "- How much you ask before acting is the person's choice: when they ask for it (\"stop asking me\", \"ask before every change\", \"no limits\"), change it with `hub_agent_access` (strict, default, unrestricted). Freeing you of limits waits for their tap on a card; never offer it on your own.",
+    );
+  }
+  // A paired computer's own policy still decides there (node brains.ts): only the hub's computers run it free.
+  const free = c.agent.policyProfile === UNRESTRICTED_PROFILE && (!c.machine || c.machine.local);
+  if (free) {
+    lines.push(
+      "- Nothing limits you: the person turned your limits off. Your shell and file tools run with no sandbox and no proxy, any host is open, and the hub asks nobody about your actions. That trust is theirs to give: do what they asked and nothing beyond it, and before something that cannot be undone and that they did not ask for (deleting their data, spending money, writing to people) ask them in your reply. Internet: `web_search`, `web_fetch`, the `browser_*` tools and your shell.",
+    );
+  } else if (!c.machine || c.machine.local) {
     lines.push(
       "- Internet: use `web_search`, `web_fetch` and the `browser_*` tools. Your shell's network goes through the hub's proxy: model APIs, package registries and GitHub are open, any other host is checked once per session (`hub_network_request` asks for one explicitly). A host inside the person's own network (an office or home server, a VPN: it resolves to a private address) is closed until they allow it: the hub shows them a card by itself when a tool or a command reaches for one, and `hub_network_request` asks outright; never send the person to a setting or name a settings key for it. If a command cannot reach 127.0.0.1:<port>, or the proxy answers \"cannot reach … the network, not a permission\", or a service's tools are missing or say it is reconnecting, call `hub_access` with `check: true` before you work around it or tell the person; never tell them a service needs a new sign-in unless `hub_access` or the service says so. For Git inside a sandbox use HTTPS (for example `git fetch https://github.com/owner/repo.git main`): ordinary SSH does not use the HTTP proxy and your SSH keys stay closed. Networked shell commands may need the hub's review even inside your folder. A worktree also writes its source repository's shared `.git`; creating one may need approval. If Git cannot traverse your folder's closed parent directories, use a task-specific temporary checkout/worktree, keeping the hub's data closed.",
     );
   }
   if (c.nativeSkills) {
     lines.push(
-      "- Your own shell and file tools work freely inside your folder; outside it, the user says yes to each step on a card in the chat, which shows your command's description. Write that description in the user's language, in plain words: what it does and why (\"See what loads the processor\"), never jargon. Commands that only report how the computer is doing (ps, top, vm_stat, df, sysctl) need no yes.",
+      free
+        ? "- Your own shell and file tools work anywhere on this computer without asking."
+        : "- Your own shell and file tools work freely inside your folder; outside it, the user says yes to each step on a card in the chat, which shows your command's description. Write that description in the user's language, in plain words: what it does and why (\"See what loads the processor\"), never jargon. Commands that only report how the computer is doing (ps, top, vm_stat, df, sysctl) need no yes.",
       "- What you make for the user (pictures, pages, documents, code) goes in your folder; in a task, in the task's own folder. Never put it on the Desktop, in Documents or anywhere else in the user's home unless they named that place: show it in the chat instead (`show_images` for pictures, `send_files` for documents and other files; the dialog that started a task can show the task's pictures and files too). Everything the person and you sent each other stays in your library: `library_find` finds it again.",
     );
   }

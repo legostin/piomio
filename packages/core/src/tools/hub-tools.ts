@@ -14,7 +14,7 @@
 
 import { isAbsolute, join, relative, resolve } from "node:path";
 import type { AgentDef, AgentDraft, AgentFolder, ComputerApp, IntegrationView, JsonSchema, Locale, MachineSettings, SpeechStatus, SpendPeriod, ToolCallContext, ToolDescriptor, ToolResult } from "@piomio/shared";
-import { AVATAR_COLORS, AVATAR_SHAPES, connectionToolPrefix, defaultAvatar, exactStarters, expandBrains, formatBrainRef, KEY_PROVIDERS, keyProvider, onMachines, parseAvatar, parseBrainRef, parseThinking, SPEND_PERIODS, STARTER_MAX_LENGTH, STARTERS_MAX } from "@piomio/shared";
+import { AVATAR_COLORS, AVATAR_SHAPES, connectionToolPrefix, defaultAvatar, exactStarters, expandBrains, formatBrainRef, KEY_PROVIDERS, keyProvider, onMachines, parseAvatar, parseBrainRef, parseThinking, SPEND_PERIODS, STARTER_MAX_LENGTH, STARTERS_MAX, UNRESTRICTED_PROFILE } from "@piomio/shared";
 import { normalizeSettings, SetupError } from "../machine-setup.ts";
 import { siteDomain, withApp } from "../secrets.ts";
 import type { Hub } from "../app.ts";
@@ -75,7 +75,7 @@ function isHubComputer(hub: Hub, name: string): boolean {
 /** Tools that only put a card in front of the user, who then decides: fine even after outside content was read. */
 const CARDS = new Set(["network_request", "secret_request", "plugin_setup", "agent_draft", "brain_login", "connect_device", "integration_connect"]);
 /** Tools that ask the person on a card of their own (what it installs, what it allows): no second card in front of it. */
-const OWN_CARD = new Set(["plugin_install", "permission_always", "skill_save", "agent_delete", "machine_commands", "agent_folder_add", "brain_connection_set", "secret_app"]);
+const OWN_CARD = new Set(["plugin_install", "permission_always", "skill_save", "agent_delete", "machine_commands", "agent_folder_add", "agent_access", "brain_connection_set", "secret_app"]);
 /** A change that only records the person's own no and gives the agent nothing: it runs after outside content too, with no card. */
 const NO_GUARD = new Set(["habit_dismiss"]);
 /**
@@ -112,6 +112,8 @@ export const HUB_TOOLS_FOR_EVERY_AGENT = [
   // Where the person keeps their projects is said to the agent that works on them.
   "hub_agent_folder_add",
   "hub_agent_folder_remove",
+  // How much it asks first is said to the agent itself; freeing it of limits waits for the person's tap.
+  "hub_agent_access",
 ];
 
 /** The person said "always" (or "don't ask") in their own words. */
@@ -661,6 +663,90 @@ export function registerHubTools(hub: Hub): void {
       return text("The person declined: the folder stays closed. Ask what they want instead, if anything.", true);
     },
     (i) => folderCard(hub.agents.get(String(i.agent ?? "")), i),
+  );
+
+  // ---------- how much an agent asks first (AgentDef.policyProfile) ----------
+
+  /** The access modes, from the most asked to the least: a step down the list widens what the agent does unasked. */
+  const ACCESS_MODES = ["strict", "default", UNRESTRICTED_PROFILE] as const;
+  /** An agent's mode as the list names it: a profile of another name (from its file) reads as "default". */
+  const accessMode = (a: AgentDef): (typeof ACCESS_MODES)[number] => (ACCESS_MODES as readonly string[]).includes(a.policyProfile) ? (a.policyProfile as (typeof ACCESS_MODES)[number]) : "default";
+  const accessCard = (a: AgentDef, mode: string): string =>
+    tFor(hubLocale())(mode === UNRESTRICTED_PROFILE ? "agents.accessUnrestricted" : "agents.accessDefault", { agent: agentName(a, hubLocale()) });
+
+  reg(
+    {
+      name: "agent_access",
+      effect: "local-write",
+      description:
+        "Change how much an agent asks before it acts, when the person asks for it. " +
+        '"strict": every change it makes asks first. "default": changes outside the hub ask, the rest goes ahead; its brains stay in their sandbox. ' +
+        `"${UNRESTRICTED_PROFILE}": nothing limits it, like a CLI's --dangerously-skip-permissions: no approval cards, no sandbox or network filter for its brains on the hub's computers (a paired computer's own policy still decides there); the person's own "never" rules, its initiative and the cards only the person answers (plugins, folders, deleting agents) still stand. ` +
+        "A mode that lets it do more unasked waits for the person's yes on a card; one that asks more takes effect at once. Turning the limits back stops what the agent runs without them. " +
+        "Never offer unrestricted on your own: only when the person asks for it. The default agent may pass agent to change a teammate.",
+      inputSchema: obj(
+        {
+          mode: { type: "string", enum: [...ACCESS_MODES], description: `strict, default or ${UNRESTRICTED_PROFILE}` },
+          agent: { type: "string", description: "Another agent's id (only the default agent); omit for yourself" },
+        },
+        ["mode"],
+      ),
+    },
+    async (i, ctx) => {
+      const agent = folderAgent(i, ctx);
+      if (typeof agent === "string") return text(agent.replace("folders", "access"), true);
+      const mode = String(i.mode ?? "");
+      if (!(ACCESS_MODES as readonly string[]).includes(mode)) return text(`mode is one of ${ACCESS_MODES.join(", ")}.`, true);
+      const was = accessMode(agent);
+      const name = agentName(agent, hubLocale());
+      if (was === mode && agent.policyProfile === mode) return text(`${name} is already ${mode}.`);
+      const save = (via: string): ToolResult => {
+        const now = hub.agents.get(agent.id);
+        if (!now) return text(`No agent ${agent.id}.`, true);
+        hub.saveAgent({ ...now, policyProfile: mode }, `agent:${ctx.agentId}`);
+        hub.audit.append(`agent:${ctx.agentId}`, "agent.access", agent.id, { mode, was, via });
+        const does = mode === UNRESTRICTED_PROFILE
+          ? "nothing limits it from its next turn: no cards, no sandbox on the hub's computers"
+          : mode === "strict" ? "every change it makes asks first" : "changes outside the hub ask; its brains stay in their sandbox";
+        return text(`${name} is ${mode} now: ${does}. Tell the person in a sentence.`);
+      };
+      // Asking more needs nobody's yes.
+      if (ACCESS_MODES.indexOf(mode as (typeof ACCESS_MODES)[number]) < ACCESS_MODES.indexOf(was)) return save("narrowed");
+      if (ctx.approved) return save("approved on its card");
+      const approval = hub.approvals.create({
+        sessionId: ctx.sessionId,
+        conversationId: ctx.conversationId,
+        taskId: ctx.taskId,
+        agentId: ctx.agentId,
+        tool: HUB_TOOL_PREFIX + "agent_access",
+        input: i,
+        summary: accessCard(agent, mode),
+        effect: "external",
+        tainted: ctx.tainted,
+      });
+      const outcome = await hub.approvals.wait(approval.id, hub.settings.get().approvalInlineWaitSec * 1000);
+      if (outcome === "approved") {
+        let r: ToolResult;
+        try {
+          r = save("approved on its card");
+        } catch (e: any) {
+          r = text(e?.message ?? String(e), true);
+        }
+        hub.approvals.markExecuted(approval.id, r);
+        return r;
+      }
+      if (outcome === "timeout") {
+        return text(
+          `The card waits for the person's tap (approvalId=${approval.id}): the mode changes only after it. Do not call again; end your turn ` +
+            "with a sentence that the card is there. When they tap, the hub changes it and tells you.",
+        );
+      }
+      return text(`The person declined: ${name} stays ${was}.`, true);
+    },
+    (i) => {
+      const a = hub.agents.get(String(i.agent ?? ""));
+      return a ? accessCard(a, String(i.mode ?? "")) : String(i.mode ?? "");
+    },
   );
 
   reg(

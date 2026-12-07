@@ -1564,6 +1564,8 @@ export default {
   "agentPage.toolsNone": "Nothing chosen yet: the agent still has all tools.",
   "agentPage.strict": "Strict mode",
   "agentPage.strictHint": "Every change it makes on the computer asks you first",
+  "agentPage.unrestricted": "No limits",
+  "agentPage.unrestrictedHint": "Like --dangerously-skip-permissions: no approval cards, no sandbox, no network filter. On this hub’s computers it runs any command, changes any file and opens any address without asking. Your “Always deny” rules still apply",
   "agentPage.profileNamed": "Policy profile: {name}",
   "agentProfile.title": "How I look",
   "agentProfile.hint": "Name and character: just tell me in the chat.",

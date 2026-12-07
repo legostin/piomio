@@ -16,6 +16,7 @@
     "types": ["vite/client"],
     "paths": {
       "@piomio/shared": ["./src/shared-types.ts"],
+      "@piomio/shared/types": ["../shared/src/types.ts"],
       "@piomio/shared/i18n": ["../shared/src/i18n.ts"],
       "@piomio/shared/avatar": ["../shared/src/avatar.ts"],
       "@piomio/shared/group": ["../shared/src/group.ts"],

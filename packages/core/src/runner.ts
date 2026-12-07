@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { isAbsolute, join, relative, sep } from "node:path";
 import type { AgentDef, Approval, BrainEvent, BrainSessionOptions, ImageItem, BrainTurn, Conversation, Machine, Message, MessagePart, Project, OutboundMedia, OutboundMessage, SecretRequest, Task, TaskStatus, ThinkingChoice, ToolResult, WorkKind, WorkRule } from "@piomio/shared";
-import { replyText, replyContext, bound, brainSpeed, brainsFor, expandBrains, formatBrainRef, goalLimit, GOAL_ROUNDS, newId, nowIso, onMachine, onMachines, parseBrainRef, resolveThinking, RpcCodes, RpcError, sameBrain, taskThinking, thinkingFor, truncate, workKind } from "@piomio/shared";
+import { replyText, replyContext, bound, brainSpeed, brainsFor, expandBrains, formatBrainRef, goalLimit, GOAL_ROUNDS, newId, nowIso, onMachine, onMachines, parseBrainRef, resolveThinking, RpcCodes, RpcError, sameBrain, taskThinking, thinkingFor, truncate, UNRESTRICTED_PROFILE, workKind } from "@piomio/shared";
 import { cardBrief, cardCaption } from "./cards.ts";
 import { MAX_SYNC_FILE_BYTES } from "@piomio/replica";
 import { confinement } from "./native-permissions.ts";
@@ -207,6 +207,8 @@ interface Live {
   /** The model and effort it thinks with now (the router's choice for its last turn). */
   model?: string;
   effort?: string;
+  /** Opened with nothing limiting its brain (BrainSessionOptions.unrestricted): see Runner.limitsBack. */
+  unrestricted?: boolean;
 }
 
 /** Before a message in a live session that the hub moved to another model (model-router.ts). */
@@ -488,6 +490,22 @@ export class SessionRunner {
     for (const w of this.wakes) clearTimeout(w);
     this.wakes.clear();
     await Promise.all([...this.live.keys()].map((id) => this.closeLive(id)));
+  }
+
+  /**
+   * The agent has limits again (it left UNRESTRICTED_PROFILE): its brains that run with none stop now. A turn in one is
+   * stopped as by the person's stop; an idle one closes. Their next turn opens a session with the limits (its stamp
+   * changed with the agent).
+   */
+  limitsBack(agentId: string): void {
+    for (const [id, l] of [...this.live]) {
+      if (!l.unrestricted) continue;
+      const row = this.d.store.getSession(id);
+      if (row && row.agentId !== agentId) continue;
+      const turn = row ? this.activeTurns.get(row.conversationId) : undefined;
+      if (turn && turn.row.id === id) this.interrupt(row!.conversationId);
+      else void this.closeLive(id);
+    }
   }
 
   /** Close a live brain session and revoke its egress grant. */
@@ -2845,9 +2863,11 @@ export class SessionRunner {
       thinking: { brain: this.d.brains.list().find((b) => b.ref === formatBrainRef(ref))?.label ?? formatBrainRef(ref), kind, ...thinking },
     });
 
+    // Nothing limits the agent (UNRESTRICTED_PROFILE): no sandbox, no proxy, nothing its brain asks about.
+    const free = agent.policyProfile === UNRESTRICTED_PROFILE;
     const env: Record<string, string> = {};
-    if (local) {
-      this.d.egress.revokeOwner(`brain:${row.id}`);
+    if (local) this.d.egress.revokeOwner(`brain:${row.id}`);
+    if (local && !free) {
       const proxyToken = this.d.egress.issueToken(`brain:${row.id}`, DEFAULT_BRAIN_EGRESS, { sessionId: row.id, conversationId: conv.id, agentId: agent.id, taskId: task?.id });
       const proxy = `http://${proxyToken}:x@127.0.0.1:${this.d.config.egressPort}`;
       Object.assign(env, { HTTPS_PROXY: proxy, HTTP_PROXY: proxy, https_proxy: proxy, http_proxy: proxy, NO_PROXY: "127.0.0.1,localhost,::1", no_proxy: "127.0.0.1,localhost,::1" });
@@ -2876,15 +2896,18 @@ export class SessionRunner {
       ...(warmable(conv, task) ? { keepWarm: true } : {}),
       ...(!task && !conv.taskId && conv.kind !== "task" ? { frontDesk: true } : {}),
       // The brain's own shell and file tools stay in its folder; the rest it asks for (native-permissions.ts).
-      ...(local && this.d.config.sandboxBrains
+      ...(local && this.d.config.sandboxBrains && !free
         ? { confine: {
             ...confinement(this.d.config.dataDir, workspace, local && ref.brainId === "claude-code" ? this.d.claudePluginDirs() : [], undefined, folderPaths.write, folderPaths.read),
             permissionTool: NATIVE_PERMISSION_TOOL,
             network: { allowedDomains: ["*"] },
           } }
         : {}),
-      // On a paired computer that allows commands, its brain asks the hub about them (auto mode, the person).
-      ...(!local ? { askTool: NATIVE_PERMISSION_TOOL } : {}),
+      // On a paired computer that allows commands, its brain asks the hub about them (auto mode, the person). With
+      // nothing limiting it, what it still asks is for the person (questions, plans), and a paired computer's own
+      // policy drops the flag (node brains.ts).
+      ...(!local || free ? { askTool: NATIVE_PERMISSION_TOOL } : {}),
+      ...(free ? { unrestricted: true } : {}),
       // What the person connected in the CLI itself and turned on for agents here (brain-connections.ts).
       ...(this.d.connections?.(formatBrainRef(ref)).length ? { connections: this.d.connections(formatBrainRef(ref)) } : {}),
       // A task keeps its whole history: its brain compacts it at the person's cap instead of near the model's limit.
@@ -2892,7 +2915,7 @@ export class SessionRunner {
     };
     const handle = await this.d.brains.create(formatBrainRef(ref), sessionOpts);
     const stamp = this.stampOf(agent, conv, kind, formatBrainRef(ref));
-    this.live.set(row.id, { handle, brainRef: formatBrainRef(ref), ...(!resume ? { newLife: true } : {}), ...(thinking.model ? { model: thinking.model } : {}), ...(thinking.effort ? { effort: thinking.effort } : {}) });
+    this.live.set(row.id, { handle, brainRef: formatBrainRef(ref), ...(free ? { unrestricted: true } : {}), ...(!resume ? { newLife: true } : {}), ...(thinking.model ? { model: thinking.model } : {}), ...(thinking.effort ? { effort: thinking.effort } : {}) });
     // Its life, kept with it (session-life.ts): the prompt it has from here on, and what it was opened with and told.
     // A conversation that starts here has no size until its brain says.
     if (kept === undefined) {

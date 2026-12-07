@@ -1,5 +1,5 @@
 // Scriptable brain for core integration tests.
-// "CALL <tool> <json>" calls a hub tool over MCP; "PICTURE <token>" shows a picture whose address it made; "LIMIT" makes brain `fake` hit its limit; "PROMPT?" echoes the instructions.
+// "CALL <tool> <json>" calls a hub tool over MCP; "PICTURE <token>" shows a picture whose address it made; "LIMIT" makes brain `fake` hit its limit; "PROMPT?" echoes the instructions; "LIMITS?" says what limits the session.
 // Group chats: "HANDOFF <id>" on the last line replies "over to @<id>"; "ECHO?" anywhere echoes the turn's "[...]" lines,
 // "WHOLE?" the whole of the turn's text;
 // "SLOW" at the end of the last line keeps the turn going until it is interrupted (or 5 s pass), "BRIEF" for 0.8 s
@@ -96,6 +96,12 @@ export default {
             }
             const turn = { ...raw, text: rest };
             if (turn.text.includes("USAGE_EVERY_TURN")) yield { type: "usage", inputTokens: 100, outputTokens: 10, costUsd: 0.01 };
+            // What limits the session: its sandbox, the unrestricted flag, who it asks, the hub's proxy.
+            if (lastLine(turn.text) === "LIMITS?") {
+              yield { type: "text", delta: `limits: ${JSON.stringify({ confine: !!o.confine, unrestricted: !!o.unrestricted, askTool: o.askTool ?? null, proxy: !!o.env.HTTPS_PROXY })}` };
+              yield { type: "done", resumeToken: `${id}-resume` };
+              return;
+            }
             if (lastLine(turn.text) === "SELF?") {
               yield { type: "text", delta: `${id} self: ${selves.get(o.sessionId) ?? "none"}` };
               yield { type: "done", resumeToken: `${id}-resume` };

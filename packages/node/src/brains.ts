@@ -127,6 +127,11 @@ export interface BrainHostOptions {
    * (for a brain, or for every one) leaves the session to this computer's policy alone.
    */
   confine?: (workspace: string, brainId: string) => BrainSessionOptions["confine"];
+  /**
+   * The hub may run a session here with nothing limiting it (BrainSessionOptions.unrestricted): only the hub's own
+   * computer, a replica's own daemon (core own-node.ts). Unset: this computer's policy stands and the flag is dropped.
+   */
+  trustUnrestricted?: boolean;
 }
 
 /** The person's files reach this machine with the hub's file sync, every few seconds: wait for them a little. */
@@ -341,6 +346,8 @@ export class BrainHost {
     let model = safeArg(opts.model, "model");
     if (allowed.length && !allowed.some((m) => m.id === model)) model = cheapestModel(allowed)?.id;
     if (this.keyMode(brainId)) Object.assign(env, this.keyEnv(brainId, opts.sessionId, model));
+    // Nothing limiting the session is the hub's to say only on a computer that trusts it with that.
+    const free = !!this.o.trustUnrestricted && opts.unrestricted === true;
     const local: BrainSessionOptions = {
       ...opts,
       model,
@@ -361,7 +368,9 @@ export class BrainHost {
       connections: this.connectionsAllowed(brainId) && Array.isArray(opts.connections) ? opts.connections.filter((n) => typeof n === "string" && n.length <= 200).slice(0, 100) : undefined,
       env,
       // This computer's own sandbox for the session, when the daemon keeps one (a hub replica's own daemon).
-      ...(this.o.confine ? { confine: this.o.confine(workspace, brainId) } : {}),
+      ...(this.o.confine && !free ? { confine: this.o.confine(workspace, brainId) } : {}),
+      // Elsewhere this computer's policy decides, whatever the hub asked for.
+      unrestricted: free || undefined,
     };
     const old = this.sessions.get(opts.sessionId);
     if (old) await Promise.resolve(old.session.close()).catch(() => {});

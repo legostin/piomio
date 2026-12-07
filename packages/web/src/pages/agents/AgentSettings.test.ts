@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import type { AgentDef } from "@piomio/shared";
 import { SkillsBlock } from "./AbilitiesTab";
-import { AccessView } from "./AccessTab";
+import { AccessView, profileFor } from "./AccessTab";
 import { AgentSettings, AgentSettingsView } from "./AgentSettings";
 import { CharacterView } from "./CharacterTab";
 import { OldModel } from "./ThinkingTab";
@@ -98,7 +98,7 @@ const skills = [
   { name: "audit", agents: ["leo"] },
 ];
 const block = (agent = { id: "smm", skills: ["*"] }) => renderToStaticMarkup(createElement(SkillsBlock, { agent, skills, names: { leo: "Leo", smm: "SMM" }, onHolders() {}, onOpenSkills() {} }));
-const access = (over: Partial<AgentDef>) => renderToStaticMarkup(createElement(AccessView, { agent: { ...leo, ...over }, onStrict() {}, folders: "FOLDERS" }));
+const access = (over: Partial<AgentDef>) => renderToStaticMarkup(createElement(AccessView, { agent: { ...leo, ...over }, onProfile() {}, folders: "FOLDERS" }));
 
 describe("the Abilities tab", () => {
   it("lists its own skills: one it shares can be taken away, one only it has goes to the team instead", () => {
@@ -130,5 +130,17 @@ describe("the Access tab", () => {
     expect(access({ policyProfile: "kiosk" })).toContain("Policy profile: kiosk");
     expect(access({ policyProfile: "kiosk" })).toMatch(/aria-checked="false"/);
     expect(access({})).toContain("FOLDERS");
+  });
+
+  it("no limits is a switch of its own, said in red while it is on", () => {
+    const on = access({ policyProfile: "unrestricted" });
+    expect(on.match(/aria-checked="true"/g)).toHaveLength(1);
+    expect(on).toContain("No limits");
+    expect(on).toContain("text-danger");
+    expect(on).not.toContain("Policy profile");
+    expect(access({ policyProfile: "default" })).not.toContain("text-danger");
+    expect(profileFor("unrestricted", true)).toBe("unrestricted");
+    expect(profileFor("unrestricted", false)).toBe("default");
+    expect(profileFor("strict", true)).toBe("strict");
   });
 });

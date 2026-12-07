@@ -117,6 +117,7 @@ export default defineConfig(({ mode }) => ({
   resolve: {
     // The browser-safe part of @piomio/shared, taken from this checkout (not whatever node_modules links to).
     alias: {
+      "@piomio/shared/types": resolve(import.meta.dirname, "../shared/src/types.ts"),
       "@piomio/shared/i18n": resolve(import.meta.dirname, "../shared/src/i18n.ts"),
       "@piomio/shared/avatar": resolve(import.meta.dirname, "../shared/src/avatar.ts"),
       "@piomio/shared/group": resolve(import.meta.dirname, "../shared/src/group.ts"),
