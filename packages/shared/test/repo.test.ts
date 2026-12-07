@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { branchesState, initRepo, repoCommit, repoDetect, repoStatus, worktreeAdd, worktreeRemove } from "../src/repo.ts";
+import { branchesState, initRepo, repoCommit, repoDetect, repoScan, repoStatus, worktreeAdd, worktreeRemove } from "../src/repo.ts";
 
 const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
 
@@ -158,5 +158,61 @@ describe("repo", () => {
     expect(git(r.dir, "branch", "--list", "piomio/b")).toBe("");
     git(r.dir, "merge", "-q", "--no-edit", "piomio/a");
     expect((await branchesState(r.dir, "main", ["piomio/a"]))[0]).toEqual({ branch: "piomio/a", exists: true, merged: true });
+  });
+});
+
+/** A repository with one commit at `dir` (made if missing). */
+function gitRepo(dir: string): string {
+  mkdirSync(dir, { recursive: true });
+  git(dir, "init", "-q", "-b", "main");
+  git(dir, "config", "user.email", "test@example.com");
+  git(dir, "config", "user.name", "Test");
+  writeFileSync(join(dir, "README.md"), "hello\n");
+  git(dir, "add", "-A");
+  git(dir, "commit", "-q", "-m", "first");
+  return dir;
+}
+
+describe("repoScan", () => {
+  it("finds nested repositories, the root first, and the loose files", async () => {
+    const top = realpathSync(mkdtempSync(join(tmpdir(), "owl-scan-")));
+    const dir = join(top, "dir");
+    mkdirSync(dir);
+    writeFileSync(join(dir, ".gitignore"), "api/\nweb/\nnode_modules/\ntools/\n");
+    gitRepo(dir);
+    gitRepo(join(dir, "api"));
+    gitRepo(join(dir, "web"));
+    gitRepo(join(dir, "node_modules", "x"));
+    gitRepo(join(dir, "web", "vendor", "lib"));
+    // A submodule or another worktree: its .git is a file.
+    mkdirSync(join(dir, "tools", "sub"), { recursive: true });
+    writeFileSync(join(dir, "tools", "sub", ".git"), "gitdir: /elsewhere\n");
+    const r = await repoScan(dir);
+    expect(r.repos.map((x) => x.path)).toEqual([".", "api", "web"]);
+    expect(r.repos[1]).toMatchObject({ root: join(dir, "api"), baseBranch: "main", remote: false, empty: false });
+    expect(r.loose).toEqual([]);
+
+    const outside = join(top, "outside");
+    gitRepo(join(outside, "b"));
+    gitRepo(join(outside, "a"));
+    writeFileSync(join(outside, "notes.txt"), "x");
+    mkdirSync(join(outside, ".hidden"));
+    const o = await repoScan(outside);
+    expect(o.repos.map((x) => x.path)).toEqual(["a", "b"]);
+    expect(o.loose).toEqual(["notes.txt"]);
+  });
+
+  it("stops at depth 3 and at max", async () => {
+    const top = realpathSync(mkdtempSync(join(tmpdir(), "owl-scan-")));
+    const deep = join(top, "deep");
+    gitRepo(join(deep, "1", "2", "3", "r"));
+    expect((await repoScan(deep)).repos).toEqual([]);
+    gitRepo(join(deep, "1", "2", "ok"));
+    expect((await repoScan(deep)).repos.map((x) => x.path)).toEqual(["1/2/ok"]);
+    const three = join(top, "three");
+    for (const n of ["a", "b", "c"]) gitRepo(join(three, n));
+    const w = await repoScan(three, { max: 2 });
+    expect(w.wide).toBe(true);
+    expect(w.repos).toHaveLength(2);
   });
 });

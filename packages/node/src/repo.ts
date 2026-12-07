@@ -6,7 +6,7 @@ import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { privateDirs } from "@piomio/shared/private-dirs";
-import { awayRemove, awayWorktree, branchesState, fetchableUrl, initRepo, remoteUrl, repoCommit, repoDetect, repoRoot, repoStatus, worktreeAdd, worktreeCatchUp, worktreeRemove } from "@piomio/shared/repo";
+import { awayRemove, awayWorktree, branchesState, fetchableUrl, initRepo, remoteUrl, repoCommit, repoDetect, repoRoot, repoScan, repoStatus, worktreeAdd, worktreeCatchUp, worktreeRemove } from "@piomio/shared/repo";
 import { folderPreview, listFolders } from "@piomio/shared/folders";
 import { deleteRemoteBranch, LOG_TAIL, repoDiff, repoHead, repoInfo, repoMerge, repoPush, tail } from "@piomio/shared/repo-flow";
 import { forgeFor } from "@piomio/shared/forges";
@@ -90,6 +90,7 @@ export class NodeRepo {
     peer.handle("sandbox.run", async (p: any) => this.sandbox(p));
     // Git for the hub's projects: a repository in the allowed folders, its worktrees only under <workspacesRoot>/projects.
     peer.handle("repo.detect", async (p: any) => repoDetect(this.repoPath(p?.path)));
+    peer.handle("repo.scan", async (p: any) => repoScan(this.repoPath(p?.path)));
     peer.handle("repo.worktreeAdd", async (p: any) => {
       await worktreeAdd({ repo: this.repoPath(p?.repo), path: this.worktree(p?.path), branch: ref(p?.branch, true), base: ref(p?.base) });
       return {};

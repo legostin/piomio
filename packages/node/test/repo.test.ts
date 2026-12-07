@@ -93,6 +93,21 @@ describe("node projects", () => {
 });
 
 describe("project repositories on a node", () => {
+  it("repo.scan lists the repositories in a folder it may read, and nothing outside", async () => {
+    const s = setup(false);
+    const code = realpathSync(join(s.root, "code"));
+    const git = (cwd: string, ...a: string[]) => execFileSync("git", a, { cwd, encoding: "utf8" }).trim();
+    for (const n of ["api", "web"]) {
+      const d = join(code, n);
+      mkdirSync(d);
+      git(d, "init", "-q", "-b", "main");
+      git(d, "-c", "user.email=t@example.com", "-c", "user.name=T", "commit", "-q", "--allow-empty", "-m", "first");
+    }
+    writeFileSync(join(code, "notes.txt"), "x");
+    await expect(s.peer.call("repo.scan", { path: code })).resolves.toMatchObject({ repos: [{ path: "api", baseBranch: "main" }, { path: "web" }], loose: ["notes.txt"] });
+    await expect(s.peer.call("repo.scan", { path: s.root })).rejects.toThrow(/outside the allowed folders/);
+  });
+
   const git = (cwd: string, ...a: string[]) => execFileSync("git", a, { cwd, encoding: "utf8" }).trim();
   it("a repository the person allowed for projects is usable; one outside both lists is not", async () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "owl-node-repos-")));
