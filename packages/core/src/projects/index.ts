@@ -300,6 +300,8 @@ export class Projects {
   private readonly store: ProjectStore;
   /** Where each project's pull requests go (projects/forges.ts). */
   readonly forges: ProjectForges;
+  /** The loose files each project of many repositories last showed at its folder (not kept across restarts). */
+  private readonly looseFiles = new Map<string, string[]>();
 
   constructor(h: ProjectHost) {
     this.h = h;
@@ -568,13 +570,20 @@ export class Projects {
       updatedAt: now,
     };
     this.store.put(p);
+    this.looseFiles.set(p.id, c.loose);
     return this.emit(p);
   }
 
   /** The repositories in the project's folder now, on its computer. */
   async scan(p: Project): Promise<{ repos: ProjectRepo[]; loose: string[] }> {
     const sc = this.isLocal(p) ? await repoScan(p.path) : await this.there<Scanned>(p, async () => ({ repos: [], loose: [] }), "repo.scan", { path: p.path }, 60_000);
+    this.looseFiles.set(p.id, sc.loose);
     return { repos: usable(sc), loose: sc.loose };
+  }
+
+  /** The loose files the project's last scan found at its folder (a task's start scans): for the task's prompt. */
+  loose(id: string): string[] | undefined {
+    return this.looseFiles.get(id);
   }
 
   /**
