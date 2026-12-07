@@ -25,7 +25,7 @@ Before anything asks you, the hub checks, in this order:
 3. [Auto mode](#auto-mode), if it is on.
 4. You, on an approval card.
 
-Local changes ask too when the agent's policy profile is `strict`, or when the conversation has read outside content and the change lasts (see [After outside content](#after-outside-content)). An agent with [**No limits**](agents.md#no-limits) asks nothing: only your rules that deny still stop it.
+Local changes ask too when the agent's policy profile is `strict`, or when the conversation has read outside content and the change lasts (see [After outside content](#after-outside-content)). An agent with [**No limits**](agents.md#no-limits) asks nothing: only your rules that deny still stop it, and the steps that are always yours (opening a kind of app on a Mac, letting a login into an app, Return in a terminal or a browser there) still ask.
 
 ## The approval card
 

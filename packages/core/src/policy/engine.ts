@@ -180,8 +180,9 @@ export function decide(p: PolicyInput, rules: Rule[], isKnownTarget: (t: string)
     return { decision: "deny", reason: t("policy.backgroundReadOnly") };
   }
 
-  // Nothing limits it (the person's choice on its page or card): no card, no outside-content check, no review.
-  if (p.profile === UNRESTRICTED_PROFILE) return { decision: "allow", reason: t("policy.unrestricted") };
+  // Nothing limits it (the person's choice on its page or card): no card, no outside-content check, no review. The
+  // tools no rule answers for still ask: each is a step only the person takes, whatever the agent's mode.
+  if (p.profile === UNRESTRICTED_PROFILE && !NO_RULE_TOOLS.has(tool.name)) return { decision: "allow", reason: t("policy.unrestricted") };
 
   // After outside content, a read that opens an address which may carry data out is reviewed like an action.
   if (p.egress && p.tainted && tool.effect !== "external") return allowedByRule() ?? { decision: "ask", reason: t("policy.taintedEgress", { host: p.egress }), egress: true };

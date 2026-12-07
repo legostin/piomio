@@ -196,7 +196,7 @@ describe("policy engine", () => {
       ];
       for (const o of origins) {
         const r = rule({ id: "x", ...o });
-        for (const over of [{}, { tainted: true }, { initiative: 2 as const }, { background: true, initiative: 2 as const }, { profile: "strict" }, { asked: true }]) {
+        for (const over of [{}, { tainted: true }, { initiative: 2 as const }, { background: true, initiative: 2 as const }, { profile: "strict" }, { profile: "unrestricted", initiative: 2 as const }, { asked: true }]) {
           const d = decide(call(over), [r, family], () => true);
           expect(d.decision, `${name} ${JSON.stringify(o)} ${JSON.stringify(over)}`).toBe("ask");
           expect(d.ruleId).toBeUndefined();
