@@ -13,6 +13,7 @@ import { EventBus } from "../src/bus.ts";
 import { Projects } from "../src/projects/index.ts";
 import { ProjectStore } from "../src/projects/store.ts";
 import { MAIN_TABLES } from "../src/cluster.ts";
+import { Store } from "../src/store.ts";
 
 const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
 
@@ -86,6 +87,24 @@ function setup(
 
 const task = (id: string, title: string, projectId: string): Task =>
   ({ id, title, goal: title, agentId: "dev", conversationId: "c", status: "running", createdBy: "agent", background: true, projectId }) as Task;
+
+describe("projects of many repositories: storage", () => {
+  it("a project's repositories and a task's repository list are kept", () => {
+    const db = openDb(":memory:");
+    const projectStore = new ProjectStore(db);
+    const now = new Date().toISOString();
+    const p: Project = { id: "prj_1", name: "Many", machine: "local", path: "/tmp/many", baseBranch: "main", remote: true, setup: [], run: {}, maxParallel: 3, createdAt: now, updatedAt: now, repos: [{ path: "api", baseBranch: "main", remote: true, forge: "github" }, { path: "web", baseBranch: "dev", remote: false }] };
+    projectStore.put(p);
+    expect(projectStore.get(p.id)!.repos).toEqual(p.repos);
+    projectStore.put({ ...p, repos: undefined });
+    expect(projectStore.get(p.id)!.repos).toBeUndefined();
+    const store = new Store(db, new EventBus());
+    const t = store.createTask({ agentId: "dev", title: "T", goal: "g", createdBy: "agent", background: true, projectId: p.id, repos: ["api"] } as never);
+    expect(store.getTask(t.id)!.repos).toEqual(["api"]);
+    store.updateTask(t.id, { repos: ["api", "web"] });
+    expect(store.getTask(t.id)!.repos).toEqual(["api", "web"]);
+  });
+});
 
 describe("Projects", () => {
   it("create refuses a non-repo and folders agent-folders refuses", async () => {
