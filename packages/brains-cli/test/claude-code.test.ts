@@ -463,6 +463,40 @@ describe("confined brains (BrainSessionOptions.confine)", () => {
     expect(plain).not.toContain("--permission-prompt-tool");
   });
 
+  it("unrestricted: Claude Code bypasses permissions with every tool and no sandbox; its questions still reach the person", async () => {
+    const stateDir = mkdtempSync(join(tmpdir(), "owl-cc-state-"));
+    // This computer's own list of allowed tools does not narrow it.
+    const provider = createClaudeCodeProvider({ command: () => fake, stateDir, allowedTools: () => ["Read"] });
+    const argsFile = join(mkdtempSync(join(tmpdir(), "owl-cc-args-")), "args.jsonl");
+    await collect((await provider.createSession(opts({ unrestricted: true, askTool: "native_permission", env: { FAKE_ARGS_FILE: argsFile } }))).send({ text: "hi" }));
+    const args = JSON.parse(readFileSync(argsFile, "utf8").trim().split("\n")[0]) as string[];
+    const after = (flag: string) => args[args.indexOf(flag) + 1];
+    expect(after("--permission-mode")).toBe("bypassPermissions");
+    expect(after("--permission-prompt-tool")).toBe("mcp__piomio__native_permission");
+    expect(after("--allowedTools").split(",")).toEqual(expect.arrayContaining(["Bash", "Write", "Edit", "WebFetch", "mcp__piomio"]));
+    expect(args).not.toContain("--settings");
+    // Confined wins: a session the hub sandboxes is never unrestricted.
+    const confinedFile = join(mkdtempSync(join(tmpdir(), "owl-cc-args-")), "args.jsonl");
+    await collect((await provider.createSession(opts({ unrestricted: true, confine, env: { FAKE_ARGS_FILE: confinedFile } }))).send({ text: "hi" }));
+    const c = JSON.parse(readFileSync(confinedFile, "utf8").trim().split("\n")[0]) as string[];
+    expect(c[c.indexOf("--permission-mode") + 1]).toBe("acceptEdits");
+    // A dialog's front desk still only looks.
+    const deskFile = join(mkdtempSync(join(tmpdir(), "owl-cc-args-")), "args.jsonl");
+    await collect((await provider.createSession(opts({ unrestricted: true, frontDesk: true, env: { FAKE_ARGS_FILE: deskFile } }))).send({ text: "hi" }));
+    const d = JSON.parse(readFileSync(deskFile, "utf8").trim().split("\n")[0]) as string[];
+    expect(d[d.indexOf("--disallowedTools") + 1].split(",")).toEqual(expect.arrayContaining(["Bash", "Write"]));
+  });
+
+  it("unrestricted: Codex runs with no sandbox and approvals never, whatever this computer's sandbox setting", async () => {
+    const stateDir = mkdtempSync(join(tmpdir(), "owl-cx-state-"));
+    const codex = createCodexProvider({ command: () => join(import.meta.dirname, "fixtures", "fake-codex.mjs"), stateDir, sandbox: () => "read-only" });
+    const file = join(mkdtempSync(join(tmpdir(), "owl-cx-args-")), "args.jsonl");
+    await collect((await codex.createSession(opts({ unrestricted: true, env: { FAKE_ARGS_FILE: file } }))).send({ text: "hi" }));
+    const started = JSON.parse(readFileSync(file, "utf8").trim().split("\n")[0]);
+    expect(started).toMatchObject({ approvalPolicy: "never", sandbox: "danger-full-access" });
+    expect(started.args.some((a: string) => a.startsWith("default_permissions"))).toBe(false);
+  });
+
   it("auto mode's reviewer is bare: no tools, no MCP server, its prompt alone, none of the person's settings, nothing kept", async () => {
     const stateDir = mkdtempSync(join(tmpdir(), "owl-cc-state-"));
     const provider = createClaudeCodeProvider({ command: () => fake, stateDir });

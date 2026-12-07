@@ -1,6 +1,6 @@
 // What "@piomio/shared" means to the web app's type checker (tsconfig "paths"): types only.
 // The package root also re-exports Node-only modules, so browser code takes runtime values from
-// "@piomio/shared/i18n", "@piomio/shared/avatar", "@piomio/shared/group", "@piomio/shared/thinking", "@piomio/shared/commands", "@piomio/shared/workflows" and "@piomio/shared/workflow-templates" and nothing else from the shared package.
+// "@piomio/shared/types" (its constants), "@piomio/shared/i18n", "@piomio/shared/avatar", "@piomio/shared/group", "@piomio/shared/thinking", "@piomio/shared/commands", "@piomio/shared/workflows" and "@piomio/shared/workflow-templates" and nothing else from the shared package.
 export type * from "../../shared/src/types.ts";
 export type * from "../../shared/src/i18n.ts";
 export type * from "../../shared/src/avatar.ts";

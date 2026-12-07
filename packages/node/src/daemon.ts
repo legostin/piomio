@@ -35,6 +35,8 @@ export interface NodeDaemonOptions {
   files?: boolean;
   /** Each brain session's sandbox on this computer (BrainHostOptions.confine). */
   confine?: BrainHostOptions["confine"];
+  /** The hub may run sessions here with nothing limiting them (BrainHostOptions.trustUnrestricted). */
+  trustUnrestricted?: boolean;
   /** The desktop app's computer-use link (default: the one in this process's environment, if the app gave one). */
   computer?: AppLink;
 }
@@ -61,7 +63,7 @@ export function createNodeDaemon(o: NodeDaemonOptions): NodeDaemon {
     (e) => o.log(`gateway: ${e?.message ?? e}`),
   );
   const brains = new BrainHost({
-    home: o.home, policy, gateway, hubUrl: config.hubUrl, bridgeCommand: o.bridgeCommand, log: o.log, userPath: o.userPath, confine: o.confine,
+    home: o.home, policy, gateway, hubUrl: config.hubUrl, bridgeCommand: o.bridgeCommand, log: o.log, userPath: o.userPath, confine: o.confine, trustUnrestricted: o.trustUnrestricted,
     // The person's files for a turn, straight from the hub, in the same pieces file sync reads them in.
     fetchFile: async (path, sha) => {
       const peer = service?.leaderPeer();

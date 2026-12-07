@@ -95,7 +95,7 @@ The same is on the **Agents** page: **Settings** → **Agents**. Each card shows
 - **Character**: **Prompt**, **Initiative** and, for an agent that works on its own, **Background runs per day**; **Triggers** leads to what starts it.
 - **Thinking**: **Where it thinks** and **How it thinks**, a preset for each kind of work: chats, tasks, channels and schedules.
 - **Abilities**: **Its own skills**, **Tools** (**All tools** or **Only chosen**) and **Code mode**.
-- **Access**: **Folders** and **Strict mode**, where every change the agent makes on the computer asks you first.
+- **Access**: **Folders**, **Strict mode**, where every change the agent makes on the computer asks you first, and **No limits** (see [No limits](#no-limits)).
 
 There is no Save button: a choice is saved when you make it, a text when you leave its field (Esc puts back what was there). **Change in the chat** at the top opens the agent's dialog instead.
 
@@ -112,6 +112,20 @@ Initiative says how much an agent does on its own, in background work: schedules
 What the hub enforces today: below **Acts**, a background run sees only tools that read, plus a few it always may use (notify you, memory, posting to a channel, pages). It proposes actions instead of taking them. A skill you taught it may still use the browser when it runs on a schedule.
 
 Each agent also has a daily budget of background runs (30 by default, 40 for the assistant). When it is used up, further runs that day fail and you get a notice.
+
+## No limits
+
+**No limits** on the agent's **Access** tab is Piomio's `--dangerously-skip-permissions`: the agent stops asking. You can also say it in the agent's chat ("work without limits", "stop asking me"): the agent shows a card, and the mode changes only when you tap yes.
+
+With no limits:
+
+- no approval cards and no auto mode review for its actions, also after it has read outside content;
+- on the hub's own computers its brains run without a sandbox and without the network filter: Claude Code with `bypassPermissions`, Codex with `danger-full-access` and no approvals, Kimi Code in `yolo` mode. They run any command, change any file your user can, and reach any address, your own network too;
+- the hub's own data and your credentials are no longer closed to it.
+
+What still stands: your rules that deny (**Always deny**), the agent's **Initiative** in background work, the cards that are always yours to answer (installing a plugin, opening a folder, deleting an agent), and the policy of a paired computer: there its brains work as that computer's owner allows. In a dialog the agent is still a front desk: commands and file changes go to tasks.
+
+Turn it on only for an agent you trust with your computer, and only on a computer whose data you can afford to lose. Turning it off works at once: what the agent runs without limits stops, and its next turn starts with them. To change the mode from the chat, agents use `hub_agent_access` (`strict`, `default`, `unrestricted`): asking more needs no card, asking less waits for your tap.
 
 ## Which brain answers
 

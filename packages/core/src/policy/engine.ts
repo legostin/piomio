@@ -1,7 +1,7 @@
 // Policy decisions for tool calls. Pure functions: easy to test, no I/O.
 
 import type { PolicyDecision, Rule, RuleCondition, ToolDescriptor } from "@piomio/shared";
-import { globToRegExp, hostMatches, hostOf } from "@piomio/shared";
+import { globToRegExp, hostMatches, hostOf, UNRESTRICTED_PROFILE } from "@piomio/shared";
 import { t } from "../i18n.ts";
 import { commandRule, simpleCommand } from "../native-permissions.ts";
 
@@ -168,6 +168,9 @@ export function decide(p: PolicyInput, rules: Rule[], isKnownTarget: (t: string)
   if (p.background && p.initiative < 2 && !(p.skillRun && skillRunAllows(rules, p.skill, tool.name, agentId, input)) && tool.effect !== "read" && !BACKGROUND_ALWAYS_ALLOWED.includes(tool.name)) {
     return { decision: "deny", reason: t("policy.backgroundReadOnly") };
   }
+
+  // Nothing limits it (the person's choice on its page or card): no card, no outside-content check, no review.
+  if (p.profile === UNRESTRICTED_PROFILE) return { decision: "allow", reason: t("policy.unrestricted") };
 
   // After outside content, a read that opens an address which may carry data out is reviewed like an action.
   if (p.egress && p.tainted && tool.effect !== "external") return allowedByRule() ?? { decision: "ask", reason: t("policy.taintedEgress", { host: p.egress }), egress: true };
