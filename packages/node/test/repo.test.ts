@@ -185,6 +185,18 @@ describe("a workflow's steps on a node", () => {
     return { code, wt, origin };
   }
 
+  it("repo.prEdit edits the pull request's description in a task's worktree only", async () => {
+    const s = setup(false);
+    const { wt } = await project(s);
+    await s.peer.call("repo.push", { worktree: wt, branch: "piomio/x-0003" });
+    const pr: any = await s.peer.call("repo.prCreate", { worktree: wt, base: "main", branch: "piomio/x-0003", title: "X", body: "first" });
+    await s.peer.call("repo.prEdit", { worktree: wt, pr: pr.number, body: "second" });
+    expect(gh.state().prs!.find((x) => x.number === pr.number)!.body).toBe("second");
+    await expect(s.peer.call("repo.prEdit", { worktree: "/etc", pr: pr.number, body: "x" })).rejects.toThrow();
+  // The fake's pull requests are shared by this file's tests: this one leaves none.
+    gh.set({ prs: [] });
+  });
+
   it("repo.run runs each command in the worktree's sandbox and stops at the first that fails", async () => {
     const s = setup(false);
     const wt = join(s.ws, "projects", "p1", "t1");

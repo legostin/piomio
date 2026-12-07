@@ -183,4 +183,9 @@ export async function prMerge(o: { worktree: string; pr: number; method: MergeMe
   throw new Error(`glab mr merge: merge request !${o.pr} is not merged yet; GitLab may merge it when its pipeline finishes`);
 }
 
-export const gitlab: Forge = { kind: "gitlab", prView, prCreate, prChecks, ciLog, merge: prMerge };
+/** The merge request's description becomes `body` (a raw field: "@…" is never read as a file). */
+export async function prEdit(o: { worktree: string; pr: number; body: string }): Promise<void> {
+  await api(o.worktree, `projects/:id/merge_requests/${Number(o.pr)}`, { method: "PUT", fields: { description: o.body.slice(0, 60_000) } });
+}
+
+export const gitlab: Forge = { kind: "gitlab", prView, prCreate, prChecks, ciLog, merge: prMerge, prEdit };

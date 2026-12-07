@@ -5,10 +5,10 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { fakeBitbucket, fakeGlab, type FakeBitbucket, type FakeGlab } from "@piomio/testkit";
+import { fakeBitbucket, fakeGh, fakeGlab, type FakeBitbucket, type FakeGlab } from "@piomio/testkit";
 import { worktreeAdd } from "../src/repo.ts";
 import { repoPush } from "../src/repo-flow.ts";
-import { runIdsOf } from "../src/forges/github.ts";
+import { github, runIdsOf } from "../src/forges/github.ts";
 import { gitlab } from "../src/forges/gitlab.ts";
 import { checksUrl, reviewLabel } from "../src/forges/index.ts";
 import { bitbucket, bitbucketRepoOf } from "../src/forges/bitbucket.ts";
@@ -249,5 +249,48 @@ describe("how a pull request is named and where its checks are", () => {
     expect(checksUrl(bb)).toBe("https://bitbucket.org/me/site/pull-requests/7");
     // Your own GitLab is told apart by the merge-request path, not the host.
     expect(reviewLabel({ number: 3, url: "https://git.example.com/a/b/-/merge_requests/3" })).toBe("MR !3");
+  });
+});
+
+describe("editing a pull request's description (the PRs of one task name each other)", () => {
+  it("GitHub: gh pr edit --body", async () => {
+    const gh = fakeGh();
+    const restore = gh.install();
+    try {
+      const { wt } = await pushedTask();
+      const pr = await github.prCreate({ worktree: wt, base: "main", branch: "piomio/fix-1", title: "Fix", body: "first" });
+      await github.prEdit({ worktree: wt, pr: pr.number, body: "first\n\nTogether with: web: PR #2" });
+      expect(gh.state().prs![0].body).toBe("first\n\nTogether with: web: PR #2");
+    } finally {
+      restore();
+    }
+  });
+
+  it("GitLab: the merge request's description through glab api PUT", async () => {
+    const glab = fakeGlab();
+    const restore = glab.install();
+    try {
+      const { wt } = await pushedTask();
+      const mr = await gitlab.prCreate({ worktree: wt, base: "main", branch: "piomio/fix-1", title: "Fix", body: "first" });
+      await gitlab.prEdit({ worktree: wt, pr: mr.number, body: "@/etc/passwd second" });
+      expect(glab.state().mrs![0].description).toBe("@/etc/passwd second");
+    } finally {
+      restore();
+    }
+  });
+
+  it("Bitbucket: PUT the pull request's description", async () => {
+    const api = await fakeBitbucket();
+    try {
+      const { wt, origin } = await pushedTask();
+      api.state.origin = origin;
+      const f = bitbucket({ repoUrl: "https://bitbucket.org/team/site", token: "bb-test-token", apiBase: api.url });
+      const pr = await f.prCreate({ worktree: wt, base: "main", branch: "piomio/fix-1", title: "Fix", body: "first" });
+      await f.prEdit({ worktree: wt, pr: pr.number, body: "second" });
+      expect(api.state.prs[0].description).toBe("second");
+      expect(api.state.requests.some((r) => r.method === "PUT" && r.authorized)).toBe(true);
+    } finally {
+      api.close();
+    }
   });
 });

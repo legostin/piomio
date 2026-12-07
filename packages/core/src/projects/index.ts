@@ -807,6 +807,14 @@ export class Projects {
     return this.there(p, () => f.prCreate(a), "repo.prCreate", a);
   }
 
+  /** The pull request's description becomes `body` (the pull requests of one task name each other). */
+  async prEdit(task: Pick<Task, "worktree">, p: Project, pr: number, body: string): Promise<void> {
+    const f = await this.forge(p);
+    const o = { worktree: task.worktree!, pr, body, forge: f.kind };
+    if (f.onHub) return f.prEdit(o);
+    await this.there(p, () => f.prEdit(o), "repo.prEdit", o);
+  }
+
   async prChecks(task: Pick<Task, "worktree">, p: Project, pr: number): Promise<{ checks: Check[]; none?: true }> {
     const f = await this.forge(p);
     const o = { worktree: task.worktree!, pr, forge: f.kind };

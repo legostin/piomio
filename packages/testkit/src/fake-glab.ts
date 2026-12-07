@@ -97,6 +97,12 @@ if (args[0] === "api") {
     out(view(mr, true));
   }
   if (path === "projects/:id/merge_requests" && method === "GET") out(s.mrs.filter((x) => !q.get("source_branch") || x.source_branch === q.get("source_branch")).reverse().map((x) => view(x, false)));
+  if ((m = /^projects\/:id\/merge_requests\/(\d+)$/.exec(path)) && method === "PUT") {
+    const mr = s.mrs.find((x) => String(x.iid) === m[1]);
+    if (!mr) fail("glab: 404 Not Found (HTTP 404)");
+    if (fields.description !== undefined) mr.description = fields.description;
+    out(view(mr, true));
+  }
   if ((m = /^projects\/:id\/merge_requests\/(\d+)$/.exec(path)) && method === "GET") {
     const mr = s.mrs.find((x) => String(x.iid) === m[1]);
     if (!mr) { save(); process.stdout.write('{"message":"404 Not found"}'); process.stderr.write("glab: 404 Not Found (HTTP 404)\n"); process.exit(1); }

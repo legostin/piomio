@@ -117,6 +117,13 @@ export async function fakeBitbucket(initial: Partial<FakeBitbucketState> = {}): 
       const list = s.prs.filter((p) => (!branch || p.source === branch) && (states.length ? states.includes(p.state) : p.state === "OPEN"));
       return json(res, 200, { values: list.reverse().map(prJson), pagelen: 50 });
     }
+    if ((m = /^\/pullrequests\/(\d+)$/.exec(rest)) && req.method === "PUT") {
+      const p = s.prs.find((x) => String(x.id) === m![1]);
+      if (!p) return json(res, 404, { type: "error", error: { message: "Not found" } });
+      const b = await bodyOf(req);
+      if (typeof b.description === "string") p.description = b.description;
+      return json(res, 200, prJson(p));
+    }
     if ((m = /^\/pullrequests\/(\d+)$/.exec(rest))) {
       const p = s.prs.find((x) => String(x.id) === m![1]);
       return p ? json(res, 200, prJson(p)) : json(res, 404, { type: "error", error: { message: "Not found" } });

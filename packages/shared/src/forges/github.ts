@@ -130,4 +130,9 @@ export async function prMerge(o: { worktree: string; pr: number; method: MergeMe
   return { merged: true };
 }
 
-export const github: Forge = { kind: "github", prView, prCreate, prChecks, ciLog, merge: prMerge };
+/** The pull request's description becomes `body`. */
+export async function prEdit(o: { worktree: string; pr: number; body: string }): Promise<void> {
+  await gh(o.worktree, ["pr", "edit", String(o.pr), "--body", o.body.slice(0, 60_000)]);
+}
+
+export const github: Forge = { kind: "github", prView, prCreate, prChecks, ciLog, merge: prMerge, prEdit };

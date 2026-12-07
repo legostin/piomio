@@ -196,5 +196,9 @@ export function bitbucket(o: BitbucketOptions): Forge {
     return fail(`bitbucket merge: pull request #${a.pr} is not merged yet`);
   }
 
-  return { kind: "bitbucket", onHub: true, prView, prCreate, prChecks, ciLog, merge };
+  async function prEdit(a: { worktree: string; pr: number; body: string }): Promise<void> {
+    await call("edit pull request", `/pullrequests/${Number(a.pr)}`, { method: "PUT", body: { description: a.body.slice(0, 60_000) } });
+  }
+
+  return { kind: "bitbucket", onHub: true, prView, prCreate, prChecks, ciLog, merge, prEdit };
 }

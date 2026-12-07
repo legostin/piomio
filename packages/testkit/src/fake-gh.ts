@@ -91,6 +91,12 @@ if (a === "pr" && b === "checks") {
   process.stdout.write(JSON.stringify(now));
   process.exit(failing ? 1 : pending ? 8 : 0);
 }
+if (a === "pr" && b === "edit") {
+  const pr = s.prs.find((p) => String(p.number) === c);
+  if (!pr) fail("no pull request " + c);
+  if (flag("--body") !== undefined) pr.body = flag("--body");
+  out(pr.url + "\n");
+}
 if (a === "pr" && b === "merge") {
   const pr = s.prs.find((p) => String(p.number) === c);
   if (!pr) fail("no pull request " + c);

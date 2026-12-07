@@ -151,6 +151,10 @@ export class NodeRepo {
     peer.handle("repo.prCreate", async (p: any) =>
       forge(p?.forge).prCreate({ worktree: this.worktree(p?.worktree), base: ref(p?.base), branch: ref(p?.branch, true), title: text(p?.title, 300, "title"), body: text(p?.body ?? "", 60_000, "body") }),
     );
+    peer.handle("repo.prEdit", async (p: any) => {
+      await forge(p?.forge).prEdit({ worktree: this.worktree(p?.worktree), pr: prNumber(p?.pr), body: text(p?.body ?? "", 60_000, "body") });
+      return { edited: true };
+    });
     peer.handle("repo.prChecks", async (p: any) => forge(p?.forge).prChecks({ worktree: this.worktree(p?.worktree), pr: prNumber(p?.pr) }));
     peer.handle("repo.ciLog", async (p: any) => ({
       log: await forge(p?.forge).ciLog({ worktree: this.worktree(p?.worktree), runs: (Array.isArray(p?.runs) ? p.runs : []).filter((r: unknown): r is string => typeof r === "string") }),

@@ -275,6 +275,16 @@ describe("projects of many repositories: a task's workspace", () => {
   });
 });
 
+describe("projects of many repositories: a pull request's description", () => {
+  it("prEdit goes to the repository's computer with its forge", async () => {
+    const s = setup();
+    const p = await s.projects.create({ name: "App", machine: "PC", path: "/home/me/code/app" });
+    const t = { ...task("t_e1", "Edit", p.id), worktree: "/home/me/piomio/projects/x/t_e1", branch: "piomio/edit-e1" };
+    await s.projects.prEdit(t, s.projects.update(p.id, { meta: { forge: "gitlab" } }), 7, "Together with: web: PR #2");
+    expect(s.calls.filter((c) => c.method === "repo.prEdit").map((c) => c.params)).toEqual([{ worktree: t.worktree, pr: 7, body: "Together with: web: PR #2", forge: "gitlab" }]);
+  });
+});
+
 describe("Projects", () => {
   it("create refuses a non-repo and folders agent-folders refuses", async () => {
     const s = setup();
