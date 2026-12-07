@@ -311,6 +311,27 @@ describe("projects of many repositories: a task's workspace", () => {
     expect(git(join(w.worktree, "api"), "show", "--name-only", "--format=", "HEAD")).toBe("y.ts");
   });
 
+  it("a repository inside another: the outer one's worktree comes first whatever the merge order, and never commits the inner one", async () => {
+    const s = setup();
+    const outer = join(s.root, "nest");
+    gitRepo(join(outer, "api"));
+    gitRepo(join(outer, "api", "lib"));
+    const c = await s.projects.check({ machine: "local", path: outer });
+    expect((c as { repos: Array<{ path: string }> }).repos.map((r) => r.path)).toEqual(["api", "api/lib"]);
+    const p = await s.projects.create({ machine: "local", path: outer, repos: ["api/lib", "api"] });
+    const t = task("t_nest", "Nested", p.id);
+    const w = await s.projects.prepareWorktree(t, p);
+    const tw = { ...t, worktree: w.worktree, branch: w.branch, repos: w.repos };
+    writeFileSync(join(w.worktree, "api", "a.ts"), "export {};\n");
+    writeFileSync(join(w.worktree, "api", "lib", "l.ts"), "export {};\n");
+    const all = await s.projects.commit(tw, "Work");
+    expect("repos" in all && all.repos!.map((x) => x.path).sort()).toEqual(["api", "api/lib"]);
+    expect(git(join(w.worktree, "api"), "show", "--name-only", "--format=", "HEAD")).toBe("a.ts");
+    expect(git(join(w.worktree, "api", "lib"), "show", "--name-only", "--format=", "HEAD")).toBe("l.ts");
+    await s.projects.removeWorktree(tw, { deleteBranch: true, force: true });
+    expect(existsSync(join(w.worktree, "api"))).toBe(false);
+  });
+
   it("on another computer each repository is cloned beside the others and checked out in one workspace there", async () => {
     const away = realpathSync(mkdtempSync(join(tmpdir(), "owl-away-")));
     const s = setup({
@@ -370,7 +391,7 @@ describe("projects of many repositories: what changed, on another computer", () 
     const a2 = await s.projects.awayPrepare(tw2, p, "mach_pc");
     writeFileSync(join(a2.worktree, "web", "w.txt"), "w\n");
     git(join(a2.worktree, "web"), "add", "-A");
-    git(join(a2.worktree, "web"), "commit", "-q", "-m", "web there");
+    git(join(a2.worktree, "web"), "-c", "user.email=t@e.st", "-c", "user.name=T", "commit", "-q", "-m", "web there");
     const view = s.projects.awayView(p, "mach_pc");
     expect((await s.projects.changed({ ...tw2, worktree: a2.worktree }, view)).map((r) => r.path)).toEqual(["web"]);
   });

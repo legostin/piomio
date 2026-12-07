@@ -296,6 +296,19 @@ function cleanPatch(patch: Patch): Patch {
   return out;
 }
 
+/** Repository paths' depth: the root "." first, a repository before the ones inside its folder. */
+const depth = (path: string): number => (path === "." ? 0 : path.split("/").length);
+
+/** `list` with each repository before the ones inside its folder (otherwise as given): the order worktrees and clones are made in. */
+function outerFirst<T>(list: T[], path: (x: T) => string): T[] {
+  return [...list].sort((a, b) => depth(path(a)) - depth(path(b)));
+}
+
+/** The other repositories' folders inside the repository at `at`, relative to it (never committed there). */
+function inside(paths: string[], at: string): string[] {
+  return paths.flatMap((x) => (x === at ? [] : at === "." ? [x] : x.startsWith(`${at}/`) ? [x.slice(at.length + 1)] : []));
+}
+
 export class Projects {
   private readonly h: ProjectHost;
   private readonly store: ProjectStore;
@@ -787,11 +800,6 @@ export class Projects {
     return list.map((r) => ({ r, task: { ...task, ...(task.worktree ? { worktree: r.path === "." ? task.worktree : join(task.worktree, r.path) } : {}) }, p: this.repoView(p, r) }));
   }
 
-  /** The other repositories' folders inside the root repository's worktree (never committed there). */
-  private nested(task: Pick<Task, "repos">, p: Project): string[] {
-    if (!p.repos?.some((r) => r.path === ".")) return [];
-    return this.perRepo({ repos: task.repos }, p).flatMap((v) => (v.r.path === "." ? [] : [v.r.path]));
-  }
 
   /** The repositories whose task branch has commits its base has not (a single-repository project: always its one). */
   async changed(task: Pick<Task, "worktree" | "branch" | "repos">, p: Project): Promise<ProjectRepo[]> {
@@ -908,11 +916,11 @@ export class Projects {
   async prepareWorktree(task: Pick<Task, "id" | "title">, p: Project): Promise<{ worktree: string; branch: string; repos?: string[]; setupOutput?: string; setupProblem?: string }> {
     const worktree = this.where(task, p);
     const branch = branchFor(task);
-    // A project of many: the root repository first (its worktree is the workspace), the others inside it.
-    const repos = reposOf(p);
+    // A project of many: the root repository first (its worktree is the workspace), each one before those inside it.
+    const repos = outerFirst(reposOf(p), (r) => r.path);
     const made: Array<{ repo: string; path: string }> = [];
     try {
-      for (const r of [...repos].sort((a, b) => (a.path === "." ? -1 : b.path === "." ? 1 : 0))) {
+      for (const r of repos) {
         const v = this.repoView(p, r);
         const add = { repo: v.path, path: r.path === "." ? worktree : join(worktree, r.path), branch, base: r.baseBranch };
         if (this.isLocal(p)) await worktreeAdd(add);
@@ -975,7 +983,7 @@ export class Projects {
     if (!task.projectId || !task.worktree || !task.branch) return;
     const p = this.must(task.projectId);
     // The nested repositories' worktrees first: the root's (the workspace itself) goes last.
-    for (const v of this.perRepo(task, p).reverse()) {
+    for (const v of outerFirst(this.perRepo(task, p), (v) => v.r.path).reverse()) {
       const rm = { repo: v.p.path, path: v.task.worktree!, branch: task.branch, deleteBranch: o.deleteBranch, ...(o.force ? { force: true } : {}) };
       if (this.isLocal(p)) await worktreeRemove(rm);
       else await this.h.call(p.machine, "repo.worktreeRemove", rm, 120_000);
@@ -999,7 +1007,7 @@ export class Projects {
       views
         .filter((v) => v.r.path === "." || f === v.r.path || f.startsWith(`${v.r.path}/`))
         .sort((a, b) => (b.r.path === "." ? 0 : b.r.path.length) - (a.r.path === "." ? 0 : a.r.path.length))[0];
-    const exclude = this.nested(task, p);
+    const paths = views.map((v) => v.r.path);
     const made: Array<{ path: string; commit: string }> = [];
     for (const v of views) {
       let mine: string[] | undefined;
@@ -1007,7 +1015,8 @@ export class Projects {
         mine = files.filter((f) => owner(f) === v).map((f) => (v.r.path === "." ? f : f === v.r.path ? "." : f.slice(v.r.path.length + 1)));
         if (!mine.length) continue;
       }
-      const c = { worktree: v.task.worktree!, message, ...(mine?.length ? { files: mine } : {}), ...(v.r.path === "." && exclude.length ? { exclude } : {}) };
+      const skip = inside(paths, v.r.path);
+      const c = { worktree: v.task.worktree!, message, ...(mine?.length ? { files: mine } : {}), ...(skip.length ? { exclude: skip } : {}) };
       const r: { commit: string } | { nothing: true } = this.isLocal(v.p) ? await repoCommit(c) : await this.h.call(v.p.machine, "repo.commit", c, 120_000);
       if ("commit" in r) made.push({ path: v.r.path, commit: r.commit });
     }
@@ -1066,7 +1075,7 @@ export class Projects {
     let created = false;
     // Each repository: the hub's clone of it in the mirror tree (the folder's layout), its worktree in the workspace there.
     const here = this.perRepo({ ...task, worktree }, p);
-    for (const v of [...here].sort((a, b) => (a.r.path === "." ? -1 : b.r.path === "." ? 1 : 0))) {
+    for (const v of outerFirst(here, (v) => v.r.path)) {
       const url = this.isLocal(p) ? await remoteUrl(v.p.path) : (await this.there<{ url: string }>(v.p, async () => ({ url: "" }), "repo.remoteUrl", { repo: v.p.path }, 30_000)).url;
       const o = { mirror: this.repoView(view, v.r).path, url, worktree: v.task.worktree!, branch: task.branch! };
       const r = await this.there(view, () => awayWorktree(o), "repo.away", o, 30 * 60_000);
@@ -1088,7 +1097,7 @@ export class Projects {
   async awayRemove(task: Pick<Task, "id" | "branch" | "repos">, p: Project, machine: string, worktree: string): Promise<void> {
     const view: Project = { ...p, machine, path: this.awayPaths(p, task.id, machine).mirror };
     // The nested repositories' worktrees first: the root's (the workspace itself) goes last.
-    for (const v of this.perRepo({ ...task, worktree }, view).reverse()) {
+    for (const v of outerFirst(this.perRepo({ ...task, worktree }, view), (v) => v.r.path).reverse()) {
       const o = { mirror: v.p.path, worktree: v.task.worktree!, branch: task.branch! };
       await this.there(view, () => awayRemove(o), "repo.awayRemove", o);
     }
