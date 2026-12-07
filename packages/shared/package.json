@@ -21,9 +21,13 @@
     "./thread-pool": "./src/thread-pool.ts",
     "./minisign": "./src/minisign.ts",
     "./private-dirs": "./src/private-dirs.ts",
-    "./pty": "./src/pty.ts",
     "./sandbox-run": "./src/sandbox-run.ts",
     "./repo": "./src/repo.ts",
+    "./repo-flow": "./src/repo-flow.ts",
+    "./forges": "./src/forges/index.ts",
+    "./workflows": "./src/workflows.ts",
+    "./workflow-templates": "./src/workflow-templates.ts",
+    "./folders": "./src/folders.ts",
     "./keep-awake": "./src/keep-awake.ts"
   },
   "dependencies": {

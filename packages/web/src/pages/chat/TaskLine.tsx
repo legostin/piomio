@@ -57,7 +57,7 @@ export function TaskLine({ taskId, text, reply, from }: { taskId: string; text?:
   }
   const machineId = task.machineId ?? (task.brainRef ? brainMachine(task.brainRef) : "local");
   const where = machineId === "local" ? undefined : (machines?.find((m) => m.id === machineId)?.name ?? machineId);
-  const st = taskStatus(task.status);
+  const st = taskStatus(task.status, task.question);
   const working = task.status === "running" || task.status === "queued";
   // While it runs: what it does now ("Thinking…", "Reading plan.md…"), else its state.
   const now = task.status === "running" && work ? stepText(work) : undefined;

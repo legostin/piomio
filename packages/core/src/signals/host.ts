@@ -6,6 +6,7 @@ import type { CoreMethod, Locale, Params, ToolCallContext, ToolEffect, ToolResul
 import type { QuickModel } from "../bare-ask.ts";
 import type { TriggerStore } from "./store.ts";
 import type { StreamWrite, StreamWriter } from "../streams/store.ts";
+import type { ErrorParams } from "./errors.ts";
 
 export interface TriggerHttpRequest {
   method: string;
@@ -156,6 +157,11 @@ export interface TriggerHost {
    * first one first; one the hub no longer has by the id the skill keeps. Empty: not bound. Unset: no skill is.
    */
   skillMachines?(name: string): string[];
+  /**
+   * A project a trigger's runs start tasks on, by name or id: whether it is there, the agent may use it and has the
+   * workflow (undefined: the default). Unset: triggers take no project.
+   */
+  project?(key: string, o: { agentId: string; workflow?: string }): { id: string; name: string; workflow?: string } | { code: string; message: string; params: ErrorParams };
   /** How the watch loads pages; unset: the global fetch. */
   fetch?: FetchLike;
   /** What scripts and quick checks reach (pipeline.ts); unset: none of it is available. */

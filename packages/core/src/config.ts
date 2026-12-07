@@ -28,8 +28,6 @@ export interface Config {
   publicUrl: string;
   /** The hub's Tailscale node (remote.ts): PIOMIO_TAILNET_BIN, else packages/tailnet/bin/<platform>-<arch>/ in the app. */
   tailnetBin: string;
-  /** The terminal helper (terminals.ts): PIOMIO_PTY_BIN, else packages/pty/bin/<platform>-<arch>/ in the app. */
-  ptyBin: string;
   /** The node's name in the tailnet, the link's first label (PIOMIO_TAILNET_HOSTNAME, default "piomio"). */
   tailnetHostname: string;
   /** The link is shown once it answers from the internet (remote.ts); tests, which have no internet, turn it off. */
@@ -155,7 +153,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, overrides: Part
     consoleUrl,
     tailnetBin:
       env.PIOMIO_TAILNET_BIN ?? join(appRoot, "packages", "tailnet", "bin", `${process.platform}-${process.arch}`, process.platform === "win32" ? "piomio-tailnet.exe" : "piomio-tailnet"),
-    ptyBin: env.PIOMIO_PTY_BIN ?? join(appRoot, "packages", "pty", "bin", `${process.platform}-${process.arch}`, process.platform === "win32" ? "piomio-pty.exe" : "piomio-pty"),
     tailnetHostname: env.PIOMIO_TAILNET_HOSTNAME?.trim() || "piomio",
     tailnetLinkCheck: true,
     routerUrl: (env.PIOMIO_ROUTER_URL ?? "https://routing.openstreetmap.de").replace(/\/$/, ""),

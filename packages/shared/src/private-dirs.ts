@@ -41,3 +41,25 @@ export const PRIVATE = [
 export function privateDirs(home = homedir()): string[] {
   return PRIVATE.map((p) => join(home, p));
 }
+
+/** System folders no project lives in (macOS, Linux, Windows); temp folders are writable anyway. */
+export const SYSTEM_DIRS = [
+  "/System",
+  "/Library",
+  "/Applications",
+  "/usr",
+  "/bin",
+  "/sbin",
+  "/etc",
+  "/private/etc",
+  "/var/db",
+  "/private/var/db",
+  "/var/root",
+  "/private/var/root",
+  "/dev",
+  "/proc",
+  "/sys",
+  "/boot",
+  "C:\\Windows",
+  "C:\\Program Files",
+];

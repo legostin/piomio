@@ -1,0 +1,521 @@
+// Project workflows end to end (projects/workflow.ts + runner.ts): a task goes code → run → review → ship on a real
+// temporary repository with a bare `origin`, the fake brain as every agent and the fake `gh` on PATH. The review sends
+// it back once, CI fails once, and in the end the PR is merged, the task is done and its worktree is gone.
+// Then nodes on another computer ("box": a paired computer whose repo.* the node's own NodeRepo answers, its brain the
+// fake plugin's): the code goes there through the remote and comes back, and a branch that went apart stops the flow.
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { execFile, execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { Message, Project, RpcPeer, Workflow } from "@piomio/shared";
+import type { SandboxRunSpec } from "@piomio/shared/sandbox-run";
+import { defaultPolicy, NodeRepo } from "@piomio/node";
+import { fakeGh, freePort, type FakeGh } from "@piomio/testkit";
+import { Hub, loadConfig } from "../src/index.ts";
+
+const fixtures = join(import.meta.dirname, "fixtures");
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+const textOf = (m: Message) => m.parts.flatMap((p) => (p.type === "text" ? [p.text] : [])).join("");
+
+async function until<T>(fn: () => T | undefined | false | Promise<T | undefined | false>, what: string, timeoutMs = 30_000): Promise<T> {
+  const t0 = Date.now();
+  while (Date.now() - t0 < timeoutMs) {
+    const v = await fn();
+    if (v) return v as T;
+    await sleep(100);
+  }
+  throw new Error(`timed out waiting for ${what}`);
+}
+
+function repo(): { dir: string; origin: string } {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "owl-flow-e2e-")));
+  const dir = join(root, "site");
+  mkdirSync(dir);
+  git(dir, "init", "-q", "-b", "main");
+  git(dir, "config", "user.email", "test@example.com");
+  git(dir, "config", "user.name", "Test");
+  writeFileSync(join(dir, "README.md"), "hello\n");
+  git(dir, "add", "-A");
+  git(dir, "commit", "-q", "-m", "first");
+  const origin = join(root, "origin.git");
+  git(root, "clone", "-q", "--bare", dir, origin);
+  git(dir, "remote", "add", "origin", origin);
+  git(dir, "fetch", "-q", "origin");
+  git(dir, "remote", "set-head", "origin", "main");
+  return { dir, origin };
+}
+
+const PIPELINE: Workflow = {
+  id: "",
+  name: "Code, test, review, ship",
+  maxRounds: 3,
+  stages: [
+    { id: "code", nodes: [{ id: "code", kind: "code" }] },
+    { id: "checks", nodes: [{ id: "make", kind: "run", commands: ["build"] }] },
+    { id: "review", nodes: [{ id: "review", kind: "review" }] },
+    { id: "ship", nodes: [{ id: "ship", kind: "ship", ship: { pr: true, waitCi: true, merge: true, method: "squash" } }] },
+  ],
+};
+
+describe("a project task through its workflow (integration)", () => {
+  let hub: Hub;
+  let site: { dir: string; origin: string };
+  let project: Project;
+  let gh: FakeGh;
+  let restore: () => void;
+
+  const task = (id: string) => hub.store.getTask(id)!;
+
+  beforeAll(async () => {
+    gh = fakeGh({ checks: [[{ name: "test", bucket: "fail", link: "https://github.com/me/site/actions/runs/777/job/1" }], [{ name: "test", bucket: "pass" }]], failLog: "FAIL header.test.ts" });
+    restore = gh.install();
+    const [port, consolePort, egressPort] = [await freePort(), await freePort(), await freePort()];
+    const config = loadConfig(
+      { PIOMIO_PORT: String(port), PIOMIO_DEVICES: "0", PIOMIO_CONSOLE_PORT: String(consolePort), PIOMIO_EGRESS_PORT: String(egressPort), TZ: "UTC" },
+      { dataDir: mkdtempSync(join(tmpdir(), "owl-flow-hub-")), builtinPluginsDirs: [join(fixtures, "plugins")], builtinAgentsDir: join(fixtures, "agents") },
+    );
+    hub = new Hub(config);
+    await hub.start();
+    await until(() => hub.brains.has("fake@local"), "the fake brain");
+    hub.runner.flows.configure({ pollMs: 50, noChecksMs: 200 });
+    // The sandbox runs the command for real in the worktree (no isolation in the test).
+    hub.projects.useSandbox(
+      (spec) =>
+        new Promise((resolve) =>
+          execFile("sh", ["-c", spec.command], { cwd: spec.cwd, encoding: "utf8" }, (e, out, err) =>
+            resolve({ code: e ? (typeof (e as { code?: unknown }).code === "number" ? ((e as { code: number }).code) : 1) : 0, output: `${out}${err}`, timedOut: false, violations: [] }),
+          ),
+        ),
+    );
+    site = repo();
+    project = await hub.projects.create({ name: "Site", machine: "local", path: site.dir, agents: ["assistant"] });
+    project = hub.projects.update(project.id, { run: { build: "echo built > out.txt" } });
+    expect(project.remote).toBe(true);
+    project = hub.projects.saveWorkflow(project.id, PIPELINE);
+  }, 60_000);
+
+  afterAll(async () => {
+    await hub?.stop();
+    restore?.();
+  });
+
+  it("code → run → review (changes, then pass) → ship (CI red once, then green) → merged, done, worktree gone", async () => {
+    const main = hub.store.agentConversation("assistant");
+    await hub.runner.userMessage(main.id, 'CALL project_task_create {"project":"Site","title":"Rename the button","goal":"Rename the header button. VERDICTS changes,pass USAGE_EVERY_TURN"}');
+    const t = await until(() => hub.store.projectTasks(project.id).find((x) => x.title === "Rename the button" && x.kind !== "stage"), "the project task");
+    expect(t.flow?.name).toBe("Code, test, review, ship");
+    const worktree = await until(() => task(t.id).worktree, "its worktree");
+
+    const done = await until(() => ["done", "failed", "cancelled"].includes(task(t.id).status) && task(t.id), "the task to end", 60_000);
+    expect(done.status, JSON.stringify(done.flow, null, 1)).toBe("done");
+    const f = done.flow!;
+    // Back twice: once by the review's changes, once by red CI.
+    expect(f.round).toBe(2);
+    expect(f.at).toBe(f.stages.length);
+    expect(f.jobs.review).toMatchObject({ status: "passed", verdict: "pass" });
+    expect(f.jobs.make.status).toBe("passed");
+    expect(f.jobs.ship.status).toBe("passed");
+    expect(f.jobs.ship.steps?.map((s) => [s.id, s.status])).toEqual([
+      ["commit", "passed"],
+      ["push", "passed"],
+      ["pr", "passed"],
+      ["ci", "passed"],
+      ["merge", "passed"],
+    ]);
+    expect(f.pr).toEqual({ number: 41, url: "https://github.com/me/site/pull/41" });
+    // What each agent node spent, from the spend rows: the coder's first turn (the goal), the three reviews.
+    expect(f.jobs.code.cost).toEqual({ usd: 0.01, tokens: 110 });
+    expect(f.jobs.review.cost).toEqual({ usd: 0.03, tokens: 330 });
+    expect(f.jobs.make.cost).toBeUndefined();
+
+    // One PR, reused on the second pass, merged with squash at the head that passed.
+    const s = gh.state();
+    expect(s.prs).toHaveLength(1);
+    expect(s.prs![0]).toMatchObject({ state: "MERGED", mergedWith: "--squash" });
+    expect(s.calls!.filter((c) => c[0] === "pr" && c[1] === "create")).toHaveLength(1);
+
+    // The coder heard why the work came back: the review's notes, then the CI failure with its log.
+    const said = hub.store.listMessages(done.conversationId, { limit: 200 }).map(textOf).join("\n");
+    expect(said).toContain("Rename the button to Save");
+    expect(said).toContain("FAIL header.test.ts");
+    // The person sees each way back in the chat as a note: which stage sent it back, the round, why.
+    const notes = hub.store.listMessages(done.conversationId, { limit: 200 }).flatMap((m) => m.parts.flatMap((p) => (p.type === "note" ? [p.text] : [])));
+    expect(notes).toHaveLength(2);
+    expect(notes[0]).toMatch(/review.*1.*3.*Rename the button to Save/i);
+    expect(notes[1]).toMatch(/ship.*2.*3.*test/i);
+    // What the coder reads says the review's notes once, not twice.
+    expect(said.split("Rename the button to Save").length - 1).toBeLessThanOrEqual(2);
+
+    // The review ran as child tasks (stage), out of the project's list, each with its verdict.
+    const stages = hub.store.projectTasks(project.id).filter((x) => x.kind === "stage" && x.parentTaskId === t.id);
+    expect(stages.length).toBe(3);
+    expect(stages.every((x) => x.status === "done")).toBe(true);
+
+    // What Piomio made for the task is gone: its worktree and its branch, here and on origin.
+    expect(done.worktree).toBeUndefined();
+    expect(existsSync(worktree)).toBe(false);
+    expect(git(site.dir, "branch", "--list", done.branch!)).toBe("");
+    expect(git(site.origin, "branch", "--list", done.branch!)).toBe("");
+  }, 90_000);
+
+  it("an agent moves a task past the person's say (approve, skip, finish) only on the person's own words; tainted work asks before it ships", async () => {
+    project = hub.projects.saveWorkflow(project.id, { name: "Gate then commit", maxRounds: 2, stages: [{ id: "code", nodes: [{ id: "code", kind: "code" }] }, { id: "you", nodes: [{ id: "you", kind: "gate" }] }, { id: "ship", nodes: [{ id: "ship", kind: "ship", ship: { pr: false, waitCi: false, merge: false } }] }] });
+    const main = hub.store.agentConversation("assistant");
+    await hub.runner.userMessage(main.id, 'CALL project_task_create {"project":"Site","title":"Gated","workflow":"Gate then commit","goal":"Touch the readme."}');
+    const t = await until(() => hub.store.projectTasks(project.id).find((x) => x.title === "Gated"), "the gated task");
+    await until(() => task(t.id).flow?.jobs.you?.status === "waiting" && task(t.id), "the gate");
+    const session = hub.store.createSession({ conversationId: main.id, agentId: "assistant", brainRef: "fake@local", background: false }).row.id;
+    const call = (input: unknown) => hub.gateway.call(session, "project_task_flow", input);
+    for (const action of ["approve", "skip", "finish"]) {
+      const r = await call({ task: t.id, action });
+      expect(r.isError, action).toBe(true);
+      expect(task(t.id).flow?.jobs.you?.status).toBe("waiting");
+    }
+    // The work read a web page meanwhile (its session, not the task, carries that).
+    const own = hub.store.activeSession(t.conversationId, t.agentId)!;
+    hub.store.updateSession(own.id, { tainted: true });
+    hub.store.addMessage({ conversationId: main.id, role: "user", parts: [{ type: "text", text: "Looks good, approve the gated task" }], status: "complete" });
+    const ok = await call({ task: t.id, action: "approve", asked: "approve the gated task" });
+    expect(ok.isError, JSON.stringify(ok)).toBeFalsy();
+    const waiting = await until(() => task(t.id).flow?.jobs.ship?.status === "waiting" && task(t.id), "the ship card");
+    expect(waiting.flow!.jobs.ship.approvalId).toBeTruthy();
+    // The card is the person's: the agent's approve does not answer it.
+    expect((await call({ task: t.id, action: "approve", asked: "approve the gated task" })).isError).toBe(true);
+    expect(hub.approvals.get(waiting.flow!.jobs.ship.approvalId!)?.status).toBe("pending");
+    await hub.runner.flows.act(t.id, "finish");
+  }, 60_000);
+
+  it("a declined ship card stops the task (no rework); after a late yes the no-checks wait counts from the push, not the node", async () => {
+    project = hub.projects.saveWorkflow(project.id, { name: "Ship with CI", maxRounds: 2, stages: [{ id: "code", nodes: [{ id: "code", kind: "code" }] }, { id: "ship", nodes: [{ id: "ship", kind: "ship", ship: { pr: true, waitCi: true, merge: true } }] }] });
+    const t = hub.runner.createTask({ agentId: "assistant", title: "Late yes", goal: "Touch it.", background: true, createdBy: "user", tainted: true, projectId: project.id, flow: hub.runner.flows.runFor(project, "Ship with CI") as any });
+    const card1 = await until(() => task(t.id).flow?.jobs.ship?.status === "waiting" && task(t.id).flow!.jobs.ship.approvalId, "the first card");
+    hub.approvals.resolve(card1, "deny", { via: "web" });
+    const stopped = await until(() => task(t.id).flow?.jobs.ship?.status === "failed" && task(t.id), "the decline");
+    await sleep(300);
+    expect(task(t.id).flow!.round).toBe(0);
+    expect(task(t.id).flow!.stopped).toBeTruthy();
+    expect(task(t.id).status).toBe("waiting_input");
+    expect(stopped.flow!.jobs.code.attempts).toBe(1);
+
+    await hub.runner.flows.act(t.id, "retry");
+    const card2 = await until(() => task(t.id).flow?.jobs.ship?.status === "waiting" && task(t.id).flow!.jobs.ship.approvalId !== card1 && task(t.id).flow!.jobs.ship.approvalId, "the second card");
+    // A no-checks wait long enough for a slow machine's polls, and a yes that comes later than it.
+    hub.runner.flows.configure({ noChecksMs: 2000 });
+    await sleep(2500);
+    gh.set({ checks: [[], [], [{ name: "test", bucket: "fail" }]], checksAt: 0 });
+    hub.approvals.resolve(card2, "approve", { via: "web" });
+    // CI showed up late and failed: back to the coder (a round), the request never merged.
+    await until(() => task(t.id).flow!.round === 1 && task(t.id), "the way back after red CI").catch((e) => { throw new Error(`${e.message} ${JSON.stringify({ f: task(t.id).flow!.jobs.ship, st: task(t.id).status, prs: gh.state().prs!.map((x) => [x.number, x.head, x.state]) })}`.slice(0, 3000)); });
+    const mine = gh.state().prs!.find((x) => x.head === task(t.id).branch)!;
+    expect(mine.state).toBe("OPEN");
+    expect(gh.state().calls!.some((c) => c[0] === "pr" && c[1] === "merge" && c[2] === String(mine.number))).toBe(false);
+    hub.runner.flows.configure({ noChecksMs: 200 });
+    await hub.runner.flows.act(t.id, "finish");
+  }, 60_000);
+
+  it("rework while the coder's turn runs: the old turn's end does not pass the new attempt", async () => {
+    project = hub.projects.saveWorkflow(project.id, { name: "Code then look", maxRounds: 3, stages: [{ id: "code", nodes: [{ id: "code", kind: "code" }] }, { id: "you", nodes: [{ id: "you", kind: "gate" }] }] });
+    const t = hub.runner.createTask({ agentId: "assistant", title: "Slow coder", goal: "Take your time. LINGER", background: true, createdBy: "user", projectId: project.id, flow: hub.runner.flows.runFor(project, "Code then look") as any });
+    await until(() => task(t.id).flow?.jobs.code?.status === "running" && task(t.id), "the first turn").catch((e) => { throw new Error(`${e.message}: ${JSON.stringify({ s: task(t.id).status, e: task(t.id).error, f: task(t.id).flow?.jobs })}`); });
+    await expect(hub.runner.flows.act(t.id, "skip", { node: "code" })).rejects.toThrow(/still at work/);
+    await hub.runner.flows.act(t.id, "rework", { note: "Use the other approach" });
+    expect(task(t.id).flow!.jobs.code.attempts).toBe(2);
+    // The first turn ends: the second (the rework) still has to run before the gate.
+    const seen: string[] = [];
+    const gate = await until(() => {
+      const f = task(t.id).flow!;
+      seen.push(`${f.jobs.code.status}/${f.jobs.you?.status}`);
+      return f.jobs.you?.status === "waiting" && task(t.id);
+    }, "the gate", 30_000);
+    const said = hub.store.listMessages(gate.conversationId, { limit: 100 }).filter((m) => m.role === "assistant");
+    expect(said.length).toBeGreaterThanOrEqual(2);
+    // The gate opened only after the rework's own turn: its answer is the last one.
+    expect(Date.parse(said.at(-1)!.createdAt), JSON.stringify({ said: said.map((m) => [m.createdAt, m.parts]), code: gate.flow!.jobs.code, seen: [...new Set(seen)] })).toBeLessThanOrEqual(Date.parse(gate.flow!.jobs.code.endedAt!));
+    await hub.runner.flows.act(t.id, "finish");
+  }, 60_000);
+
+  it("a task without a workflow takes no flow actions and no verdicts", async () => {
+    const plain = hub.runner.createTask({ agentId: "assistant", title: "Plain", goal: "hello", background: false, createdBy: "user" });
+    await expect(hub.runner.flows.act(plain.id, "finish")).rejects.toThrow();
+    const r = await hub.runner.flows.verdict(plain.id, "pass", "");
+    expect(r.ok).toBe(false);
+  });
+
+  it("a schedule trigger with a project and a workflow starts a task of the project through that workflow", async () => {
+    project = hub.projects.saveWorkflow(project.id, { name: "Look first", maxRounds: 2, stages: [{ id: "code", nodes: [{ id: "code", kind: "code" }] }, { id: "you", nodes: [{ id: "you", kind: "gate" }] }] });
+    const e = hub.triggers.engine!;
+    await expect(e.create({ kind: "schedule", cron: "0 3 * * *", name: "Nightly", prompt: "Update the deps", agent: "assistant", project: "Site", workflow: "nope" }, { createdBy: "user" })).rejects.toThrow(/no workflow/);
+    await expect(e.create({ kind: "schedule", cron: "0 3 * * *", name: "Nightly", prompt: "Update the deps", agent: "assistant", project: "Nowhere" }, { createdBy: "user" })).rejects.toThrow(/No project/);
+    const trig = await e.create({ kind: "schedule", cron: "0 3 * * *", name: "Nightly", prompt: "Update the deps", agent: "assistant", project: "Site", workflow: "Look first" }, { createdBy: "user" });
+    expect(trig.project).toEqual({ id: project.id, workflow: "look-first" });
+
+    const run = await e.runNow(trig.id, { force: true });
+    expect(run.status, run.detail).toBe("started");
+    const t = task(run.taskId!);
+    expect(t).toMatchObject({ projectId: project.id, triggerId: trig.id, createdBy: "trigger" });
+    expect(t.flow?.workflowId).toBe("look-first");
+    expect(t.goal).toContain("Update the deps");
+    const waiting = await until(() => task(t.id).status === "waiting_input" && task(t.id), "the gate");
+    expect(existsSync(waiting.worktree!)).toBe(true);
+    expect(waiting.flow?.at).toBe(1);
+
+    // Its page lists the trigger, when it runs in words.
+    const base = `http://127.0.0.1:${hub.config.port}`;
+    const { token, session } = hub.auth.createSession("main");
+    const list = (await (await fetch(`${base}/api/projects/${project.id}/triggers`, { headers: { cookie: `piomio_session=${token}`, origin: base, "x-csrf": session.csrf } })).json()) as Array<{ id: string; when: string; enabled: boolean }>;
+    expect(list).toEqual([expect.objectContaining({ id: trig.id, name: "Nightly", kind: "schedule", enabled: true, workflow: "look-first" })]);
+    expect(list[0].when).toMatch(/3/);
+
+    // Cleared: its runs are plain tasks again.
+    expect((await e.update(trig.id, { project: null })).project).toBeUndefined();
+    await hub.runner.flows.act(t.id, "finish");
+  }, 60_000);
+});
+
+/** Runs a sandboxed command for real in its folder (no isolation in the test). */
+const shRun = (spec: SandboxRunSpec) =>
+  new Promise<{ code: number; output: string; timedOut: boolean; violations: string[] }>((resolve) =>
+    execFile("sh", ["-c", spec.command], { cwd: spec.cwd, encoding: "utf8" }, (e, out, err) =>
+      resolve({ code: e ? (typeof (e as { code?: unknown }).code === "number" ? ((e as { code: number }).code) : 1) : 0, output: `${out}${err}`, timedOut: false, violations: [] }),
+    ),
+  );
+
+const ACROSS: Workflow = {
+  id: "",
+  name: "Across computers",
+  maxRounds: 2,
+  stages: [
+    { id: "code", nodes: [{ id: "code", kind: "code" }] },
+    { id: "build", nodes: [{ id: "build", kind: "run", commands: ["build"], machine: "mach_box" }] },
+    { id: "review", nodes: [{ id: "review", kind: "review", machine: "mach_box" }] },
+    { id: "ship", nodes: [{ id: "ship", kind: "ship", ship: { pr: true, waitCi: false, merge: false } }] },
+  ],
+};
+
+describe("workflow nodes on another computer (integration)", () => {
+  let hub: Hub;
+  let site: { dir: string; origin: string };
+  let project: Project;
+  let gh: FakeGh;
+  let restore: () => void;
+  let boxWs: string;
+  /** What box's sandbox ran, and where. */
+  const boxRuns: SandboxRunSpec[] = [];
+  /** A command on box that does more than run there (a test's way to act at that moment). */
+  const onBox = new Map<string, () => void>();
+
+  const task = (id: string) => hub.store.getTask(id)!;
+
+  /** box comes online: repo.* and sandbox.run answered by the node's own NodeRepo, brains by the fake plugin. */
+  const connect = () => {
+    const fake = (hub.brains as any).pluginBrains.get("fake").peer as RpcPeer;
+    const handlers = new Map<string, (p: any) => unknown>();
+    const boxRoot = join(boxWs, "..");
+    const repo = new NodeRepo({
+      policy: () => ({ ...defaultPolicy(boxRoot), allowedDirs: [join(boxRoot, "code")], workspacesRoot: boxWs, projectRepos: [site.origin] }),
+      home: boxRoot,
+      guard: {},
+      log: () => {},
+      sandboxRun: async (spec) => {
+        boxRuns.push(spec);
+        onBox.get(spec.command)?.();
+        return shRun(spec);
+      },
+    });
+    repo.register({ handle: (m: string, h: (p: any) => unknown) => void handlers.set(m, h) } as any);
+    const peer = {
+      get closed() {
+        return false;
+      },
+      request: (method: string, params: unknown, o?: { timeoutMs?: number }) => {
+        const h = handlers.get(method);
+        return h ? Promise.resolve().then(() => h(params)) : fake.request(method, params, o);
+      },
+      notify: (method: string, params: unknown) => fake.notify(method, params),
+      handle() {},
+      handleAny() {},
+      onNotification() {},
+      onClose() {},
+      close() {},
+    } as unknown as RpcPeer;
+    (hub.machines as any).peers.set("mach_box", peer);
+    hub.brains.registerMachine("mach_box", "box", fake, [{ id: "fake", label: "Fake" }]);
+  };
+  const disconnect = () => {
+    (hub.machines as any).peers.delete("mach_box");
+    hub.brains.unregisterMachine("mach_box");
+  };
+
+  beforeAll(async () => {
+    gh = fakeGh();
+    restore = gh.install();
+    const [port, consolePort, egressPort] = [await freePort(), await freePort(), await freePort()];
+    const config = loadConfig(
+      { PIOMIO_PORT: String(port), PIOMIO_DEVICES: "0", PIOMIO_CONSOLE_PORT: String(consolePort), PIOMIO_EGRESS_PORT: String(egressPort), TZ: "UTC" },
+      { dataDir: mkdtempSync(join(tmpdir(), "owl-flow-away-")), builtinPluginsDirs: [join(fixtures, "plugins")], builtinAgentsDir: join(fixtures, "agents") },
+    );
+    hub = new Hub(config);
+    await hub.start();
+    await until(() => hub.brains.has("fake@local"), "the fake brain");
+    hub.runner.flows.configure({ pollMs: 50, noChecksMs: 200, machinePollMs: 50 });
+    hub.projects.useSandbox(shRun);
+    site = repo();
+    const box = realpathSync(mkdtempSync(join(tmpdir(), "owl-box-")));
+    boxWs = join(box, "ws");
+    mkdirSync(join(box, "code"), { recursive: true });
+    mkdirSync(boxWs, { recursive: true });
+    hub.db
+      .prepare("insert into machines(id, name, public_key, info, created_at) values (?,?,?,?,?)")
+      .run("mach_box", "box", "x", JSON.stringify({ hostname: "box", os: "darwin", clis: [], workspacesRoot: boxWs }), new Date().toISOString());
+    connect();
+    project = await hub.projects.create({ name: "Site", machine: "local", path: site.dir, agents: ["assistant"] });
+    project = hub.projects.update(project.id, { run: { build: "pwd > where.txt && echo built > out.txt", check: "true" } });
+  }, 60_000);
+
+  afterAll(async () => {
+    await hub?.stop();
+    restore?.();
+  });
+
+  it("code here → run on box → review on box → ship here: box's commit reaches the branch, box's worktree goes", async () => {
+    project = hub.projects.saveWorkflow(project.id, ACROSS);
+    const t = hub.runner.createTask({ agentId: "assistant", title: "Build elsewhere", goal: "Make the build. VERDICTS pass", background: true, createdBy: "user", projectId: project.id, flow: hub.runner.flows.runFor(project, "Across computers") as any });
+    const done = await until(() => ["done", "failed", "cancelled", "waiting_input"].includes(task(t.id).status) && task(t.id), "the task to end", 60_000);
+    expect(done.status, JSON.stringify(done.flow, null, 1)).toBe("done");
+    const f = done.flow!;
+    expect([f.jobs.code.status, f.jobs.build.status, f.jobs.review.status, f.jobs.ship.status]).toEqual(["passed", "passed", "passed", "passed"]);
+
+    // The run node ran in box's worktree: the hub's own clone of the project there, a worktree of it for this task.
+    const away = join(realpathSync(boxWs), "projects", project.id, t.id);
+    const build = boxRuns.find((r) => r.command.startsWith("pwd"))!;
+    expect(build.cwd).toBe(away);
+    expect(existsSync(join(boxWs, "projects", project.id, ".mirror", ".git"))).toBe(true);
+
+    // The review ran on box, in that worktree.
+    const review = hub.store.projectTasks(project.id).find((x) => x.kind === "stage" && x.parentTaskId === t.id)!;
+    expect(review.machineId).toBe("mach_box");
+    expect(review.worktree).toBe(away);
+    const sessions = hub.db.prepare("select brain_ref from sessions where task_id = ?").all(review.id) as Array<{ brain_ref: string }>;
+    expect(sessions.map((x) => x.brain_ref)).toEqual(["fake@mach_box"]);
+
+    // What box made is on the task's branch here and on origin (the ship pushed it with the PR).
+    expect(readFileSync(join(done.worktree!, "where.txt"), "utf8").trim()).toBe(away);
+    expect(readFileSync(join(done.worktree!, "out.txt"), "utf8").trim()).toBe("built");
+    expect(git(site.origin, "show", `${done.branch}:out.txt`)).toBe("built");
+    expect(gh.state().prs).toHaveLength(1);
+
+    // The task is over: its worktree on box is gone (the clone stays for the next task).
+    await until(() => !existsSync(away) && !task(t.id).flow?.away && task(t.id), "box's worktree to go");
+  }, 90_000);
+
+  it("a code node on box: the task's own turns think there, in its worktree there", async () => {
+    project = hub.projects.saveWorkflow(project.id, {
+      name: "Code on box",
+      maxRounds: 1,
+      stages: [
+        { id: "code", nodes: [{ id: "code", kind: "code", machine: "box" }] },
+        { id: "ship", nodes: [{ id: "ship", kind: "ship", ship: { pr: true, waitCi: false, merge: false } }] },
+      ],
+    });
+    const t = hub.runner.createTask({ agentId: "assistant", title: "Code there", goal: "Write it there.", background: true, createdBy: "user", projectId: project.id, flow: hub.runner.flows.runFor(project, "Code on box") as any });
+    const done = await until(() => ["done", "failed", "cancelled", "waiting_input"].includes(task(t.id).status) && task(t.id), "the task to end", 60_000);
+    expect(done.status, JSON.stringify(done.flow, null, 1)).toBe("done");
+    expect(done.machineId).toBe("mach_box");
+    const sessions = hub.db.prepare("select brain_ref from sessions where task_id = ?").all(t.id) as Array<{ brain_ref: string }>;
+    expect(sessions.map((x) => x.brain_ref)).toEqual(["fake@mach_box"]);
+    const away = join(realpathSync(boxWs), "projects", project.id, t.id);
+    await until(() => !existsSync(away) && !task(t.id).flow?.away && task(t.id), "box's worktree to go");
+  }, 90_000);
+
+  it("work that read outside content does not move to box: the node stops with why, nothing is pushed", async () => {
+    project = hub.projects.saveWorkflow(project.id, {
+      name: "Tainted to box",
+      maxRounds: 1,
+      stages: [
+        { id: "code", nodes: [{ id: "code", kind: "code" }] },
+        { id: "check", nodes: [{ id: "check", kind: "run", commands: ["check"], machine: "mach_box" }] },
+      ],
+    });
+    const t = hub.runner.createTask({ agentId: "assistant", title: "Read the web", goal: "Nothing to do.", background: true, createdBy: "user", tainted: true, projectId: project.id, flow: hub.runner.flows.runFor(project, "Tainted to box") as any });
+    const stopped = await until(() => task(t.id).flow?.jobs.check?.status === "failed" && task(t.id), "the node to stop");
+    expect(stopped.flow!.jobs.check.summary).toMatch(/outside content/);
+    expect(git(site.origin, "branch", "--list", stopped.branch!)).toBe("");
+    await hub.runner.flows.act(t.id, "finish");
+  }, 60_000);
+
+  it("a task that ends while box's work cannot reach the remote keeps box's worktree", async () => {
+    project = hub.projects.saveWorkflow(project.id, {
+      name: "Code on box, then look",
+      maxRounds: 1,
+      stages: [
+        { id: "code", nodes: [{ id: "code", kind: "code", machine: "box" }] },
+        { id: "you", nodes: [{ id: "you", kind: "gate" }] },
+      ],
+    });
+    const t = hub.runner.createTask({ agentId: "assistant", title: "Keep box", goal: "Write it there.", background: true, createdBy: "user", projectId: project.id, flow: hub.runner.flows.runFor(project, "Code on box, then look") as any });
+    await until(() => task(t.id).flow?.jobs.you?.status === "waiting" && task(t.id), "the gate", 60_000);
+    const away = join(realpathSync(boxWs), "projects", project.id, t.id);
+    expect(existsSync(away)).toBe(true);
+    writeFileSync(join(away, "late.txt"), "written after the code node\n");
+    const hook = join(site.origin, "hooks", "pre-receive");
+    writeFileSync(hook, "#!/bin/sh\necho refused >&2\nexit 1\n", { mode: 0o755 });
+    try {
+      await hub.runner.flows.act(t.id, "finish");
+      await sleep(1500);
+      expect(existsSync(join(away, "late.txt"))).toBe(true);
+      expect(task(t.id).flow?.away?.mach_box).toBe(away);
+    } finally {
+      rmSync(hook, { force: true });
+    }
+  }, 90_000);
+
+  it("waits while box is offline and says so, then goes on", async () => {
+    project = hub.projects.saveWorkflow(project.id, {
+      name: "Check on box",
+      maxRounds: 1,
+      stages: [
+        { id: "code", nodes: [{ id: "code", kind: "code" }] },
+        { id: "check", nodes: [{ id: "check", kind: "run", commands: ["check"], machine: "mach_box" }] },
+      ],
+    });
+    disconnect();
+    const t = hub.runner.createTask({ agentId: "assistant", title: "Check later", goal: "Nothing to do.", background: true, createdBy: "user", projectId: project.id, flow: hub.runner.flows.runFor(project, "Check on box") as any });
+    const waiting = await until(() => task(t.id).flow?.jobs.check?.status === "running" && /Waiting/.test(task(t.id).flow!.jobs.check.summary ?? "") && task(t.id), "the node to wait");
+    expect(waiting.flow!.jobs.check.summary).toMatch(/Waiting for box/);
+    connect();
+    const done = await until(() => task(t.id).status === "done" && task(t.id), "the task to end", 30_000);
+    expect(done.flow!.jobs.check.status).toBe("passed");
+  }, 60_000);
+
+  it("a branch that went apart from the remote's stops the next node with why", async () => {
+    project = hub.projects.saveWorkflow(project.id, {
+      name: "Apart",
+      maxRounds: 2,
+      stages: [
+        { id: "code", nodes: [{ id: "code", kind: "code" }] },
+        { id: "there", nodes: [{ id: "there", kind: "run", commands: ["echo there > there.txt"], machine: "mach_box" }] },
+        { id: "here", nodes: [{ id: "here", kind: "run", commands: ["check"], onFail: "stop" }] },
+      ],
+    });
+    let id = "";
+    // While box works, someone commits on the branch here and never pushes it.
+    onBox.set("echo there > there.txt", () => {
+      const home = task(id).worktree!;
+      writeFileSync(join(home, "here.txt"), "here\n");
+      git(home, "add", "-A");
+      git(home, "-c", "user.email=t@example.com", "-c", "user.name=T", "commit", "-q", "-m", "here, unpushed");
+    });
+    const t = hub.runner.createTask({ agentId: "assistant", title: "Apart", goal: "Nothing to do.", background: true, createdBy: "user", projectId: project.id, flow: hub.runner.flows.runFor(project, "Apart") as any });
+    id = t.id;
+    const stopped = await until(() => ["waiting_input", "done", "failed"].includes(task(t.id).status) && task(t.id).flow?.jobs.here?.status === "failed" && task(t.id), "the flow to stop", 60_000);
+    expect(stopped.flow!.jobs.there.status).toBe("passed");
+    expect(stopped.flow!.jobs.here.summary).toMatch(/cannot fast-forward/);
+    expect(stopped.flow!.jobs.here.summary).toContain(stopped.branch!);
+    // The work here was not touched.
+    expect(existsSync(join(stopped.worktree!, "here.txt"))).toBe(true);
+    expect(existsSync(join(stopped.worktree!, "there.txt"))).toBe(false);
+    await hub.runner.flows.act(t.id, "finish");
+  }, 90_000);
+});

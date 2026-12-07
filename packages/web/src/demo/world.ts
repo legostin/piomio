@@ -4,6 +4,7 @@
 
 import type { AgentDef, Approval, Conversation, Feed, FeedPost, IntegrationView, Locale, MachineActivity, Message, MessagePart, PageView, ProbeResult, SecretRequest, Task } from "@piomio/shared";
 import type { Content } from "./content/types";
+import { makeProjects, type DemoProjects } from "./projects";
 
 export const TEAM = ["pio", "ada", "leo", "bit"] as const;
 export type AgentId = (typeof TEAM)[number];
@@ -83,6 +84,8 @@ export interface World {
   brains: BrainView[];
   integrations: IntegrationView[];
   secretRequests: SecretRequest[];
+  /** Projects mode: its project, tasks and their chats, apart from the chapters' own. */
+  projects: DemoProjects;
   /** Conversations with a turn in progress. */
   running: Set<string>;
 }
@@ -146,6 +149,9 @@ export function makeWorld(content: Content): World {
     const last = messages[dialogOf(id)].at(-1);
     if (last) conversations.find((c) => c.id === dialogOf(id))!.updatedAt = last.createdAt;
   }
+  // The project tasks' chats are read like any other.
+  const projects = makeProjects(content);
+  Object.assign(messages, projects.messages);
   return {
     locale: content.locale,
     content,
@@ -172,6 +178,7 @@ export function makeWorld(content: Content): World {
     ],
     integrations: content.integrations.map((x) => ({ ...x, ...(LOGOS.includes(x.id) ? { logo: `/api/integrations/${x.id}/logo` } : {}) })),
     secretRequests: [],
+    projects,
     running: new Set(),
   };
 }
