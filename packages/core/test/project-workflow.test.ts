@@ -201,7 +201,9 @@ describe("a project task through its workflow (integration)", () => {
 
     await hub.runner.flows.act(t.id, "retry");
     const card2 = await until(() => task(t.id).flow?.jobs.ship?.status === "waiting" && task(t.id).flow!.jobs.ship.approvalId !== card1 && task(t.id).flow!.jobs.ship.approvalId, "the second card");
-    await sleep(500); // longer than the no-checks wait (200 ms)
+    // A no-checks wait long enough for a slow machine's polls, and a yes that comes later than it.
+    hub.runner.flows.configure({ noChecksMs: 2000 });
+    await sleep(2500);
     gh.set({ checks: [[], [], [{ name: "test", bucket: "fail" }]], checksAt: 0 });
     hub.approvals.resolve(card2, "approve", { via: "web" });
     // CI showed up late and failed: back to the coder (a round), the request never merged.
@@ -209,6 +211,7 @@ describe("a project task through its workflow (integration)", () => {
     const mine = gh.state().prs!.find((x) => x.head === task(t.id).branch)!;
     expect(mine.state).toBe("OPEN");
     expect(gh.state().calls!.some((c) => c[0] === "pr" && c[1] === "merge" && c[2] === String(mine.number))).toBe(false);
+    hub.runner.flows.configure({ noChecksMs: 200 });
     await hub.runner.flows.act(t.id, "finish");
   }, 60_000);
 
