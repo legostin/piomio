@@ -140,7 +140,7 @@ function askOf(a: NativeAction): ApprovalAsk {
 
 /** The decision a CLI gets: Claude Code's permission-prompt answer. */
 export type NativeAnswer = { behavior: "allow"; updatedInput?: unknown } | { behavior: "deny"; message: string };
-/** The same decision as the tool's, for a CLI that asks another way (an interactive Claude Code's PreToolUse hook). */
+/** The same decision as the tool's, for a caller that asks outside the MCP tool. */
 export type NativeDecider = (ctx: import("@piomio/shared").ToolCallContext, tool: string, input: Record<string, unknown>, toolUseId?: string) => Promise<NativeAnswer>;
 
 export function registerNativePermission(d: NativePermissionDeps): NativeDecider {

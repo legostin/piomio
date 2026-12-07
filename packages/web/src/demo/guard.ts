@@ -11,9 +11,14 @@ export function guardComposer(note: string): void {
   const frame = () => {
     const field = document.querySelector("textarea");
     const box = field?.closest("form") ?? field?.parentElement?.parentElement;
-    if (box) {
-      const r = box.getBoundingClientRect();
-      Object.assign(layer.style, { display: "flex", left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` });
+    // A composer in a scrolling page (a project's) is covered only where it shows, never over the header above it.
+    // Under a sheet or a dialog (the workflow builder) the composer is out of reach anyway: the layer would only block the sheet.
+    const r = document.querySelector('[role="dialog"]') ? undefined : box?.getBoundingClientRect();
+    const clip = box?.closest(".overflow-y-auto")?.getBoundingClientRect();
+    const top = r && clip ? Math.max(r.top, clip.top) : r?.top;
+    const bottom = r && clip ? Math.min(r.bottom, clip.bottom) : r?.bottom;
+    if (r && top !== undefined && bottom !== undefined && bottom > top) {
+      Object.assign(layer.style, { display: "flex", left: `${r.left}px`, top: `${top}px`, width: `${r.width}px`, height: `${bottom - top}px` });
       layer.classList.toggle("is-typing", !!field?.value);
       if (field && field.placeholder !== note) field.placeholder = note;
     } else layer.style.display = "none";

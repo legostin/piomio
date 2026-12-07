@@ -19,6 +19,10 @@ interface Row {
   max_parallel: number;
   created_at: string;
   updated_at: string;
+  archived_at: string | null;
+  workflows: string | null;
+  description: string | null;
+  meta: string | null;
 }
 
 function json<T>(s: string | null, fallback: T): T {
@@ -46,6 +50,10 @@ const toProject = (r: Row): Project => ({
   maxParallel: r.max_parallel,
   createdAt: r.created_at,
   updatedAt: r.updated_at,
+  ...(r.archived_at ? { archivedAt: r.archived_at } : {}),
+  ...(r.description ? { description: r.description } : {}),
+  ...(r.meta ? { meta: json<NonNullable<Project["meta"]>>(r.meta, {}) } : {}),
+  ...(r.workflows ? { workflows: json<NonNullable<Project["workflows"]>>(r.workflows, []) } : {}),
 });
 
 export class ProjectStore {
@@ -66,12 +74,13 @@ export class ProjectStore {
   put(p: Project): void {
     this.db
       .prepare(
-        `insert into projects(id, name, machine, path, base_branch, remote, setup, setup_approved, run, instructions, lead, agents, max_parallel, created_at, updated_at)
-         values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `insert into projects(id, name, machine, path, base_branch, remote, setup, setup_approved, run, instructions, lead, agents, max_parallel, created_at, updated_at, archived_at, workflows, description, meta)
+         values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          on conflict(id) do update set name = excluded.name, machine = excluded.machine, path = excluded.path,
            base_branch = excluded.base_branch, remote = excluded.remote, setup = excluded.setup,
            setup_approved = excluded.setup_approved, run = excluded.run, instructions = excluded.instructions,
-           lead = excluded.lead, agents = excluded.agents, max_parallel = excluded.max_parallel, updated_at = excluded.updated_at`,
+           lead = excluded.lead, agents = excluded.agents, max_parallel = excluded.max_parallel, updated_at = excluded.updated_at,
+           archived_at = excluded.archived_at, workflows = excluded.workflows, description = excluded.description, meta = excluded.meta`,
       )
       .run(
         p.id,
@@ -89,6 +98,14 @@ export class ProjectStore {
         p.maxParallel,
         p.createdAt,
         p.updatedAt,
+        p.archivedAt ?? null,
+        p.workflows ? JSON.stringify(p.workflows) : null,
+        p.description ?? null,
+        p.meta && Object.keys(p.meta).length ? JSON.stringify(p.meta) : null,
       );
+  }
+
+  delete(id: string): void {
+    this.db.prepare("delete from projects where id = ?").run(id);
   }
 }

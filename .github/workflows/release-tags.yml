@@ -11,7 +11,6 @@ on:
       - "packaging/**"
       - "packages/desktop/**"
       - "packages/tailnet/**"
-      - "packages/pty/**"
       - "package.json"
       - "package-lock.json"
       - "scripts/release-*.mjs"
@@ -104,7 +103,6 @@ jobs:
           test -f "dist/piomio-$v.dmg"
           test -f "dist/piomio-$v.pkg"
           for a in x64 arm64; do for f in "" .sha256 .sig; do test -f "dist/piomio-$v-linux-$a.tar.gz$f"; done; done
-          for a in x64 arm64; do for f in "" .sig; do test -f "dist/piomio-pty-$v-linux-$a$f"; done; done
           cp packaging/linux/install.sh dist/install.sh
           node packaging/desktop/latest-json.mjs dist "$v" "$GITHUB_REPOSITORY"
       - name: Publish once, without changing an existing release or moving latest backwards

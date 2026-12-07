@@ -5,7 +5,7 @@
 // This file has the list and a trigger's page; the pipeline, the journal and the form are in ./triggers.
 
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { AlarmClock, CalendarClock, ChevronRight, Eye, HeartPulse, MessageCircleMore, Pencil, Play, Radio, RefreshCw, Trash2, TriangleAlert, Webhook, type LucideIcon } from "lucide-react";
+import { AlarmClock, CalendarClock, ChevronRight, Eye, FolderGit2, HeartPulse, MessageCircleMore, Pencil, Play, Radio, RefreshCw, Trash2, TriangleAlert, Webhook, type LucideIcon } from "lucide-react";
 import { api, errorText } from "../lib/api";
 import { relativeTime } from "../lib/format";
 import { useStore } from "../lib/store";
@@ -28,6 +28,7 @@ import {
   type TriggerView,
 } from "../lib/triggers";
 import { hubEvents } from "../state/app";
+import { ensureProjects, projects } from "../state/projects";
 import { useAsk } from "../state/ask";
 import { openPanelItem, panel, panelBack } from "../state/panel";
 import { toast } from "../state/toast";
@@ -90,6 +91,10 @@ function KindMark({ kind, size = "md" }: { kind: TriggerKind; size?: "md" | "lg"
 
 function TriggerList({ data, note, load }: ListProps) {
   const ask = useAsk();
+  const projectList = useStore(projects);
+  useEffect(() => {
+    if (data?.triggers.some((tr) => tr.project)) ensureProjects();
+  }, [data]);
   const [form, setForm] = useState(false);
   return (
     <Page
@@ -129,6 +134,12 @@ function TriggerList({ data, note, load }: ListProps) {
                   <div className="truncate font-medium">{tr.name}</div>
                   <div className="mt-0.5 truncate text-xs text-muted">{[tr.whenText, last].filter(Boolean).join(" · ")}</div>
                 </div>
+                {tr.project && (
+                  <Badge className="max-w-40 max-sm:hidden">
+                    <FolderGit2 className="size-3 shrink-0" />
+                    <span className="truncate">{projectList?.find((p) => p.id === tr.project!.id)?.name ?? t("triggers.list.project")}</span>
+                  </Badge>
+                )}
                 {badge && <Badge tone={badge.tone}>{badge.label}</Badge>}
                 <ChevronRight className="size-4 shrink-0 text-muted/60 transition-transform group-hover:translate-x-0.5" />
               </button>

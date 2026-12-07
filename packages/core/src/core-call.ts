@@ -162,6 +162,29 @@ export function createCoreCall(hub: Hub) {
         // trigger engine's alone: a plugin's task is its agent's to do.
         const given = pluginId === "triggers" && skill && p.script && typeof p.script === "object" ? p.script.input : undefined;
         const script = given && typeof given === "object" && !Array.isArray(given) ? { input: given as Record<string, unknown> } : undefined;
+        // project: a trigger's run starts a task of a project (its branch, worktree and workflow) on the project's computer.
+        if (pluginId === "triggers" && p.project && typeof p.project === "object" && typeof p.project.id === "string") {
+          const proj = hub.projects.get(p.project.id);
+          if (!proj || proj.archivedAt) throw new Error(`The project of this trigger is gone or in the archive`);
+          if (!hub.projects.canUse(proj, agentId)) throw new Error(`The agent ${agentId} has no access to the project "${proj.name}"`);
+          const flow = hub.runner.flows.runFor(proj, typeof p.project.workflow === "string" ? p.project.workflow : undefined);
+          if ("error" in flow) throw new Error(flow.error);
+          const code = flow.stages.flatMap((s) => s.nodes).find((n) => n.kind === "code");
+          return hub.runner.createTask({
+            agentId,
+            goal,
+            title: String(p.title ?? goal.slice(0, 60)),
+            background: p.background !== false,
+            createdBy: "trigger",
+            triggerId: p.triggerId,
+            projectId: proj.id,
+            flow,
+            ...(code?.thinking ? { thinking: code.thinking } : {}),
+            ...(p.tainted === true ? { tainted: true } : {}),
+            ...(p.report === true ? { deliver: "report" as const } : {}),
+            ...(skill ? { skill } : {}),
+          });
+        }
         // machine: the computer the task runs on (id or name, see machines.list), like task_delegate's.
         let machineId: string | undefined;
         if (typeof p.machine === "string" && p.machine.trim()) {
