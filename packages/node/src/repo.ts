@@ -118,7 +118,7 @@ export class NodeRepo {
       const exclude = Array.isArray(p.exclude) ? p.exclude.filter((f: unknown): f is string => typeof f === "string" && !!f && !f.startsWith("-")) : undefined;
       return repoCommit({ worktree: this.worktree(p.worktree), message: p.message, ...(files?.length ? { files } : {}), ...(exclude?.length ? { exclude } : {}) });
     });
-    peer.handle("repo.status", async (p: any) => repoStatus(this.worktree(p?.worktree), p?.base === undefined ? undefined : ref(p.base)));
+    peer.handle("repo.status", async (p: any) => repoStatus(this.worktree(p?.worktree), p?.base === undefined ? undefined : ref(p.base), p?.upstream === true ? { upstream: true } : undefined));
     // A workflow's steps (the hub's projects/workflow.ts): its commands in the sandbox, one after another, stopping at
     // the first that fails; then git and GitHub for the task's branch, `gh` with this computer's own sign-in.
     peer.handle("repo.run", async (p: any) => {

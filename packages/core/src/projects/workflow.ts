@@ -1060,9 +1060,10 @@ export class WorkflowEngine {
       }
       const viaPr = (r: ProjectRepo) => !!o.pr && r.remote;
       const withPr = targets.filter((x) => viaPr(x.r));
-      if ((o.pr || o.waitCi) && !withPr.length) throw new Error(t("workflow.ship.noRemoteRepos"));
       const prLine = () => withPr.flatMap((x) => (prs[x.r.path] ? [inRepo(x.r.path, reviewLabel(prs[x.r.path]))] : [])).join(" · ");
-      if (o.pr) {
+      // No changed repository has a remote: nothing to push or open, each merges locally.
+      if (o.pr && !withPr.length) for (const id of ["push", "pr", "ci"] as const) if (steps.find((s) => s.id === id)?.status === "pending") await set(id, { status: "skipped" });
+      if (o.pr && withPr.length) {
         at = "push";
         await set("push", { status: "running" });
         for (const x of withPr) await projects.push(x.task, x.p);
@@ -1085,7 +1086,7 @@ export class WorkflowEngine {
       }
       // The head each pull request's CI passed at: it merges at that one.
       const heads: Record<string, string> = {};
-      if (o.pr && o.waitCi) {
+      if (o.pr && o.waitCi && withPr.length) {
         at = "ci";
         await set("ci", { status: "running", summary: t("workflow.ship.ciPending"), url: checksUrl(prs[withPr[0].r.path]) });
         const passed: string[] = [];
@@ -1210,6 +1211,8 @@ export class WorkflowEngine {
   takesWords(task: Task): boolean {
     const f = task.flow;
     if (!f || task.kind === "stage" || task.status === "cancelled" || f.at >= f.stages.length) return false;
+    // Part of a project of many is merged: words cannot send the work back (act refuses a rework then).
+    if (f.merged?.length) return false;
     return !!f.stopped || f.stages[f.at].nodes.some((n) => n.kind === "gate" && f.jobs[n.id]?.status === "waiting");
   }
 
@@ -1251,6 +1254,8 @@ export class WorkflowEngine {
       const pick = (want: (n: WorkflowNode, j: JobRun) => boolean) =>
         o.node ? stage.nodes.find((n) => n.id === o.node && want(n, f.jobs[n.id])) : stage.nodes.find((n) => want(n, f.jobs[n.id]));
       if (action === "rework") {
+        // A ship that merged some repositories of a project of many: a new round would lose their branches' work.
+        if (f.merged?.length && !finished) throw new LocalizedError("workflow.partlyMerged", { merged: f.merged.join(", ") }, 409);
         let target: number | undefined;
         for (let i = at; i >= 0; i--) if (f.stages[i].nodes.some((n) => n.kind === "code")) { target = i; break; }
         if (target === undefined) throw new LocalizedError("workflow.noCodeStage", undefined, 409);

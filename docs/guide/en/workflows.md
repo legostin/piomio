@@ -80,7 +80,7 @@ In a [project of several repositories](projects.md#a-folder-of-repositories) the
 - one pull request in each, and each says which others belong with it;
 - it waits for each one's checks in turn; the first that fails sends the work back to the coder, naming the repository;
 - it merges them in the project's order. A repository without a remote merges into its base in your folder, next to the pull requests of the others;
-- if a merge fails after others merged, the task stops and says which are merged and which are not. **Retry** goes on with the ones not merged yet; the merged ones are not touched again.
+- if a merge fails after others merged, the task stops and says which are merged and which are not. **Retry** goes on with the ones not merged yet; the merged ones are not touched again. Back to rework is refused then (a new round would lose what is merged): retry or finish.
 
 A workflow you set up is your say-so for the push, pull request and merge in it. When the task's work read something from outside (a web page, an email, a webhook), in its own turns or in any of its reviews, the ship node asks on a card before it pushes or merges, and such work is not moved to another computer. Declining the card stops the task; **Retry** asks again. Agents send work back or retry a node when you ask; approving a gate, skipping a node or finishing the task they do only on your own words in the chat, and a delivery card only you answer.
 

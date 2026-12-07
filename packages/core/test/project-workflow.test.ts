@@ -647,6 +647,18 @@ describe("a project of many repositories through its workflow (integration)", ()
     expect(git(join(m.dir, "web"), "show", "main:w.txt")).toBe("w");
   }, 90_000);
 
+  it("only a repository without a remote changed, PRs on: it merges locally, no PR asked", async () => {
+    gh.set({ merges: [] });
+    const m = await many("echo w > web/w.txt", { local: ["web"] });
+    const t = start(m.p, "Local only");
+    const done = await ended(t.id);
+    expect(done.status, JSON.stringify(done.flow?.jobs.ship)).toBe("done");
+    expect(done.flow!.prs ?? {}).toEqual({});
+    expect(done.flow!.merged).toEqual(["web"]);
+    expect(git(join(m.dir, "web"), "show", "main:w.txt")).toBe("w");
+    expect(done.flow!.jobs.ship.steps!.find((x) => x.id === "pr")!.status).toBe("skipped");
+  }, 90_000);
+
   it("a merge that fails after api merged stops and says what is where; retry merges only web", async () => {
     gh.set({ merges: [], refuseMerge: ["web"] });
     const m = await many("echo a > api/a.txt && echo w > web/w.txt");
@@ -657,6 +669,9 @@ describe("a project of many repositories through its workflow (integration)", ()
     expect(stopped.flow!.merged).toEqual(["api"]);
     expect(stopped.flow!.jobs.ship.summary).toMatch(/api/);
     expect(stopped.flow!.jobs.ship.summary).toMatch(/web/);
+    // A rework would start the code again on a branch whose part is merged: refused, retry or finish instead.
+    await expect(hub.runner.flows.act(t.id, "rework", { note: "again" })).rejects.toMatchObject({ key: "workflow.partlyMerged" });
+    expect(hub.runner.flows.takesWords(task(t.id))).toBe(false);
     const made = created();
     await hub.runner.flows.act(t.id, "retry");
     const done = await until(() => task(t.id).status === "done" && task(t.id), "the retry to ship", 60_000);

@@ -71,6 +71,8 @@ export const SCAN_MAX = 50;
 export async function repoScan(path: string, o: { depth?: number; max?: number } = {}): Promise<{
   repos: Array<{ path: string; root: string; baseBranch: string; remote: boolean; empty: boolean }>;
   loose: string[];
+  /** Folders with a .git that did not read as a repository this time (broken HEAD, a lock): not gone. */
+  unreadable?: string[];
   wide?: true;
 }> {
   if (!existsSync(path)) throw new Error(`${path} does not exist`);
@@ -111,17 +113,19 @@ export async function repoScan(path: string, o: { depth?: number; max?: number }
   }
   found.sort((a, b) => (a === "." ? -1 : b === "." ? 1 : a < b ? -1 : a > b ? 1 : 0));
   const repos = [];
+  const unreadable: string[] = [];
   for (const rel of found) {
     // A broken .git (no branch, not a repository after all) is no repository of the project.
     const d = await repoDetect(rel === "." ? top : join(top, rel)).catch(() => undefined);
     if (d) repos.push({ path: rel, root: d.root, baseBranch: d.baseBranch, remote: d.remote, empty: d.empty });
+    else unreadable.push(rel);
   }
   const loose = found.includes(".")
     ? []
     : readdirSync(top)
         .filter((n) => !n.startsWith(".") && !found.some((r) => r === n || r.startsWith(`${n}/`)))
         .sort();
-  return { repos, loose, ...(wide ? { wide: true as const } : {}) };
+  return { repos, loose, ...(unreadable.length ? { unreadable } : {}), ...(wide ? { wide: true as const } : {}) };
 }
 
 /** A new branch from `base`, checked out at `path`. The main checkout (its files, index, HEAD) is not touched. */
@@ -195,15 +199,18 @@ export async function branchesState(repo: string, base: string, branches: string
  */
 export async function repoCommit(o: { worktree: string; message: string; files?: string[]; exclude?: string[] }): Promise<{ commit: string } | { nothing: true }> {
   const skip = (o.exclude ?? []).map((x) => `:(exclude,top)${x}`);
-  await git(o.worktree, o.files?.length ? ["add", "--", ...o.files] : ["add", "-A", "--", ".", ...skip]);
+  await git(o.worktree, o.files?.length ? ["add", "--", ...o.files, ...skip] : ["add", "-A", "--", ".", ...skip]);
   const staged = await git(o.worktree, ["diff", "--cached", "--quiet"], { ok: [1] });
   if (staged.code === 0) return { nothing: true };
   await git(o.worktree, [...(await identity(o.worktree)), "commit", "--quiet", "--no-verify", "-m", o.message]);
   return { commit: line((await git(o.worktree, ["rev-parse", "HEAD"])).out) };
 }
 
-/** What is not committed in the worktree, and how many commits its branch has over `base`. */
-export async function repoStatus(worktree: string, base?: string): Promise<{ files: Array<{ path: string; status: string }>; ahead: number }> {
+/**
+ * What is not committed in the worktree, and how many commits its branch has over `base`. `upstream`: over the remote's
+ * `base` as fetched now (the hub's clone on another computer, whose own `base` is as old as the clone).
+ */
+export async function repoStatus(worktree: string, base?: string, o?: { upstream?: boolean }): Promise<{ files: Array<{ path: string; status: string }>; ahead: number }> {
   const out = (await git(worktree, ["status", "--porcelain=v1", "-z", "--untracked-files=all"])).out;
   const parts = out.split("\0");
   const files: Array<{ path: string; status: string }> = [];
@@ -214,7 +221,13 @@ export async function repoStatus(worktree: string, base?: string): Promise<{ fil
     files.push({ path: p.slice(3), status });
     if (p[0] === "R" || p[0] === "C") i++; // the original name follows a rename
   }
-  const ahead = base ? Number(line((await git(worktree, ["rev-list", "--count", `${base}..HEAD`])).out)) || 0 : 0;
+  let from = base;
+  if (base && o?.upstream) {
+    safeRef(base);
+    await git(worktree, [...NO_EXT, "fetch", "--quiet", "origin", "--", base]);
+    from = "FETCH_HEAD";
+  }
+  const ahead = from ? Number(line((await git(worktree, ["rev-list", "--count", `${from}..HEAD`])).out)) || 0 : 0;
   return { files, ahead };
 }
 
