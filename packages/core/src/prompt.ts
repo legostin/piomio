@@ -130,6 +130,7 @@ function howYouWork(c: PromptContext & { dispatch: NonNullable<PromptContext["di
     lines.push(
       "",
       "Projects (git repositories agents work on in parallel, each task on its own branch): work on one goes to a task with `project` in task_delegate (or project_task_create), never to a plain task in the repository's folder.",
+      "A task that only reads (research, a question about the code, a plan) goes through a workflow whose stages only read — the project's research workflow, or stages of its own (project_task_create's stages): it then gets no branch or worktree.",
       ...c.projects.map((p) => `- ${p.name}: on ${p.computer}, base branch ${p.base}`),
     );
   }
