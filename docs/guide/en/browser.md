@@ -11,7 +11,9 @@ learns to do it for you.
 ## Which browser it is
 
 - **Google Chrome, when the computer has it.** Otherwise Piomio downloads Chromium once, the first time an agent needs
-  a browser: the live view shows **Installing Chromium**, and the agent's step waits for it.
+  a browser: the live view shows **Installing Chromium**, and the agent's step waits for it. On a Mac the browser
+  runs from Piomio's own copy of Chrome, which takes no disk space, so the Chrome icon in the Dock keeps opening
+  your Chrome.
 - **Its own profile.** Sign-ins and cookies stay between runs, in the hub's data folder
   (`plugins-data/browser/profile`). It is not your everyday Chrome: your own sign-ins and bookmarks are not in it.
 - **One per computer.** The browser runs on the computer whose hub leads, and each computer keeps its own profile:
