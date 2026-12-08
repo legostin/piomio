@@ -236,6 +236,43 @@ describe("a project task through its workflow (integration)", () => {
     await hub.runner.flows.act(t.id, "finish");
   }, 60_000);
 
+  it("a workflow that only reads: no branch, no worktree; its node reads the project folder, read-only", async () => {
+    project = hub.projects.saveWorkflow(project.id, { name: "Look", maxRounds: 3, stages: [{ id: "look", nodes: [{ id: "look", kind: "agent", workspace: "read", prompt: "READS?" }] }] });
+    const before = git(site.dir, "worktree", "list").split("\n").length;
+    const branches = git(site.dir, "branch", "--list", "piomio/*");
+    const t = hub.runner.createTask({ agentId: "assistant", title: "Just look", goal: "Look around", background: true, createdBy: "user", projectId: project.id, flow: hub.runner.flows.runFor(project, "Look") as any });
+    const done = await until(() => ["done", "failed", "cancelled", "waiting_input"].includes(task(t.id).status) && task(t.id), "the task to end", 60_000);
+    expect(done.status, JSON.stringify({ e: done.error, f: done.flow?.jobs })).toBe("done");
+    expect(done.worktree).toBeUndefined();
+    expect(done.branch).toBeUndefined();
+    expect(git(site.dir, "worktree", "list").split("\n").length).toBe(before);
+    expect(git(site.dir, "branch", "--list", "piomio/*")).toBe(branches);
+    const child = hub.store.getTask(done.flow!.jobs.look.taskId!)!;
+    expect(child.worktree).toBeUndefined();
+    const said = hub.store.listMessages(child.conversationId, { limit: 50 }).filter((m) => m.role === "assistant").map(textOf).join("\n");
+    expect(said).toContain("told read-only: true");
+    const reads = JSON.parse(/reads (\[.*?\]) \|/.exec(said)![1]) as string[];
+    const writes = JSON.parse(/writes (\[.*?\]) \|/.exec(said)![1]) as string[];
+    expect(reads).toContain(site.dir);
+    expect(writes).not.toContain(site.dir);
+  }, 60_000);
+
+  it("a reading stage cannot commit: it has no worktree", async () => {
+    project = hub.projects.saveWorkflow(project.id, { name: "Look and commit", maxRounds: 3, stages: [{ id: "look", nodes: [{ id: "look", kind: "agent", workspace: "read", prompt: 'CALL project_commit {"message":"x"}' }] }] });
+    const t = hub.runner.createTask({ agentId: "assistant", title: "Look, commit", goal: "Look", background: true, createdBy: "user", projectId: project.id, flow: hub.runner.flows.runFor(project, "Look and commit") as any });
+    const done = await until(() => ["done", "failed", "cancelled", "waiting_input"].includes(task(t.id).status) && task(t.id), "the task to end", 60_000);
+    const child = hub.store.getTask(done.flow!.jobs.look.taskId!)!;
+    const said = hub.store.listMessages(child.conversationId, { limit: 50 }).filter((m) => m.role === "assistant").map(textOf).join("\n");
+    expect(said).toContain("This stage only reads");
+  }, 60_000);
+
+  it("Quick still makes the worktree before the first turn", async () => {
+    const t = hub.runner.createTask({ agentId: "assistant", title: "Quick one", goal: "hello", background: true, createdBy: "user", projectId: project.id, flow: hub.runner.flows.runFor(project, "Quick") as any });
+    const first = await until(() => task(t.id).worktree && task(t.id), "the worktree", 30_000);
+    expect(first.branch).toBeTruthy();
+    await until(() => ["done", "failed", "cancelled", "waiting_input"].includes(task(t.id).status), "the task to end", 60_000);
+  }, 60_000);
+
   it("a task without a workflow takes no flow actions and no verdicts", async () => {
     const plain = hub.runner.createTask({ agentId: "assistant", title: "Plain", goal: "hello", background: false, createdBy: "user" });
     await expect(hub.runner.flows.act(plain.id, "finish")).rejects.toThrow();

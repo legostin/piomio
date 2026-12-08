@@ -4,6 +4,7 @@
 // "WHOLE?" the whole of the turn's text;
 // "SLOW" at the end of the last line keeps the turn going until it is interrupted (or 5 s pass), "BRIEF" for 0.8 s
 // ("LINGER" anywhere in the turn does what "BRIEF" does);
+// "READS?" anywhere says where the session works, what its sandbox reads and writes, and whether it was told it reads only;
 // "CRASH" there breaks the turn off after a first word, the way a brain whose process died does.
 // Brain `fake` takes input into such a turn (steer): the turn then ends with "fake also heard: <its last line>";
 // `fake2` cannot steer, so the hub sends it as the next turn.
@@ -182,6 +183,13 @@ export default {
                 else yield { type: "tool_result", id: e.result ?? "", output: e.output ?? "" };
               }
               yield { type: "text", delta: `${id} used its own tools` };
+              yield { type: "done", resumeToken: `${id}-resume` };
+              return;
+            }
+            if (turn.text.includes("READS?")) {
+              const reads = o.confine?.allowRead ?? [];
+              const writes = o.confine?.allowWrite ?? [];
+              yield { type: "text", delta: `${id} works in ${o.workspace} | reads ${JSON.stringify(reads)} | writes ${JSON.stringify(writes)} | told read-only: ${o.systemPrompt.includes("read-only")}` };
               yield { type: "done", resumeToken: `${id}-resume` };
               return;
             }

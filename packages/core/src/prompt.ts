@@ -54,6 +54,8 @@ export interface PromptContext {
     /** A project of many repositories: the task's, in merge order, and the loose files at the project's folder. */
     repos?: Array<{ path: string; base: string }>;
     loose?: string[];
+    /** A stage that only reads: no worktree or branch yet; `worktree` is the project's own folder, read only. */
+    reading?: true;
   };
   /** The person's projects (the agent's own dialog): by name, for task_delegate's `project`. */
   projects?: Array<{ name: string; computer: string; base: string }>;
@@ -139,8 +141,10 @@ function projectBlock(p: NonNullable<PromptContext["project"]>): string[] {
   return [
     `## Project: ${p.name}`,
     ...(p.description?.trim() ? [p.description.trim(), ""] : []),
-    `This task is part of the project "${p.name}" on ${p.computer}. You work in its git worktree ${p.worktree}, on the branch \`${p.branch}\` made from \`${p.base}\`; other tasks of the project work on their own branches at the same time, so stay in this worktree.`,
-    ...(p.repos?.length
+    p.reading
+      ? `This task is part of the project "${p.name}" on ${p.computer}. This stage only reads, read-only: you read the project's folder ${p.worktree} as it is now, on whatever branch is checked out there (it is not a copy). Do not write there; commands that write (builds, installs) are not available, so say what should be run instead. A later stage that writes gets its own worktree and branch.`
+      : `This task is part of the project "${p.name}" on ${p.computer}. You work in its git worktree ${p.worktree}, on the branch \`${p.branch}\` made from \`${p.base}\`; other tasks of the project work on their own branches at the same time, so stay in this worktree.`,
+    ...(!p.reading && p.repos?.length
       ? [
           "- Your workspace holds one worktree per repository, all on your branch. Commit with project_commit: it commits each changed repository. Loose files at the project's path are not in your workspace and are not changed by tasks.",
           "  The repositories (merged in this order):",
@@ -149,7 +153,9 @@ function projectBlock(p: NonNullable<PromptContext["project"]>): string[] {
         ]
       : []),
     ...(w ? [`- The task goes through the workflow “${w.name}”: ${w.line}. The hub moves it from stage to stage by itself; each stage's job comes to you in a message.`] : []),
-    ...(p.node
+    ...(p.reading && !p.node
+      ? ["- End your turn when the stage's job is done, with what you found."]
+      : p.node
       ? ["- You are one node of that workflow (not the coder): do this node's job, and use workflow_verdict when the job asks for a verdict."]
       : [
           `- Commit as you go with \`project_commit\` (a message, and files when only some should go in); never run \`git commit\` yourself (it fails in the sandbox). ${w?.ships ? "Do not push or merge yourself: the workflow's delivery stage does it." : "Do not push or merge: the person reviews the branch."}`,

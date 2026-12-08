@@ -715,7 +715,7 @@ export class WorkflowEngine {
     const m = p ? this.machineOf(p, n) : undefined;
     const away = p && m && m !== p.machine ? { machineId: m, worktree: f.away?.[m] } : undefined;
     const worktree = away?.worktree ?? task.worktree;
-    const where = worktree ? `the task's git worktree ${worktree}${away ? ` on ${this.h.computerName(m!)}` : ""} (branch ${task.branch}, from ${p?.baseBranch ?? "the base"})` : "the task's worktree";
+    const where = worktree ? `the task's git worktree ${worktree}${away ? ` on ${this.h.computerName(m!)}` : ""} (branch ${task.branch}, from ${p?.baseBranch ?? "the base"})` : p ? `the project's folder ${p.path} (read only: this stage has no worktree)` : "the task's worktree";
     const head = `This is one node of the workflow “${f.name}” of the project task “${task.title}”${p ? ` (project ${p.name})` : ""}: stage ${f.at + 1} of ${f.stages.length}, “${stageLabel(f.stages[f.at])}”${f.round ? `, rework round ${f.round}` : ""}.`;
     const goal =
       n.kind === "review"

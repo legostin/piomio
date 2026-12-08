@@ -443,6 +443,7 @@ export function registerProjectTools(hub: Hub): void {
     },
     async (i, ctx) => {
       const task = ctx.taskId ? hub.store.getTask(ctx.taskId) : undefined;
+      if (task?.projectId && !task.worktree) return text("This stage only reads: it has no worktree to commit in. A later stage that writes gets one.", true);
       if (!task?.projectId || !task.worktree) return text("project_commit works only in a project's task (one started with project_task_create or task_delegate's project).", true);
       const message = String(i.message ?? "").trim();
       if (!message) return text("Give the commit a message.", true);
