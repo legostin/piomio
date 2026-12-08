@@ -62,6 +62,11 @@ export interface WorkflowNode {
   ship?: ShipOptions;
   /** Where it runs: a computer id (default: the project's computer). Another computer needs the repository's remote. */
   machine?: string;
+  /**
+   * agent: whether it changes the code. "read": it reads the project's folder and the task gets no worktree for it
+   * (research, a plan); absent or "write": it works in the task's worktree, as code does.
+   */
+  workspace?: "read" | "write";
 }
 
 export interface WorkflowStage {
@@ -229,6 +234,23 @@ export const QUICK_WORKFLOW: Workflow = {
 
 /** Whether a node changes the worktree (one such per stage). */
 export const nodeWrites = (kind: WorkflowNodeKind): boolean => kind === "code" || kind === "agent";
+/** Whether a node needs the task's worktree: code, run and ship do, an agent unless it only reads; review and gate do not. */
+export function nodeNeedsWorktree(n: WorkflowNode): boolean {
+  if (n.kind === "agent") return n.workspace !== "read";
+  return n.kind === "code" || n.kind === "run" || n.kind === "ship";
+}
+
+/**
+ * Whether the task needs its worktree for this stage: a node there writes, or one runs on another computer
+ * (`elsewhere`), where the code travels from the worktree through the remote.
+ */
+export function stageNeedsWorktree(stage: WorkflowStage, elsewhere: (n: WorkflowNode) => boolean): boolean {
+  return stage.nodes.some((n) => nodeNeedsWorktree(n) || (n.kind !== "gate" && elsewhere(n)));
+}
+
+/** The id of a workflow made for one task (project_task_create's stages), never saved in the project. */
+export const ONCE_WORKFLOW_ID = "once";
+
 /** Nodes that run a brain (have an agent, thinking and a prompt). */
 export const nodeThinks = (kind: WorkflowNodeKind): boolean => kind === "code" || kind === "review" || kind === "agent";
 

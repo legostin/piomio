@@ -941,3 +941,13 @@ describe("a project's workflows, description, facts and agents", () => {
     expect(() => s.projects.update(p.id, { meta: { forge: "bitbucket", forgeToken: "ATBBsecret123" } })).toThrow(expect.objectContaining({ key: "projects.forgeTokenRef" }));
   });
 });
+
+describe("a workflow from outside keeps what a node says about its worktree", () => {
+  it("workspace read or write stays; anything else goes", async () => {
+    const { cleanWorkflow } = await import("../src/projects/index.ts");
+    const w = (workspace: unknown) => cleanWorkflow({ name: "W", maxRounds: 3, stages: [{ id: "a", nodes: [{ id: "a", kind: "agent", workspace }] }] }).stages[0].nodes[0].workspace;
+    expect(w("read")).toBe("read");
+    expect(w("write")).toBe("write");
+    expect(w("bogus")).toBeUndefined();
+  });
+});
