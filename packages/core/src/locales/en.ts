@@ -231,6 +231,7 @@ export default {
   "policy.read": "read-only",
   "policy.strictLocalWrite": "strict profile: local changes need approval",
   "policy.unrestricted": "unrestricted profile: nothing asks",
+  "policy.unrestrictedMoney": "no limits, but it pays, orders or signs up: money always asks",
   "policy.localWrite": "local change",
   "policy.taintedLastingChange": "after outside content, an agent changes its profile and other lasting settings only with your approval",
   "policy.taintedNewTargets": "the session has read untrusted content; new recipients: {targets}",

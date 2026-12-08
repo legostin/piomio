@@ -123,7 +123,7 @@ With no limits:
 - on the hub's own computers its brains run without a sandbox and without the network filter: Claude Code with `bypassPermissions`, Codex with `danger-full-access` and no approvals, Kimi Code in `yolo` mode. They run any command, change any file your user can, and reach any address, your own network too;
 - the hub's own data and your credentials are no longer closed to it.
 
-What still stands: your rules that deny (**Always deny**), the agent's **Initiative** in background work, the cards that are always yours to answer (installing a plugin, opening a folder, deleting an agent, opening a kind of app to agents on a Mac, letting a login into an app, Return in a terminal or a browser on a Mac), and the policy of a paired computer: there its brains work as that computer's owner allows. In a dialog the agent is still a front desk: commands and file changes go to tasks.
+What still stands: your rules that deny (**Always deny**), the agent's **Initiative** in background work, the cards that are always yours to answer (installing a plugin, opening a folder, deleting an agent), money (paying, ordering, booking or signing up asks each time), and the policy of a paired computer: there its brains work as that computer's owner allows. In a dialog the agent is still a front desk: commands and file changes go to tasks.
 
 Turn it on only for an agent you trust with your computer, and only on a computer whose data you can afford to lose. Turning it off works at once: what the agent runs without limits stops, and its next turn starts with them. To change the mode from the chat, agents use `hub_agent_access` (`strict`, `default`, `unrestricted`): asking more needs no card, asking less waits for your tap.
 

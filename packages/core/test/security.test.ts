@@ -48,6 +48,25 @@ describe("policy engine", () => {
     expect(decide(base({ profile: "unrestricted", initiative: 1, background: true }), [], unknownTargets).decision).toBe("deny");
   });
 
+  it("an unrestricted agent still asks before money: an amount, or a control that pays, orders or signs up", () => {
+    const free = { profile: "unrestricted", initiative: 2 as const };
+    const submit = tool("computer_submit", "external");
+    const at = (input: unknown) => decide(base({ ...free, tool: submit, input }), [], unknownTargets);
+    expect(at({ label: "Pay", app: "Safari", description: "x" })).toMatchObject({ decision: "ask" });
+    expect(at({ label: "Оплатить", app: "Safari", description: "x" }).decision).toBe("ask");
+    expect(at({ label: "Continue", amount: 12.5, currency: "EUR", app: "Safari", description: "x" }).decision).toBe("ask");
+    expect(at({ path: ["Store", "Buy Now"], label: "Buy Now", app: "Music", description: "x" }).decision).toBe("ask");
+    // Everything else goes without a card: Return in a terminal, opening a kind of app, a login let into an app.
+    expect(at({ label: "Send", app: "Mail", description: "x" }).decision).toBe("allow");
+    for (const [name, input] of [
+      ["computer_send", { text: "git checkout main && npm publish", app: "Terminal" }],
+      ["computer_access", { machine: "mac", open: "terminals", on: true }],
+      ["hub_secret_app", { vaultRef: "vault://x", app: "com.tinyspeck.slackmacgap" }],
+    ] as const) expect(decide(base({ ...free, tool: tool(name, "external"), input }), [], unknownTargets).decision, name).toBe("allow");
+    // A rule the person made for it still lets it through.
+    expect(decide(base({ ...free, tool: submit, input: { label: "Pay" } }), [rule({ tool: "computer_submit" })], unknownTargets).decision).toBe("allow");
+  });
+
   it("after outside content, lasting changes (askWhenTainted) need approval; reading stays free", () => {
     for (const name of ["profile_update", "memory_write", "memory_forget"]) {
       const lasting = { ...tool(name, "local-write"), askWhenTainted: true };
@@ -196,7 +215,7 @@ describe("policy engine", () => {
       ];
       for (const o of origins) {
         const r = rule({ id: "x", ...o });
-        for (const over of [{}, { tainted: true }, { initiative: 2 as const }, { background: true, initiative: 2 as const }, { profile: "strict" }, { profile: "unrestricted", initiative: 2 as const }, { asked: true }]) {
+        for (const over of [{}, { tainted: true }, { initiative: 2 as const }, { background: true, initiative: 2 as const }, { profile: "strict" }, { asked: true }]) {
           const d = decide(call(over), [r, family], () => true);
           expect(d.decision, `${name} ${JSON.stringify(o)} ${JSON.stringify(over)}`).toBe("ask");
           expect(d.ruleId).toBeUndefined();

@@ -3,6 +3,7 @@
 import type { PolicyDecision, Rule, RuleCondition, ToolDescriptor } from "@piomio/shared";
 import { globToRegExp, hostMatches, hostOf, UNRESTRICTED_PROFILE } from "@piomio/shared";
 import { t } from "../i18n.ts";
+import { moneyIn } from "./asked.ts";
 import { commandRule, simpleCommand } from "../native-permissions.ts";
 
 export interface PolicyInput {
@@ -167,6 +168,18 @@ export function extractTargets(input: unknown): string[] {
   return [...out];
 }
 
+/**
+ * A call that pays, orders, books or signs up: an amount, or a control (label) or menu item (path) with such words.
+ * Not a command line or typed text: `git checkout` is no purchase.
+ */
+export function spendsMoney(input: unknown): boolean {
+  if (!input || typeof input !== "object") return false;
+  const i = input as Record<string, unknown>;
+  if (i.amount !== undefined && i.amount !== null) return true;
+  const path = Array.isArray(i.path) ? i.path.filter((x): x is string => typeof x === "string") : [];
+  return [typeof i.label === "string" ? i.label : "", path.at(-1) ?? ""].some((l) => !!l && moneyIn(l));
+}
+
 export function decide(p: PolicyInput, rules: Rule[], isKnownTarget: (t: string) => boolean): PolicyResult {
   const { tool, input, agentId } = p;
 
@@ -180,9 +193,12 @@ export function decide(p: PolicyInput, rules: Rule[], isKnownTarget: (t: string)
     return { decision: "deny", reason: t("policy.backgroundReadOnly") };
   }
 
-  // Nothing limits it (the person's choice on its page or card): no card, no outside-content check, no review. The
-  // tools no rule answers for still ask: each is a step only the person takes, whatever the agent's mode.
-  if (p.profile === UNRESTRICTED_PROFILE && !NO_RULE_TOOLS.has(tool.name)) return { decision: "allow", reason: t("policy.unrestricted") };
+  // Nothing limits it (the person's choice on its page or card): no card, no outside-content check, no review. Money
+  // still asks: a payment, an order or a sign-up is the person's own step, whatever the agent's mode.
+  if (p.profile === UNRESTRICTED_PROFILE) {
+    if (tool.effect === "external" && spendsMoney(input)) return allowedByRule() ?? { decision: "ask", reason: t("policy.unrestrictedMoney") };
+    return { decision: "allow", reason: t("policy.unrestricted") };
+  }
 
   // After outside content, a read that opens an address which may carry data out is reviewed like an action.
   if (p.egress && p.tainted && tool.effect !== "external") return allowedByRule() ?? { decision: "ask", reason: t("policy.taintedEgress", { host: p.egress }), egress: true };
