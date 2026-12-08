@@ -2,6 +2,7 @@
 // setup list asks on a card too), its tasks from any chat, and committing a task's work on its own branch.
 
 import type { FolderCheck, Project, Task, ToolCallContext, ToolDescriptor, ToolResult } from "@piomio/shared";
+import { stageNeedsWorktree } from "@piomio/shared";
 import type { Hub } from "../app.ts";
 import { hubLocale, tFor } from "../i18n.ts";
 import { LocalizedError } from "../i18n.ts";
@@ -12,7 +13,7 @@ const text = (s: string, isError = false): ToolResult => ({ content: [{ type: "t
 const errorText = (e: unknown): string => (e instanceof LocalizedError ? tFor("en")(e.key, e.params) : ((e as Error)?.message ?? String(e)));
 
 /** The tools that ask the person on a card of their own: auto mode never decides for them. */
-export const PROJECT_CARD_TOOLS = ["project_create", "project_update", "project_archive", "project_delete", "project_workflow_save"];
+export const PROJECT_CARD_TOOLS = ["project_create", "project_update", "project_archive", "project_delete", "project_workflow_save", "project_task_create"];
 
 /** The person asked for it in their own words: the quote is in one of their last messages here (last half hour). */
 function personAsked(hub: Hub, ctx: ToolCallContext, quote: unknown): boolean {
@@ -417,13 +418,48 @@ export function registerProjectTools(hub: Hub): void {
           title: { type: "string", description: "Short title the user sees (≤ 60 chars), in the user's language" },
           agent: { type: "string", description: "Agent id (default: the workflow's code node's agent, else you)" },
           workflow: { type: "string", description: "The workflow's name or id (see project_list); default: the project's default" },
+          stages: {
+            type: "array",
+            description:
+              "Stages for this task alone, when no saved workflow fits (work that only reads, an extra check the person asked for): the same shape as project_workflow_save's stages, [{id, title?, nodes: [{id, kind, workspace?, …}]}]. Never saved; the person approves them on a card unless they asked for them in their own words (`asked`).",
+            items: { type: "object" },
+          },
+          name: { type: "string", description: "With stages: what to call them (default “For this task”)" },
+          asked: { type: "string", description: "With stages: the person's own words asking for this way of working, quoted exactly from their message" },
         },
         required: ["project", "goal"],
       },
     },
-    (i, ctx) => {
-      const r = startProjectTask(hub, { project: String(i.project ?? ""), goal: String(i.goal ?? ""), title: typeof i.title === "string" ? i.title : undefined, agent: typeof i.agent === "string" ? i.agent : undefined, workflow: typeof i.workflow === "string" ? i.workflow : undefined }, ctx);
-      return "error" in r ? text(r.error, true) : text(r.text);
+    async (i, ctx) => {
+      const args = { project: String(i.project ?? ""), goal: String(i.goal ?? ""), title: typeof i.title === "string" ? i.title : undefined, agent: typeof i.agent === "string" ? i.agent : undefined, workflow: typeof i.workflow === "string" ? i.workflow : undefined };
+      if (i.stages === undefined) {
+        const r = startProjectTask(hub, args, ctx);
+        return "error" in r ? text(r.error, true) : text(r.text);
+      }
+      // Stages of its own: the rules first (a broken one never reaches the person), then the person's yes.
+      const p = projectFor(ctx, i.project);
+      if (!p) return text(`No project “${i.project}”. See project_list.`, true);
+      const once = { stages: i.stages, ...(typeof i.name === "string" ? { name: i.name } : {}) };
+      const checked = hub.runner.flows.runInline(p, once);
+      if ("error" in checked) return text(checked.error, true);
+      const start = () => {
+        const r = startProjectTask(hub, { ...args, once }, ctx);
+        return "error" in r ? text(r.error, true) : text(r.text);
+      };
+      if (ctx.approved || personAsked(hub, ctx, i.asked)) return start();
+      const c = await card(ctx, "project_task_create", i, onceCard(p, args.title || args.goal, checked.stages));
+      if (c.outcome === "approved") {
+        const r = start();
+        hub.approvals.markExecuted(c.id, r);
+        return r;
+      }
+      if (c.outcome === "timeout") return waits(c.id, "the task starts");
+      return text("The person did not start it: ask what to change in the stages, then call again.", true);
+    },
+    (i) => {
+      const p = hub.projects.find(String(i.project ?? ""));
+      const checked = p && i.stages !== undefined ? hub.runner.flows.runInline(p, { stages: i.stages }) : undefined;
+      return checked && !("error" in checked) ? onceCard(p, String(i.title || i.goal || ""), checked.stages) : `project_task_create ${String(i.project ?? "")}`;
     },
   );
 
@@ -516,6 +552,9 @@ export function registerProjectTools(hub: Hub): void {
       return text(list.map((t) => `- ${t.id} “${t.title}” — ${t.status}, ${hub.agents.get(t.agentId)?.name ?? t.agentId}${t.branch ? `, branch ${t.branch}` : ""}${t.flow ? `; ${flowLine(t)}` : ""}${t.question ? `; asks: ${t.question.slice(0, 200)}` : ""}`).join("\n"));
     },
   );
+
+  const onceCard = (p: Project | undefined, title: string, stages: import("@piomio/shared").WorkflowStage[]): string =>
+    tFor(hubLocale())("projects.onceApproval", { title: title.slice(0, 60), project: p?.name ?? "?", pipeline: pipelineLine(stages, { remote: !!p?.remote, agentName: (id) => hub.agents.get(id)?.name ?? id }) || "—" });
 
   const workflowCard = (p: Project | undefined, w: unknown): string => {
     const tr = tFor(hubLocale());
@@ -662,14 +701,14 @@ export function registerProjectTools(hub: Hub): void {
 /** A project's task from an agent's call (project_task_create, task_delegate's project, a trigger's wake). */
 export function startProjectTask(
   hub: Hub,
-  i: { project: string; goal: string; title?: string; agent?: string; workflow?: string; thinking?: import("@piomio/shared").ThinkingChoice; triggerId?: string },
+  i: { project: string; goal: string; title?: string; agent?: string; workflow?: string; once?: { stages: unknown; name?: string; maxRounds?: number }; thinking?: import("@piomio/shared").ThinkingChoice; triggerId?: string },
   ctx: ToolCallContext,
 ): { text: string; task: Task } | { error: string } {
   const p = hub.projects.find(i.project);
   if (!p || !hub.projects.canUse(p, ctx.agentId)) return { error: `No project “${i.project}”. See project_list.` };
   if (p.archivedAt) return { error: `The project “${p.name}” is in the archive: it takes no tasks. project_restore brings it back, if the person wants that.` };
   if (!i.goal.trim()) return { error: "Give the task a goal: what to change, what done looks like, how to check it." };
-  const flow = hub.runner.flows.runFor(p, i.workflow);
+  const flow = i.once ? hub.runner.flows.runInline(p, i.once) : hub.runner.flows.runFor(p, i.workflow);
   if ("error" in flow) return { error: flow.error };
   const code = flow.stages.flatMap((s) => s.nodes).find((n) => n.kind === "code");
   const agentId = i.agent?.trim() || (code?.agent && hub.agents.get(code.agent) ? code.agent : undefined) || ctx.agentId;
@@ -693,5 +732,7 @@ export function startProjectTask(
   const busy = hub.store.projectTasks(p.id, ["running"]).filter((x) => x.kind !== "stage").length;
   const wait = busy >= p.maxParallel ? ` ${busy} of the project's tasks are at work (at most ${p.maxParallel}): it waits for one to end.` : "";
   const via = flow.stages.length > 1 || flow.workflowId !== "quick" ? ` It goes through the workflow “${flow.name}”: ${pipelineLine(flow.stages, { remote: p.remote, agentName: (a) => hub.agents.get(a)?.name ?? a })}.` : "";
-  return { task: t, text: `Task created: ${t.id} “${t.title}” on the project ${p.name} (its own branch and worktree on ${hub.runner.computerName(p.machine)}).${via}${wait} It is queued; its questions and result will arrive here as messages.` };
+  const reads = !stageNeedsWorktree(flow.stages[0], (n) => hub.projects.nodeMachine(p, n.machine) !== p.machine);
+  const where = reads ? `it reads the project's folder on ${hub.runner.computerName(p.machine)}; a branch and worktree come with its first stage that writes` : `its own branch and worktree on ${hub.runner.computerName(p.machine)}`;
+  return { task: t, text: `Task created: ${t.id} “${t.title}” on the project ${p.name} (${where}).${via}${wait} It is queued; its questions and result will arrive here as messages.` };
 }

@@ -314,6 +314,35 @@ describe("project tools", () => {
     expect(hub.projects.get(p.id)?.instructions).toBe("Always write tests first.");
   });
 
+  it("project_task_create with stages: problems first, a card with the pipeline, the person's words start it at once", async () => {
+    const dir = repo("once");
+    await hub.projects.create({ name: "Once", machine: "local", path: dir });
+    const broken = await call("project_task_create", { project: "Once", goal: "x", stages: [{ id: "a", nodes: [{ id: "c1", kind: "code" }, { id: "c2", kind: "code" }] }] });
+    expect(broken.isError).toBe(true);
+    expect(textOf(broken)).toMatch(/fix these/);
+    expect(pending("project_task_create")).toBeUndefined();
+    const stages = [{ id: "look", nodes: [{ id: "look", kind: "agent", workspace: "read" }] }, { id: "code", nodes: [{ id: "code", kind: "code" }] }];
+    const asking = call("project_task_create", { project: "Once", goal: "Look then fix", stages });
+    const card = await until(() => pending("project_task_create"), "the one-off card");
+    expect(card.summary).toContain("agent → code");
+    hub.approvals.resolve(card.id, "approve", { via: "web" });
+    const made = textOf(await asking);
+    expect(made).toContain("Task created");
+    expect(made).toContain("reads the project's folder");
+    const id = /Task created: (t_\S+)/.exec(made)![1];
+    expect(hub.store.getTask(id)!.flow).toMatchObject({ workflowId: "once", name: "For this task" });
+    expect(hub.projects.find("Once")?.workflows ?? []).toEqual([]);
+    // Asked in the person's own words: no card.
+    const conv = hub.store.agentConversation("assistant").id;
+    hub.store.addMessage({ conversationId: conv, role: "user", parts: [{ type: "text", text: "сначала посмотри код, потом поправь" }], status: "complete" });
+    const direct = await call("project_task_create", { project: "Once", goal: "y", stages, asked: "сначала посмотри код, потом поправь" });
+    expect(textOf(direct)).toContain("Task created");
+    // Declined: the agent is told to ask what to change.
+    const declining = call("project_task_create", { project: "Once", goal: "z", stages });
+    hub.approvals.resolve((await until(() => pending("project_task_create"), "card")).id, "deny", { via: "web" });
+    expect(textOf(await declining)).toMatch(/ask what to change/i);
+  });
+
   it("project_workflow_save: problems come back to fix; a card with the pipeline; the person's own words save at once", async () => {
     const dir = repo("flows");
     await hub.projects.create({ name: "Flows", machine: "local", path: dir });

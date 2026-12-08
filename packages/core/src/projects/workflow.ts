@@ -11,7 +11,7 @@
 // project on that computer, a worktree of it per task: `flow.away`); after it, what it made goes back the same way.
 
 import type { Approval, JobRun, JobStatus, Project, ProjectRepo, ShipOptions, ShipStep, ShipStepId, Task, ThinkingChoice, Workflow, WorkflowNode, WorkflowRun, WorkflowStage } from "@piomio/shared";
-import { allRemote, nowIso, QUICK_WORKFLOW, reworkStage, shipDefaults, stageNeedsWorktree, startRun, workflowFor } from "@piomio/shared";
+import { allRemote, nowIso, ONCE_WORKFLOW_ID, QUICK_WORKFLOW, reworkStage, shipDefaults, stageNeedsWorktree, startRun, validateWorkflow, workflowFor } from "@piomio/shared";
 import { ghUnavailableReason, runIdsOf, type Check } from "@piomio/shared/repo-flow";
 import { checksUrl, forgeUnavailableReason, reviewLabel } from "@piomio/shared/forges";
 import { NOT_FAST_FORWARD } from "@piomio/shared/repo";
@@ -19,7 +19,7 @@ import type { Store } from "../store.ts";
 import type { ApprovalService } from "../approvals.ts";
 import type { AuditLog } from "../audit.ts";
 import { LocalizedError, t } from "../i18n.ts";
-import type { Projects } from "./index.ts";
+import { cleanWorkflow, problemsText, type Projects } from "./index.ts";
 
 /** How often a ship node looks at the PR's checks. */
 export const CI_POLL_MS = 30_000;
@@ -202,6 +202,24 @@ export class WorkflowEngine {
     const w: Workflow | undefined = named?.trim() ? (workflowFor(list, named) ?? (/^quick$/i.test(named.trim()) ? QUICK_WORKFLOW : undefined)) : workflowFor(list);
     if (!w) return { error: `No workflow “${named}” in this project. Its workflows: ${list.map((x) => `${x.name} (${x.id})`).join(", ") || "none (Quick)"}.` };
     return startRun(w);
+  }
+
+  /**
+   * A workflow for one task alone (an agent's own stages, when no saved workflow fits): checked by the same rules as a
+   * saved one, never saved. Problems come back in words for the agent to fix.
+   */
+  runInline(p: Project, w: { name?: unknown; maxRounds?: unknown; stages?: unknown }): WorkflowRun | { error: string } {
+    let wf: Workflow;
+    try {
+      wf = cleanWorkflow({ name: typeof w.name === "string" && w.name.trim() ? w.name : "For this task", maxRounds: typeof w.maxRounds === "number" ? w.maxRounds : 3, stages: w.stages });
+    } catch (e) {
+      return { error: `Not started: ${(e as Error).message}` };
+    }
+    wf = { ...wf, id: ONCE_WORKFLOW_ID, name: wf.name || "For this task" };
+    delete wf.isDefault;
+    const problems = validateWorkflow(wf, { remote: p.remote, allRemote: allRemote(p), machine: p.machine });
+    if (problems.length) return { error: `Not started — fix these and call again: ${problemsText(problems)}` };
+    return startRun(wf);
   }
 
   private get(id: string): Task | undefined {

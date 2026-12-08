@@ -133,6 +133,7 @@ export default {
   "workflow.noGate": "Ничего не ждёт вашего одобрения",
   "workflow.nothingToSkip": "Здесь нечего пропускать",
   "workflow.nothingToRetry": "Здесь ничего не упало — нечего повторять",
+  "projects.onceApproval": "Запустить «{title}» в {project} по этапам только для этой задачи: {pipeline}",
   "workflow.saveApproval": "Сохранить воркфлоу «{name}» в проекте {project}: {pipeline}",
   "workflow.draftFailed": "Не получилось составить воркфлоу из этого: {problems}",
   "workflow.noQuickModel": "Нет быстрой модели, чтобы составить воркфлоу: настройте её в «Мозгах» или попросите агента в чате",

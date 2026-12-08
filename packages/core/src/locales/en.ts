@@ -134,6 +134,7 @@ export default {
   "workflow.noGate": "Nothing waits for your approval",
   "workflow.nothingToSkip": "Nothing to skip here",
   "workflow.nothingToRetry": "Nothing failed here to retry",
+  "projects.onceApproval": "Start “{title}” on {project} through stages for this task only: {pipeline}",
   "workflow.saveApproval": "Save the workflow “{name}” on {project}: {pipeline}",
   "workflow.draftFailed": "Could not write a workflow from that: {problems}",
   "workflow.noQuickModel": "No quick model to write the workflow: set one up in Brains, or ask an agent in the chat",
