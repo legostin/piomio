@@ -22,13 +22,13 @@ interface Side {
   logs: string[];
 }
 
-function side(name: string, opts: { maxFileBytes?: number; base?: string } = {}): Side {
+function side(name: string, opts: { maxFileBytes?: number; base?: string; skip?: string[] } = {}): Side {
   const base = opts.base ?? mkdtempSync(join(tmpdir(), `owl-files-${name}-`));
   const dir = join(base, "workspaces");
   mkdirSync(dir, { recursive: true });
   const state = join(base, "state", "files.db");
   const logs: string[] = [];
-  const sync = new FileSync({ roots: [{ name: "workspaces", dir }], stateFile: state, self: name, log: (m) => logs.push(m), maxFileBytes: opts.maxFileBytes });
+  const sync = new FileSync({ roots: [{ name: "workspaces", dir, skip: opts.skip }], stateFile: state, self: name, log: (m) => logs.push(m), maxFileBytes: opts.maxFileBytes });
   return { name, dir, state, sync, logs };
 }
 
@@ -153,6 +153,16 @@ describe("file sync", () => {
     expect(conflictName("notes/plan.md", "vps", T)).toBe("notes/plan (conflict vps 2026-10-30 1200).md");
     expect(conflictName(".bashrc", "mac", T + 61_000, 2)).toBe(".bashrc (conflict mac 2026-10-30 1201 2)");
     expect(conflictName("Makefile", "a/b", T)).toBe("Makefile (conflict a-b 2026-10-30 1200)");
+  });
+
+  it("leaves a root's skip folders out (a node's project worktrees)", async () => {
+    const a = side("a", { skip: ["projects"] });
+    const b = side("b");
+    put(a, "projects/p1/t1/src/main.ts", "worktree");
+    put(a, "agent/task/notes.md", "synced");
+    await settle(a, b);
+    expect(get(b, "agent/task/notes.md")).toBe("synced");
+    expect(get(b, "projects/p1/t1/src/main.ts")).toBeUndefined();
   });
 
   it("creates, changes and deletes files in both directions", async () => {

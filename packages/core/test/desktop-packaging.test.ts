@@ -10,7 +10,7 @@ import { RESOLVE_HOOK, defaultDataDir, desktopPorts, hubEnv, openUrl, setupCode 
 // @ts-ignore
 import { resolveWorkspace, workspaces } from "../../../packaging/desktop/resolve.mjs";
 // @ts-ignore
-import { removeDanglingLinks, wanted } from "../../../packaging/desktop/stage.mjs";
+import { TAILNET_TARGETS, goBinaries, removeDanglingLinks, wanted } from "../../../packaging/desktop/stage.mjs";
 // @ts-ignore
 import { loadCatalogs } from "../../../packaging/desktop/locales.mjs";
 // @ts-ignore
@@ -42,6 +42,16 @@ describe("desktop launcher", () => {
     expect(wanted(join(ROOT, "integrations", "weather", "test", "weather.test.ts"))).toBe(false);
     expect(wanted(join(ROOT, "integrations", "_template", "ui", "src", "index.tsx"))).toBe(true);
     expect(wanted(join(ROOT, "integrations", "_template", "test", "sun.test.ts"))).toBe(true);
+  });
+
+  it("stages the Tailscale node for every target, and no other Go helper", () => {
+    // Binaries per architecture, no Go sources.
+    expect(wanted(join(ROOT, "packages", "tailnet", "main.go"))).toBe(false);
+    expect(wanted(join(ROOT, "packages", "tailnet", "bin", "darwin-arm64", "piomio-tailnet"))).toBe(false);
+    for (const target of ["win-x64", "darwin", "linux-x64", "linux-arm64"]) {
+      const bins: string[] = goBinaries(target);
+      expect(bins).toEqual((TAILNET_TARGETS[target] as string[]).map((t) => `packages/tailnet/bin/${t}`));
+    }
   });
 
   it("leaves behind a plugin folder without a manifest, as the hub does not load one", () => {

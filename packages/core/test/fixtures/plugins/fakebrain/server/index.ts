@@ -1,11 +1,16 @@
 // Scriptable brain for core integration tests.
-// "CALL <tool> <json>" calls a hub tool over MCP; "PICTURE <token>" shows a picture whose address it made; "LIMIT" makes brain `fake` hit its limit; "PROMPT?" echoes the instructions.
+// "CALL <tool> <json>" calls a hub tool over MCP; "PICTURE <token>" shows a picture whose address it made; "LIMIT" makes brain `fake` hit its limit; "PROMPT?" echoes the instructions; "LIMITS?" says what limits the session.
 // Group chats: "HANDOFF <id>" on the last line replies "over to @<id>"; "ECHO?" anywhere echoes the turn's "[...]" lines,
 // "WHOLE?" the whole of the turn's text;
-// "SLOW" at the end of the last line keeps the turn going until it is interrupted (or 5 s pass), "BRIEF" for 0.8 s;
+// "SLOW" at the end of the last line keeps the turn going until it is interrupted (or 5 s pass), "BRIEF" for 0.8 s
+// ("LINGER" anywhere in the turn does what "BRIEF" does);
 // "CRASH" there breaks the turn off after a first word, the way a brain whose process died does.
 // Brain `fake` takes input into such a turn (steer): the turn then ends with "fake also heard: <its last line>";
 // `fake2` cannot steer, so the hub sends it as the next turn.
+// "WHERE?" answers with the folder the session works in.
+// "USAGE_EVERY_TURN" anywhere in a turn reports 100 input and 10 output tokens costing $0.01 before it answers.
+// "VERDICTS <v1,v2,…>" anywhere in a workflow review's turn ("You review the change") calls workflow_verdict with the
+// next verdict of that list (the last repeats); elsewhere (the coder's turns) it is just words.
 // "QUIET?" answers "[quiet]" (a quiet look with nothing to say).
 // "TIME?" answers with the turn's "[Now: …]" line (or "none"); a turn with files answers with their paths and the note.
 // "SELF?" answers with the last "[You now]" block the session got (or "none"); "INPUT?" with the rest of the turn's input.
@@ -28,6 +33,8 @@ const steered = new Map<string, string[]>();
 const used = new Map<string, string[]>();
 /** Sessions the hub got ready ahead of a turn (warm). */
 const warmed = new Set<string>();
+/** How far each "VERDICTS" list has been used. */
+const verdictsUsed = new Map<string, number>();
 /** How many times the hub opened each session's brain. */
 const opens = new Map<string, number>();
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -88,6 +95,13 @@ export default {
               rest = rest.slice(self.length);
             }
             const turn = { ...raw, text: rest };
+            if (turn.text.includes("USAGE_EVERY_TURN")) yield { type: "usage", inputTokens: 100, outputTokens: 10, costUsd: 0.01 };
+            // What limits the session: its sandbox, the unrestricted flag, who it asks, the hub's proxy.
+            if (lastLine(turn.text) === "LIMITS?") {
+              yield { type: "text", delta: `limits: ${JSON.stringify({ confine: !!o.confine, unrestricted: !!o.unrestricted, askTool: o.askTool ?? null, proxy: !!o.env.HTTPS_PROXY })}` };
+              yield { type: "done", resumeToken: `${id}-resume` };
+              return;
+            }
             if (lastLine(turn.text) === "SELF?") {
               yield { type: "text", delta: `${id} self: ${selves.get(o.sessionId) ?? "none"}` };
               yield { type: "done", resumeToken: `${id}-resume` };
@@ -171,6 +185,11 @@ export default {
               yield { type: "done", resumeToken: `${id}-resume` };
               return;
             }
+            if (lastLine(turn.text.replace(/\n+When you are done[^\n]*\s*$/, "")).endsWith("WHERE?")) {
+              yield { type: "text", delta: `${id} works in ${o.workspace}` };
+              yield { type: "done", resumeToken: `${id}-resume` };
+              return;
+            }
             if (turn.text.trim() === "TIME?") {
               yield { type: "text", delta: `${id} time: ${clock ?? "none"}` };
               yield { type: "done", resumeToken: `${id}-resume` };
@@ -213,7 +232,7 @@ export default {
               yield { type: "error", message: "RPC peer closed", fatal: true };
               return;
             }
-            if (last.endsWith("SLOW") || last.endsWith("BRIEF")) {
+            if (last.endsWith("SLOW") || last.endsWith("BRIEF") || turn.text.includes("LINGER")) {
               yield { type: "text", delta: `${id} is thinking` };
               await new Promise<void>((resolve) => {
                 slow.set(o.sessionId, resolve);
@@ -250,6 +269,20 @@ export default {
             if (turn.text.includes("ECHO?")) {
               const seen = turn.text.split("\n").filter((l) => l.startsWith("["));
               yield { type: "text", delta: `${id} saw: ${seen.join(" | ")}` };
+              yield { type: "done", resumeToken: `${id}-resume` };
+              return;
+            }
+            const verdicts = /VERDICTS (\S+)/.exec(turn.text);
+            if (verdicts && turn.text.includes("You review the change")) {
+              const list = verdicts[1].split(",");
+              const n = verdictsUsed.get(verdicts[1]) ?? 0;
+              verdictsUsed.set(verdicts[1], n + 1);
+              const verdict = list[Math.min(n, list.length - 1)];
+              const args = { verdict, notes: verdict === "changes" ? "Rename the button to Save" : "Looks good" };
+              yield { type: "tool_call", id: "v1", name: "workflow_verdict", input: args };
+              const r = await mcpCall(o, "workflow_verdict", args);
+              yield { type: "tool_result", id: "v1", output: r.text, isError: r.isError };
+              yield { type: "text", delta: `review: ${verdict}${r.isError ? ` (refused: ${r.text})` : ""}` };
               yield { type: "done", resumeToken: `${id}-resume` };
               return;
             }

@@ -188,6 +188,33 @@ export class MachineHub {
     return { commands: r.commands };
   }
 
+  /**
+   * A repository the machine lets the hub's projects use (its policy's projectRepos), or not any more: only after the
+   * person's yes in the Projects sheet, a project_create card, or a project's deletion. The machine refuses a folder
+   * too wide or when its owner keeps its permissions there; a daemon from before this cannot do it at all.
+   */
+  async setProjectRepo(machineId: string, path: string, on: boolean): Promise<void> {
+    const peer = this.peers.get(machineId);
+    const computer = this.name(machineId) ?? machineId;
+    if (!peer || peer.closed) throw new LocalizedError("projects.offline", { computer }, 409);
+    let r: { projectRepos?: string[] };
+    try {
+      r = await peer.request<{ projectRepos?: string[] }>("node.policy", { projectRepo: { path, on } }, { timeoutMs: 30_000 });
+    } catch (e: any) {
+      // A daemon from before projectRepos knows node.policy only as the commands switch.
+      if (e?.code === RpcCodes.MethodNotFound || /takes \{ commands: true \| false \}$/.test(String(e?.message))) throw new LocalizedError("projects.olderComputer", { computer }, 409);
+      throw new Error(String(e?.message ?? e));
+    }
+    // A daemon from before projectRepos took the request for a commands switch it did not get: nothing changed.
+    if (!Array.isArray(r?.projectRepos)) throw new LocalizedError("projects.olderComputer", { computer }, 409);
+    const row = this.db.prepare("select info from machines where id = ?").get(machineId) as { info: string | null } | undefined;
+    const info = row?.info ? JSON.parse(row.info) : undefined;
+    if (info) this.db.prepare("update machines set info = ? where id = ?").run(JSON.stringify({ ...info, projectRepos: r.projectRepos }), machineId);
+    this.audit.append("core", "machine.projectRepo", machineId, { path, on });
+    const m = this.get(machineId);
+    if (m) this.bus.emit("machine.updated", m);
+  }
+
   /** Has a machine inside the desktop app install the app's update (node.appUpdate); it restarts and says hello again. */
   async appUpdate(machineId: string): Promise<void> {
     const peer = this.peers.get(machineId);
@@ -447,6 +474,12 @@ export class MachineHub {
     const h = this.here?.();
     const n = name.trim().toLowerCase();
     return ["local", "this", "here", "localhost"].includes(n) || (!!h && (n === h.id.toLowerCase() || n === h.name.toLowerCase()));
+  }
+
+  /** The machine's connection is open now. */
+  isOnline(id: string): boolean {
+    const peer = this.peers.get(id);
+    return !!peer && !peer.closed;
   }
 
   async call<T>(machine: string, method: string, params: unknown, timeoutMs = 120_000): Promise<T> {

@@ -171,6 +171,8 @@ export class OwnNode {
         // person's private stores stay closed. Nothing goes past it: the leader would judge such a request by its own
         // computer's paths, so no permission tool. Kimi has no sandbox of its own: this computer's policy answers it.
         confine: (workspace, brainId) => (this.hub.config.sandboxBrains && brainId !== "kimi" ? confinement(this.hub.config.dataDir, workspace) : undefined),
+        // The hub's own computer: an agent the person freed of limits (UNRESTRICTED_PROFILE) runs free here too.
+        trustUnrestricted: true,
         onFatal: (message) => {
           // Refused: its row may not have reached the leader yet. Try again later, unless the person removed it.
           log(message);

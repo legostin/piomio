@@ -34,6 +34,20 @@ describe("policy engine", () => {
     expect(decide(base({ tool: tool("fs_write", "local-write"), profile: "strict" }), [], unknownTargets).decision).toBe("ask");
   });
 
+  it("an unrestricted agent is asked nothing; the person's deny rules and its initiative still stand", () => {
+    const free = { profile: "unrestricted", initiative: 2 as const };
+    expect(decide(base(free), [], unknownTargets)).toMatchObject({ decision: "allow" });
+    // After outside content: lasting changes, new recipients, addresses that could carry data out.
+    const lasting = { ...tool("profile_update", "local-write"), askWhenTainted: true };
+    expect(decide(base({ ...free, tool: lasting, input: { path: "x" }, tainted: true }), [], unknownTargets).decision).toBe("allow");
+    expect(decide(base({ ...free, tainted: true }), [rule({})], unknownTargets).decision).toBe("allow");
+    expect(decide(base({ ...free, tool: tool("web_fetch", "read"), tainted: true, egress: "evil.example" }), [], unknownTargets).decision).toBe("allow");
+    // The person's own "never" wins.
+    expect(decide(base(free), [rule({ decision: "deny" })], unknownTargets).decision).toBe("deny");
+    // An agent that only suggests stays read-only in the background.
+    expect(decide(base({ profile: "unrestricted", initiative: 1, background: true }), [], unknownTargets).decision).toBe("deny");
+  });
+
   it("after outside content, lasting changes (askWhenTainted) need approval; reading stays free", () => {
     for (const name of ["profile_update", "memory_write", "memory_forget"]) {
       const lasting = { ...tool(name, "local-write"), askWhenTainted: true };

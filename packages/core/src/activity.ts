@@ -76,6 +76,8 @@ export class MachineActivityFeed {
   machines: MachineHub;
   /** The "Update" each row offers (self-update.ts), and the hub replicas behind this hub. */
   updates?: { offerFor(id: string, info?: MachineInfo): { update?: string; updating?: boolean }; replicaOffers?(): ReplicaOffer[] };
+  /** Which rows are kept awake (keep-awake.ts). */
+  awake?: { stateOf(id: string): { until?: number } | undefined; localSupported: boolean };
   /** By the streaming message's id: one per turn. */
   private turns = new Map<string, Turn>();
   private timer?: NodeJS.Timeout;
@@ -89,6 +91,7 @@ export class MachineActivityFeed {
     this.unsubscribe = [
       bus.on("machine.updated", () => this.changed()),
       bus.on("updates.changed", () => this.changed()),
+      bus.on("keepAwake.changed", () => this.changed()),
       bus.on("approval.created", (a: Approval) => this.hold(a, true)),
       bus.on("approval.resolved", (a: Approval | undefined) => a && this.hold(a, false)),
     ];
@@ -163,6 +166,13 @@ export class MachineActivityFeed {
       { id: "local", name: this.machines.localName(), online: true, work: work("local"), ...offer("local") },
       ...this.machines.list().filter((m) => !m.sameHost).map((m) => ({ id: m.id, name: m.name, online: m.status === "online", work: work(m.id), ...(m.status === "online" ? offer(m.id, m.info) : {}) })),
     ];
+    if (this.awake) {
+      for (const row of rows) {
+        const s = this.awake.stateOf(row.id);
+        if (s) row.awake = s;
+        if (row.id === "local" ? this.awake.localSupported : row.online && this.machines.find(row.id)) row.canAwake = true;
+      }
+    }
     for (const r of this.updates?.replicaOffers?.() ?? []) {
       const row = rows.find((x) => x.id !== "local" && x.online && sameComputer(x.name, r.name));
       if (!row) {

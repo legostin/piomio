@@ -41,6 +41,8 @@ export const MAIN_TABLES: ReplTable[] = [
   { name: "conversations", pk: ["id"] },
   { name: "messages", pk: ["id"] },
   { name: "tasks", pk: ["id"] },
+  // Tasks name their project: every replica has them.
+  { name: "projects", pk: ["id"] },
   { name: "sessions", pk: ["id"] },
   { name: "approvals", pk: ["id"] },
   { name: "rules", pk: ["id"] },
@@ -75,6 +77,10 @@ export const MAIN_TABLES: ReplTable[] = [
   { name: "pictures", pk: ["url"] },
   { name: "skill_agents", pk: ["skill"] },
   { name: "skill_machines", pk: ["skill"] },
+  { name: "habit_entries", pk: ["id"] },
+  { name: "habit_groups", pk: ["id"] },
+  { name: "habits", pk: ["id"] },
+  { name: "skill_use", pk: ["skill"] },
   { name: "meta", pk: ["key"] },
 ];
 

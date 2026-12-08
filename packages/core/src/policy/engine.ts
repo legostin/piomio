@@ -1,7 +1,7 @@
 // Policy decisions for tool calls. Pure functions: easy to test, no I/O.
 
 import type { PolicyDecision, Rule, RuleCondition, ToolDescriptor } from "@piomio/shared";
-import { globToRegExp, hostMatches, hostOf } from "@piomio/shared";
+import { globToRegExp, hostMatches, hostOf, UNRESTRICTED_PROFILE } from "@piomio/shared";
 import { t } from "../i18n.ts";
 import { commandRule, simpleCommand } from "../native-permissions.ts";
 
@@ -65,7 +65,7 @@ export function skillRunAllows(rules: Rule[], skill: string | undefined, tool: s
 // memory_remember, memory_write: the nightly reflection is a background task; a remembered or updated fact is local,
 // shown and undoable.
 // stream_write: a scheduled run that fills a data stream is what streams are for; it changes nothing outside the hub.
-export const BACKGROUND_ALWAYS_ALLOWED = ["notify", "task_status", "task_tell", "skill_load", "vault_list", "memory_search", "memory_read", "memory_list", "memory_remember", "memory_write", "feed_post", "feed_sources", "feed_update", "page_create", "page_update", "stream_write"];
+export const BACKGROUND_ALWAYS_ALLOWED = ["notify", "task_status", "task_tell", "skill_load", "vault_list", "memory_search", "memory_read", "memory_list", "memory_remember", "memory_write", "feed_post", "feed_sources", "feed_update", "page_create", "page_update", "stream_write", "project_commit"];
 
 function getField(input: unknown, path: string): unknown {
   let v: any = input;
@@ -168,6 +168,9 @@ export function decide(p: PolicyInput, rules: Rule[], isKnownTarget: (t: string)
   if (p.background && p.initiative < 2 && !(p.skillRun && skillRunAllows(rules, p.skill, tool.name, agentId, input)) && tool.effect !== "read" && !BACKGROUND_ALWAYS_ALLOWED.includes(tool.name)) {
     return { decision: "deny", reason: t("policy.backgroundReadOnly") };
   }
+
+  // Nothing limits it (the person's choice on its page or card): no card, no outside-content check, no review.
+  if (p.profile === UNRESTRICTED_PROFILE) return { decision: "allow", reason: t("policy.unrestricted") };
 
   // After outside content, a read that opens an address which may carry data out is reviewed like an action.
   if (p.egress && p.tainted && tool.effect !== "external") return allowedByRule() ?? { decision: "ask", reason: t("policy.taintedEgress", { host: p.egress }), egress: true };

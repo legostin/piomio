@@ -78,7 +78,8 @@ export function registerSkillScriptTools(d: SkillScriptToolDeps): void {
         ...(run.halted ? { halted: run.halted } : {}),
         ...(run.error ? { error: run.error.slice(0, 300) } : {}),
       });
-      return { ...text(describeRun(skill.name, run, code), !run.ok), _meta: { taint: true } };
+      // `ran`: the script did run (habits count it as a use of the skill, stopped or not).
+      return { ...text(describeRun(skill.name, run, code), !run.ok), _meta: { taint: true, ran: true } };
     },
   );
 

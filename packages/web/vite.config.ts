@@ -117,6 +117,7 @@ export default defineConfig(({ mode }) => ({
   resolve: {
     // The browser-safe part of @piomio/shared, taken from this checkout (not whatever node_modules links to).
     alias: {
+      "@piomio/shared/types": resolve(import.meta.dirname, "../shared/src/types.ts"),
       "@piomio/shared/i18n": resolve(import.meta.dirname, "../shared/src/i18n.ts"),
       "@piomio/shared/avatar": resolve(import.meta.dirname, "../shared/src/avatar.ts"),
       "@piomio/shared/group": resolve(import.meta.dirname, "../shared/src/group.ts"),
@@ -125,6 +126,8 @@ export default defineConfig(({ mode }) => ({
       "@piomio/shared/replies": resolve(import.meta.dirname, "../shared/src/replies.ts"),
       "@piomio/shared/models": resolve(import.meta.dirname, "../shared/src/models.ts"),
       "@piomio/shared/streams": resolve(import.meta.dirname, "../shared/src/streams.ts"),
+      "@piomio/shared/workflows": resolve(import.meta.dirname, "../shared/src/workflows.ts"),
+      "@piomio/shared/workflow-templates": resolve(import.meta.dirname, "../shared/src/workflow-templates.ts"),
     },
   },
   build: {

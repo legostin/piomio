@@ -61,6 +61,7 @@ Already use Claude Code, Codex or Kimi Code? It can install Piomio for you: see 
 - [The chat](chat.md): writing to agents, buttons and cards in messages, files, photos and voice.
 - [Agents and the team](agents.md): making agents, their look and brains, group chats.
 - [Tasks, schedules and the Inbox](tasks.md): work on the side, reminders, schedules, and what reaches you.
+- [Projects](projects.md): agents working on your repositories, each task on its own branch.
 - [Channels](channels.md): news feeds that agents collect and edit for you.
 - [Pages](pages.md): interactive pages agents make instead of a wall of text.
 - [Data streams](streams.md): where agents keep what changes over time, with a chart.

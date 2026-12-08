@@ -89,13 +89,13 @@ Talk to the agent itself: "call yourself Ada", "answer shorter", "show me how yo
 
 The three requests an empty dialog offers change the same way: tell the agent, or the assistant, "offer other requests at the start" or name your own.
 
-The same is on the **Agents** page: **Settings** → **Agents**. Each card shows the face, name, description and badges: the initiative, **built-in** or **yours**, the brain in use (for an agent bound to a computer, the computer and its brain: **LEGOSTIN-PC → Claude Code**), and the agent's own skills. A card (or its **Edit**) opens the agent's own page, right there in the panel; **Agent settings** in the chat's menu opens the same page. It has five tabs:
+The same is on the **Agents** page: **Settings** → **Agents**. Each card shows the face, name, description and badges: the initiative, **built-in** or **yours**, the brain in use (for an agent bound to a computer, the computer and its brain: **LEGOSTIN-PC → Claude Code**), and the agent's own skills. A card (or the pencil on it) opens the agent's own page, right there in the panel; **Agent settings** in the chat's menu opens the same page. It has five tabs:
 
 - **Profile**: **Name**, the face, **Description** and **Starters**, up to three short requests shown as buttons in the agent's empty chat. At the bottom: archive and delete.
 - **Character**: **Prompt**, **Initiative** and, for an agent that works on its own, **Background runs per day**; **Triggers** leads to what starts it.
 - **Thinking**: **Where it thinks** and **How it thinks**, a preset for each kind of work: chats, tasks, channels and schedules.
 - **Abilities**: **Its own skills**, **Tools** (**All tools** or **Only chosen**) and **Code mode**.
-- **Access**: **Folders** and **Strict mode**, where every change the agent makes on the computer asks you first.
+- **Access**: **Folders**, **Strict mode**, where every change the agent makes on the computer asks you first, and **No limits** (see [No limits](#no-limits)).
 
 There is no Save button: a choice is saved when you make it, a text when you leave its field (Esc puts back what was there). **Change in the chat** at the top opens the agent's dialog instead.
 
@@ -112,6 +112,20 @@ Initiative says how much an agent does on its own, in background work: schedules
 What the hub enforces today: below **Acts**, a background run sees only tools that read, plus a few it always may use (notify you, memory, posting to a channel, pages). It proposes actions instead of taking them. A skill you taught it may still use the browser when it runs on a schedule.
 
 Each agent also has a daily budget of background runs (30 by default, 40 for the assistant). When it is used up, further runs that day fail and you get a notice.
+
+## No limits
+
+**No limits** on the agent's **Access** tab is Piomio's `--dangerously-skip-permissions`: the agent stops asking. You can also say it in the agent's chat ("work without limits", "stop asking me"): the agent shows a card, and the mode changes only when you tap yes.
+
+With no limits:
+
+- no approval cards and no auto mode review for its actions, also after it has read outside content;
+- on the hub's own computers its brains run without a sandbox and without the network filter: Claude Code with `bypassPermissions`, Codex with `danger-full-access` and no approvals, Kimi Code in `yolo` mode. They run any command, change any file your user can, and reach any address, your own network too;
+- the hub's own data and your credentials are no longer closed to it.
+
+What still stands: your rules that deny (**Always deny**), the agent's **Initiative** in background work, the cards that are always yours to answer (installing a plugin, opening a folder, deleting an agent), and the policy of a paired computer: there its brains work as that computer's owner allows. In a dialog the agent is still a front desk: commands and file changes go to tasks.
+
+Turn it on only for an agent you trust with your computer, and only on a computer whose data you can afford to lose. Turning it off works at once: what the agent runs without limits stops, and its next turn starts with them. To change the mode from the chat, agents use `hub_agent_access` (`strict`, `default`, `unrestricted`): asking more needs no card, asking less waits for your tap.
 
 ## Which brain answers
 
@@ -191,6 +205,22 @@ A skill is a set of instructions an agent loads when it needs it. A skill belong
 - **Settings** → **Skills & commands** lists skills, commands and tools. Each skill shows who has it: **Whole team** or the agents' faces. Tap that line to decide in the chat.
 - On an agent's page, **Abilities** → **Its own skills** lists the skills that agent holds: **Take away**, **Give a skill** (one that other agents hold), or **Give to the whole team** for a skill only it has.
 - Your own skills are folders with a `SKILL.md` in `skills/` in the hub's data folder.
+
+Under each skill the list also says where it came from and whether it is used: **From your requests, 5 Dec**, **Used 9 times, last 2 days ago** or **Not used yet**, and **The last run stopped** when its last run ended with an error. A skill no agent loaded or ran through the hub for 30 days gets the badge **Unused for a month**. Only that is counted: an agent that read a skill's file by itself leaves no mark. Nothing is deleted or archived by itself: a skill an agent saved goes when you say so ("delete the traffic skill"). Agents see the same facts when they list the skills.
+
+### A skill for what you ask again
+
+When you ask an agent for the same job the third time, or the second time on another day, it adds a line to its answer offering to keep the job as a skill, and a card appears: **Save the skill «traffic-home»: … · From your requests: you asked for this 3 times**. Next time the agent does the job with the skill instead of working it out again.
+
+- **Nothing is saved without your tap.** The skill belongs to the agent you asked.
+- **A no ends it for good.** Decline the card, or just say "no need": that job is not offered again. A card you left unanswered may come back, no sooner than in seven days.
+- **Who decides it is a repeat.** The agent judges whether two requests are the same job; the hub counts them and refuses an offer that is not a repeat yet. Asking again within half an hour counts once, and a request that failed or that you stopped does not count.
+- **A job you word differently each time** may be offered a request or two later. At most once in 20 hours, after a request of yours, the hub's quick model groups requests that ask for the same thing in other words (see [Spend](spend.md)).
+- **What the hub keeps for this.** A journal of your own requests to each agent in its dialog, for 90 days: what you typed or said in a voice note, the goals of the errands the agent handed out for it, and the names of the skills it used. Not group chats, not tasks, not what pages or tools returned, and not a bare "no" or "thanks". A job you were offered a skill for also keeps the words of up to five of its requests for as long as the agent is there: that is how a no holds for good.
+
+To turn it off, say "stop offering skills for what I repeat" (see [Settings without a field](settings.md#settings-without-a-field)).
+
+When you asked for the job at about the same time of day, the agent may also offer a schedule: see [Reminders, schedules and watched pages](tasks.md#reminders-schedules-and-watched-pages).
 
 ## Code mode
 

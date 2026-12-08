@@ -36,7 +36,9 @@ export function threadStatus(s: string): { label: string; tone: Tone } {
 }
 
 /** Label and badge tone of a task status (unknown statuses are shown as they are). */
-export function taskStatus(s: string): { label: string; tone: Tone } {
+/** `question`: what the task asks the person; waiting with none (a CLI's turn ended), it is their turn, not a reply. */
+export function taskStatus(s: string, question?: string): { label: string; tone: Tone } {
+  if (s === "waiting_input" && !question) return { label: t("taskStatus.yourTurn"), tone: "info" };
   const st = TASK_STATUS[s as TaskStatus];
   return st ? { label: t(st.key), tone: st.tone } : { label: s, tone: "neutral" };
 }

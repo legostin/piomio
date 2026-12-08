@@ -18,6 +18,14 @@ export const VERSION = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8
 /** The hub's Tailscale node (packages/tailnet, Go) for every architecture the target runs on. */
 export const TAILNET_TARGETS = { "win-x64": ["win32-x64"], darwin: ["darwin-arm64", "darwin-x64"], "linux-x64": ["linux-x64"], "linux-arm64": ["linux-arm64"] };
 
+/** The Go helpers the app ships, each as `packages/<pkg>/bin/<platform>-<arch>/` (the Tailscale node). */
+const GO_HELPERS = [{ pkg: "tailnet", script: "build-tailnet.mjs" }];
+
+/** The helper binary folders (relative to the checkout) a target's app carries. */
+export function goBinaries(target) {
+  return GO_HELPERS.flatMap(({ pkg }) => TAILNET_TARGETS[target].map((t) => `packages/${pkg}/bin/${t}`));
+}
+
 const NODE_DISTS = {
   "win-x64": [{ file: `node-v${NODE_VERSION}-win-x64.zip`, into: "runtime" }],
   darwin: [
@@ -59,8 +67,8 @@ export function wanted(src, root = ROOT) {
   if ((top === "plugins" || top === "integrations") && sub === "ui" && parts[3] === "src") return false;
   // The desktop app is built around the stage; its manifest stays so `npm ci` finds the workspace.
   if (top === "packages" && pkg === "desktop" && sub && sub !== "package.json") return false;
-  // The Tailscale node's Go sources stay behind; stage() copies the target's binaries.
-  if (top === "packages" && pkg === "tailnet" && sub) return false;
+  // The Go helpers' sources stay behind; stage() copies the target's binaries.
+  if (top === "packages" && GO_HELPERS.some((h) => h.pkg === pkg) && sub) return false;
   return true;
 }
 
@@ -169,7 +177,7 @@ export async function stage({ target, skipBuild = false }) {
   if (!NODE_DISTS[target]) throw new Error(`unknown target ${target} (${Object.keys(NODE_DISTS).join(", ")})`);
   if (!skipBuild) {
     npm(["run", "build"], { cwd: ROOT });
-    run(process.execPath, [join(ROOT, "scripts", "build-tailnet.mjs"), ...TAILNET_TARGETS[target].flatMap((t) => ["--target", t])], { cwd: ROOT });
+    for (const { script } of GO_HELPERS) run(process.execPath, [join(ROOT, "scripts", script), ...TAILNET_TARGETS[target].flatMap((t) => ["--target", t])], { cwd: ROOT });
   }
   const out = join(ROOT, "dist", "desktop");
   const app = join(out, `stage-${target}`, "app");
@@ -179,14 +187,14 @@ export async function stage({ target, skipBuild = false }) {
   for (const f of ["package.json", "package-lock.json"]) cpSync(join(ROOT, f), join(app, f));
   for (const d of ["agents", "packages", "plugins", "integrations"]) cpSync(join(ROOT, d), join(app, d), { recursive: true, filter: (src) => wanted(src) });
   for (const f of ["launch.mjs", "resolve.mjs"]) cpSync(join(ROOT, "packaging", "desktop", f), join(app, "packaging", "desktop", f));
-  if (target.startsWith("linux-")) for (const f of ["start.mjs", "piomio", "install.sh"]) cpSync(join(ROOT, "packaging", "linux", f), join(app, "packaging", "linux", f));
+  if (target.startsWith("linux-")) for (const f of ["start.mjs", "piomio", "install.sh", "sandbox.sh"]) cpSync(join(ROOT, "packaging", "linux", f), join(app, "packaging", "linux", f));
   for (const need of ["packages/web/dist/index.html", "packages/console/dist/index.html", "packages/pages-kit/dist/kit.js", "packages/node/dist/piomio-node.mjs"]) {
     if (!existsSync(join(app, need))) throw new Error(`${need} is missing: run npm run build`);
   }
-  for (const t of TAILNET_TARGETS[target]) {
-    const from = join(ROOT, "packages", "tailnet", "bin", t);
-    if (!existsSync(from)) throw new Error(`packages/tailnet/bin/${t} is missing: run npm run build:tailnet -- --target ${t}`);
-    cpSync(from, join(app, "packages", "tailnet", "bin", t), { recursive: true });
+  for (const rel of goBinaries(target)) {
+    const from = join(ROOT, rel);
+    if (!existsSync(from)) throw new Error(`${rel} is missing: run npm run build:${rel.split("/")[1]} -- --target ${rel.split("/").pop()}`);
+    cpSync(from, join(app, rel), { recursive: true });
   }
 
   npm(["ci", "--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund", "--loglevel=error"], { cwd: app });

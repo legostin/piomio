@@ -412,15 +412,21 @@ class ClaudeCodeSession implements BrainSessionImpl {
     // Confined: the shell runs in the sandbox, edits are accepted inside the workspace, and everything else (reading
     // the person's files, writing elsewhere, a command outside the sandbox) goes to the hub's permission tool. No bare
     // allow rule may open the file tools or Bash, or it would answer for the hub.
-    const all = withHubTools(this.p.allowedTools?.() ?? DEFAULT_CLAUDE_TOOLS);
+    // Nothing limits it (BrainSessionOptions.unrestricted): every tool, no sandbox, nothing asked (bypassPermissions,
+    // the CLI's --dangerously-skip-permissions), not even this computer's list of allowed tools.
+    const free = !confine && !!this.o.unrestricted;
+    const all = withHubTools(free ? DEFAULT_CLAUDE_TOOLS : (this.p.allowedTools?.() ?? DEFAULT_CLAUDE_TOOLS));
     const tools = (confine ? all.filter((x) => CONFINED_ALLOWED.test(x)) : all).filter((x) => !this.o.frontDesk || !FRONT_DESK_DENIED.includes(x));
     const asks = !confine && !this.o.frontDesk && !!this.o.askTool && !!this.p.asks?.();
     // Confined with nobody to ask (no permission tool), what needs a yes is refused: there is no prompt tool to ask.
+    // Unrestricted, what the CLI still asks (its questions and plans) goes to the person through the hub.
     const mode = confine
       ? ["--permission-mode", "acceptEdits", ...(confine.permissionTool ? ["--permission-prompt-tool", `mcp__piomio__${confine.permissionTool}`] : []), "--settings", join(this.dir, "settings.json")]
-      : asks
-        ? ["--permission-mode", "default", "--permission-prompt-tool", `mcp__piomio__${this.o.askTool}`]
-        : ["--permission-mode", "dontAsk"];
+      : free
+        ? ["--permission-mode", "bypassPermissions", ...(this.o.askTool ? ["--permission-prompt-tool", `mcp__piomio__${this.o.askTool}`] : [])]
+        : asks
+          ? ["--permission-mode", "default", "--permission-prompt-tool", `mcp__piomio__${this.o.askTool}`]
+          : ["--permission-mode", "dontAsk"];
     // The connections turned on: their read-only tools run without asking; the rest ask as any tool the hub does not
     // know (the permission tool), or are refused with nobody to ask.
     const connected = !this.conn ? ["--strict-mcp-config"] : confine ? [] : ["--settings", join(this.dir, "settings.json")];
@@ -498,7 +504,7 @@ class ClaudeCodeSession implements BrainSessionImpl {
       ...CLAUDE_ENV,
       CLAUDE_CODE_DISABLE_TERMINAL_TITLE: "1",
       // A permission question may wait for the person for minutes (tools/native-permission.ts).
-      ...(this.o.confine ? { MCP_TOOL_TIMEOUT: String(15 * 60_000) } : {}),
+      ...(this.o.confine || this.o.unrestricted ? { MCP_TOOL_TIMEOUT: String(15 * 60_000) } : {}),
       // The hub's cap on this session's context (a task's): the CLI compacts there instead of near the model's limit.
       ...(this.o.compactWindow ? { CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(compactWindow(this.o.compactWindow)) } : {}),
     });

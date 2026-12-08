@@ -18,7 +18,7 @@ const arch = values.arch ?? (process.arch === "arm64" ? "arm64" : "x64");
 if (arch !== "x64" && arch !== "arm64") throw new Error(`--arch x64 or arm64, not ${arch}`);
 
 const app = await stage({ target: `linux-${arch}`, skipBuild: !!values["skip-build"] });
-for (const f of ["packaging/linux/piomio", "packaging/linux/install.sh", "runtime/bin/node"]) chmodSync(join(app, f), 0o755);
+for (const f of ["packaging/linux/piomio", "packaging/linux/install.sh", "packaging/linux/sandbox.sh", "runtime/bin/node"]) chmodSync(join(app, f), 0o755);
 const top = `piomio-${VERSION}`;
 const tree = join(dirname(app), top);
 rmSync(tree, { recursive: true, force: true });

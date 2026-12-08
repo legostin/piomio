@@ -116,6 +116,12 @@ A command there that only looks at the computer or the repository (`pwd`, `ls`, 
 
 Under the team in the sidebar, the **Machines** line shows a dot for every computer, the hub's own included (online or offline), and how many agents are at work; a click opens it into the full list. While agents work on one, a line per agent shows what it's on and what it's doing right now: thinking, writing, in the terminal, reading files, editing files, on the web, using a tool, "needs you" while it waits for your approval, or "waiting for connection" while its brain is not connected for now. A line opens that chat or task. The iPhone app's **Hub** tab has the same **Machines** section. A server that runs the hub and `piomio-node` side by side (a replica, say) is one computer there, named as you named its `piomio-node` (`PIOMIO_NAME`, `vps`), not by the server's host name.
 
+## Keep a computer awake
+
+The cup at the end of the **Machines** line keeps the hub's own computer from sleeping, like Amphetamine; every computer's row in the opened list has one too. Press it and choose **Until I turn it off**, or a time: 30 minutes, 1 to 8 hours. While it is on, the cup is lit and shows the time left (`1:24`, or `∞` until you turn it off); **Let it sleep** in the same menu ends it. The screen stays on too. In the chat it is "keep the Mac awake for two hours" or "let the PC sleep".
+
+The hub remembers it: after a restart, or when a computer comes back online, it goes on with the time left. It works on macOS, Windows and Linux with systemd; a paired computer needs the Piomio version this came with, and an older one says to update first.
+
 ## Agents bound to computers
 
 By default an agent works on any computer. To keep one to a computer, pick it under **Where it thinks** in the agent's settings, then a brain on it, or say "let Ada work only on my laptop, with Codex"; the assistant asks with buttons which computer and which brain. A bound agent thinks only with those computers' brains and never moves elsewhere: while none of them is online, its chat waits for one with a passing line and answers once it is back (after half an hour it says so, and you send the message again). "Let Ada work anywhere again" undoes it.

@@ -132,3 +132,16 @@ describe("the system prompt says how the session thinks", () => {
     expect(buildSystemPrompt({ ...base, thinking: { brain: "Codex", kind: "chat" } })).toContain("You think with Codex: its default model.");
   });
 });
+
+describe("the Project block of a project of many repositories", () => {
+  const agent = { id: "owl", name: "Owl", description: "", brains: [], initiative: 1 as const, tools: ["*"], skills: [], policyProfile: "default", budget: { backgroundRunsPerDay: 1 }, prompt: "", source: "builtin" };
+  const base = { agent, timezone: "UTC", language: "en", consoleUrl: "http://x", background: true, skills: [], nativeSkills: false, appended: [] };
+
+  it("lists the repositories and the loose files", () => {
+    const p = buildSystemPrompt({ ...base, project: { name: "Shop", computer: "Mac", branch: "piomio/x", base: "main", worktree: "/w", repos: [{ path: "api", base: "main" }, { path: "web", base: "develop" }], loose: ["notes.txt"] } });
+    expect(p).toContain("- api (base main)");
+    expect(p).toContain("- web (base develop)");
+    expect(p).toContain("one worktree per repository");
+    expect(p).toContain("notes.txt");
+  });
+});

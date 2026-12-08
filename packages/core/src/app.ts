@@ -3,10 +3,11 @@ import { VoiceProviders } from "./speech/providers.ts";
 
 import { wireNetworkApprovals } from "./network-approvals.ts";
 import { NetworkDenied, networkPattern, privatePattern } from "./egress.ts";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { userInfo } from "node:os";
 import { join } from "node:path";
-import type { AgentDef, AgentFolder, CatalogEntryState, Computer, ConnectionAccount, CoreMethod, DeviceNetwork, DevicePairing, GroupChat, Invite, MachineInfo, RuleCondition, SpendPeriod, SpendReport, TaskStatus, ThinkingView, WorkRuleView } from "@piomio/shared";
-import { DEFAULT_LOCALE, catalogLookup, formatBrainRef, localizeValue, modelLabel, normalizeLocale, parseBrainRef, toolPrefixOf } from "@piomio/shared";
+import type { AgentDef, AgentFolder, CatalogEntryState, Computer, ConnectionAccount, CoreMethod, DeviceNetwork, DevicePairing, Feed, GroupChat, Invite, MachineInfo, RuleCondition, SpendPeriod, SpendReport, TaskStatus, ThinkingView, WorkRuleView } from "@piomio/shared";
+import { workflowFor, DEFAULT_LOCALE, catalogLookup, formatBrainRef, localizeValue, modelLabel, normalizeLocale, parseBrainRef, toolPrefixOf, UNRESTRICTED_PROFILE } from "@piomio/shared";
 import type { Config } from "./config.ts";
 import { hubDbFile, openDb, type Db } from "./db.ts";
 import { EventBus } from "./bus.ts";
@@ -18,6 +19,7 @@ import { RuleStore } from "./policy/rules.ts";
 import { ApprovalService } from "./approvals.ts";
 import { ToolRegistry } from "./tools/registry.ts";
 import { HookRegistry } from "./hooks.ts";
+import { Habits } from "./habits/index.ts";
 import { ToolGateway } from "./tools/gateway.ts";
 import { AgentRegistry, agentFromMarkdown, agentMoved, agentName, brainMoved } from "./agents.ts";
 import { AgentsStateStore } from "./agents-state.ts";
@@ -62,6 +64,8 @@ import { McpClientManager } from "./mcp/client.ts";
 import { AuthService } from "./auth.ts";
 import { DesktopTickets } from "./desktop-login.ts";
 import { MachineHub } from "./machines.ts";
+import { Projects, SETUP_EGRESS } from "./projects/index.ts";
+import { registerProjectTools, startProjectTask } from "./projects/tools.ts";
 import { MachineSetups } from "./machine-setup.ts";
 import { ArrivalWatch, type Arrival } from "./arrival.ts";
 import { Cluster } from "./cluster.ts";
@@ -69,6 +73,7 @@ import { OwnNode } from "./own-node.ts";
 import { AppLink } from "@piomio/node";
 import { Computers } from "./computers.ts";
 import { MachineActivityFeed } from "./activity.ts";
+import { KeepAwakeHub } from "./keep-awake.ts";
 import { DeviceRegistry } from "./devices.ts";
 import { InviteRegistry } from "./invites.ts";
 import { deviceTls, type DeviceTls } from "./devices-tls.ts";
@@ -142,6 +147,8 @@ export class Hub {
   private quickToken?: string;
   /** The quick model plugins' tools read with (core method quick.ask): a line of its own, so reading never holds up the triggers' triage. */
   readers: QuickModel;
+  /** The quick model that writes a workflow from the person's words (the builder's draft); tests put a scripted one. */
+  workflowModel: QuickModel;
   agents: AgentRegistry;
   /** Pinned, archived and deleted built-in agents (agents-state.ts). */
   agentsState: AgentsStateStore;
@@ -153,6 +160,8 @@ export class Hub {
   channels: ChannelRegistry;
   notifier: Notifier;
   runner: SessionRunner;
+  /** The journal of the person's requests and what agents offered to keep as skills (habits/index.ts). */
+  habits: Habits;
   /** "/task …", "/brain": the hub's own commands (commands.ts). */
   commands: HubCommands;
   team: Team;
@@ -185,6 +194,8 @@ export class Hub {
   /** One-time invites: one link connects a computer or a phone (invites.ts). */
   invites: InviteRegistry;
   machines: MachineHub;
+  projects: Projects;
+  private setupToken?: string;
   setups: MachineSetups;
   /** This hub's place among its replicas (cluster.ts); a hub of one always leads. */
   cluster: Cluster;
@@ -199,6 +210,8 @@ export class Hub {
   activity: MachineActivityFeed;
   /** Updates on the person's button: this hub's on a server install, and the machines' (self-update.ts). */
   updates: HubUpdates;
+  /** The machines block's cup: computers kept from sleeping. */
+  keepAwake: KeepAwakeHub;
   /** What cli.ts found of an update in progress before the database opened (settleBeforeStart). */
   startState: StartState = {};
   /** Phones paired with the hub (the Piomio app) and the device port they talk to. */
@@ -302,7 +315,7 @@ export class Hub {
       redactor: this.vault.redactor,
       settings: this.settings,
       agents: this.agents,
-      workspaceFor: (s) => this.runner.workspacePath(s),
+      workspaceFor: (s) => this.runner.sessionWorkspace(s),
       jobTools: (s) => (s.taskId && this.store.getTask(s.taskId)?.feedId ? FEED_RUN_TOOLS : []),
       skills: this.skills,
       auto: this.auto,
@@ -324,6 +337,27 @@ export class Hub {
     this.machines.version = config.version;
     this.machines.here = () => ({ id: this.here(), name: this.machines.localName() });
     this.machines.boundTo = (id) => this.agents.get(id)?.machines;
+    this.projects = new Projects({
+      db: this.db,
+      bus: this.bus,
+      dataDir: config.dataDir,
+      here: () => this.here(),
+      resolve: (name) => this.resolveComputer(name),
+      info: (id) => this.machines.get(id)?.info,
+      call: (machine, method, params, timeoutMs) => this.machines.call(machine, method, params, timeoutMs),
+      name: (id) => (this.machines.canonical(id) === this.here() ? this.machines.localName() : this.machines.name(id)),
+      online: (id) => this.machines.isOnline(id),
+      stopTasks: (projectId) => this.runner.stopProjectTasks(projectId),
+      setProjectRepo: (machine, path, on) => this.machines.setProjectRepo(machine, path, on),
+      // A forge's token (Bitbucket) is resolved here and used by the hub itself, never sent to a computer.
+      vaultFields: (id) => this.vault.access(id, { actor: "core:projects", domain: "api.bitbucket.org" }),
+      // A setup reaches package registries only, through the egress proxy.
+      proxy: () => `http://${(this.setupToken ??= this.egress.issueToken("project:setup", SETUP_EGRESS))}:x@127.0.0.1:${this.config.egressPort}`,
+      // A hub install.sh put on a Linux server ships packaging/linux/sandbox.sh, which root runs once for its user.
+      ...(config.installRoot && process.platform === "linux"
+        ? { sandboxSetup: `sudo sh ${join(config.installRoot, "current", "packaging", "linux", "sandbox.sh")} ${userInfo().username}` }
+        : {}),
+    });
     this.appLink = config.computer ? new AppLink(config.computer.sock, config.computer.token) : undefined;
     this.computerUse = new Computers({
       link: this.appLink,
@@ -364,6 +398,8 @@ export class Hub {
       selfName: () => (this.cluster.identity && this.cluster.replicaPeers().length ? this.cluster.identity.name : undefined),
     });
     this.activity.updates = this.updates;
+    this.keepAwake = new KeepAwakeHub({ dataDir: config.dataDir, bus: this.bus, machines: this.machines });
+    this.activity.awake = this.keepAwake;
     this.bus.on("machine.updated", (m: { id?: string; info?: MachineInfo } | undefined) => m?.id && this.updates.machineChanged(m.id, m.info));
     // The same computer paired again: what named its removed record follows it.
     this.bus.on("machine.replaced", (e: { from: string; to: string }) => this.machineReplaced(e.from, e.to));
@@ -428,10 +464,33 @@ export class Hub {
       computer: (id) => this.machines.canonical(id),
       egress: { proxy: this.egress, port: () => this.config.egressPort },
     });
+    this.habits = new Habits({
+      db: this.db,
+      settings: () => this.settings.get(),
+      conversation: (id) => this.store.getConversation(id),
+      taskOf: (id) => {
+        const task = this.store.getTask(id);
+        return task && { parent: task.parentConversationId, goal: task.goal };
+      },
+      hasSkill: (agentId, name) => {
+        const agent = this.agents.get(agentId);
+        return !!agent && !!this.skills.get(name) && this.skills.has(agent, name);
+      },
+      // The grouping of reworded requests, at most once in 20 hours: a line of its own.
+      quick: quickModel({ brains: this.brains, dataDir: config.dataDir, env: () => this.quickEnv(), spend: (e) => recordSpend(this.db, e) }),
+    });
+    // The person's request is journaled before its turn, and what the agent did for it (an errand, a skill) after each call.
+    this.hooks.register("turn.context", "habits", async (p) => this.habits.context(p as Parameters<Habits["context"]>[0]));
+    this.hooks.register("tool.after", "habits", async (p) => this.habits.toolAfter(p as Parameters<Habits["toolAfter"]>[0]));
+    // A no on the card of a skill offered for a repeated request ends that habit for good.
+    this.bus.on("approval.resolved", (a) => {
+      if (a) this.habits.resolved(a as Parameters<Habits["resolved"]>[0]);
+    });
     this.runner = new SessionRunner({
       config,
       store: this.store,
       settings: this.settings,
+      habits: this.habits,
       agents: this.agents,
       brains: this.brains,
       // Which of the team's work rules a task falls under, asked before its first run: a line of its own.
@@ -452,6 +511,7 @@ export class Hub {
       machineName: (id) => this.machines.name(id) ?? this.replicaName(id),
       machines: () => this.machines.list(),
       canonicalMachine: (id) => this.machines.canonical(id),
+      projects: () => this.projects,
       connections: (ref) => this.brainConnections.enabled(ref),
       groupArchived: (id) => this.groupsState.isArchived(id),
       here: () => this.here(),
@@ -519,12 +579,14 @@ export class Hub {
       agents: this.agents,
       createTask: (task) => this.runner.createTask(task),
       getTask: (id) => this.store.getTask(id),
+      cancelTask: (id) => void this.runner.cancelTask(id),
     });
     this.pages = new Pages({ db: this.db, bus: this.bus, dir: join(config.dataDir, "pages") });
     // A stream under a plugin's id is that plugin's to write, whether the plugin is on or not.
     this.streams = new Streams({ db: this.db, bus: this.bus, pluginIds: () => this.plugins.list().map((p) => p.id) });
     this.mcpClients = new McpClientManager({ config, registry: this.tools, vault: this.vault, audit: this.audit, egress: this.egress });
     this.readers = quickModel({ brains: this.brains, dataDir: config.dataDir, env: () => this.quickEnv(), spend: (e) => recordSpend(this.db, e) }, { maxInFlight: READERS_IN_FLIGHT });
+    this.workflowModel = this.readers;
     const coreCall = createCoreCall(this);
     this.plugins = new PluginHost({
       config,
@@ -591,6 +653,7 @@ export class Hub {
       hubUrl: config.internalUrl,
       skillScript: (name) => noModelProblem(this.skills, name),
       skillMachines: (name) => this.skills.machines!.get(name).map((id) => this.taskMachine(id)),
+      project: (key, o) => this.triggerProject(key, o),
       // Page loads go through the egress proxy, checked and audited like the plugin process's were: a token per start,
       // revoked with its connections when the engine stops (as the plugin's went with its process).
       fetch: () => {
@@ -652,6 +715,7 @@ export class Hub {
     });
     registerCoreTools({
       registry: this.tools,
+      projectTask: (i, ctx) => startProjectTask(this, i, ctx),
       skills: this.skills,
       vault: this.vault,
       store: this.store,
@@ -726,11 +790,12 @@ export class Hub {
       pathDirs: () => this.userPath.dirs(),
     });
     registerHubTools(this);
+    registerProjectTools(this);
     wireNetworkApprovals({
       egress: this.egress, approvals: this.approvals, settings: this.settings, store: this.store, audit: this.audit, agents: this.agents,
       note: (r, message) => this.runner.networkDenied(r.sessionId, r.conversationId, message),
       auto: this.auto,
-      workspaceFor: (r) => this.runner.workspacePath(r),
+      workspaceFor: (r) => this.runner.sessionWorkspace(r),
       machine: () => this.runner.computerName("local"),
     });
     registerFeedTools({
@@ -740,6 +805,10 @@ export class Hub {
       agents: this.agents,
       timezone: () => this.settings.get().timezone,
       attachPart: (conversationId, part) => this.runner.attachPart(conversationId, part),
+      archive: (id, archived) => this.archiveFeed(id, archived, "agent"),
+      remove: (id, opts) => this.deleteFeed(id, "agent", opts),
+      approvals: this.approvals,
+      approvalWaitMs: () => Math.max(120_000, this.settings.get().approvalInlineWaitSec * 1000),
     });
     registerThinkingTools({
       registry: this.tools,
@@ -1046,6 +1115,11 @@ export class Hub {
     if (this.agentsState.get().removed.includes(rest.id)) this.agentsState.set("removed", rest.id, false);
     const saved = this.agents.save(machines.length ? { ...rest, machines } : rest);
     if (before && refs(before) !== refs(saved)) this.runner.brainsChanged(saved.id);
+    // Nothing limited it until now: what still runs that way stops (runner.limitsBack).
+    if (before?.policyProfile === UNRESTRICTED_PROFILE && saved.policyProfile !== UNRESTRICTED_PROFILE) this.runner.limitsBack(saved.id);
+    if ((before?.policyProfile === UNRESTRICTED_PROFILE) !== (saved.policyProfile === UNRESTRICTED_PROFILE)) {
+      this.audit.append(actor, "agent.unrestricted", saved.id, { on: saved.policyProfile === UNRESTRICTED_PROFILE });
+    }
     this.audit.append(actor, "agent.save", saved.id);
     this.bus.emit("agents.updated", {});
     return saved;
@@ -1128,6 +1202,17 @@ export class Hub {
   }
 
   /** The quick model's environment (triggers' triage and pio.llm.ask): the egress proxy with the brains' hosts. */
+  /** A project a trigger's runs start tasks on: there, open to the trigger's agent, with that workflow. */
+  private triggerProject(key: string, o: { agentId: string; workflow?: string }): { id: string; name: string; workflow?: string } | { code: string; message: string; params: Record<string, string> } {
+    const p = this.projects.find(key);
+    if (!p || p.archivedAt) return { code: "projectNotFound", message: `No project "${key}"`, params: { project: key } };
+    if (!this.projects.canUse(p, o.agentId)) return { code: "projectNoAccess", message: `The trigger's agent has no access to the project "${p.name}" (project_update agents gives it)`, params: { project: p.name } };
+    if (!o.workflow) return { id: p.id, name: p.name };
+    const w = workflowFor(p.workflows ?? [], o.workflow);
+    if (!w) return { code: "projectNoWorkflow", message: `The project "${p.name}" has no workflow "${o.workflow}". Its workflows: ${(p.workflows ?? []).map((x) => x.name).join(", ") || "none"}`, params: { project: p.name, workflow: o.workflow } };
+    return { id: p.id, name: p.name, workflow: w.id };
+  }
+
   private quickEnv(): Record<string, string> {
     this.quickToken ??= this.egress.issueToken("brain:quick", DEFAULT_BRAIN_EGRESS);
     return this.proxyEnv(this.quickToken);
@@ -1406,6 +1491,7 @@ export class Hub {
     if (this.agents.shipped(id)) this.agentsState.set("removed", id, true);
     this.feeds.handOver(id, defaultAgent);
     this.store.deleteAgentData(id);
+    this.habits.deleteAgent(id);
     this.skills.holders?.dropAgent(id);
     this.audit.append(actor, "agent.delete", id, { name: agent.name });
     this.bus.emit("agent.removed", { agentId: id });
@@ -1454,6 +1540,42 @@ export class Hub {
     this.groupsState.set(id, false);
     this.audit.append(actor, "group.delete", id, { title: conv.title });
     this.bus.emit("group.deleted", { conversationId: id });
+    this.notifier.inboxChanged(unread);
+  }
+
+  /** A channel into the archive (out of the list, never gathered, its run stops) or back as it was (feeds.ts). */
+  archiveFeed(id: string, archived: boolean, actor: string): Feed {
+    const f = this.feeds.archive(id, archived);
+    this.audit.append(actor, archived ? "feed.archive" : "feed.restore", id, { title: f.title });
+    return f;
+  }
+
+  /**
+   * The channel goes for good: its posts, its runs with their threads and notifications, its settings chat and the
+   * folder its runs worked in (under whichever agent edited it). Asked for in its settings chat (`fromChat`), that chat
+   * goes once the turn there has ended.
+   */
+  deleteFeed(id: string, actor: string, opts: { fromChat?: boolean } = {}): void {
+    const f = this.feeds.get(id);
+    if (!f) throw new LocalizedError("feed.notFound", undefined, 404);
+    const unread = this.notifier.unreadCount();
+    this.feeds.delete(id);
+    // Its runs' brain sessions close before their rows go (as tidyErrands does), or they would live on until the hub stops.
+    for (const conv of this.store.feedRunConversations(id)) this.runner.stopGroup(conv, { close: true });
+    this.store.deleteFeedRuns(id);
+    const root = join(this.config.dataDir, "workspaces");
+    for (const agent of existsSync(root) ? readdirSync(root) : []) rmSync(join(root, agent, `feed-${id}`), { recursive: true, force: true });
+    const chat = f.chatId;
+    const dropChat = () => {
+      if (!chat || this.store.getConversation(chat)?.kind !== "setup") return;
+      this.runner.stopGroup(chat, { close: true });
+      this.store.deleteGroupData(chat);
+      // Clients forget a chat that is gone with "group.deleted" (its conversation, its messages) and leave it if open.
+      this.bus.emit("group.deleted", { conversationId: chat });
+    };
+    if (chat && opts.fromChat) this.runner.afterTurns(chat, dropChat);
+    else dropChat();
+    this.audit.append(actor, "feed.delete", id, { title: f.title });
     this.notifier.inboxChanged(unread);
   }
 
@@ -1589,6 +1711,8 @@ export class Hub {
     await this.triggers.start().catch((e) => console.log(`[piomio] triggers did not start: ${e?.message ?? e}`));
     await this.mcpClients.sync(this.pluginMcpFiles());
     this.mcpClients.onChange = () => this.bus.emit("plugins.updated", {});
+    // Requests whose turn went with the hub that led before are closed: they were not done.
+    this.habits.started();
     this.runner.start();
     this.feeds.start();
     this.streams.start();
@@ -1738,6 +1862,7 @@ export class Hub {
     this.stopping = true;
     for (const t of this.timers) clearInterval(t);
     this.updates.stop();
+    this.keepAwake.close();
     this.arrivals.stop();
     await this.cluster.stop();
     await this.ownNode.stop();

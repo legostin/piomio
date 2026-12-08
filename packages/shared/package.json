@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./types": "./src/types.ts",
     "./i18n": "./src/i18n.ts",
     "./avatar": "./src/avatar.ts",
     "./group": "./src/group.ts",
@@ -18,9 +19,20 @@
     "./hardware": "./src/hardware.ts",
     "./host-identity": "./src/host-identity.ts",
     "./agent-workspaces": "./src/agent-workspaces.ts",
-    "./thread-pool": "./src/thread-pool.ts"
+    "./thread-pool": "./src/thread-pool.ts",
+    "./minisign": "./src/minisign.ts",
+    "./private-dirs": "./src/private-dirs.ts",
+    "./sandbox-run": "./src/sandbox-run.ts",
+    "./repo": "./src/repo.ts",
+    "./repo-flow": "./src/repo-flow.ts",
+    "./forges": "./src/forges/index.ts",
+    "./workflows": "./src/workflows.ts",
+    "./workflow-templates": "./src/workflow-templates.ts",
+    "./folders": "./src/folders.ts",
+    "./keep-awake": "./src/keep-awake.ts"
   },
   "dependencies": {
+    "@anthropic-ai/sandbox-runtime": "^0.0.83",
     "yaml": "^2.9.1",
     "zod": "^4.6.7"
   }

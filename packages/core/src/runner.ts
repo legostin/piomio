@@ -4,9 +4,9 @@
 import { taskBrains, taskPlacement } from "./task-routing.ts";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
-import { join } from "node:path";
-import type { AgentDef, Approval, BrainEvent, ImageItem, BrainTurn, Conversation, Machine, Message, MessagePart, OutboundMedia, OutboundMessage, SecretRequest, Task, TaskStatus, ThinkingChoice, ToolResult, WorkKind, WorkRule } from "@piomio/shared";
-import { replyText, replyContext, bound, brainSpeed, brainsFor, expandBrains, formatBrainRef, goalLimit, GOAL_ROUNDS, newId, nowIso, onMachine, onMachines, parseBrainRef, resolveThinking, RpcCodes, RpcError, sameBrain, taskThinking, thinkingFor, truncate, workKind } from "@piomio/shared";
+import { isAbsolute, join, relative, sep } from "node:path";
+import type { AgentDef, Approval, BrainEvent, BrainSessionOptions, ImageItem, BrainTurn, Conversation, Machine, Message, MessagePart, Project, OutboundMedia, OutboundMessage, SecretRequest, Task, TaskStatus, ThinkingChoice, ToolResult, WorkKind, WorkRule } from "@piomio/shared";
+import { replyText, replyContext, bound, brainSpeed, brainsFor, expandBrains, formatBrainRef, goalLimit, GOAL_ROUNDS, newId, nowIso, onMachine, onMachines, parseBrainRef, resolveThinking, RpcCodes, RpcError, sameBrain, taskThinking, thinkingFor, truncate, UNRESTRICTED_PROFILE, workKind } from "@piomio/shared";
 import { cardBrief, cardCaption } from "./cards.ts";
 import { MAX_SYNC_FILE_BYTES } from "@piomio/replica";
 import { confinement } from "./native-permissions.ts";
@@ -35,9 +35,9 @@ import { urlsIn, type EgressGiven, type EgressGuard } from "./policy/egress.ts";
 import { markdownPictures, textLinks, type Pictures } from "./policy/pictures.ts";
 import { previewOf } from "./policy/previews.ts";
 import { DEFAULT_BRAIN_EGRESS } from "./settings.ts";
-import { briefingNote, buildSystemPrompt, dispatchBrief, goalPrompt, taskEnding } from "./prompt.ts";
+import { briefingNote, buildSystemPrompt, dispatchBrief, goalPrompt, taskEnding, type PromptContext } from "./prompt.ts";
 import { fingerprint, lifePlan, nextBase, type LifePlan } from "./session-life.ts";
-import { recordSpend } from "./spend.ts";
+import { conversationSpend, recordSpend } from "./spend.ts";
 import { humanFailure } from "./notifier.ts";
 import { agentName } from "./agents.ts";
 import { hubLocale, LocalizedError, t } from "./i18n.ts";
@@ -59,6 +59,9 @@ import { brainOfModel, NO_RULE, parseRuleAnswer, ruleChoice, ruled, ruleLine, ru
 import type { QuickModel } from "./bare-ask.ts";
 import { heardParts, type HeardPrefix } from "./speech/interruption.ts";
 import { runSkillScript } from "./skill-scripts.ts";
+import type { Habits } from "./habits/index.ts";
+import type { Projects } from "./projects/index.ts";
+import { pipelineLine, SHIP_CARD, WorkflowEngine } from "./projects/workflow.ts";
 import { readSkillScript } from "./taught-skills.ts";
 import { SCRIPT_BRAIN, SCRIPT_RUN_MARK, scriptHandover, scriptMissing, scriptNoteIn, scriptStarted, scriptValue, scriptWaiting, scriptWords } from "./script-runs.ts";
 
@@ -92,8 +95,12 @@ export interface RunnerDeps {
   connections?: (ref: string) => string[];
   /** The id an agent's binding (AgentDef.machines) names the hub's own computer by: its replica id in a cluster, else "local". */
   here?: () => string;
+  /** Projects (projects/): a project task works on its own branch in its own worktree on the project's computer. */
+  projects?: () => Projects | undefined;
   /** The quick model that says which of the team's work rules a task falls under, before its first run (work-rules.ts). */
   quick?: QuickModel;
+  /** The journal of the person's requests (habits/index.ts): told when a dialog's turn is over and when a script ran with no model. */
+  habits?: Pick<Habits, "turnEnded" | "used">;
   /** The kinds of brain the brain plugins and the computers offer: one of those not connected now may come back. */
   brainKinds?: () => string[];
   /** The hub's own computer's graphics cards (set by the hub once it has read them). */
@@ -151,14 +158,31 @@ interface TurnOpts {
   replyTo?: { messageId: string; text: string };
   /** The input is the user's own words (not a system note): plugins may learn from it (turn.context). */
   fromUser?: boolean;
+  /**
+   * Just what the person typed or said in this input, without what the hub put around it (the message they answered,
+   * a channel's note, a command's expansion). Absent when the words are not theirs: a tapped button, a picked card.
+   */
+  words?: string;
   /** A look the agent takes on its own (tellQuietly): its reply shows only if it has something to say. */
   quiet?: boolean;
+}
+
+/** A voice note: the person's own speech (an audio file they sent is not). */
+const isVoiceNote = (p: AttachmentPart) => p.kind === "voice";
+
+/** What the person said in a message's voice notes, where it has become words. */
+function spokenWords(parts: AttachmentPart[]): string[] {
+  return parts.flatMap((p) => (isVoiceNote(p) && p.transcript?.trim() ? [p.transcript.trim()] : []));
 }
 
 /** User messages waiting for the conversation's next turn. */
 interface Pending {
   messageId: string;
   prompt: string;
+  /** TurnOpts.words of this message. */
+  words?: string;
+  /** The message is the person's own: what they said in its voice notes is their words too, once it is words. */
+  spoken?: boolean;
   attachments: AttachmentPart[];
   replyChannel?: string;
   quote?: string;
@@ -183,6 +207,8 @@ interface Live {
   /** The model and effort it thinks with now (the router's choice for its last turn). */
   model?: string;
   effort?: string;
+  /** Opened with nothing limiting its brain (BrainSessionOptions.unrestricted): see Runner.limitsBack. */
+  unrestricted?: boolean;
 }
 
 /** Before a message in a live session that the hub moved to another model (model-router.ts). */
@@ -357,8 +383,44 @@ export class SessionRunner {
   /** Timers that look at the tasks again when one waiting is due (cleared on stop, like the others). */
   private wakes = new Set<NodeJS.Timeout>();
 
+  /** Project tasks' workflows (projects/workflow.ts): the stages after and around a task's own turns. */
+  readonly flows: WorkflowEngine;
+
   constructor(deps: RunnerDeps) {
     this.d = deps;
+    this.flows = new WorkflowEngine({
+      store: deps.store,
+      projects: () => deps.projects?.(),
+      approvals: deps.approvals,
+      audit: deps.audit,
+      agentName: (id) => this.agentLabel(id),
+      hasAgent: (id) => !!deps.agents.get(id) && !deps.agents.isArchived(id),
+      computerName: (id) => this.computerName(id),
+      codeTurn: (task, text) => this.flowTurn(task, text),
+      stageTask: (parent, o) =>
+        this.createTask({
+          agentId: o.agentId,
+          goal: o.goal,
+          title: o.title,
+          parentTaskId: parent.id,
+          background: false,
+          createdBy: "agent",
+          kind: "stage",
+          projectId: parent.projectId,
+          branch: parent.branch,
+          // A node on another computer than the project's: that computer, the task's worktree there.
+          worktree: o.worktree ?? parent.worktree,
+          ...(o.machineId ? { machineId: o.machineId } : {}),
+          ...(o.thinking ? { thinking: o.thinking } : {}),
+          ...(parent.tainted ? { tainted: true } : {}),
+        }),
+      cancelTask: (id) => void this.cancelTask(id),
+      reportDone: (task) => this.reportTaskDone(task),
+      notifyStopped: async (task, question) =>
+        void await this.d.notifier.notify({ level: "notify", title: t("workflow.stoppedTitle", { title: task.title }), body: question, agentId: task.agentId, taskId: task.id }),
+      spent: (conversationId, since) => conversationSpend(this.d.store.db, conversationId, since),
+      tainted: (task) => this.flowTainted(task),
+    });
     this.rules = new WorkRules(deps.settings, () => deps.bus.emit("settings.updated", { keys: ["workRules"] }));
     deps.approvals.onDeferredApproved = (a) => this.onDeferredApproved(a);
     deps.approvals.onBlockedAllowed = (a) => this.onBlockedAllowed(a);
@@ -376,11 +438,13 @@ export class SessionRunner {
   start(): void {
     this.stopped = false;
     this.d.store.failStreamingMessages();
+    this.endTerminalLeftovers();
     // A card that never got into a chat (asked outside a turn by an older hub, or on another replica) gets one now.
     for (const a of this.d.approvals.list(["pending"], 200)) if (!this.hasApprovalPart(a)) this.attachApprovalPart(a);
-    for (const t of this.d.store.listTasks({ status: ["running", "waiting_approval", "interrupted"] })) {
-      this.d.store.updateTask(t.id, { status: "queued" });
-    }
+    // A project task whose workflow is past its own turn (a review, a script, shipping) goes on in the engine instead.
+    for (const t of this.d.store.listTasks({ status: ["running", "waiting_approval", "interrupted"], limit: 1000 })) if (!this.flows.owns(t)) this.d.store.updateTask(t.id, { status: "queued" });
+    this.flows.start();
+    this.flows.resume();
     this.timer = setInterval(() => {
       this.scheduleTasks();
       this.tidyErrands();
@@ -394,6 +458,17 @@ export class SessionRunner {
     this.kickoff = setTimeout(() => this.scheduleTasks(), 1000).unref();
   }
 
+  /**
+   * Project tasks of the old terminal sessions (tasks.terminal_id, unused since) that waited after their CLI's turn with
+   * nothing asked: the hub could not tell finished from asked, so they hung. They end done with what they had.
+   */
+  private endTerminalLeftovers(): void {
+    const rows = this.d.store.db
+      .prepare("select id, result from tasks where project_id is not null and terminal_id is not null and status = 'waiting_input' and (question is null or question = '')")
+      .all() as Array<{ id: string; result: string | null }>;
+    for (const r of rows) this.d.store.updateTask(r.id, { status: "done", result: r.result || t("projects.endedWithoutTerminal") });
+  }
+
   /** Turns running now (a replica hands the lead over once they are done). */
   busyTurns(): number {
     return this.activeTurns.size;
@@ -401,6 +476,7 @@ export class SessionRunner {
 
   async stop(): Promise<void> {
     this.stopped = true;
+    this.flows.stop();
     this.wakeBrainWaits();
     // Both timers go before the hub closes the database: a hub stopped within a second of starting would otherwise query a closed db.
     clearInterval(this.timer);
@@ -408,6 +484,22 @@ export class SessionRunner {
     for (const w of this.wakes) clearTimeout(w);
     this.wakes.clear();
     await Promise.all([...this.live.keys()].map((id) => this.closeLive(id)));
+  }
+
+  /**
+   * The agent has limits again (it left UNRESTRICTED_PROFILE): its brains that run with none stop now. A turn in one is
+   * stopped as by the person's stop; an idle one closes. Their next turn opens a session with the limits (its stamp
+   * changed with the agent).
+   */
+  limitsBack(agentId: string): void {
+    for (const [id, l] of [...this.live]) {
+      if (!l.unrestricted) continue;
+      const row = this.d.store.getSession(id);
+      if (row && row.agentId !== agentId) continue;
+      const turn = row ? this.activeTurns.get(row.conversationId) : undefined;
+      if (turn && turn.row.id === id) this.interrupt(row!.conversationId);
+      else void this.closeLive(id);
+    }
   }
 
   /** Close a live brain session and revoke its egress grant. */
@@ -424,11 +516,14 @@ export class SessionRunner {
   // ---------- public entry points ----------
 
   /** A user message arrived (web, Telegram, ...). Returns the stored user message. */
-  /** `context`: lines for the model only, before the user's words (a channel's "forwarded from…", "in reply to…"). */
+  /**
+   * `context`: lines for the model only, before the user's words (a channel's "forwarded from…", "in reply to…").
+   * `byHub`: the hub wrote the text for a button the person tapped; it is their message, not their words.
+   */
   async userMessage(
     conversationId: string,
     text: string,
-    opts: { channel?: string; attachments?: AttachmentPart[]; replyTo?: string; context?: string; onCapture?: (c: CaptureResult) => void; choice?: number } = {},
+    opts: { channel?: string; attachments?: AttachmentPart[]; replyTo?: string; context?: string; onCapture?: (c: CaptureResult) => void; choice?: number; byHub?: boolean } = {},
   ): Promise<Message> {
     const conv = this.d.store.getConversation(conversationId);
     if (!conv) throw new LocalizedError("conversation.notFound");
@@ -477,6 +572,11 @@ export class SessionRunner {
     const voiceContext = this.voiceContext.get(conversationId);
     this.voiceContext.delete(conversationId);
     const prompt = [replyPart ? replyContext(replyPart) : undefined, opts.context?.trim(), voiceContext, note ? `${expanded}\n\n${note}` : expanded].filter(Boolean).join("\n");
+    // The person's own words, when that is what the message is: not a tapped button or a picked card, not a text the
+    // hub wrote for their tap, not a message that came with a note of the hub's or a channel's (it may be forwarded),
+    // not a command. What they said in its voice notes joins what they typed once it is words.
+    const mine = opts.choice === undefined && !opts.byHub && !opts.context && expanded === hooked.payload.text;
+    const own: Pick<Pending, "words" | "spoken"> = mine ? { ...(hooked.payload.text.trim() ? { words: hooked.payload.text } : {}), ...(attachments.some(isVoiceNote) ? { spoken: true } : {}) } : {};
     // From the web UI: the user's words travel with a mirrored reply, so the phone shows the exchange.
     const fromWeb = !opts.channel || opts.channel === WEB_CHANNEL;
     const files = attachments.length ? { attachments } : {};
@@ -496,7 +596,8 @@ export class SessionRunner {
       const previous = this.inputs.get(conversationId) ?? Promise.resolve();
       const input = previous.then(async () => {
         const files: Pick<TurnOpts, "attachments" | "speech"> = attachments.length ? await this.transcribeParts(msg.id, attachments) : {};
-        if (await this.steerInto(conversationId, prompt, { ...reply, ...files, fromUser: true })) {
+        const said = [own.words, ...(own.spoken ? spokenWords(files.attachments ?? []) : [])].filter(Boolean).join("\n");
+        if (await this.steerInto(conversationId, prompt, { ...reply, ...files, ...(said ? { words: said } : {}), fromUser: true })) {
           this.inputStatus(msg.id, "steered");
           if (task) this.added.get(task.id)?.push(truncate(quote, ADDED_CHARS));
           return;
@@ -505,13 +606,13 @@ export class SessionRunner {
         if (task) {
           const mode = await this.wakeTask(task, prompt, { ...reply, ...files, fromUser: true, inputMessageIds: [msg.id] });
           if (mode === "cancelled") this.inputStatus(msg.id, "failed");
-        } else this.queueUserTurn(conv, { messageId: msg.id, prompt, attachments: files.attachments ?? [], ...reply });
+        } else this.queueUserTurn(conv, { messageId: msg.id, prompt, attachments: files.attachments ?? [], ...own, ...reply });
       }).catch(() => { this.inputStatus(msg.id, "failed"); });
       this.inputs.set(conversationId, input);
       void input.finally(() => { if (this.inputs.get(conversationId) === input) this.inputs.delete(conversationId); });
       return this.d.store.getMessage(msg.id) ?? msg;
     }
-    this.queueUserTurn(conv, { messageId: msg.id, prompt, attachments, ...reply });
+    this.queueUserTurn(conv, { messageId: msg.id, prompt, attachments, ...own, ...reply });
     return msg;
   }
 
@@ -539,16 +640,21 @@ export class SessionRunner {
       if (this.pending.get(conv.id) === batch) this.pending.delete(conv.id);
       const attachments: AttachmentPart[] = [];
       const speech: Record<string, string> = {};
+      const said: string[] = [];
       for (const b of batch) {
+        if (b.words) said.push(b.words);
         if (!b.attachments.length) continue;
         const files = await this.transcribeParts(b.messageId, b.attachments);
         attachments.push(...files.attachments);
         Object.assign(speech, files.speech);
+        if (b.spoken) said.push(...spokenWords(files.attachments));
       }
       const quote = batch.flatMap((b) => (b.quote ? [b.quote] : [])).join("\n");
+      const words = said.join("\n");
       return this.runTurn(conv, batch.map((b) => b.prompt).join("\n\n"), {
         inputMessageIds: batch.map((b) => b.messageId),
         fromUser: true,
+        ...(words ? { words } : {}),
         replyChannel: batch[0].replyChannel,
         ...(quote ? { quote } : {}),
         ...(attachments.length ? { attachments, speech } : {}),
@@ -557,7 +663,7 @@ export class SessionRunner {
   }
 
   /** More input for the turn running in the conversation: true when its brain took it (the reply goes on there). */
-  private async steerInto(conversationId: string, text: string, opts: Pick<TurnOpts, "replyChannel" | "attachments" | "speech" | "taint" | "fromUser"> = {}): Promise<boolean> {
+  private async steerInto(conversationId: string, text: string, opts: Pick<TurnOpts, "replyChannel" | "attachments" | "speech" | "taint" | "fromUser" | "words"> = {}): Promise<boolean> {
     const a = this.activeTurns.get(conversationId);
     if (!a || a.stopped) return false;
     // Outside content joining the turn marks its session before the brain can read it.
@@ -572,6 +678,7 @@ export class SessionRunner {
     }
     if (!(await a.handle.steer(this.turnInput(a.row, text, opts)).catch(() => false))) {
       if (a.voiceInterrupted) {
+        this.d.habits?.turnEnded(conversationId, true);
         a.stopped = true;
         void a.handle.interrupt();
       }
@@ -946,6 +1053,7 @@ export class SessionRunner {
     if (!a || !owns) return { mode: "idle" };
     a.voiceInterrupted = true;
     if (opts.thinking || parseBrainRef(a.handle.ref).brainId === "claude-code") return { mode: "steer" };
+    this.d.habits?.turnEnded(conversationId, true);
     a.stopped = true;
     void a.handle.interrupt();
     return { mode: "interrupted" };
@@ -958,6 +1066,8 @@ export class SessionRunner {
     }
     const a = this.activeTurns.get(conversationId);
     if (a) {
+      // The person's stop: the request the turn was answering was not done (habits do not count it).
+      this.d.habits?.turnEnded(conversationId, true);
       this.d.egress.cancelRequests(`brain:${a.row.id}`);
       void a.handle.interrupt();
     }
@@ -1010,8 +1120,19 @@ export class SessionRunner {
     deliver?: Task["deliver"];
     /** The brain and depth for this job (the digest: fast, writing). */
     thinking?: Task["thinking"];
+    /** A project's task: it runs on the project's computer, on its own branch in its own worktree. */
+    projectId?: string;
+    /** A workflow node's child task (kind "stage"): the parent's branch and worktree, no new ones. */
+    branch?: string;
+    worktree?: string;
+    /** A project task's way through its workflow (projects/workflow.ts). */
+    flow?: Task["flow"];
   }): Task {
-    const task = this.d.store.createTask({ ...t, ...(t.tainted ? { tainted: true } : {}) });
+    const project = t.projectId ? this.d.projects?.()?.get(t.projectId) : undefined;
+    if (t.projectId && !project) throw new LocalizedError("projects.notFound", undefined, 404);
+    if (project) this.d.projects!()!.assertActive(project);
+    // A project's task runs on the project's computer; a workflow node's may run on the one the node names.
+    const task = this.d.store.createTask({ ...t, ...(t.tainted ? { tainted: true } : {}), ...(project ? { machineId: t.kind === "stage" && t.machineId ? t.machineId : project.machine } : {}) });
     this.d.store.addMessage({ conversationId: task.conversationId, role: "user", parts: [{ type: "text", text: t.goal }], status: "complete", ...(t.from ? { agentId: t.from } : {}) });
     this.d.audit.append(t.createdBy === "user" ? "user" : `agent:${t.agentId}`, "task.create", task.id, { title: t.title, background: t.background, triggerId: t.triggerId });
     setImmediate(() => this.scheduleTasks());
@@ -1047,15 +1168,168 @@ export class SessionRunner {
   }
 
   cancelTask(id: string): Task | undefined {
+    return this.cancel(id).task;
+  }
+
+  /** Cancels the task; `stopped` settles once its turn ended (and its worktree went, unless kept). */
+  private cancel(id: string, o: { keepWorktree?: boolean } = {}): { task?: Task; stopped: Promise<void> } {
     const t = this.d.store.getTask(id);
-    if (!t) return undefined;
+    if (!t) return { stopped: Promise.resolve() };
     this.interrupt(t.conversationId);
-    return this.d.store.updateTask(id, { status: "cancelled" });
+    const r = this.d.store.updateTask(id, { status: "cancelled" });
+    // A workflow's node tasks go with their task; a node task cancelled on its own turns its node red.
+    const nodes = t.flow ? this.stageTasks(t.id).map((c) => this.cancel(c.id, { keepWorktree: true }).stopped) : [];
+    if (t.kind === "stage") {
+      this.flows.stageTaskCancelled(t.id);
+      return { task: r, stopped: this.stopWork(t) };
+    }
+    const own = !t.projectId ? Promise.resolve() : o.keepWorktree || !t.worktree ? this.stopWork(t) : this.dropWorktree(t);
+    // Its worktrees on other computers go once nothing works in them (workflow nodes there).
+    const stopped = !t.flow ? own : Promise.all([own, ...nodes]).then(() => this.flows.leave(t.id));
+    return { task: r, stopped };
+  }
+
+  /**
+   * A project going to the archive: its unfinished tasks are cancelled, their worktrees kept; resolves once their
+   * turns ended, so nothing writes there while the project's files are removed. How many stopped.
+   */
+  async stopProjectTasks(projectId: string): Promise<number> {
+    const open = this.d.store.db
+      .prepare("select id from tasks where project_id = ? and status in ('queued', 'running', 'paused', 'waiting_approval', 'waiting_input', 'interrupted')")
+      .all(projectId) as Array<{ id: string }>;
+    await Promise.all(open.map((t) => this.cancel(t.id, { keepWorktree: true }).stopped));
+    return open.length;
+  }
+
+  /** A project task's open node tasks (review and agent nodes of its workflow). */
+  private stageTasks(taskId: string): Array<{ id: string }> {
+    return this.d.store.db
+      .prepare("select id from tasks where parent_task_id = ? and kind = 'stage' and status in ('queued', 'running', 'paused', 'waiting_approval', 'waiting_input', 'interrupted')")
+      .all(taskId) as Array<{ id: string }>;
+  }
+
+  /**
+   * A turn of a project task's own agent that its workflow asks for (the code node: a new stage, a rework with what
+   * failed): written into the task's conversation, then run after whatever runs there now.
+   */
+  private flowTurn(task: Task, text: string): void {
+    const conv = this.d.store.getConversation(task.conversationId);
+    if (!conv) return;
+    this.d.store.addMessage({ conversationId: conv.id, role: "system", parts: [{ type: "text", text }], status: "complete", taskId: task.id });
+    void this.enqueue(conv.id, async () => {
+      const now = this.d.store.getTask(task.id);
+      if (!now || now.status === "cancelled" || this.stopped) return;
+      this.d.store.updateTask(now.id, { status: "running", resumeAt: undefined, error: undefined });
+      const r = await this.runTurn(conv, text, { task: now });
+      await this.afterTaskTurn(now.id, r);
+    });
+  }
+
+  /** The task's turn ends: nothing writes in its worktree after this. */
+  private async stopWork(t: Task): Promise<void> {
+    await this.enqueue(t.conversationId, async () => {});
+  }
+
+  /**
+   * A cancelled project task's worktree goes once its turn has stopped; its branch only if merged (work committed
+   * there stays on the branch).
+   */
+  private async dropWorktree(t: Task): Promise<void> {
+    const projects = this.d.projects?.();
+    if (!projects) return;
+    // Its turn ends first: nothing writes in the worktree while it is removed.
+    await this.stopWork(t);
+    try {
+      await projects.removeWorktree(t, { deleteBranch: true });
+      this.d.store.updateTask(t.id, { worktree: undefined });
+    } catch (e) {
+      this.d.audit.append("core", "project.worktree.keep", t.id, { error: (e as Error).message });
+    }
+  }
+
+  /**
+   * Where a project task works now: its computer and worktree there. The project's, unless a workflow node runs it on
+   * another computer (a node task's own machine and worktree; the task's own turns in its worktree there, flow.away).
+   */
+  private placeOf(task: Task, p: Project): { machine: string; worktree: string } {
+    const machine = task.machineId ?? p.machine;
+    const away = task.kind !== "stage" && machine !== p.machine ? task.flow?.away?.[machine] : undefined;
+    return { machine, worktree: away ?? task.worktree! };
+  }
+
+  /** The project a task's session works in, when its worktree is on the computer the session's brain runs on. */
+  private projectOf(task: Task | undefined, brainMachine: string) {
+    if (!task?.projectId || !task.worktree) return undefined;
+    const projects = this.d.projects?.();
+    const p = projects?.get(task.projectId);
+    if (!projects || !p) return undefined;
+    const at = this.placeOf(task, p).machine;
+    const here = brainMachine === "local" ? projects.isLocal({ machine: at }) : (this.d.canonicalMachine?.(brainMachine) ?? brainMachine) === at;
+    return here ? p : undefined;
+  }
+
+  /** A project task's worktree on a paired computer as the node knows it: under its workspaces root. */
+  private nodeWorkspace(task: Task, p: Project): string {
+    const at = this.placeOf(task, p);
+    const root = this.d.machines?.().find((m) => m.id === at.machine)?.info?.workspacesRoot;
+    const rel = root ? relative(root, at.worktree) : "";
+    return rel && !rel.startsWith("..") && !isAbsolute(rel) ? rel.split(sep).join("/") : `projects/${p.id}/${task.id}`;
+  }
+
+  /** A project task's (or a workflow node's) "## Project" block. */
+  private projectPrompt(project: Project, task: Task): NonNullable<PromptContext["project"]> {
+    const flowOf = task.kind === "stage" && task.parentTaskId ? this.d.store.getTask(task.parentTaskId)?.flow : task.flow;
+    const name = (id: string) => this.d.agents.get(id)?.name ?? id;
+    return {
+      name: project.name,
+      computer: this.computerName(task.worktree ? this.placeOf(task, project).machine : project.machine),
+      branch: task.branch ?? "",
+      base: project.baseBranch,
+      worktree: task.worktree ? this.placeOf(task, project).worktree : "",
+      ...(project.instructions ? { instructions: project.instructions } : {}),
+      ...(project.description ? { description: project.description } : {}),
+      ...(flowOf && flowOf.workflowId !== "quick"
+        ? { workflow: { name: flowOf.name, line: pipelineLine(flowOf.stages, { remote: project.remote, agentName: name }), ships: flowOf.stages.some((s) => s.nodes.some((n) => n.kind === "ship")) } }
+        : {}),
+      ...(task.kind === "stage" ? { node: true } : {}),
+      ...(project.repos?.length
+        ? {
+            repos: this.d.projects!()!.perRepo(task, project).map((x) => ({ path: x.r.path, base: x.r.baseBranch })),
+            ...(this.d.projects!()!.loose(project.id)?.length ? { loose: this.d.projects!()!.loose(project.id) } : {}),
+          }
+        : {}),
+    };
+  }
+
+  private projectList(): Array<{ name: string; computer: string; base: string }> {
+    return (this.d.projects?.()?.list() ?? []).map((p) => ({ name: p.name, computer: this.computerName(p.machine), base: p.baseBranch }));
+  }
+
+  /** A project with as many tasks at work as it allows: its next queued task waits (with a line saying why). */
+  private projectFull(task: Task): boolean {
+    // A workflow's node task works in its task's slot.
+    if (!task.projectId || task.kind === "stage") return false;
+    const p = this.d.projects?.()?.get(task.projectId);
+    if (!p) return false;
+    const busy = new Set(this.d.store.projectTasks(p.id, ["running"]).filter((x) => x.kind !== "stage").map((x) => x.id));
+    for (const id of this.runningTasks) {
+      const x = this.d.store.getTask(id);
+      if (x?.projectId === p.id && x.kind !== "stage") busy.add(id);
+    }
+    busy.delete(task.id);
+    const running = busy.size;
+    if (running < p.maxParallel) return false;
+    const text = t("projects.waiting", { running, max: p.maxParallel });
+    if (task.progress?.text !== text) this.d.store.updateTask(task.id, { progress: { text, at: nowIso() } });
+    this.waitingSlot.add(task.id);
+    return true;
   }
 
   retryTask(id: string): Task | undefined {
     const t = this.d.store.getTask(id);
     if (!t) return undefined;
+    const project = t.projectId ? this.d.projects?.()?.get(t.projectId) : undefined;
+    if (project) this.d.projects!()!.assertActive(project);
     this.waiting.delete(id);
     const r = this.d.store.updateTask(id, { status: "queued", error: undefined, resumeAt: undefined });
     setImmediate(() => this.scheduleTasks());
@@ -1077,6 +1351,8 @@ export class SessionRunner {
   // ---------- tasks ----------
 
   private errandsSweptAt = 0;
+  /** Project tasks whose line says they wait for a free slot: the line goes when they start. */
+  private waitingSlot = new Set<string>();
 
   /**
    * Errands keep to their size: one still going after ERRAND_MINUTES or asking a question becomes an ordinary task;
@@ -1108,6 +1384,7 @@ export class SessionRunner {
     for (const t of candidates) {
       if (this.runningTasks.size >= MAX_TASK_CONCURRENCY) break;
       if (this.runningTasks.has(t.id)) continue;
+      if (this.projectFull(t)) continue;
       this.runningTasks.add(t.id);
       void this.enqueue(t.conversationId, () => this.runTask(t)).finally(() => {
         this.runningTasks.delete(t.id);
@@ -1230,7 +1507,43 @@ export class SessionRunner {
     const choice = taskThinking(agent, workKind(fresh), fresh.thinking);
     const pool = [...this.ownBrains(agent, workKind(fresh), choice), ...this.d.brains.list().map((b) => b.ref)];
     for (const ref of taskBrains(pool, agent, fresh, this.here(), this.d.canonicalMachine)) this.d.brains.invalidate(ref);
-    this.d.store.updateTask(fresh.id, { status: "running", resumeAt: undefined, error: undefined });
+    this.d.store.updateTask(fresh.id, { status: "running", resumeAt: undefined, error: undefined, ...(this.waitingSlot.delete(fresh.id) ? { progress: undefined } : {}) });
+    // A project's task: its branch and worktree on the project's computer before its first turn, then the setup.
+    let setupNote: string | undefined;
+    if (fresh.projectId && !fresh.worktree) {
+      const projects = this.d.projects?.();
+      const project = projects?.get(fresh.projectId);
+      try {
+        if (!projects || !project) throw new LocalizedError("projects.notFound");
+        projects.assertActive(project);
+        // A project of many repositories as its folder is now: a repository added since joins this task.
+        const w = await projects.prepareWorktree(fresh, await projects.refreshRepos(project));
+        // A project of many repositories: the ones the task has a worktree of (its later steps go by these).
+        const made = { branch: w.branch, worktree: w.worktree, ...(w.repos ? { repos: w.repos } : {}) };
+        Object.assign(fresh, made);
+        this.d.store.updateTask(fresh.id, made);
+        setupNote = w.setupOutput;
+        // The project's computer cannot run the setup at all: the person reads why, and what to change there.
+        if (w.setupProblem) this.d.store.addMessage({ conversationId: fresh.conversationId, role: "system", parts: [{ type: "error", message: w.setupProblem }], status: "complete", taskId: fresh.id });
+      } catch (e) {
+        this.d.store.updateTask(fresh.id, { status: "failed", error: (e as Error).message });
+        return;
+      }
+      // Cancelled while its worktree was made: that worktree goes too.
+      if (this.d.store.getTask(fresh.id)?.status !== "running") {
+        void this.dropWorktree({ ...fresh });
+        return;
+      }
+    }
+    // A project task's workflow: its first stage starts with the worktree; the task's own turn is its code node.
+    let stageNote: string | undefined;
+    if (fresh.flow && fresh.kind !== "stage") {
+      const go = await this.flows.enter(fresh.id);
+      if (!go.turn) return;
+      stageNote = go.extra;
+      const now = this.d.store.getTask(fresh.id);
+      if (now?.thinking) fresh.thinking = now.thinking;
+    }
 
     const history = this.d.store.listMessages(conv.id, { limit: 50 });
     const resumed = fresh.status === "paused" || history.some((m) => m.role === "assistant");
@@ -1258,7 +1571,9 @@ export class SessionRunner {
             "",
             fresh.goal,
             ...(handover !== undefined ? ["", handover] : []),
+            ...(setupNote ? ["", setupNote] : []),
             ...(notes.length ? ["", "Messages that came after the task was created:", ...notes] : []),
+            ...(stageNote ? ["", stageNote] : []),
             "",
             taskEnding(fresh),
           ].join("\n");
@@ -1310,6 +1625,7 @@ export class SessionRunner {
     });
     // The hub stopped leading under the script: nothing more is written here, and the leader finds the run cut off.
     if (this.stopped) return undefined;
+    this.d.habits?.used(name, !run.ok);
     this.d.audit.append(`agent:${agent.id}`, "skill.script.run", name, {
       ok: run.ok,
       calls: run.trace.length,
@@ -1432,6 +1748,9 @@ export class SessionRunner {
       // It waited for its brains (or tried again after they broke off) quietly: the chat says why it stopped now.
       if (r.errorCode === "brain-offline" || r.broken) this.d.store.addMessage({ conversationId: cur.conversationId, role: "system", parts: [{ type: "error", message: r.error }], status: "complete", taskId: cur.id });
       this.d.store.updateTask(cur.id, { status: "failed", error: r.error });
+      // A workflow's node task: its node is red (the engine decides what next); its task's code node: red too.
+      if (cur.kind === "stage") return this.flows.stageTaskEnded(cur.id, { text: r.text, error: r.error });
+      if (cur.flow) await this.flows.codeTurnFailed(cur.id, r.error);
       // A teammate who cannot answer tells the sender, not the user.
       if (cur.kind === "message") {
         await this.tellStarter(cur, `[System] ${this.agentLabel(cur.agentId)} could not answer your message (thread ${cur.id}): ${r.error}`);
@@ -1467,6 +1786,12 @@ export class SessionRunner {
       await this.reportTaskDone(this.d.store.getTask(cur.id)!);
       return;
     }
+    // A workflow's node task reports to the engine, not to a chat; a project task's turn goes on in its workflow.
+    if (cur.kind === "stage") {
+      this.d.store.updateTask(cur.id, { status: "done", result: r.answer || r.text, error: undefined });
+      return this.flows.stageTaskEnded(cur.id, { text: r.text, answer: r.answer });
+    }
+    if (cur.flow) return this.flows.codeTurnEnded(cur.id, { text: r.text, answer: r.answer });
     // A thread's reply, a report and the digest are what the person reads: the final answer, without the narration.
     this.d.store.updateTask(cur.id, { status: "done", result: cur.kind === "message" || cur.deliver ? r.answer || r.text : r.text, error: undefined });
     await this.reportTaskDone(this.d.store.getTask(cur.id)!);
@@ -1526,6 +1851,12 @@ export class SessionRunner {
   async wakeTask(task: Task, text: string, opts: Pick<TurnOpts, "replyChannel" | "quote" | "attachments" | "speech" | "taint" | "fromUser" | "inputMessageIds"> = {}): Promise<"steered" | "queued" | "started" | "cancelled"> {
     const cur = this.d.store.getTask(task.id) ?? task;
     const words = truncate((opts.quote ?? text).trim(), ADDED_CHARS);
+    // The person writing to a task stopped on a red stage (or at a gate): back to rework with their words.
+    if (opts.fromUser && this.flows.takesWords(cur)) {
+      for (const id of opts.inputMessageIds ?? []) this.inputStatus(id, "steered");
+      await this.flows.personWrote(cur.id, words);
+      return "started";
+    }
     if (cur.status === "cancelled") {
       if (!opts.fromUser) return "cancelled";
       const thread = this.d.store.getConversation(cur.conversationId);
@@ -1638,6 +1969,16 @@ export class SessionRunner {
   }
 
   /** The task (or thread) was started or messaged with outside content, or read some itself. */
+  /** A workflow task's work read outside content: the task or its session, or one of its stage tasks or theirs. */
+  private flowTainted(task: Task): boolean {
+    if (this.carriesTaint(task)) return true;
+    const kids = this.d.store.db.prepare("select id from tasks where parent_task_id = ? and kind = 'stage'").all(task.id) as Array<{ id: string }>;
+    return kids.some((k) => {
+      const c = this.d.store.getTask(k.id);
+      return !!c && this.carriesTaint(c);
+    });
+  }
+
   private carriesTaint(task: Task): boolean {
     return !!(this.d.store.getTask(task.id) ?? task).tainted || !!this.d.store.activeSession(task.conversationId, task.agentId)?.tainted;
   }
@@ -1758,6 +2099,8 @@ export class SessionRunner {
   async askStarter(taskId: string, question: string): Promise<{ ok: boolean; text: string }> {
     const task = this.d.store.getTask(taskId);
     if (!task) return { ok: false, text: "This task no longer exists." };
+    if (task.kind === "stage")
+      return { ok: false, text: 'You run one node of a workflow on your own: nobody answers questions here. Decide yourself; if the job cannot be done, call workflow_verdict with "fail" (or "changes" for the coder) and say why.' };
     const parent = this.starterOf(task);
     if (!parent) return { ok: false, text: "Nobody to ask: the conversation that started this task is gone. Decide yourself, or say what you need in your result." };
     this.d.store.updateTask(task.id, { question });
@@ -2083,6 +2426,12 @@ export class SessionRunner {
   // ---------- deferred approvals ----------
 
   private async onDeferredApproved(a: Approval): Promise<void> {
+    // A ship node's card (a tainted task's delivery): the engine ships on the yes.
+    if (a.tool === SHIP_CARD) {
+      await this.flows.cardAnswered(a, true);
+      this.d.approvals.markExecuted(a.id, { content: [{ type: "text", text: "Shipping." }] });
+      return;
+    }
     const result = await this.d.gateway.executeApproved(a);
     const conv = this.d.store.getConversation(a.conversationId);
     if (!conv) return;
@@ -2125,6 +2474,7 @@ export class SessionRunner {
   }
 
   private async onDeferredDenied(a: Approval): Promise<void> {
+    if (a.tool === SHIP_CARD) return this.flows.cardAnswered(a, false);
     const conv = this.d.store.getConversation(a.conversationId);
     if (!conv) return;
     const note = `[System] The user declined the action “${a.summary}”.`;
@@ -2193,6 +2543,18 @@ export class SessionRunner {
   }
 
   // ---------- turns ----------
+
+  /**
+   * Where a session's brain works, for deciding its own tools (native-permission.ts): a project task's worktree on
+   * the project's computer (a paired computer's path is judged as written), else its own folder.
+   */
+  sessionWorkspace(s: { agentId: string; taskId?: string; conversationId: string; brainRef?: string }): string {
+    const task = s.taskId ? this.d.store.getTask(s.taskId) : undefined;
+    const ref = s.brainRef ? parseBrainRef(s.brainRef).machineId : "local";
+    const p = this.projectOf(task, ref);
+    if (task?.worktree && p) return this.placeOf(task, p).worktree;
+    return this.workspacePath(s);
+  }
 
   workspacePath(s: { agentId: string; taskId?: string; conversationId: string }): string {
     return join(this.d.config.dataDir, "workspaces", s.agentId, this.workspaceKey(s));
@@ -2405,18 +2767,26 @@ export class SessionRunner {
     }
 
     const local = ref.machineId === "local";
-    const workspace = local ? this.workspacePath(row) : `${agent.id}/${this.workspaceKey(row)}`;
-    if (local) mkdirSync(workspace, { recursive: true });
+    // A project's task works in its worktree on the project's computer (the node's key for it there); the rest in
+    // their own folders.
+    const project = this.projectOf(task, ref.machineId);
+    const workspace = project
+      ? local ? this.placeOf(task!, project).worktree : this.nodeWorkspace(task!, project)
+      : local ? this.workspacePath(row) : `${agent.id}/${this.workspaceKey(row)}`;
+    if (local && !project) mkdirSync(workspace, { recursive: true });
     const skills = this.d.skills.forAgent(agent, task?.skill);
     let skillsDir: string | undefined;
-    if (local && ref.brainId === "claude-code") skillsDir = join(workspace, ".claude", "skills");
+    // Nothing of the hub's lands in a project's worktree: its skills are listed in the prompt instead.
+    if (local && !project && ref.brainId === "claude-code") skillsDir = join(workspace, ".claude", "skills");
     // Codex and Kimi Code both read a project's skills from .agents/skills.
-    if (local && (ref.brainId === "codex" || ref.brainId === "kimi")) skillsDir = join(workspace, ".agents", "skills");
+    if (local && !project && (ref.brainId === "codex" || ref.brainId === "kimi")) skillsDir = join(workspace, ".agents", "skills");
     if (skillsDir) this.d.skills.materialize(skillsDir, skills);
 
     // The agent's project folders on this computer open in its sandbox; the prompt names them and the ones elsewhere.
     const folders = foldersOn(agent.folders, ref.machineId, this.here());
     const folderPaths = local ? localFolders(folders, { dataDir: this.d.config.dataDir }) : { read: [], write: [] };
+    // In a worktree the agent still reads its own folder (attachments, downloads, earlier work).
+    if (local && project) folderPaths.read.push(this.workspacePath(row));
     const elsewhere = (agent.folders ?? []).filter((f) => !folders.includes(f)).map((f) => ({ ...f, computer: this.computerName(f.machine ?? "local") }));
 
     const s = this.d.settings.get();
@@ -2447,20 +2817,24 @@ export class SessionRunner {
       setup: background || task ? undefined : await this.d.setup?.promptBlock(agent.id),
       group: conv.kind === "group" ? { title: conv.title, members: this.groupMembers(conv) } : undefined,
       dispatch,
+      ...(dispatch ? { projects: this.projectList() } : {}),
+      ...(project ? { project: this.projectPrompt(project, task!) } : {}),
       thread: task?.kind === "message" ? this.threadSender(task) : undefined,
       making: conv.kind === "setup" && conv.purpose ? { purpose: conv.purpose, ...(conv.entity ? { entity: conv.entity } : {}) } : undefined,
       thinking: { brain: this.d.brains.list().find((b) => b.ref === formatBrainRef(ref))?.label ?? formatBrainRef(ref), kind, ...thinking },
     });
 
+    // Nothing limits the agent (UNRESTRICTED_PROFILE): no sandbox, no proxy, nothing its brain asks about.
+    const free = agent.policyProfile === UNRESTRICTED_PROFILE;
     const env: Record<string, string> = {};
-    if (local) {
-      this.d.egress.revokeOwner(`brain:${row.id}`);
+    if (local) this.d.egress.revokeOwner(`brain:${row.id}`);
+    if (local && !free) {
       const proxyToken = this.d.egress.issueToken(`brain:${row.id}`, DEFAULT_BRAIN_EGRESS, { sessionId: row.id, conversationId: conv.id, agentId: agent.id, taskId: task?.id });
       const proxy = `http://${proxyToken}:x@127.0.0.1:${this.d.config.egressPort}`;
       Object.assign(env, { HTTPS_PROXY: proxy, HTTP_PROXY: proxy, https_proxy: proxy, http_proxy: proxy, NO_PROXY: "127.0.0.1,localhost,::1", no_proxy: "127.0.0.1,localhost,::1" });
     }
 
-    const handle = await this.d.brains.create(formatBrainRef(ref), {
+    const sessionOpts: BrainSessionOptions = {
       sessionId: row.id,
       agent,
       variant: ref.variant,
@@ -2483,22 +2857,26 @@ export class SessionRunner {
       ...(warmable(conv, task) ? { keepWarm: true } : {}),
       ...(!task && !conv.taskId && conv.kind !== "task" ? { frontDesk: true } : {}),
       // The brain's own shell and file tools stay in its folder; the rest it asks for (native-permissions.ts).
-      ...(local && this.d.config.sandboxBrains
+      ...(local && this.d.config.sandboxBrains && !free
         ? { confine: {
             ...confinement(this.d.config.dataDir, workspace, local && ref.brainId === "claude-code" ? this.d.claudePluginDirs() : [], undefined, folderPaths.write, folderPaths.read),
             permissionTool: NATIVE_PERMISSION_TOOL,
             network: { allowedDomains: ["*"] },
           } }
         : {}),
-      // On a paired computer that allows commands, its brain asks the hub about them (auto mode, the person).
-      ...(!local ? { askTool: NATIVE_PERMISSION_TOOL } : {}),
+      // On a paired computer that allows commands, its brain asks the hub about them (auto mode, the person). With
+      // nothing limiting it, what it still asks is for the person (questions, plans), and a paired computer's own
+      // policy drops the flag (node brains.ts).
+      ...(!local || free ? { askTool: NATIVE_PERMISSION_TOOL } : {}),
+      ...(free ? { unrestricted: true } : {}),
       // What the person connected in the CLI itself and turned on for agents here (brain-connections.ts).
       ...(this.d.connections?.(formatBrainRef(ref)).length ? { connections: this.d.connections(formatBrainRef(ref)) } : {}),
       // A task keeps its whole history: its brain compacts it at the person's cap instead of near the model's limit.
       ...(task ? { compactWindow: s.taskContextCap } : {}),
-    });
+    };
+    const handle = await this.d.brains.create(formatBrainRef(ref), sessionOpts);
     const stamp = this.stampOf(agent, conv, kind, formatBrainRef(ref));
-    this.live.set(row.id, { handle, brainRef: formatBrainRef(ref), ...(!resume ? { newLife: true } : {}), ...(thinking.model ? { model: thinking.model } : {}), ...(thinking.effort ? { effort: thinking.effort } : {}) });
+    this.live.set(row.id, { handle, brainRef: formatBrainRef(ref), ...(free ? { unrestricted: true } : {}), ...(!resume ? { newLife: true } : {}), ...(thinking.model ? { model: thinking.model } : {}), ...(thinking.effort ? { effort: thinking.effort } : {}) });
     // Its life, kept with it (session-life.ts): the prompt it has from here on, and what it was opened with and told.
     // A conversation that starts here has no size until its brain says.
     if (kept === undefined) {
@@ -2715,13 +3093,18 @@ export class SessionRunner {
     if (conv.kind === "group" && this.d.groupArchived?.(conv.id)) return { text: "", awaitingApproval: false };
     for (const id of opts.inputMessageIds ?? []) this.inputStatus(id, "started", true);
     this.setTurning(conv.id, 1);
+    let failed = true;
     try {
-      return await this.turn(conv, prompt, opts);
+      const r = await this.turn(conv, prompt, opts);
+      failed = !!r.error || !!r.broken;
+      return r;
     } catch (error) {
       for (const id of opts.inputMessageIds ?? []) this.inputStatus(id, "failed", true);
       throw error;
     } finally {
       this.setTurning(conv.id, -1);
+      // The person's request this turn answered is over (habits journal it: one request, one turn).
+      if (conv.kind === "main") this.d.habits?.turnEnded(conv.id, failed);
     }
   }
 
@@ -2755,11 +3138,11 @@ export class SessionRunner {
   }
 
   /** Blocks plugins add before a turn's input (turn.context hook), or undefined. Never fails the turn. */
-  private async turnContext(row: SessionRow, conv: Conversation, agent: AgentDef, task: Task | undefined, prompt: string, opts: Pick<TurnOpts, "fromUser">): Promise<string | undefined> {
+  private async turnContext(row: SessionRow, conv: Conversation, agent: AgentDef, task: Task | undefined, prompt: string, opts: Pick<TurnOpts, "fromUser" | "words">): Promise<string | undefined> {
     try {
       const r = await this.d.hooks.run(
         "turn.context",
-        { sessionId: row.id, agentId: agent.id, conversationId: conv.id, taskId: task?.id, background: !!task?.background, text: prompt, fromUser: !!opts.fromUser },
+        { sessionId: row.id, agentId: agent.id, conversationId: conv.id, taskId: task?.id, background: !!task?.background, text: prompt, fromUser: !!opts.fromUser, ...(opts.fromUser && opts.words ? { words: opts.words } : {}) },
         (p) => p,
       );
       const blocks = r.results.map((x) => (typeof x?.context === "string" ? x.context.trim() : "")).filter(Boolean);

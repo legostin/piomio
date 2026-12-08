@@ -97,6 +97,8 @@ export interface ToolResult {
     artifacts?: string[];
     status?: "awaiting_approval" | "denied";
     approvalId?: string;
+    /** A skill's script did run in this call (skill_run), stopped or not: the hub counts it as a use of the skill. */
+    ran?: boolean;
     /**
      * A plugin tool's cards for the reply (PluginContext.widgets.show): the hub turns each into a `widget` part of the
      * agent's message and drops them from the result the model reads. Kinds must be listed in contributes.widgets.
@@ -678,7 +680,22 @@ export interface Task {
    * it, not a task; it stays out of the task list, and its thread goes a day after it finished. One still going after
    * ERRAND_MINUTES or asking a question becomes an ordinary task (the kind is cleared).
    */
-  kind?: "message" | "goal" | "errand";
+  kind?: "message" | "goal" | "errand" | "stage";
+  /** A project's task (core/src/projects/): it works on `branch` in `worktree` on the project's computer. */
+  projectId?: string;
+  /**
+   * A project task's way through its workflow (projects/workflow.ts). A "stage" task (a review or agent node run as
+   * a child of a project task) has none: it reports to the workflow engine, not to a chat, and stays out of task lists.
+   */
+  flow?: import("./workflows.ts").WorkflowRun;
+  branch?: string;
+  /**
+   * Its worktree; for a project of many repositories, its workspace: one worktree per repository at the repository's
+   * path inside it, all on `branch`.
+   */
+  worktree?: string;
+  /** A multi-repository project's task: the repository paths it has (fixed when it started). */
+  repos?: string[];
   /** A goal's rounds so far (kind "goal"): it pauses every GOAL_ROUNDS of them. */
   rounds?: number;
   /** A thread's other side (kind "message"): the teammate who wrote. `agentId` is the one answering. */
@@ -732,6 +749,8 @@ export interface Feed {
   runningTaskId?: string;
   /** The setup chat it was made in: its settings are talked over there. */
   chatId?: string;
+  /** In the archive: out of the Channels list and never gathered; its posts stay until it comes back. */
+  archived?: true;
   lastRunAt?: ISODate;
   nextRunAt?: ISODate;
   /** Posts the user has not seen yet, and the newest post. */
@@ -784,6 +803,11 @@ export interface AgentDef {
   /** Tool name globs. ["*"] = all. */
   tools: string[];
   skills: string[];
+  /**
+   * How much the agent asks first: "default"; "strict" (every change asks); "unrestricted" (UNRESTRICTED_PROFILE: like
+   * a CLI's --dangerously-skip-permissions, nothing asks and nothing is sandboxed). Another name, from the agent's file,
+   * reads as "default".
+   */
   policyProfile: string;
   budget: { backgroundRunsPerDay: number; tokensPerDay?: number };
   prompt: string;
@@ -817,6 +841,15 @@ export interface AgentDef {
   /** Tool name globs that stay on the list at codeMode "first"; unset: browser_* and memory_*. */
   codeKeep?: string[];
 }
+
+/**
+ * The policy profile (AgentDef.policyProfile) of an agent nothing limits, the hub's --dangerously-skip-permissions: no
+ * approval card, no outside-content check or auto mode review for its tools, and on the hub's own computers its brains
+ * run with no sandbox, proxy or permission questions (BrainSessionOptions.unrestricted). The person's own "deny" rules,
+ * the agent's initiative, the cards that only the person answers (plugins, folders, deleting agents) and a paired
+ * computer's own policy still stand. Only the person turns it on: on the agent's page, or with a tap on a card.
+ */
+export const UNRESTRICTED_PROFILE = "unrestricted";
 
 /** One of an agent's project folders (AgentDef.folders). */
 export interface AgentFolder {
@@ -1052,6 +1085,14 @@ export interface BrainSessionOptions {
     network?: { allowedDomains: string[] };
   };
   /**
+   * Nothing limits the brain (an agent with UNRESTRICTED_PROFILE): no sandbox (`confine` is unset), its own tools run
+   * without asking (Claude Code's bypassPermissions, Codex's danger-full-access with approvals never, Kimi's yolo).
+   * `askTool`, when set, still gets what is for the person (Claude Code's questions and plans). A dialog's front desk
+   * stays one. Only computers that trust the hub with it honor it: the hub's own and a replica's own daemon; a paired
+   * computer's policy drops it (node brains.ts).
+   */
+  unrestricted?: boolean;
+  /**
    * The hub's MCP tool a brain on a paired computer asks about what that computer's policy does not let it do by
    * itself, when the policy allows commands there (a node's Claude Code: Bash); auto mode or the person answers.
    */
@@ -1267,6 +1308,8 @@ export interface MachineInfo {
   arch: string;
   clis: Array<{ brainId: string } & ProbeResult>;
   allowedDirs: string[];
+  /** Repositories outside allowedDirs the person allowed for the hub's projects (git only); older daemons don't say. */
+  projectRepos?: string[];
   nodeVersion: string;
   /** Piomio's version of the machine's daemon (piomio-node.mjs); older daemons don't say. */
   version?: string;
@@ -1282,6 +1325,85 @@ export interface MachineInfo {
   desktopApp?: boolean;
   /** Its desktop app lets agents work in its apps (computer use; a Mac). */
   computerUse?: ComputerUse;
+}
+
+/**
+ * What adding a folder as a project would do (Projects.check), shown before anything changes: a repository as it is,
+ * a plain folder made one (`git init` and a first commit of `preview`), or why not. `needsAllow`: the folder is outside
+ * what that paired computer lets Piomio use, and only the person's yes adds it there. `project`: it is (inside) one
+ * already.
+ */
+export type FolderCheck = {
+  machine: string;
+  path: string;
+  name: string;
+  project?: { id: string; name: string };
+  needsAllow?: { computer: string; allowed: string[] };
+} & (
+  | { kind: "repo"; root: string; baseBranch: string }
+  | { kind: "init"; preview: { files: number; bytes: number; capped: boolean } }
+  /** A folder holding several repositories (the folder itself may be one of them, as "."): one project of all. */
+  | { kind: "repos"; repos: Array<{ path: string; baseBranch: string; remote: boolean }>; loose: string[] }
+  | { kind: "refused"; reason: string }
+);
+
+/**
+ * A project (core/src/projects/): a git repository on one computer that agents work on in parallel, each task on its
+ * own branch in its own worktree.
+ */
+export interface Project {
+  id: string;
+  name: string;
+  /** The computer the repository is on: a concrete id (the hub's own as `here`, or a machine id). */
+  machine: string;
+  /** The repository's root on that computer. */
+  path: string;
+  /** What tasks branch from (and merge into): the remote's default branch, else the branch checked out. */
+  baseBranch: string;
+  remote: boolean;
+  /** Commands run once in a new worktree (`npm ci`), sandboxed, only after the person approved this exact list. */
+  setup: string[];
+  /** sha256 of the setup list the person approved. */
+  setupApproved?: string;
+  /** Named commands (`dev`, `test`) the person can run in a task's worktree. */
+  run: Record<string, string>;
+  /** What every task of the project is told (conventions, how to check work). */
+  instructions?: string;
+  /** What the project is, in a few lines (the Info panel, and every task's prompt). */
+  description?: string;
+  /** Version, repository, stack, links and notes: detected from the repository, or set by the person. */
+  meta?: import("./workflows.ts").ProjectMeta;
+  /**
+   * The repositories in the project's folder, in merge order (one is merged before those after it). Absent: the folder
+   * is one repository (path, baseBranch, remote above), as before. Read them through `reposOf`.
+   */
+  repos?: import("./workflows.ts").ProjectRepo[];
+  /** Its workflows (pipelines its tasks go through); none: the built-in Quick. */
+  workflows?: import("./workflows.ts").Workflow[];
+  /** The agent that splits the project's goals into tasks. */
+  lead?: string;
+  /**
+   * The agents with access: they see the project, its tasks and their stages, start tasks and change its workflows
+   * (a new project: the default agent and the one that created it). Left out (older projects): anyone on the team.
+   */
+  agents?: string[];
+  /** How many of its tasks run at once. */
+  maxParallel: number;
+  createdAt: ISODate;
+  updatedAt: ISODate;
+  /** In the archive since then: out of the list, no new tasks; Restore brings it back. */
+  archivedAt?: ISODate;
+}
+
+/** A project's open task as the side column lists it, with the brain it thinks with ("claude-code", "codex", "kimi"…). */
+export interface ProjectSession {
+  id: string;
+  projectId: string;
+  title: string;
+  status: TaskStatus;
+  brain?: string;
+  /** Its current workflow stage and how that stage stands (red: a node failed and it waits for the person). */
+  stage?: { title: string; status: import("./workflows.ts").JobStatus };
 }
 
 export interface Machine {
@@ -1381,6 +1503,10 @@ export interface MachineActivity {
   update?: string;
   /** That update is under way. */
   updating?: boolean;
+  /** Kept from sleeping (the cup): until `until` (ms since the epoch), or until turned off when it has none. */
+  awake?: { until?: number };
+  /** The cup can be offered: the hub's computer on a known system, or a machine online. */
+  canAwake?: boolean;
 }
 
 // ---------- Machines: brain setup, keys and spend (docs/superpowers/specs/2026-10-30-cluster-design.md) ----------
@@ -1796,6 +1922,8 @@ export type UiEvent =
   /** A set's items changed: re-read them. */
   | { type: "stream.items"; data: { id: string } }
   | { type: "task.updated"; data: Task }
+  | { type: "project.updated"; data: Project }
+  | { type: "project.removed"; data: { id: string } }
   | { type: "notification.created"; data: Notification }
   | { type: "inbox.changed"; data: { unread: number } }
   | { type: "approval.pending"; data: { count: number } }

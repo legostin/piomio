@@ -1,4 +1,5 @@
 import type { AgentDef, AgentFolder, Locale, Task, ThinkingPreset, WorkKind } from "@piomio/shared";
+import { UNRESTRICTED_PROFILE } from "@piomio/shared";
 import { folderLine } from "./agent-folders.ts";
 
 /** Language names for the system prompt (English, since prompts are English). */
@@ -37,6 +38,25 @@ export interface PromptContext {
     /** The user's rules for where work goes, one line each (work-rules.ts `ruleLine`). */
     rules?: string[];
   };
+  /** A project's task (projects/): the repository, its branch and worktree, and what the project tells its tasks. */
+  project?: {
+    name: string;
+    computer: string;
+    branch: string;
+    base: string;
+    worktree: string;
+    instructions?: string;
+    description?: string;
+    /** The task's workflow in a line ("code → review → ship (PR, CI, merge)"). */
+    workflow?: { name: string; line: string; ships: boolean };
+    /** This session is one node of the task's workflow (a review or an agent node), not the coder. */
+    node?: boolean;
+    /** A project of many repositories: the task's, in merge order, and the loose files at the project's folder. */
+    repos?: Array<{ path: string; base: string }>;
+    loose?: string[];
+  };
+  /** The person's projects (the agent's own dialog): by name, for task_delegate's `project`. */
+  projects?: Array<{ name: string; computer: string; base: string }>;
   /** A thread where the agent answers a teammate who wrote to it (team_message): who that is. */
   thread?: { id: string; name: string };
   /** A short setup chat ("New channel", "Add agent"): what it makes, and what it already became. */
@@ -58,7 +78,7 @@ function thinkingLine(t: NonNullable<PromptContext["thinking"]>): string {
 function setupWhere(s: NonNullable<PromptContext["making"]>): string {
   if (s.purpose === "feed") {
     return s.entity
-      ? `This short chat made the user's channel ${s.entity} and is now that channel's settings chat: show its card with \`feed_show\` when it helps, and change what they ask with \`feed_update\`.`
+      ? `This short chat made the user's channel ${s.entity} and is now that channel's settings chat: show its card with \`feed_show\` when it helps, change what they ask with \`feed_update\`, and archive or delete it with \`feed_archive\` / \`feed_delete\` (no \`feed\` needed here) when they ask.`
       : "This is a short setup chat: the person tapped \"New channel\" and you already asked what it should follow. Ask only what is still missing (how often: `show_choices`; the editor, if more than one agent fits), in one short message at a time, then make it with `feed_create`. This chat then becomes the channel's settings chat.";
   }
   return s.entity
@@ -104,7 +124,39 @@ function howYouWork(c: PromptContext & { dispatch: NonNullable<PromptContext["di
     );
   }
   if (c.dispatch.rules?.length) lines.push("", RULES_HEAD, ...c.dispatch.rules);
+  if (c.projects?.length) {
+    lines.push(
+      "",
+      "Projects (git repositories agents work on in parallel, each task on its own branch): work on one goes to a task with `project` in task_delegate (or project_task_create), never to a plain task in the repository's folder.",
+      ...c.projects.map((p) => `- ${p.name}: on ${p.computer}, base branch ${p.base}`),
+    );
+  }
   return lines;
+}
+
+function projectBlock(p: NonNullable<PromptContext["project"]>): string[] {
+  const w = p.workflow;
+  return [
+    `## Project: ${p.name}`,
+    ...(p.description?.trim() ? [p.description.trim(), ""] : []),
+    `This task is part of the project "${p.name}" on ${p.computer}. You work in its git worktree ${p.worktree}, on the branch \`${p.branch}\` made from \`${p.base}\`; other tasks of the project work on their own branches at the same time, so stay in this worktree.`,
+    ...(p.repos?.length
+      ? [
+          "- Your workspace holds one worktree per repository, all on your branch. Commit with project_commit: it commits each changed repository. Loose files at the project's path are not in your workspace and are not changed by tasks.",
+          "  The repositories (merged in this order):",
+          ...p.repos.map((r) => `  - ${r.path} (base ${r.base})`),
+          ...(p.loose?.length ? [`  Loose files at the project's path: ${p.loose.join(", ")}`] : []),
+        ]
+      : []),
+    ...(w ? [`- The task goes through the workflow “${w.name}”: ${w.line}. The hub moves it from stage to stage by itself; each stage's job comes to you in a message.`] : []),
+    ...(p.node
+      ? ["- You are one node of that workflow (not the coder): do this node's job, and use workflow_verdict when the job asks for a verdict."]
+      : [
+          `- Commit as you go with \`project_commit\` (a message, and files when only some should go in); never run \`git commit\` yourself (it fails in the sandbox). ${w?.ships ? "Do not push or merge yourself: the workflow's delivery stage does it." : "Do not push or merge: the person reviews the branch."}`,
+          "- End your turn when the stage's job is done. Before that, run the project's checks you know of (tests, typecheck) in the worktree and say what passed.",
+        ]),
+    ...(p.instructions?.trim() ? ["", "The project's working principles:", p.instructions.trim()] : []),
+  ];
 }
 
 type Dispatch = NonNullable<PromptContext["dispatch"]>;
@@ -233,7 +285,7 @@ export function buildSystemPrompt(c: PromptContext): string {
     "- When the person picks among a few clear options (how often, which one, yes or no), put buttons under your reply with `show_choices` instead of listing them.",
     "- When you found several options for the person to look through or pick from (places to eat or stay, products, apps, plans, tickets), show them with `show_cards` instead of a list in your message: a slider of cards, each opening its own page with the photos, the description, the facts and the links you gave it, and a button to choose it.",
     "- Whenever it is more convenient to show it all as a page than as a message (places on a map with photos and details, a plan, a comparison, a table, a guide, a report, anything with structure or pictures), make a page with `page_create`: a beautiful interactive page the person opens from its card in the chat, inside the app. Put everything on the page and say in your message what it holds; change it later with `page_update`, and show its card again with `page_show`.",
-    "- The user's channels are news on topics they chose, which the team gathers on a schedule: `feed_list` and `feed_read` show them when they help. When they want regular news on something or a new channel, ask in one short message what it should follow if they have not said, and how often (`show_choices`), then make it with `feed_create`: its card with buttons appears in the chat. To change one, show its card with `feed_show` and change what they ask with `feed_update`.",
+    "- The user's channels are news on topics they chose, which the team gathers on a schedule: `feed_list` and `feed_read` show them when they help. When they want regular news on something or a new channel, ask in one short message what it should follow if they have not said, and how often (`show_choices`), then make it with `feed_create`: its card with buttons appears in the chat. To change one, show its card with `feed_show` and change what they ask with `feed_update`. When they ask, `feed_archive` puts one in the archive (or brings it back) and `feed_delete` deletes it for good after their yes on a card.",
   );
   if (!c.background) {
     lines.push("- When the user asks you to change your own name, description, look or instructions, do it yourself with `profile_update`; never send them to a settings page.");
@@ -247,21 +299,34 @@ export function buildSystemPrompt(c: PromptContext): string {
     );
   }
   if (c.task) lines.push(...(c.thread ? inAThread(c.thread) : IN_A_TASK));
-  if (!c.machine || c.machine.local) {
+  if (!c.background) {
+    lines.push(
+      "- How much you ask before acting is the person's choice: when they ask for it (\"stop asking me\", \"ask before every change\", \"no limits\"), change it with `hub_agent_access` (strict, default, unrestricted). Freeing you of limits waits for their tap on a card; never offer it on your own.",
+    );
+  }
+  // A paired computer's own policy still decides there (node brains.ts): only the hub's computers run it free.
+  const free = c.agent.policyProfile === UNRESTRICTED_PROFILE && (!c.machine || c.machine.local);
+  if (free) {
+    lines.push(
+      "- Nothing limits you: the person turned your limits off. Your shell and file tools run with no sandbox and no proxy, any host is open, and the hub asks nobody about your actions. That trust is theirs to give: do what they asked and nothing beyond it, and before something that cannot be undone and that they did not ask for (deleting their data, spending money, writing to people) ask them in your reply. Internet: `web_search`, `web_fetch`, the `browser_*` tools and your shell.",
+    );
+  } else if (!c.machine || c.machine.local) {
     lines.push(
       "- Internet: use `web_search`, `web_fetch` and the `browser_*` tools. Your shell's network goes through the hub's proxy: model APIs, package registries and GitHub are open, any other host is checked once per session (`hub_network_request` asks for one explicitly). A host inside the person's own network (an office or home server, a VPN: it resolves to a private address) is closed until they allow it: the hub shows them a card by itself when a tool or a command reaches for one, and `hub_network_request` asks outright; never send the person to a setting or name a settings key for it. If a command cannot reach 127.0.0.1:<port>, or the proxy answers \"cannot reach … the network, not a permission\", or a service's tools are missing or say it is reconnecting, call `hub_access` with `check: true` before you work around it or tell the person; never tell them a service needs a new sign-in unless `hub_access` or the service says so. For Git inside a sandbox use HTTPS (for example `git fetch https://github.com/owner/repo.git main`): ordinary SSH does not use the HTTP proxy and your SSH keys stay closed. Networked shell commands may need the hub's review even inside your folder. A worktree also writes its source repository's shared `.git`; creating one may need approval. If Git cannot traverse your folder's closed parent directories, use a task-specific temporary checkout/worktree, keeping the hub's data closed.",
     );
   }
   if (c.nativeSkills) {
     lines.push(
-      "- Your own shell and file tools work freely inside your folder; outside it, the user says yes to each step on a card in the chat, which shows your command's description. Write that description in the user's language, in plain words: what it does and why (\"See what loads the processor\"), never jargon. Commands that only report how the computer is doing (ps, top, vm_stat, df, sysctl) need no yes.",
+      free
+        ? "- Your own shell and file tools work anywhere on this computer without asking."
+        : "- Your own shell and file tools work freely inside your folder; outside it, the user says yes to each step on a card in the chat, which shows your command's description. Write that description in the user's language, in plain words: what it does and why (\"See what loads the processor\"), never jargon. Commands that only report how the computer is doing (ps, top, vm_stat, df, sysctl) need no yes.",
       "- What you make for the user (pictures, pages, documents, code) goes in your folder; in a task, in the task's own folder. Never put it on the Desktop, in Documents or anywhere else in the user's home unless they named that place: show it in the chat instead (`show_images` for pictures, `send_files` for documents and other files; the dialog that started a task can show the task's pictures and files too). Everything the person and you sent each other stays in your library: `library_find` finds it again.",
     );
   }
   const code = codeModeOf(c.agent);
   if (code !== "off" && !c.background) {
     lines.push(
-      "- A script that did a job the person will want again (they ask for the same thing a second time, or say it is regular) is worth keeping: offer once, in a line, to save it as a skill with a script (`hub_skill_save` with `script`; they confirm on its card), then later runs are one `skill_run`, which you call yourself, not from a script. `code_search` lists the scripts you have: run one that fits instead of writing it again. Do not offer for one-off work, and not again after a no. A saved script that does a regular job whole, with no judgement of yours, can run on a schedule with no model at all (`trigger_create` with `skill` and `scriptRun`): you get the run only when the script stops.",
+      "- A script that did a job the person will want again (a [Habits] note before their request says they asked before, or they say it is regular) is worth keeping: offer once, in a line, to save it as a skill with a script (`hub_skill_save` with `script`, with `habit` when the note listed earlier requests; they confirm on its card), then later runs are one `skill_run`, which you call yourself, not from a script. `code_search` lists the scripts you have: run one that fits instead of writing it again. Do not offer for one-off work, and not again after a no. A saved script that does a regular job whole, with no judgement of yours, can run on a schedule with no model at all (`trigger_create` with `skill` and `scriptRun`): you get the run only when the script stops.",
     );
   }
   if (code === "first") {
@@ -299,6 +364,7 @@ export function buildSystemPrompt(c: PromptContext): string {
   }
   if (c.dispatch && !c.task && !c.group && !c.background) lines.push("", ...howYouWork({ ...c, dispatch: c.dispatch }));
   if (c.setup?.trim()) lines.push("", c.setup.trim());
+  if (c.project) lines.push("", ...projectBlock(c.project));
   if (c.folders) lines.push("", ...projectFolders(c.folders));
   if (c.skills.length) {
     lines.push("", "## Skills", c.nativeSkills ? "Skills are installed for you natively; their names:" : "Load a skill's full instructions with `skill_load` when it is relevant:");

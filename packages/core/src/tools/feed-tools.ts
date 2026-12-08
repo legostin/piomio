@@ -1,12 +1,15 @@
 // The tools agents use with the user's channels (feeds.ts): any agent reads them and makes one when the user wants
-// regular news; the editor, in a channel's run, posts, keeps its sources and may rename it.
-import type { Feed, MessagePart, NewsItem, ToolDescriptor, ToolResult } from "@piomio/shared";
+// regular news; the editor, in a channel's run, posts, keeps its sources and may rename it. When the person asks, an
+// agent puts a channel in the archive or brings it back, or deletes it (always after their yes on a card), the same as
+// the channel's menu in the UI.
+import type { Feed, MessagePart, NewsItem, ToolCallContext, ToolDescriptor, ToolResult } from "@piomio/shared";
 import type { ToolRegistry } from "./registry.ts";
 import type { Store } from "../store.ts";
 import type { AgentRegistry } from "../agents.ts";
 import type { Feeds } from "../feeds.ts";
 import { agentName } from "../agents.ts";
-import { hubLocale } from "../i18n.ts";
+import type { ApprovalService } from "../approvals.ts";
+import { hubLocale, t } from "../i18n.ts";
 
 export interface FeedToolDeps {
   registry: ToolRegistry;
@@ -16,6 +19,12 @@ export interface FeedToolDeps {
   timezone: () => string;
   /** Add a card to the reply the agent is writing (SessionRunner.attachPart). */
   attachPart: (conversationId: string, part: MessagePart) => void;
+  /** Hub.archiveFeed / deleteFeed, as the agent; `fromChat` when asked for in the channel's own settings chat. */
+  archive: (id: string, archived: boolean) => Feed;
+  remove: (id: string, opts: { fromChat?: boolean }) => void;
+  approvals: ApprovalService;
+  /** How long a tool waits for the person's answer on its card. */
+  approvalWaitMs: () => number;
 }
 
 const MAX_NEWS = 12;
@@ -36,13 +45,15 @@ export function registerFeedTools(d: FeedToolDeps): void {
   };
   const when = (iso: string) => new Intl.DateTimeFormat("en-GB", { timeZone: d.timezone(), dateStyle: "medium", timeStyle: "short" }).format(new Date(iso));
   /** The channel named in `feed`, or the one this run gathers. */
-  const which = (key: unknown, ctx: { taskId?: string }): Feed | string => {
+  /** The channel named in `feed`, or the one this run gathers, or the one whose settings chat this is. */
+  const which = (key: unknown, ctx: { taskId?: string; conversationId?: string }): Feed | string => {
     if (typeof key === "string" && key.trim()) return d.feeds.find(key) ?? `No channel "${key}". See feed_list.`;
     const own = ctx.taskId ? d.store.getTask(ctx.taskId)?.feedId : undefined;
-    return (own && d.feeds.get(own)) || "Say which channel (feed: its id or name). See feed_list.";
+    const chat = !own && ctx.conversationId ? d.feeds.list().find((f) => f.chatId === ctx.conversationId) : undefined;
+    return (own && d.feeds.get(own)) || chat || "Say which channel (feed: its id or name). See feed_list.";
   };
   const describe = (f: Feed) =>
-    `- ${f.id} “${f.title}”, edited by ${name(f.agentId)}: ${f.times.join(", ")}${f.weekdays.length ? ` on days ${f.weekdays.join(",")}` : " daily"}${f.enabled ? "" : " (paused)"}` +
+    `- ${f.id} “${f.title}”, edited by ${name(f.agentId)}: ${f.times.join(", ")}${f.weekdays.length ? ` on days ${f.weekdays.join(",")}` : " daily"}${f.archived ? " (in the archive)" : f.enabled ? "" : " (paused)"}` +
     `${f.runningTaskId ? ", gathering now" : ""}; ${f.unread} unread${f.lastPost ? `, last post ${when(f.lastPost.createdAt)} “${f.lastPost.title}”` : ", no posts yet"}\n  About: ${f.brief}`;
 
   reg(
@@ -266,6 +277,80 @@ export function registerFeedTools(d: FeedToolDeps): void {
       } catch (e) {
         return text((e as Error).message, true);
       }
+    },
+  );
+  reg(
+    {
+      name: "feed_archive",
+      description:
+        "Put one of the user's channels in the archive when they ask (archived: true), or bring it back (archived: false). In the archive it is out of their Channels list " +
+        "(it waits under Archive at the end), it is never gathered and its run in progress stops; its posts and settings stay. Without `feed`, in a channel's settings chat, it is that channel.",
+      effect: "local-write",
+      askWhenTainted: true,
+      inputSchema: {
+        type: "object",
+        properties: { feed: { type: "string", description: "The channel's id or name" }, archived: { type: "boolean" } },
+        required: ["archived"],
+      },
+    },
+    (i, ctx: ToolCallContext) => {
+      const f = which(i.feed, ctx);
+      if (typeof f === "string") return text(f, true);
+      const archived = i.archived !== false;
+      try {
+        d.archive(f.id, archived);
+      } catch (e) {
+        return text((e as Error).message, true);
+      }
+      return text(archived ? `“${f.title}” (${f.id}) is in the archive: it is not gathered until it comes back.` : `“${f.title}” (${f.id}) is back in the Channels list and is gathered on its schedule again.`);
+    },
+  );
+
+  reg(
+    {
+      name: "feed_delete",
+      description:
+        "Delete one of the user's channels for good when they ask: its posts, its runs and its settings chat go with it (to keep them, feed_archive instead). " +
+        "The user always confirms on a card, whatever their rules say. Without `feed`, in a channel's settings chat, it is that channel: the chat goes once your reply ends.",
+      effect: "local-write",
+      inputSchema: { type: "object", properties: { feed: { type: "string", description: "The channel's id or name" } } },
+    },
+    async (i, ctx: ToolCallContext) => {
+      if (ctx.background) return text("Deleting a channel needs the user's yes in a chat with them, not background work.", true);
+      const f = which(i.feed, ctx);
+      if (typeof f === "string") return text(f, true);
+      // Never on a rule or the person's words in passing: a deleted channel does not come back, so they confirm each time.
+      if (!ctx.approved) {
+        const approval = d.approvals.create({
+          sessionId: ctx.sessionId,
+          conversationId: ctx.conversationId,
+          taskId: ctx.taskId,
+          agentId: ctx.agentId,
+          tool: "feed_delete",
+          input: i,
+          summary: t("feed.deleteCard", { title: f.title }),
+          effect: "external",
+          tainted: ctx.tainted,
+        });
+        const outcome = await d.approvals.wait(approval.id, d.approvalWaitMs());
+        if (outcome === "timeout") {
+          try {
+            d.approvals.resolve(approval.id, "deny", { via: "timeout" });
+          } catch {
+            /* already answered */
+          }
+          return text("The user did not answer the card in time: nothing was deleted.", true);
+        }
+        if (outcome !== "approved") return text("The user declined: nothing was deleted.", true);
+        d.approvals.markExecuted(approval.id, text(`Channel ${f.id} deleted.`));
+      }
+      const here = f.chatId === ctx.conversationId;
+      try {
+        d.remove(f.id, { fromChat: here });
+      } catch (e) {
+        return text((e as Error).message, true);
+      }
+      return text(here ? `Channel “${f.title}” deleted; this chat goes once your reply ends.` : `Channel “${f.title}” (${f.id}) deleted.`);
     },
   );
 }

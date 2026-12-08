@@ -11,6 +11,7 @@ import { HubLinks } from "./hub-links.ts";
 import type { Logger } from "./info.ts";
 import { ModelGateway } from "./gateway.ts";
 import { AppLink } from "./app-link.ts";
+import { NodeRepo } from "./repo.ts";
 import { t } from "./messages.ts";
 
 export interface NodeDaemonOptions {
@@ -34,6 +35,8 @@ export interface NodeDaemonOptions {
   files?: boolean;
   /** Each brain session's sandbox on this computer (BrainHostOptions.confine). */
   confine?: BrainHostOptions["confine"];
+  /** The hub may run sessions here with nothing limiting them (BrainHostOptions.trustUnrestricted). */
+  trustUnrestricted?: boolean;
   /** The desktop app's computer-use link (default: the one in this process's environment, if the app gave one). */
   computer?: AppLink;
 }
@@ -60,7 +63,7 @@ export function createNodeDaemon(o: NodeDaemonOptions): NodeDaemon {
     (e) => o.log(`gateway: ${e?.message ?? e}`),
   );
   const brains = new BrainHost({
-    home: o.home, policy, gateway, hubUrl: config.hubUrl, bridgeCommand: o.bridgeCommand, log: o.log, userPath: o.userPath, confine: o.confine,
+    home: o.home, policy, gateway, hubUrl: config.hubUrl, bridgeCommand: o.bridgeCommand, log: o.log, userPath: o.userPath, confine: o.confine, trustUnrestricted: o.trustUnrestricted,
     // The person's files for a turn, straight from the hub, in the same pieces file sync reads them in.
     fetchFile: async (path, sha) => {
       const peer = service?.leaderPeer();
@@ -69,6 +72,7 @@ export function createNodeDaemon(o: NodeDaemonOptions): NodeDaemon {
   });
   // The daemon's own home (key, policy) is never reachable through fs.*/exec, even if an allowed dir contains it.
   service = new NodeService({ policy, brains, log: o.log, guard: { deny: [o.home] }, computer: o.computer ?? AppLink.fromEnv() });
+  service.repo = new NodeRepo({ policy: () => policy.get(), guard: { deny: [o.home] }, log: o.log, ...(o.userHome ? { home: o.userHome } : {}) });
   const clientFor = (hubUrl: string, secondary: boolean) =>
     new NodeClient({
       hubUrl,
@@ -93,7 +97,8 @@ export function createNodeDaemon(o: NodeDaemonOptions): NodeDaemon {
 
   // The workspaces folder is the leader's own `workspaces`: each side pulls what the other changed.
   const files = new FileSync({
-    roots: [{ name: "workspaces", dir: policy.get().workspacesRoot }],
+    // Project worktrees (<workspacesRoot>/projects) are git checkouts of their own: the hub never mirrors them.
+    roots: [{ name: "workspaces", dir: policy.get().workspacesRoot, skip: ["projects"] }],
     stateFile: join(o.home, "files.db"),
     // Not the machine's bare name: a hub replica on the same machine is a peer of its own (its own journal).
     self: `${config.name || "machine"}-node`,
