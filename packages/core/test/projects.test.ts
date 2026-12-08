@@ -7,12 +7,14 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { MachineInfo, Project, Task, Workflow } from "@piomio/shared";
 import { RpcCodes } from "@piomio/shared";
+import { awayRemove, awayWorktree, remoteUrl, repoStatus } from "@piomio/shared/repo";
 import type { SandboxRunResult, SandboxRunSpec } from "@piomio/shared/sandbox-run";
 import { openDb } from "../src/db.ts";
 import { EventBus } from "../src/bus.ts";
-import { Projects } from "../src/projects/index.ts";
+import { Projects, branchFor } from "../src/projects/index.ts";
 import { ProjectStore } from "../src/projects/store.ts";
 import { MAIN_TABLES } from "../src/cluster.ts";
+import { Store } from "../src/store.ts";
 
 const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
 
@@ -86,6 +88,324 @@ function setup(
 
 const task = (id: string, title: string, projectId: string): Task =>
   ({ id, title, goal: title, agentId: "dev", conversationId: "c", status: "running", createdBy: "agent", background: true, projectId }) as Task;
+
+describe("projects of many repositories: storage", () => {
+  it("a project's repositories and a task's repository list are kept", () => {
+    const db = openDb(":memory:");
+    const projectStore = new ProjectStore(db);
+    const now = new Date().toISOString();
+    const p: Project = { id: "prj_1", name: "Many", machine: "local", path: "/tmp/many", baseBranch: "main", remote: true, setup: [], run: {}, maxParallel: 3, createdAt: now, updatedAt: now, repos: [{ path: "api", baseBranch: "main", remote: true, forge: "github" }, { path: "web", baseBranch: "dev", remote: false }] };
+    projectStore.put(p);
+    expect(projectStore.get(p.id)!.repos).toEqual(p.repos);
+    projectStore.put({ ...p, repos: undefined });
+    expect(projectStore.get(p.id)!.repos).toBeUndefined();
+    const store = new Store(db, new EventBus());
+    const t = store.createTask({ agentId: "dev", title: "T", goal: "g", createdBy: "agent", background: true, projectId: p.id, repos: ["api"] } as never);
+    expect(store.getTask(t.id)!.repos).toEqual(["api"]);
+    store.updateTask(t.id, { repos: ["api", "web"] });
+    expect(store.getTask(t.id)!.repos).toEqual(["api", "web"]);
+  });
+});
+
+/** A repository with one commit at `dir`. */
+function gitRepo(dir: string): string {
+  mkdirSync(dir, { recursive: true });
+  git(dir, "init", "-q", "-b", "main");
+  git(dir, "config", "user.email", "test@example.com");
+  git(dir, "config", "user.name", "Test");
+  writeFileSync(join(dir, "README.md"), "hello\n");
+  git(dir, "add", "-A");
+  git(dir, "commit", "-q", "-m", "first");
+  return dir;
+}
+
+describe("projects of many repositories: adding, order, rescan", () => {
+  it("a folder of repositories becomes one project, merge order as given", async () => {
+    const s = setup();
+    const outside = join(s.root, "outside");
+    gitRepo(join(outside, "a"));
+    gitRepo(join(outside, "b"));
+    writeFileSync(join(outside, "notes.txt"), "x");
+    // A repository with no commit yet is left out.
+    mkdirSync(join(outside, "c"));
+    git(join(outside, "c"), "init", "-q", "-b", "main");
+    const c = await s.projects.check({ machine: "local", path: outside });
+    expect(c).toMatchObject({ kind: "repos", name: "outside", repos: [{ path: "a", baseBranch: "main", remote: false }, { path: "b" }], loose: ["notes.txt"] });
+    expect((c as { repos: unknown[] }).repos).toHaveLength(2);
+    await expect(s.projects.create({ machine: "local", path: outside, repos: ["a"] })).rejects.toMatchObject({ key: "projects.reposOrder" });
+    const p = await s.projects.create({ machine: "local", path: outside, repos: ["b", "a"] });
+    expect(p.repos!.map((r) => r.path)).toEqual(["b", "a"]);
+    expect(p).toMatchObject({ path: outside, baseBranch: "main", remote: false });
+    expect(await s.projects.setRepos(p.id, ["a", "b"])).toMatchObject({ repos: [{ path: "a" }, { path: "b" }] });
+    await expect(s.projects.setRepos(p.id, ["a"])).rejects.toMatchObject({ key: "projects.reposOrder" });
+  });
+
+  it("a repository holding gitignored repositories is a project of many with itself first", async () => {
+    const s = setup();
+    writeFileSync(join(s.dir, ".gitignore"), "api/\n");
+    gitRepo(join(s.dir, "api"));
+    expect(await s.projects.check({ machine: "local", path: s.dir })).toMatchObject({ kind: "repos", repos: [{ path: "." }, { path: "api" }] });
+  });
+
+  it("a single repository stays single until the person switches it; then reorders", async () => {
+    const s = setup();
+    const p = await s.projects.create({ machine: "local", path: s.dir });
+    expect(p.repos).toBeUndefined();
+    writeFileSync(join(s.dir, ".gitignore"), "nested/\n");
+    gitRepo(join(s.dir, "nested"));
+    const calls = s.calls.length;
+    expect((await s.projects.refreshRepos(s.projects.get(p.id)!)).repos).toBeUndefined();
+    expect(s.calls.length).toBe(calls);
+    const m = await s.projects.setRepos(p.id, [".", "nested"], { switch: true });
+    expect(m.repos!.map((r) => r.path)).toEqual([".", "nested"]);
+    expect((await s.projects.setRepos(p.id, ["nested", "."])).repos!.map((r) => r.path)).toEqual(["nested", "."]);
+    const solo = gitRepo(join(s.root, "solo"));
+    const q = await s.projects.create({ machine: "local", path: solo });
+    await expect(s.projects.setRepos(q.id, ["."], { switch: true })).rejects.toMatchObject({ key: "projects.repos.notMany" });
+  });
+
+  it("a task started while the project was single keeps working on the root after the switch to many", async () => {
+    const s = setup();
+    const p = await s.projects.create({ machine: "local", path: s.dir });
+    const t = task("t_old1", "Before the switch", p.id);
+    const w = await s.projects.prepareWorktree(t, p);
+    expect(w.repos).toBeUndefined();
+    writeFileSync(join(s.dir, ".gitignore"), "nested/\n");
+    gitRepo(join(s.dir, "nested"));
+    const m = await s.projects.setRepos(p.id, [".", "nested"], { switch: true });
+    const tw = { ...t, worktree: w.worktree, branch: w.branch, repos: undefined };
+    writeFileSync(join(w.worktree, "old.txt"), "old\n");
+    const c = await s.projects.commit(tw, "Old task");
+    expect("repos" in c && c.repos!.map((x) => x.path)).toEqual(["."]);
+    expect((await s.projects.changed(tw, m)).map((r) => r.path)).toEqual(["."]);
+    await s.projects.removeWorktree(tw, { deleteBranch: false, force: true });
+    expect(existsSync(w.worktree)).toBe(false);
+  });
+
+  it("refreshRepos adds a new repository at the end and drops a vanished one", async () => {
+    const s = setup();
+    const outside = join(s.root, "outside");
+    gitRepo(join(outside, "a"));
+    gitRepo(join(outside, "b"));
+    const p = await s.projects.create({ machine: "local", path: outside, repos: ["b", "a"] });
+    gitRepo(join(outside, "c"));
+    rmSync(join(outside, "b"), { recursive: true, force: true });
+    const r = await s.projects.refreshRepos(p);
+    expect(r.repos!.map((x) => x.path)).toEqual(["a", "c"]);
+    expect(r.meta?.notes?.repos).toMatch(/c/);
+    expect(s.projects.get(p.id)!.repos!.map((x) => x.path)).toEqual(["a", "c"]);
+    // Nothing changed: the same project back, no note rewritten.
+    expect(await s.projects.refreshRepos(r)).toEqual(r);
+  });
+
+  it("refreshRepos keeps a repository whose folder is still there but did not read as one this time", async () => {
+    const s = setup();
+    const outside = join(s.root, "outside2");
+    gitRepo(join(outside, "a"));
+    gitRepo(join(outside, "b"));
+    const p = await s.projects.create({ machine: "local", path: outside });
+    writeFileSync(join(outside, "b", ".git", "HEAD"), "garbage\n");
+    const r = await s.projects.refreshRepos(p);
+    expect(r.repos!.map((x) => x.path)).toEqual(["a", "b"]);
+  });
+
+  it("a folder with too many repositories is refused", async () => {
+    const s = setup();
+    const many = join(s.root, "many");
+    for (let i = 0; i < 51; i++) mkdirSync(join(many, `r${String(i).padStart(2, "0")}`, ".git"), { recursive: true });
+    expect(await s.projects.check({ machine: "local", path: many })).toMatchObject({ kind: "refused", reason: expect.stringContaining("50") });
+  });
+});
+
+/** A folder `many` with repositories api and web, each with a bare origin. */
+function manyRepos(root: string): string {
+  const many = join(root, "many");
+  for (const n of ["api", "web"]) {
+    const d = gitRepo(join(many, n));
+    const origin = join(root, "origins", `${n}.git`);
+    mkdirSync(dirname(origin), { recursive: true });
+    git(root, "clone", "-q", "--bare", d, origin);
+    git(d, "remote", "add", "origin", origin);
+    git(d, "fetch", "-q", "origin");
+    git(d, "remote", "set-head", "origin", "main");
+  }
+  return many;
+}
+
+describe("projects of many repositories: a task's workspace", () => {
+  it("a task gets one workspace with a worktree per repository; changed and commit go per repository; removal takes all", async () => {
+    const s = setup();
+    const p = await s.projects.create({ machine: "local", path: manyRepos(s.root) });
+    expect(p.repos!.map((r) => r.path)).toEqual(["api", "web"]);
+    const t = task("t_many1", "Change both", p.id);
+    const w = await s.projects.prepareWorktree(t, p);
+    expect(w.repos).toEqual(["api", "web"]);
+    for (const n of ["api", "web"]) expect(git(join(w.worktree, n), "rev-parse", "--abbrev-ref", "HEAD")).toBe(w.branch);
+    const tw = { ...t, worktree: w.worktree, branch: w.branch, repos: w.repos };
+    expect(await s.projects.changed(tw, p)).toEqual([]);
+    writeFileSync(join(w.worktree, "web", "page.html"), "<p>hi</p>");
+    const c = await s.projects.commit(tw, "Web page");
+    expect("repos" in c && c.repos!.map((x) => x.path)).toEqual(["web"]);
+    expect((await s.projects.changed(tw, p)).map((r) => r.path)).toEqual(["web"]);
+    expect(await s.projects.commit(tw, "again")).toEqual({ nothing: true });
+    await s.projects.push(tw, p);
+    expect(git(join(s.root, "origins", "web.git"), "rev-parse", "--verify", `refs/heads/${w.branch}`)).toMatch(/^[0-9a-f]{40}$/);
+    await s.projects.removeWorktree(tw, { deleteBranch: true, force: true });
+    expect(existsSync(w.worktree)).toBe(false);
+    expect(git(join(s.root, "many", "web"), "branch", "--list", w.branch)).toBe("");
+  });
+
+  it("a workspace that fails halfway leaves nothing behind, and the next try makes it whole", async () => {
+    const s = setup();
+    const p = await s.projects.create({ machine: "local", path: manyRepos(s.root) });
+    const t = task("t_many5", "Halfway", p.id);
+    const web = join(s.root, "many", "web");
+    git(web, "branch", branchFor(t));
+    await expect(s.projects.prepareWorktree(t, p)).rejects.toThrow();
+    const api = join(s.root, "many", "api");
+    expect(git(api, "branch", "--list", branchFor(t))).toBe("");
+    expect(git(api, "worktree", "list", "--porcelain")).not.toContain("t_many5");
+    git(web, "branch", "-D", branchFor(t));
+    const w = await s.projects.prepareWorktree(t, p);
+    for (const n of ["api", "web"]) expect(git(join(w.worktree, n), "rev-parse", "--abbrev-ref", "HEAD")).toBe(w.branch);
+  });
+
+  it("with the root a repository: files go to the longest matching repository, and the root never takes a nested one", async () => {
+    const s = setup();
+    writeFileSync(join(s.dir, "README.md"), "root\n"); // not ignored on purpose: the root's .gitignore does not list api
+    gitRepo(join(s.dir, "api"));
+    const p = await s.projects.create({ machine: "local", path: s.dir });
+    expect(p.repos!.map((r) => r.path)).toEqual([".", "api"]);
+    const t = task("t_many2", "Nested", p.id);
+    const w = await s.projects.prepareWorktree(t, p);
+    const tw = { ...t, worktree: w.worktree, branch: w.branch, repos: w.repos };
+    mkdirSync(join(w.worktree, "api", "src"));
+    writeFileSync(join(w.worktree, "api", "src", "x.ts"), "export {};\n");
+    writeFileSync(join(w.worktree, "top.txt"), "top\n");
+    const c = await s.projects.commit(tw, "Only api", ["api/src/x.ts"]);
+    expect("repos" in c && c.repos!.map((x) => x.path)).toEqual(["api"]);
+    expect(git(join(w.worktree, "api"), "show", "--name-only", "--format=", "HEAD")).toBe("src/x.ts");
+    const all = await s.projects.commit(tw, "The rest");
+    expect("repos" in all && all.repos!.map((x) => x.path)).toEqual(["."]);
+    // The root's commit holds top.txt and README, never the nested worktree as a gitlink.
+    expect(git(w.worktree, "ls-tree", "--name-only", "HEAD")).not.toMatch(/^api$/m);
+    expect(git(w.worktree, "ls-tree", "--name-only", "HEAD")).toMatch(/^top\.txt$/m);
+    await s.projects.removeWorktree(tw, { deleteBranch: false, force: true });
+    expect(existsSync(w.worktree)).toBe(false);
+  });
+
+  it("named files: '.' never commits a nested repository as a link, and a repository's own path commits in it", async () => {
+    const s = setup();
+    gitRepo(join(s.dir, "api"));
+    const p = await s.projects.create({ machine: "local", path: s.dir });
+    const t = task("t_many4", "Named", p.id);
+    const w = await s.projects.prepareWorktree(t, p);
+    const tw = { ...t, worktree: w.worktree, branch: w.branch, repos: w.repos };
+    writeFileSync(join(w.worktree, "api", "y.ts"), "export {};\n");
+    writeFileSync(join(w.worktree, "top.txt"), "top\n");
+    const root = await s.projects.commit(tw, "Root", ["."]);
+    expect("repos" in root && root.repos!.map((x) => x.path)).toEqual(["."]);
+    expect(git(w.worktree, "ls-tree", "--name-only", "HEAD")).not.toMatch(/^api$/m);
+    const api = await s.projects.commit(tw, "Api", ["api"]);
+    expect("repos" in api && api.repos!.map((x) => x.path)).toEqual(["api"]);
+    expect(git(join(w.worktree, "api"), "show", "--name-only", "--format=", "HEAD")).toBe("y.ts");
+  });
+
+  it("a repository inside another: the outer one's worktree comes first whatever the merge order, and never commits the inner one", async () => {
+    const s = setup();
+    const outer = join(s.root, "nest");
+    gitRepo(join(outer, "api"));
+    gitRepo(join(outer, "api", "lib"));
+    const c = await s.projects.check({ machine: "local", path: outer });
+    expect((c as { repos: Array<{ path: string }> }).repos.map((r) => r.path)).toEqual(["api", "api/lib"]);
+    const p = await s.projects.create({ machine: "local", path: outer, repos: ["api/lib", "api"] });
+    const t = task("t_nest", "Nested", p.id);
+    const w = await s.projects.prepareWorktree(t, p);
+    const tw = { ...t, worktree: w.worktree, branch: w.branch, repos: w.repos };
+    writeFileSync(join(w.worktree, "api", "a.ts"), "export {};\n");
+    writeFileSync(join(w.worktree, "api", "lib", "l.ts"), "export {};\n");
+    const all = await s.projects.commit(tw, "Work");
+    expect("repos" in all && all.repos!.map((x) => x.path).sort()).toEqual(["api", "api/lib"]);
+    expect(git(join(w.worktree, "api"), "show", "--name-only", "--format=", "HEAD")).toBe("a.ts");
+    expect(git(join(w.worktree, "api", "lib"), "show", "--name-only", "--format=", "HEAD")).toBe("l.ts");
+    await s.projects.removeWorktree(tw, { deleteBranch: true, force: true });
+    expect(existsSync(join(w.worktree, "api"))).toBe(false);
+  });
+
+  it("on another computer each repository is cloned beside the others and checked out in one workspace there", async () => {
+    const away = realpathSync(mkdtempSync(join(tmpdir(), "owl-away-")));
+    const s = setup({
+      info: { workspacesRoot: away },
+      call: async (_m, method, params) => {
+        if (method === "repo.remoteUrl") return { url: await remoteUrl(params.repo) };
+        if (method === "repo.away") return awayWorktree(params);
+        if (method === "repo.awayRemove") return awayRemove(params);
+        throw new Error(`unexpected ${method}`);
+      },
+    });
+    const p = await s.projects.create({ machine: "local", path: manyRepos(s.root) });
+    const t = task("t_many3", "Away", p.id);
+    const w = await s.projects.prepareWorktree(t, p);
+    const tw = { ...t, worktree: w.worktree, branch: w.branch, repos: w.repos };
+    await s.projects.push(tw, p);
+    const a = await s.projects.awayPrepare(tw, p, "mach_pc");
+    for (const n of ["api", "web"]) expect(git(join(a.worktree, n), "rev-parse", "--abbrev-ref", "HEAD")).toBe(w.branch);
+    const view = s.projects.awayView(p, "mach_pc");
+    expect(existsSync(join(s.projects.repoView(view, p.repos![0]).path, ".git"))).toBe(true);
+    await s.projects.awayRemove(tw, p, "mach_pc", a.worktree);
+    expect(existsSync(join(a.worktree, "api"))).toBe(false);
+  });
+});
+
+describe("projects of many repositories: what changed, on another computer", () => {
+  it("a base that moved on since the clone there is not the task's change", async () => {
+    const away = realpathSync(mkdtempSync(join(tmpdir(), "owl-away-")));
+    const s = setup({
+      info: { workspacesRoot: away },
+      call: async (_m, method, params) => {
+        if (method === "repo.remoteUrl") return { url: await remoteUrl(params.repo) };
+        if (method === "repo.away") return awayWorktree(params);
+        if (method === "repo.awayRemove") return awayRemove(params);
+        if (method === "repo.status") return repoStatus(params.worktree, params.base, params.upstream ? { upstream: true } : undefined);
+        throw new Error(`unexpected ${method}`);
+      },
+    });
+    const p = await s.projects.create({ machine: "local", path: manyRepos(s.root) });
+    // A first task clones the repositories there.
+    const t1 = task("t_away1", "First", p.id);
+    const w1 = await s.projects.prepareWorktree(t1, p);
+    const tw1 = { ...t1, worktree: w1.worktree, branch: w1.branch, repos: w1.repos };
+    await s.projects.push(tw1, p);
+    const a1 = await s.projects.awayPrepare(tw1, p, "mach_pc");
+    await s.projects.awayRemove(tw1, p, "mach_pc", a1.worktree);
+    // api's base moves on (pushed), then a second task changes only web there.
+    const api = join(s.root, "many", "api");
+    writeFileSync(join(api, "later.txt"), "later\n");
+    git(api, "add", "-A");
+    git(api, "commit", "-q", "-m", "later");
+    git(api, "push", "-q", "origin", "main");
+    const t2 = task("t_away2", "Second", p.id);
+    const w2 = await s.projects.prepareWorktree(t2, p);
+    const tw2 = { ...t2, worktree: w2.worktree, branch: w2.branch, repos: w2.repos };
+    await s.projects.push(tw2, p);
+    const a2 = await s.projects.awayPrepare(tw2, p, "mach_pc");
+    writeFileSync(join(a2.worktree, "web", "w.txt"), "w\n");
+    git(join(a2.worktree, "web"), "add", "-A");
+    git(join(a2.worktree, "web"), "-c", "user.email=t@e.st", "-c", "user.name=T", "commit", "-q", "-m", "web there");
+    const view = s.projects.awayView(p, "mach_pc");
+    expect((await s.projects.changed({ ...tw2, worktree: a2.worktree }, view)).map((r) => r.path)).toEqual(["web"]);
+  });
+});
+
+describe("projects of many repositories: a pull request's description", () => {
+  it("prEdit goes to the repository's computer with its forge", async () => {
+    const s = setup();
+    const p = await s.projects.create({ name: "App", machine: "PC", path: "/home/me/code/app" });
+    const t = { ...task("t_e1", "Edit", p.id), worktree: "/home/me/piomio/projects/x/t_e1", branch: "piomio/edit-e1" };
+    await s.projects.prEdit(t, s.projects.update(p.id, { meta: { forge: "gitlab" } }), 7, "Together with: web: PR #2");
+    expect(s.calls.filter((c) => c.method === "repo.prEdit").map((c) => c.params)).toEqual([{ worktree: t.worktree, pr: 7, body: "Together with: web: PR #2", forge: "gitlab" }]);
+  });
+});
 
 describe("Projects", () => {
   it("create refuses a non-repo and folders agent-folders refuses", async () => {
@@ -207,8 +527,8 @@ async function workedTask(s: ReturnType<typeof setup>, p: Project, id: string, t
     git(w.worktree, "-c", "user.email=t@e.st", "-c", "user.name=T", "commit", "-q", "-m", "work");
   }
   s.db
-    .prepare("insert into tasks(id, agent_id, conversation_id, title, goal, created_by, status, project_id, branch, worktree, created_at, updated_at) values (?, 'dev', 'c', ?, 'g', 'user', ?, ?, ?, ?, '2026-12-06', '2026-12-06')")
-    .run(id, title, status, p.id, w.branch, w.worktree);
+    .prepare("insert into tasks(id, agent_id, conversation_id, title, goal, created_by, status, project_id, branch, worktree, repos, created_at, updated_at) values (?, 'dev', 'c', ?, 'g', 'user', ?, ?, ?, ?, ?, '2026-12-06', '2026-12-06')")
+    .run(id, title, status, p.id, w.branch, w.worktree, w.repos ? JSON.stringify(w.repos) : null);
   return w;
 }
 
@@ -293,6 +613,31 @@ describe("adding a project from a folder", () => {
     expect(s.allows).toEqual([{ machine: "mach_pc", path: "/home/me/other/app", on: true }]);
     expect(p).toMatchObject({ machine: "mach_pc", path: "/home/me/other/app", baseBranch: "dev" });
     expect(order.at(-1)).toBe("repo.detect");
+  });
+
+  it("a node folder of repositories outside its lists: after the yes it is a project of many, never git init", async () => {
+    let allowed = false;
+    const s = setup({
+      info: { projectRepos: [] },
+      call: async (_m, method, params) => {
+        if (method === "repo.detect") throw new Error(allowed ? "/home/me/other/many is not a git repository" : "/home/me/other/many is outside the allowed folders");
+        if (method === "repo.scan") {
+          if (!allowed) throw new Error("/home/me/other/many is outside the allowed folders");
+          return { repos: ["api", "web"].map((n) => ({ path: n, root: `/home/me/other/many/${n}`, baseBranch: "main", remote: false, empty: false })), loose: [] };
+        }
+        if (method === "repo.preview") return { files: 9, bytes: 90, capped: false, path: params.path, repo: false };
+        if (method === "repo.init") throw new Error("git init over a folder of repositories");
+        return {};
+      },
+    });
+    (s.projects as any).h.setProjectRepo = async (machine: string, path: string, on: boolean) => {
+      s.allows.push({ machine, path, on });
+      allowed = true;
+    };
+    expect(await s.projects.check({ machine: "PC", path: "/home/me/other/many" })).toMatchObject({ needsAllow: { computer: "mach_pc" } });
+    const p = await s.projects.create({ machine: "PC", path: "/home/me/other/many", allow: true, init: true });
+    expect(p.repos!.map((r) => r.path)).toEqual(["api", "web"]);
+    expect(s.calls.map((c) => c.method)).not.toContain("repo.init");
   });
 
   it("a node folder that is no repository goes through repo.init after the yes", async () => {
@@ -381,6 +726,15 @@ describe("archiving a project", () => {
     await s.projects.delete(p.id, { forgetFolder: false });
     expect(s.projects.get(p.id)).toBeUndefined();
     expect(existsSync(w.worktree)).toBe(false);
+  });
+
+  it("archive with files of a project of many removes each repository's worktree and branch", async () => {
+    const s = setup();
+    const p = await s.projects.create({ machine: "local", path: manyRepos(s.root) });
+    const w = await workedTask(s, p, "task_dddd4444", "Many", "done");
+    await s.projects.archive(p.id, { removeFiles: true });
+    expect(existsSync(w.worktree)).toBe(false);
+    for (const n of ["api", "web"]) expect(git(join(s.root, "many", n), "branch", "--list", "piomio/*")).toBe("");
   });
 
   it("archive with files removes worktrees and unmerged branches, and only Piomio's", async () => {
@@ -573,7 +927,7 @@ describe("a project's workflows, description, facts and agents", () => {
     expect(await s.projects.prView(t, gitlab, 41)).toBeUndefined();
     const bitbucket = s.projects.update(p.id, { meta: { forge: "bitbucket", repoUrl: "https://bitbucket.org/team/app" } });
     await expect(s.projects.prView(t, bitbucket, 41)).rejects.toThrow(/bitbucket unavailable \(token\)/);
-    expect(s.calls.filter((c) => c.method !== "repo.detect").map((c) => [c.method, c.params])).toEqual([
+    expect(s.calls.filter((c) => c.method !== "repo.detect" && c.method !== "repo.scan").map((c) => [c.method, c.params])).toEqual([
       ["repo.run", { worktree: t.worktree, commands: ["npm test"], allowWrite: [t.worktree, "/home/me/piomio/projects/x/.cache"], env: expect.any(Object), timeoutMs: 30 * 60_000 }],
       // No forge set: the remote's host decides (none known here: GitHub).
       ["repo.info", { repo: "/home/me/code/app", base: "main" }],

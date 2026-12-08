@@ -134,6 +134,10 @@ export interface WorkflowRun {
   away?: Record<string, string>;
   /** The current stage's code is on its way to the computers its nodes run on. */
   moving?: boolean;
+  /** A multi-repository task's pull requests, by repository path (a single-repository task keeps `pr`). */
+  prs?: Record<string, { number: number; url: string }>;
+  /** A multi-repository task's repositories ship has merged so far (a retry merges only the rest). */
+  merged?: string[];
 }
 
 /** Where a repository's pull requests and CI live. */
@@ -147,6 +151,28 @@ export function forgeOf(url: string | undefined): ForgeKind | undefined {
   if (host.includes("gitlab")) return "gitlab";
   if (host === "bitbucket.org" || host.endsWith(".bitbucket.org")) return "bitbucket";
   return undefined;
+}
+
+/** One git repository inside a project's folder (Project.repos). */
+export interface ProjectRepo {
+  /** Relative to the project's folder, POSIX; "." for the folder itself. */
+  path: string;
+  baseBranch: string;
+  remote: boolean;
+  /** Where its pull requests live (detected from its remote, or set by the person). */
+  forge?: ForgeKind;
+  repoUrl?: string;
+}
+
+/** A project's repositories in merge order: its `repos`, or the folder itself as its only one. */
+export function reposOf(p: { repos?: ProjectRepo[]; baseBranch: string; remote: boolean; meta?: Pick<ProjectMeta, "forge" | "repoUrl"> }): ProjectRepo[] {
+  if (p.repos?.length) return p.repos;
+  return [{ path: ".", baseBranch: p.baseBranch, remote: p.remote, ...(p.meta?.forge ? { forge: p.meta.forge } : {}), ...(p.meta?.repoUrl ? { repoUrl: p.meta.repoUrl } : {}) }];
+}
+
+/** Every repository of the project has a remote (a node on another computer gets the code through them). */
+export function allRemote(p: Parameters<typeof reposOf>[0]): boolean {
+  return reposOf(p).every((r) => r.remote);
 }
 
 export interface ProjectMeta {
@@ -207,7 +233,7 @@ export const nodeWrites = (kind: WorkflowNodeKind): boolean => kind === "code" |
 export const nodeThinks = (kind: WorkflowNodeKind): boolean => kind === "code" || kind === "review" || kind === "agent";
 
 /** What is wrong with a workflow, for the builder's marks and the hub's refusals. Empty: it can be saved. */
-export function validateWorkflow(w: Workflow, project: { remote: boolean; machine?: string }): WorkflowProblem[] {
+export function validateWorkflow(w: Workflow, project: { remote: boolean; allRemote?: boolean; machine?: string }): WorkflowProblem[] {
   const out: WorkflowProblem[] = [];
   if (!w.name?.trim()) out.push({ key: "noName" });
   if (!Number.isInteger(w.maxRounds) || w.maxRounds < 1 || w.maxRounds > MAX_ROUNDS) out.push({ key: "rounds", params: { max: MAX_ROUNDS } });
@@ -235,7 +261,7 @@ export function validateWorkflow(w: Workflow, project: { remote: boolean; machin
       }
       if (n.kind === "run" && !n.commands?.some((c) => c.trim())) out.push({ stage: s.id, node: n.id, key: "noCommands" });
       // Another computer gets the work through the remote.
-      if (n.machine && n.machine !== project.machine && !project.remote) out.push({ stage: s.id, node: n.id, key: "machineNeedsRemote" });
+      if (n.machine && n.machine !== project.machine && !(project.allRemote ?? project.remote)) out.push({ stage: s.id, node: n.id, key: "machineNeedsRemote" });
       if (n.onFail !== undefined && n.onFail !== "stop" && !w.stages.slice(0, i + 1).some((e) => e.id === n.onFail))
         out.push({ stage: s.id, node: n.id, key: "badOnFail" });
     }

@@ -110,6 +110,10 @@ export function registerProjectTools(hub: Hub): void {
       lines.push(tr("projects.createInitApproval", { name, computer, path: c.path, files, size: bytes }));
     }
     if (!lines.length && c.kind === "repo") lines.push(tr("projects.createApproval", { name, computer, path: c.root, base: c.baseBranch || "?" }));
+    if (c.kind === "repos") {
+      lines.push(tr("projects.createReposApproval", { name, computer, path: c.path, n: c.repos.length, repos: c.repos.map((r) => `${r.path} (${r.baseBranch})`).join(", ") }));
+      if (c.loose.length) lines.push(tr("projects.looseApproval", { files: c.loose.join(", ") }));
+    }
     return lines.join("\n\n");
   };
   /**
@@ -134,13 +138,15 @@ export function registerProjectTools(hub: Hub): void {
       description:
         "Make a folder of the person's a project, when they want agents to work on its code (\"take my site in ~/code/site as a project\"): tasks of a project each work on their own branch in their own git worktree, several at once, and the person reviews each branch. " +
         "The person says yes on a card that shows the repository, its computer and the base branch. A folder that is not a git repository yet is made one on that yes (git init and a first commit of what is there; the card says how many files). " +
-        "A folder outside what a paired computer lets Piomio use is allowed there on the same card (only that folder). machine: the computer it is on (name or id, see task_agents); left out, this hub's.",
+        "A folder outside what a paired computer lets Piomio use is allowed there on the same card (only that folder). machine: the computer it is on (name or id, see task_agents); left out, this hub's. " +
+        "A folder holding several repositories becomes a project of all of them: a task works in each, its work merges in the card's order (`repos` gives another order, every repository once).",
       inputSchema: {
         type: "object",
         properties: {
           name: { type: "string", description: "The project's name as the person calls it" },
           path: { type: "string", description: "The folder's full path on that computer (~/… for the home)" },
           machine: { type: "string", description: "The computer it is on; omit for this hub's" },
+          repos: { type: "array", items: { type: "string" }, description: "A folder of repositories: their paths in the order their work merges (default: as found)" },
         },
         required: ["name", "path"],
       },
@@ -153,9 +159,11 @@ export function registerProjectTools(hub: Hub): void {
       const flags = { init: c.kind === "init", allow: !!c.needsAllow };
       const make = async () => {
         // Who may use it: the hub's default agent (the assistant) and the agent that made it.
-        const p = await hub.projects.create({ ...o, ...flags, agents: [...new Set([hub.settings.get().defaultAgent, ctx.agentId])] });
+        const order = Array.isArray(i.repos) ? { repos: i.repos.map(String) } : {};
+        const p = await hub.projects.create({ ...o, ...flags, ...order, agents: [...new Set([hub.settings.get().defaultAgent, ctx.agentId])] });
+        const where = p.repos?.length ? `its repositories ${p.repos.map((r) => r.path).join(", ")} (merged in this order), tasks branch from each one's base` : `tasks branch from ${p.baseBranch}`;
         return text(
-          `Project “${p.name}” made (id ${p.id}): ${p.path} on ${hub.runner.computerName(p.machine)}, tasks branch from ${p.baseBranch}.${flags.init ? " It was made a git repository with a first commit of what was there." : ""} ` +
+          `Project “${p.name}” made (id ${p.id}): ${p.path} on ${hub.runner.computerName(p.machine)}, ${where}.${flags.init ? " It was made a git repository with a first commit of what was there." : ""} ` +
             "If it needs commands in a new worktree before work (installing dependencies), set them with project_update setup (the person approves the list). Tell the person in a sentence.",
         );
       };
@@ -295,9 +303,10 @@ export function registerProjectTools(hub: Hub): void {
     if (typeof token === "string" && token.trim() && token.trim() !== (p?.meta?.forgeToken ?? "")) out.forgeToken = token.trim();
     return out;
   };
-  const updateCard = (p: Project | undefined, setup: unknown, run: unknown, patch: Record<string, any> = {}) => {
+  const updateCard = (p: Project | undefined, setup: unknown, run: unknown, patch: Record<string, any> = {}, found?: string[]) => {
     const tr = tFor(hubLocale());
     const lines: string[] = [];
+    if (found) lines.push(tr("projects.reposSwitchApproval", { name: p?.name ?? "?", n: found.length, repos: found.join(", ") }));
     const g = guardedChanges(p, patch);
     if (g.agents) lines.push(tr("projects.agentsApproval", { name: p?.name ?? "?", agents: g.agents.length ? g.agents.map((a) => hub.agents.get(a)?.name ?? a).join(", ") : tr("projects.everyAgent") }));
     if (g.instructions !== undefined) lines.push(tr("projects.instructionsApproval", { name: p?.name ?? "?", text: g.instructions || "—" }));
@@ -316,7 +325,8 @@ export function registerProjectTools(hub: Hub): void {
       description:
         "Change a project: its name, `description` (what it is, a few lines: every task of it reads it), `meta` (facts: version, repoUrl, stack, links [{label,url}], notes {key: text}, forge github|gitlab|bitbucket (detected from the remote when unset), forgeToken: for Bitbucket only, the vault reference of the person's Bitbucket token as vault://<id> (never the token itself; ask for a missing one with hub_secret_request); give the whole object), `setup` (commands run once in each new worktree before work, like [\"npm ci\"]; they run sandboxed: writing only in the worktree, network only to package registries), `run` (named commands like {\"dev\": \"npm run dev\"}), `instructions` every task of it gets, its `lead` agent, the `agents` that take its tasks, `maxParallel` (tasks at work at once, 1–10). " +
         "`instructions` are the project's working principles. `agents`: the agents with access (they see the project, its tasks and workflows, and start tasks; others get \"no such project\"). " +
-        "A new or changed setup list, new or changed run commands, who has access, the working principles and the forge token ask the person on a card (no card when you quote their own words asking for it in `asked`); the rest changes at once. Fields left out stay. Workflows change with project_workflow_save.",
+        "`repos`: a project of many repositories gets a new merge order (every repository once). `rescan`: look at the folder again; a project of one repository whose folder now holds several becomes a project of all of them. " +
+        "A new or changed setup list, new or changed run commands, who has access, the working principles, the forge token and becoming a project of many repositories ask the person on a card (no card when you quote their own words asking for it in `asked`); the rest changes at once. Fields left out stay. Workflows change with project_workflow_save.",
       inputSchema: {
         type: "object",
         properties: {
@@ -330,6 +340,8 @@ export function registerProjectTools(hub: Hub): void {
           lead: { type: "string", description: "Agent id" },
           agents: { type: "array", items: { type: "string" }, description: "Agent ids" },
           maxParallel: { type: "number" },
+          repos: { type: "array", items: { type: "string" }, description: "The repositories' paths in their new merge order" },
+          rescan: { type: "boolean", description: "Look at the project's folder again for repositories" },
           asked: { type: "string", description: "The person's own words asking for this change, quoted exactly from their message" },
         },
         required: ["project"],
@@ -338,21 +350,31 @@ export function registerProjectTools(hub: Hub): void {
     async (i, ctx) => {
       const p = projectFor(ctx, i.project);
       if (!p) return text(`No project “${i.project}”. See project_list.`, true);
-      const { project: _, asked: words, ...patch } = i;
+      const { project: _, asked: words, repos: order, rescan, ...patch } = i;
+      // A project of one repository whose folder now holds several: becoming a project of all of them is the person's say.
+      let found: string[] | undefined;
+      if (rescan === true && !p.repos?.length) {
+        found = (await hub.projects.scan(p)).repos.map((r) => r.path);
+        if (found.length < 2) return text(errorText(new LocalizedError("projects.repos.notMany")), true);
+      }
       const newSetup = Array.isArray(patch.setup) && JSON.stringify(patch.setup.map((c: unknown) => String(c).trim())) !== JSON.stringify(p.setup) && patch.setup.length > 0;
       const runAdded = Object.keys(newRun(p, patch.run)).length > 0;
-      const save = () => {
-        let now = hub.projects.update(p.id, patch);
+      const save = async () => {
+        if (found) await hub.projects.setRepos(p.id, found, { switch: true });
+        else if (rescan === true) await hub.projects.refreshRepos(p);
+        if (Array.isArray(order)) await hub.projects.setRepos(p.id, order.map(String));
+        let now = Object.keys(patch).length ? hub.projects.update(p.id, patch) : hub.projects.get(p.id)!;
         if (newSetup) now = hub.projects.approveSetup(now.id);
-        return text(`Project “${now.name}” updated.${newSetup ? " Its setup runs in each new worktree from now on." : ""}\n${projectLine(hub, now)}`);
+        const repos = now.repos?.length ? ` Repositories, merged in this order: ${now.repos.map((r) => r.path).join(", ")}.` : "";
+        return text(`Project “${now.name}” updated.${newSetup ? " Its setup runs in each new worktree from now on." : ""}${repos}\n${projectLine(hub, now)}`);
       };
-      const guarded = Object.keys(guardedChanges(p, patch)).length > 0 && !personAsked(hub, ctx, words);
+      const guarded = (Object.keys(guardedChanges(p, patch)).length > 0 || !!found) && !personAsked(hub, ctx, words);
       if ((!newSetup && !runAdded && !guarded) || ctx.approved) return save();
-      const c = await card(ctx, "project_update", i, updateCard(p, newSetup ? patch.setup : undefined, patch.run, patch));
+      const c = await card(ctx, "project_update", i, updateCard(p, newSetup ? patch.setup : undefined, patch.run, patch, found));
       if (c.outcome === "approved") {
         let r: ToolResult;
         try {
-          r = save();
+          r = await save();
         } catch (e) {
           r = text(errorText(e), true);
         }
@@ -426,7 +448,9 @@ export function registerProjectTools(hub: Hub): void {
       if (!message) return text("Give the commit a message.", true);
       const files = Array.isArray(i.files) ? i.files.filter((f: unknown): f is string => typeof f === "string" && !!f.trim()) : undefined;
       const r = await hub.projects.commit(task, message.slice(0, 5000), files);
-      return "nothing" in r ? text("Nothing to commit: no changes in the worktree.") : text(`Committed ${r.commit.slice(0, 10)} on ${task.branch}.`);
+      if ("nothing" in r) return text("Nothing to commit: no changes in the worktree.");
+      if (r.repos?.length) return text(`Committed in ${r.repos.map((x) => `${x.path} (${x.commit.slice(0, 10)})`).join(", ")} on ${task.branch}.`);
+      return text(`Committed ${r.commit.slice(0, 10)} on ${task.branch}.`);
     },
   );
 
@@ -442,6 +466,7 @@ export function registerProjectTools(hub: Hub): void {
       const p = projectFor(ctx, i.project);
       if (!p) return text(`No project “${i.project}”. See project_list.`, true);
       const detected = await hub.projects.detect(p).catch(() => undefined);
+      const loose = p.repos?.length ? (await hub.projects.scan(p).catch(() => undefined))?.loose : undefined;
       const meta = { ...(detected ?? {}), ...(p.meta ?? {}) };
       const tasks = hub.store.projectTasks(p.id).filter((t) => t.kind !== "stage");
       const n = (want: string[]) => tasks.filter((t) => want.includes(t.status)).length;
@@ -451,6 +476,13 @@ export function registerProjectTools(hub: Hub): void {
         ...(p.description ? [`Description: ${p.description}`] : []),
         ...(p.instructions ? [`Working principles: ${p.instructions}`] : []),
         `Facts: ${JSON.stringify(meta)}`,
+        ...(p.repos?.length
+          ? [
+              "Repositories (a task works in each; their work merges in this order):",
+              ...p.repos.map((r) => `- ${r.path}: base ${r.baseBranch}, ${r.remote ? "has a remote" : "no remote"}${r.forge ? `, forge ${r.forge}` : ""}`),
+              ...(loose?.length ? [`Loose files at its folder (not in tasks' workspaces, not changed by tasks): ${loose.join(", ")}`] : []),
+            ]
+          : []),
         `Agents with access: ${p.agents?.length ? p.agents.map((a) => `${name(a)} (${a})`).join(", ") : "every agent (made before access lists)"}`,
         `Tasks: ${n(["running", "queued"])} at work, ${n(["waiting_input", "waiting_approval", "paused"])} need the person, ${n(["done"])} done, ${n(["failed"])} failed.`,
         ...(p.workflows ?? []).map((w) => `Workflow ${w.name} (id ${w.id}${w.isDefault ? ", default" : ""}, ${w.maxRounds} rounds): ${pipelineLine(w.stages, { remote: p.remote, agentName: name })}\n${JSON.stringify(w.stages)}`),
@@ -524,10 +556,10 @@ export function registerProjectTools(hub: Hub): void {
         return text(`Workflow “${w?.name}” (id ${w?.id}) saved on ${now.name}${w?.isDefault ? " as its default" : ""}: ${w ? pipelineLine(w.stages, { remote: now.remote, agentName: (a) => hub.agents.get(a)?.name ?? a }) : ""}. Tell the person in a sentence.`);
       };
       // The rules first: a broken workflow never reaches the person's card.
-      const { validateWorkflow } = await import("@piomio/shared");
+      const { allRemote, validateWorkflow } = await import("@piomio/shared");
       const { cleanWorkflow, problemsText } = await import("./index.ts");
       try {
-        const problems = validateWorkflow(cleanWorkflow(i.workflow), { remote: p.remote, machine: p.machine });
+        const problems = validateWorkflow(cleanWorkflow(i.workflow), { remote: p.remote, allRemote: allRemote(p), machine: p.machine });
         if (problems.length) return text(`Not saved — fix these and call again: ${problemsText(problems)}`, true);
       } catch (e) {
         return text(`Not saved: ${errorText(e)}`, true);

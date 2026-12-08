@@ -20,6 +20,19 @@ export interface ProjectInfo {
   /** What the hub found in the repository (version, remote, forge, stack, last commit); the person's own values win. */
   detected: ProjectMeta & { lastCommit?: { sha: string; subject: string; at: string } };
   stats: { working: number; needsYou: number; done: number; failed: number };
+  /** A project of many repositories: each one as it says of itself, and the files at its folder outside them. */
+  repos?: Array<{ path: string; detected: ProjectInfo["detected"] }>;
+  loose?: string[];
+}
+
+/** What the project's folder holds now (a look, nothing changes). */
+export function rescanProject(id: string): Promise<{ repos: Array<{ path: string; baseBranch: string; remote: boolean }>; loose: string[] }> {
+  return api.post(`/api/projects/${enc(id)}/rescan`, {});
+}
+
+/** The repositories in a new merge order; `switch`: a project of one repository becomes one of all its folder holds. */
+export async function setProjectRepos(id: string, order: string[], o: { switch?: boolean } = {}): Promise<Project> {
+  return updated(await api.post<Project>(`/api/projects/${enc(id)}/repos`, { order, ...(o.switch ? { switch: true } : {}) }));
 }
 
 export type FlowAction = "rework" | "retry" | "skip" | "approve" | "finish";

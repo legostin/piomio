@@ -5,13 +5,13 @@
 
 import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, isAbsolute } from "node:path";
-import type { FolderCheck, Locale, MachineInfo, Project, ProjectMeta, ShipOptions, Task, Workflow, WorkflowNode, WorkflowStage } from "@piomio/shared";
-import { newId, nowIso, parseThinkingChoice, RpcCodes, validateWorkflow, WORKFLOW_NODE_KINDS } from "@piomio/shared";
+import { basename, isAbsolute, join } from "node:path";
+import type { FolderCheck, Locale, MachineInfo, Project, ProjectMeta, ProjectRepo, ShipOptions, Task, Workflow, WorkflowNode, WorkflowStage } from "@piomio/shared";
+import { allRemote, newId, reposOf, nowIso, parseThinkingChoice, RpcCodes, validateWorkflow, WORKFLOW_NODE_KINDS } from "@piomio/shared";
 import type { Check, MergeMethod, PullRequest, RepoInfo } from "@piomio/shared/repo-flow";
 import { deleteRemoteBranch, LOG_TAIL, repoDiff, repoHead, repoInfo, repoMerge, repoPush, tail } from "@piomio/shared/repo-flow";
 import { folderPreview, listFolders, type FolderList } from "@piomio/shared/folders";
-import { awayRemove, awayWorktree, branchesState, initRepo, remoteUrl, repoCommit, repoDetect, worktreeAdd, worktreeCatchUp, worktreeRemove } from "@piomio/shared/repo";
+import { awayRemove, awayWorktree, branchesState, initRepo, remoteUrl, repoCommit, repoDetect, repoScan, repoStatus, SCAN_MAX, worktreeAdd, worktreeCatchUp, worktreeRemove } from "@piomio/shared/repo";
 import type { SandboxRunResult, SandboxRunSpec } from "@piomio/shared/sandbox-run";
 import { sandboxUnavailableReason } from "@piomio/shared/sandbox-run";
 import type { Db } from "../db.ts";
@@ -90,12 +90,22 @@ interface TaskRow {
   status: string;
   worktree: string | null;
   branch: string | null;
+  repos: string | null;
 }
 
 /** A refused check keeps its error, so create throws the same words check shows. */
 type Checked = FolderCheck & { error?: LocalizedError };
 
 const isOld = (e: unknown) => (e as { code?: unknown })?.code === RpcCodes.MethodNotFound;
+
+type Scanned = Awaited<ReturnType<typeof repoScan>>;
+
+/** The repositories of a scan a project can have (one with no commit yet cannot branch). */
+const usable = (sc: Scanned): ProjectRepo[] => sc.repos.filter((r) => !r.empty).map((r) => ({ path: r.path, baseBranch: r.baseBranch, remote: r.remote }));
+
+/** `order` names each of `paths` exactly once. */
+const permutation = (order: unknown, paths: string[]): order is string[] =>
+  Array.isArray(order) && order.length === paths.length && new Set(order).size === order.length && order.every((x) => typeof x === "string" && paths.includes(x));
 
 type Patch = Partial<Pick<Project, "name" | "setup" | "run" | "instructions" | "lead" | "agents" | "maxParallel" | "description" | "meta">>;
 
@@ -286,11 +296,26 @@ function cleanPatch(patch: Patch): Patch {
   return out;
 }
 
+/** Repository paths' depth: the root "." first, a repository before the ones inside its folder. */
+const depth = (path: string): number => (path === "." ? 0 : path.split("/").length);
+
+/** `list` with each repository before the ones inside its folder (otherwise as given): the order worktrees and clones are made in. */
+function outerFirst<T>(list: T[], path: (x: T) => string): T[] {
+  return [...list].sort((a, b) => depth(path(a)) - depth(path(b)));
+}
+
+/** The other repositories' folders inside the repository at `at`, relative to it (never committed there). */
+function inside(paths: string[], at: string): string[] {
+  return paths.flatMap((x) => (x === at ? [] : at === "." ? [x] : x.startsWith(`${at}/`) ? [x.slice(at.length + 1)] : []));
+}
+
 export class Projects {
   private readonly h: ProjectHost;
   private readonly store: ProjectStore;
   /** Where each project's pull requests go (projects/forges.ts). */
   readonly forges: ProjectForges;
+  /** The loose files each project of many repositories last showed at its folder (not kept across restarts). */
+  private readonly looseFiles = new Map<string, string[]>();
 
   constructor(h: ProjectHost) {
     this.h = h;
@@ -439,8 +464,21 @@ export class Projects {
       const root = checkLocalFolder(found.root, { dataDir: this.h.dataDir, home: this.h.home });
       if ("error" in root) return refused(machine, new LocalizedError(`agents.folder.${root.code}`, root.params, 400), found.root);
     }
+    // A repository's root or a plain folder may hold repositories of their own: one project of all of them.
+    if (!found || found.root === folder.path) {
+      const many = this.many(machine, folder.path, await repoScan(folder.path), refused);
+      if (many) return many;
+    }
     if (found && !found.empty) return { machine, path: folder.path, name: basename(target), kind: "repo", root: found.root, baseBranch: found.baseBranch };
     return { machine, path: target, name: basename(target), kind: "init", preview: await folderPreview(target) };
+  }
+
+  /** A scan's verdict: a project of many repositories, refused as too wide, or undefined (one repository, or none). */
+  private many(machine: string, path: string, sc: Scanned, refused: (m: string, e: LocalizedError, path?: string) => Checked): Checked | undefined {
+    if (sc.wide) return refused(machine, new LocalizedError("projects.tooWide", { max: SCAN_MAX }, 400), path);
+    const repos = usable(sc);
+    if (!repos.length || (repos.length === 1 && repos[0].path === ".")) return undefined;
+    return { machine, path, name: basename(path), kind: "repos", repos, loose: sc.loose };
   }
 
   private async examineThere(machine: string, asked: string, refused: (m: string, e: LocalizedError, path?: string) => Checked): Promise<Checked> {
@@ -453,6 +491,15 @@ export class Projects {
       if (/outside the allowed folders/i.test(message)) outside = true;
       else if (/does not exist/i.test(message)) return refused(machine, new LocalizedError("agents.folder.missing", { path: asked }, 400));
       else if (!/not a git repository/i.test(message)) throw e;
+    }
+    // A computer from before repo.scan is asked nothing more: its folders are one repository each, as before.
+    if (!outside && (!found || found.root === asked)) {
+      const sc = await this.h.call<Scanned>(machine, "repo.scan", { path: found?.root ?? asked }, 60_000).catch((e) => {
+        if (isOld(e)) return undefined;
+        throw e;
+      });
+      const many = Array.isArray(sc?.repos) && this.many(machine, found?.root ?? asked, sc!, refused);
+      if (many) return many;
     }
     if (found && !found.empty) return { machine, path: asked, name: basename(found.root), kind: "repo", root: found.root, baseBranch: found.baseBranch };
     let pv: { files: number; bytes: number; capped: boolean; path: string; repo: boolean };
@@ -479,14 +526,20 @@ export class Projects {
    * A folder made a project. A folder outside what its paired computer allows is added there first, only with
    * `allow` (the person's yes); a plain folder (or a repository without a commit) is made one, only with `init`.
    */
-  async create(o: { name?: string; machine?: string; path: string; init?: boolean; allow?: boolean; agents?: string[] }): Promise<Project> {
-    const c = await this.examine(o);
+  async create(o: { name?: string; machine?: string; path: string; init?: boolean; allow?: boolean; agents?: string[]; repos?: string[] }): Promise<Project> {
+    let c = await this.examine(o);
     if (c.kind === "refused") throw c.error!;
     if (c.project) throw new LocalizedError("projects.exists", { name: c.project.name }, 409);
-    if (c.kind === "init" && !o.init) throw new LocalizedError("projects.notRepo", { path: o.path }, 400);
+    if (c.kind === "repos") return this.createMany(c, o);
+    if (c.kind === "init" && !o.init && !c.needsAllow) throw new LocalizedError("projects.notRepo", { path: o.path }, 400);
     if (c.needsAllow) {
       if (!o.allow) throw new LocalizedError("projects.needsAllow", { computer: this.computerName(c.machine), path: c.path }, 400);
       await this.h.setProjectRepo!(c.machine, c.path, true);
+      // Now the hub may look inside: a folder of repositories it could not scan before is a project of many, never init.
+      c = await this.examine(o);
+      if (c.kind === "refused") throw c.error!;
+      if (c.kind === "repos") return this.createMany(c, o);
+      if (c.kind === "init" && !o.init) throw new LocalizedError("projects.notRepo", { path: o.path }, 400);
     }
     if (c.kind === "init") {
       if (this.isLocal({ machine: c.machine })) await initRepo(c.path);
@@ -512,6 +565,86 @@ export class Projects {
     };
     this.store.put(p);
     return this.emit(p);
+  }
+
+  /** A folder of repositories made one project: its repositories in the order given (else the scan's). */
+  private createMany(c: Extract<Checked, { kind: "repos" }>, o: { name?: string; agents?: string[]; repos?: string[] }): Project {
+    const order = o.repos ?? c.repos.map((r) => r.path);
+    if (!permutation(order, c.repos.map((r) => r.path))) throw new LocalizedError("projects.reposOrder", undefined, 400);
+    const repos = order.map((path) => c.repos.find((r) => r.path === path)!);
+    const now = nowIso();
+    const p: Project = {
+      id: newId("prj_"),
+      name: (String(o.name ?? "").trim() || c.name).slice(0, 80),
+      machine: c.machine,
+      path: c.path,
+      baseBranch: repos[0].baseBranch,
+      remote: repos.some((r) => r.remote),
+      repos,
+      setup: [],
+      run: {},
+      ...(o.agents?.length ? { agents: [...new Set(o.agents.filter(Boolean))] } : {}),
+      maxParallel: DEFAULT_PARALLEL,
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.store.put(p);
+    this.looseFiles.set(p.id, c.loose);
+    return this.emit(p);
+  }
+
+  /** The repositories in the project's folder now, on its computer. */
+  async scan(p: Project): Promise<{ repos: ProjectRepo[]; loose: string[]; unreadable?: string[] }> {
+    const sc = this.isLocal(p) ? await repoScan(p.path) : await this.there<Scanned>(p, async () => ({ repos: [], loose: [] }), "repo.scan", { path: p.path }, 60_000);
+    this.looseFiles.set(p.id, sc.loose);
+    return { repos: usable(sc), loose: sc.loose, ...(sc.unreadable?.length ? { unreadable: sc.unreadable } : {}) };
+  }
+
+  /** The loose files the project's last scan found at its folder (a task's start scans): for the task's prompt. */
+  loose(id: string): string[] | undefined {
+    return this.looseFiles.get(id);
+  }
+
+  /**
+   * The project's repositories in a new merge order (each named once). `switch`: a single-repository project whose
+   * folder now holds several becomes a project of all of them (the person's yes; `order` names what a scan finds).
+   */
+  async setRepos(id: string, order: string[], o: { switch?: boolean } = {}): Promise<Project> {
+    const p = this.must(id);
+    let known = p.repos;
+    if (o.switch) {
+      known = (await this.scan(p)).repos;
+      if (known.length < 2) throw new LocalizedError("projects.repos.notMany", undefined, 400);
+    } else if (!known?.length) throw new LocalizedError("projects.reposOrder", undefined, 400);
+    if (!permutation(order, known.map((r) => r.path))) throw new LocalizedError("projects.reposOrder", undefined, 400);
+    const repos = order.map((path) => known!.find((r) => r.path === path)!);
+    const next: Project = { ...p, repos, baseBranch: repos[0].baseBranch, remote: repos.some((r) => r.remote), updatedAt: nowIso() };
+    this.store.put(next);
+    this.forges.forget(id);
+    return this.emit(next);
+  }
+
+  /**
+   * A project of many repositories as its folder is now (a task starting): a new repository goes to the end of the
+   * order, a vanished one goes (tasks already running keep theirs). A single-repository project is never scanned; a
+   * computer that cannot be asked leaves the project as it was.
+   */
+  async refreshRepos(p: Project): Promise<Project> {
+    if (!p.repos?.length) return p;
+    const now = await this.scan(p).catch(() => undefined);
+    if (!now?.repos.length) return p;
+    // A repository whose .git is there but did not read this time (a broken HEAD, a lock) stays: only a gone one goes.
+    const kept = p.repos.filter((r) => now.repos.some((x) => x.path === r.path) || now.unreadable?.includes(r.path));
+    const added = now.repos.filter((x) => !p.repos!.some((r) => r.path === x.path));
+    const removed = p.repos.filter((r) => !kept.includes(r));
+    if (!added.length && !removed.length) return p;
+    const repos = [...kept, ...added];
+    const none = t("projects.repos.none");
+    const note = t("projects.repos.changed", { added: added.map((r) => r.path).join(", ") || none, removed: removed.map((r) => r.path).join(", ") || none });
+    const next: Project = { ...p, repos, baseBranch: repos[0].baseBranch, remote: repos.some((r) => r.remote), meta: { ...p.meta, notes: { ...p.meta?.notes, repos: note } }, updatedAt: nowIso() };
+    this.store.put(next);
+    this.forges.forget(p.id);
+    return this.emit(next);
   }
 
   private checkLocal(path: string): string {
@@ -557,7 +690,7 @@ export class Projects {
       if (m === p.machine) delete n.machine;
       else n.machine = m;
     }
-    const problems = validateWorkflow(w, { remote: p.remote, machine: p.machine });
+    const problems = validateWorkflow(w, { remote: p.remote, allRemote: allRemote(p), machine: p.machine });
     if (problems.length) throw new LocalizedError("workflow.invalid", { problems: problemsText(problems) }, 400);
     const list = [...(p.workflows ?? [])];
     const wantId = o.id ?? w.id;
@@ -628,9 +761,58 @@ export class Projects {
     this.h.sandboxRun = run;
   }
 
-  async push(task: Pick<Task, "worktree" | "branch">, p: Project): Promise<void> {
-    const o = { worktree: task.worktree!, branch: task.branch! };
-    await this.there(p, () => repoPush(o), "repo.push", o);
+  /** The task's branch to the remote (each repository with one, for a project of many). */
+  async push(task: Pick<Task, "worktree" | "branch" | "repos">, p: Project): Promise<void> {
+    for (const v of this.perRepo(task, p)) {
+      if (p.repos?.length && !v.r.remote) continue;
+      const o = { worktree: v.task.worktree!, branch: v.task.branch! };
+      await this.there(v.p, () => repoPush(o), "repo.push", o);
+    }
+  }
+
+  // ----- a project of many repositories: each repository as a project of its own -----
+
+  /**
+   * A repository of the project seen as a project of its own (its folder, base, remote and forge): every git and forge
+   * step works on it unchanged. A single-repository project is its own only repository.
+   */
+  repoView(p: Project, r: ProjectRepo): Project {
+    if (!p.repos?.length) return p;
+    const { forge: _forge, repoUrl: _repoUrl, ...meta } = p.meta ?? {};
+    return {
+      ...p,
+      path: r.path === "." ? p.path : join(p.path, r.path),
+      baseBranch: r.baseBranch,
+      remote: r.remote,
+      meta: { ...meta, ...(r.forge ? { forge: r.forge } : {}), ...(r.repoUrl ? { repoUrl: r.repoUrl } : {}) },
+      repos: undefined,
+    };
+  }
+
+  /**
+   * The task in each of its repositories, in the project's merge order: the repository, the task with its worktree
+   * there (`<workspace>/<path>`) and the repository's view. A single-repository project: the task and project as they are.
+   */
+  perRepo<T extends Pick<Task, "worktree" | "branch" | "repos">>(task: T, p: Project): Array<{ r: ProjectRepo; task: T; p: Project }> {
+    if (!p.repos?.length) return [{ r: reposOf(p)[0], task, p }];
+    // A task with a workspace but no list started while the project was a single repository: it has the root only.
+    const list = task.repos ? p.repos.filter((r) => task.repos!.includes(r.path)) : task.worktree ? p.repos.filter((r) => r.path === ".") : p.repos;
+    return list.map((r) => ({ r, task: { ...task, ...(task.worktree ? { worktree: r.path === "." ? task.worktree : join(task.worktree, r.path) } : {}) }, p: this.repoView(p, r) }));
+  }
+
+
+  /** The repositories whose task branch has commits its base has not (a single-repository project: always its one). */
+  async changed(task: Pick<Task, "worktree" | "branch" | "repos">, p: Project): Promise<ProjectRepo[]> {
+    if (!p.repos?.length) return reposOf(p);
+    const out: ProjectRepo[] = [];
+    // The hub's clone on another computer (awayView): its base is as old as the clone, the remote's is compared.
+    const away = p.machine !== this.store.get(p.id)?.machine;
+    for (const v of this.perRepo(task, p)) {
+      const o = { worktree: v.task.worktree!, base: v.r.baseBranch, ...(away ? { upstream: true } : {}) };
+      const st = await this.there(v.p, () => repoStatus(o.worktree, o.base, o.upstream ? { upstream: true } : undefined), "repo.status", o);
+      if (st.ahead > 0) out.push(v.r);
+    }
+    return out;
   }
 
   /** Where the project's pull requests live (projects/forges.ts); one not supported yet is refused in the person's words. */
@@ -650,6 +832,14 @@ export class Projects {
     const a = { worktree: task.worktree!, base: p.baseBranch, branch: task.branch!, title: o.title, body: o.body, forge: f.kind };
     if (f.onHub) return f.prCreate(a);
     return this.there(p, () => f.prCreate(a), "repo.prCreate", a);
+  }
+
+  /** The pull request's description becomes `body` (the pull requests of one task name each other). */
+  async prEdit(task: Pick<Task, "worktree">, p: Project, pr: number, body: string): Promise<void> {
+    const f = await this.forge(p);
+    const o = { worktree: task.worktree!, pr, body, forge: f.kind };
+    if (f.onHub) return f.prEdit(o);
+    await this.there(p, () => f.prEdit(o), "repo.prEdit", o);
   }
 
   async prChecks(task: Pick<Task, "worktree">, p: Project, pr: number): Promise<{ checks: Check[]; none?: true }> {
@@ -683,14 +873,18 @@ export class Projects {
     return this.there(p, () => repoDiff(o), "repo.diff", o);
   }
 
-  async head(task: Pick<Task, "worktree">, p: Project): Promise<string> {
-    const o = { worktree: task.worktree! };
-    if (this.isLocal(p)) return repoHead(o.worktree);
-    return (await this.there<{ head: string }>(p, async () => ({ head: "" }), "repo.head", o)).head;
+  async head(task: Pick<Task, "worktree" | "repos">, p: Project): Promise<string> {
+    const heads: string[] = [];
+    for (const v of this.perRepo({ ...task, branch: undefined }, p)) {
+      const o = { worktree: v.task.worktree! };
+      heads.push(this.isLocal(v.p) ? await repoHead(o.worktree) : (await this.there<{ head: string }>(v.p, async () => ({ head: "" }), "repo.head", o)).head);
+    }
+    return heads.join(",");
   }
 
   /** What the Info panel shows detected from the repository (its computer must be reachable). */
   async detect(p: Project): Promise<RepoInfo> {
+    if (p.repos?.length) p = this.repoView(p, p.repos[0]);
     const o = { repo: p.path, base: p.baseBranch };
     return this.there(p, () => repoInfo(o), "repo.info", o, 30_000);
   }
@@ -719,14 +913,31 @@ export class Projects {
    * `setupOutput` is for the agent; `setupProblem` (localized) is for the person when the project's computer cannot
    * run its setup's sandbox at all: why, and what to change there.
    */
-  async prepareWorktree(task: Pick<Task, "id" | "title">, p: Project): Promise<{ worktree: string; branch: string; setupOutput?: string; setupProblem?: string }> {
+  async prepareWorktree(task: Pick<Task, "id" | "title">, p: Project): Promise<{ worktree: string; branch: string; repos?: string[]; setupOutput?: string; setupProblem?: string }> {
     const worktree = this.where(task, p);
     const branch = branchFor(task);
-    const add = { repo: p.path, path: worktree, branch, base: p.baseBranch };
-    if (this.isLocal(p)) await worktreeAdd(add);
-    else await this.h.call(p.machine, "repo.worktreeAdd", add, 120_000);
+    // A project of many: the root repository first (its worktree is the workspace), each one before those inside it.
+    const repos = outerFirst(reposOf(p), (r) => r.path);
+    const made: Array<{ repo: string; path: string }> = [];
+    try {
+      for (const r of repos) {
+        const v = this.repoView(p, r);
+        const add = { repo: v.path, path: r.path === "." ? worktree : join(worktree, r.path), branch, base: r.baseBranch };
+        if (this.isLocal(p)) await worktreeAdd(add);
+        else await this.h.call(p.machine, "repo.worktreeAdd", add, 120_000);
+        made.push(add);
+      }
+    } catch (e) {
+      // Halfway through a project of many: what this call made goes (worktrees and their new branches), so a retry starts clean.
+      for (const a of made.reverse()) {
+        const rm = { repo: a.repo, path: a.path, branch, deleteBranch: true, force: true };
+        await (this.isLocal(p) ? worktreeRemove(rm) : this.h.call(p.machine, "repo.worktreeRemove", rm, 120_000)).catch(() => undefined);
+      }
+      if (p.repos?.length && !p.repos.some((r) => r.path === ".") && this.isLocal(p)) rmSync(worktree, { recursive: true, force: true });
+      throw e;
+    }
     const s = await this.setup(p, worktree);
-    return { worktree, branch, ...(s?.output ? { setupOutput: s.output } : {}), ...(s?.problem ? { setupProblem: s.problem } : {}) };
+    return { worktree, branch, ...(p.repos?.length ? { repos: repos.map((r) => r.path) } : {}), ...(s?.output ? { setupOutput: s.output } : {}), ...(s?.problem ? { setupProblem: s.problem } : {}) };
   }
 
   private async setup(p: Project, worktree: string): Promise<{ output: string; problem?: string } | undefined> {
@@ -768,21 +979,48 @@ export class Projects {
   }
 
   /** The task's worktree goes; its branch too when asked and merged. */
-  async removeWorktree(task: Pick<Task, "projectId" | "worktree" | "branch">, o: { deleteBranch: boolean; force?: boolean }): Promise<void> {
+  async removeWorktree(task: Pick<Task, "projectId" | "worktree" | "branch" | "repos">, o: { deleteBranch: boolean; force?: boolean }): Promise<void> {
     if (!task.projectId || !task.worktree || !task.branch) return;
     const p = this.must(task.projectId);
-    const rm = { repo: p.path, path: task.worktree, branch: task.branch, deleteBranch: o.deleteBranch, ...(o.force ? { force: true } : {}) };
-    if (this.isLocal(p)) await worktreeRemove(rm);
-    else await this.h.call(p.machine, "repo.worktreeRemove", rm, 120_000);
+    // The nested repositories' worktrees first: the root's (the workspace itself) goes last.
+    for (const v of outerFirst(this.perRepo(task, p), (v) => v.r.path).reverse()) {
+      const rm = { repo: v.p.path, path: v.task.worktree!, branch: task.branch, deleteBranch: o.deleteBranch, ...(o.force ? { force: true } : {}) };
+      if (this.isLocal(p)) await worktreeRemove(rm);
+      else await this.h.call(p.machine, "repo.worktreeRemove", rm, 120_000);
+    }
+    // A plain folder of repositories: its workspace is no worktree of its own.
+    if (p.repos?.length && !p.repos.some((r) => r.path === ".") && this.isLocal(p)) rmSync(task.worktree, { recursive: true, force: true });
   }
 
   /** Commits the task's work on its branch (only `files`, when given). `at`: the project as seen on another computer (awayView). */
-  async commit(task: Pick<Task, "projectId" | "worktree">, message: string, files?: string[], at?: Project): Promise<{ commit: string } | { nothing: true }> {
+  async commit(task: Pick<Task, "projectId" | "worktree" | "repos">, message: string, files?: string[], at?: Project): Promise<{ commit: string; repos?: Array<{ path: string; commit: string }> } | { nothing: true }> {
     if (!task.projectId || !task.worktree) throw new LocalizedError("projects.notProjectTask", undefined, 400);
     const p = at ?? this.must(task.projectId);
-    const c = { worktree: task.worktree, message, ...(files?.length ? { files } : {}) };
-    if (this.isLocal(p)) return repoCommit(c);
-    return this.h.call(p.machine, "repo.commit", c, 120_000);
+    if (!p.repos?.length) {
+      const c = { worktree: task.worktree, message, ...(files?.length ? { files } : {}) };
+      if (this.isLocal(p)) return repoCommit(c);
+      return this.h.call(p.machine, "repo.commit", c, 120_000);
+    }
+    // A project of many: each file goes to the repository with the longest path it is under.
+    const views = this.perRepo({ ...task, branch: undefined }, p);
+    const owner = (f: string) =>
+      views
+        .filter((v) => v.r.path === "." || f === v.r.path || f.startsWith(`${v.r.path}/`))
+        .sort((a, b) => (b.r.path === "." ? 0 : b.r.path.length) - (a.r.path === "." ? 0 : a.r.path.length))[0];
+    const paths = views.map((v) => v.r.path);
+    const made: Array<{ path: string; commit: string }> = [];
+    for (const v of views) {
+      let mine: string[] | undefined;
+      if (files?.length) {
+        mine = files.filter((f) => owner(f) === v).map((f) => (v.r.path === "." ? f : f === v.r.path ? "." : f.slice(v.r.path.length + 1)));
+        if (!mine.length) continue;
+      }
+      const skip = inside(paths, v.r.path);
+      const c = { worktree: v.task.worktree!, message, ...(mine?.length ? { files: mine } : {}), ...(skip.length ? { exclude: skip } : {}) };
+      const r: { commit: string } | { nothing: true } = this.isLocal(v.p) ? await repoCommit(c) : await this.h.call(v.p.machine, "repo.commit", c, 120_000);
+      if ("commit" in r) made.push({ path: v.r.path, commit: r.commit });
+    }
+    return made.length ? { commit: made[made.length - 1].commit, repos: made } : { nothing: true };
   }
 
   // ----- a workflow node on another computer than the project's (projects/workflow.ts) -----
@@ -831,26 +1069,40 @@ export class Projects {
    * remote, fetched after; that computer's own git sign-in) and the task's worktree of it at the branch's remote head.
    * A new worktree gets the project's setup, as the task's first one did.
    */
-  async awayPrepare(task: Pick<Task, "id" | "branch">, p: Project, machine: string): Promise<{ worktree: string; setupOutput?: string; setupProblem?: string }> {
-    const url = this.isLocal(p) ? await remoteUrl(p.path) : (await this.there<{ url: string }>(p, async () => ({ url: "" }), "repo.remoteUrl", { repo: p.path }, 30_000)).url;
+  async awayPrepare(task: Pick<Task, "id" | "branch" | "repos">, p: Project, machine: string): Promise<{ worktree: string; setupOutput?: string; setupProblem?: string }> {
     const { mirror, worktree } = this.awayPaths(p, task.id, machine);
     const view: Project = { ...p, machine, path: mirror };
-    const o = { mirror, url, worktree, branch: task.branch! };
-    const r = await this.there(view, () => awayWorktree(o), "repo.away", o, 30 * 60_000);
-    const s = r.created ? await this.setup(view, worktree) : undefined;
+    let created = false;
+    // Each repository: the hub's clone of it in the mirror tree (the folder's layout), its worktree in the workspace there.
+    const here = this.perRepo({ ...task, worktree }, p);
+    for (const v of outerFirst(here, (v) => v.r.path)) {
+      const url = this.isLocal(p) ? await remoteUrl(v.p.path) : (await this.there<{ url: string }>(v.p, async () => ({ url: "" }), "repo.remoteUrl", { repo: v.p.path }, 30_000)).url;
+      const o = { mirror: this.repoView(view, v.r).path, url, worktree: v.task.worktree!, branch: task.branch! };
+      const r = await this.there(view, () => awayWorktree(o), "repo.away", o, 30 * 60_000);
+      created ||= r.created;
+    }
+    const s = created ? await this.setup(view, worktree) : undefined;
     return { worktree, ...(s?.output ? { setupOutput: s.output } : {}), ...(s?.problem ? { setupProblem: s.problem } : {}) };
   }
 
   /** The project's own worktree of the task takes what a node on another computer pushed (fast-forward only). */
-  async catchUp(task: Pick<Task, "worktree" | "branch">, p: Project): Promise<void> {
-    const o = { worktree: task.worktree!, branch: task.branch! };
-    await this.there(p, () => worktreeCatchUp(o), "repo.catchUp", o, 10 * 60_000);
+  async catchUp(task: Pick<Task, "worktree" | "branch" | "repos">, p: Project): Promise<void> {
+    for (const v of this.perRepo(task, p)) {
+      const o = { worktree: v.task.worktree!, branch: v.task.branch! };
+      await this.there(v.p, () => worktreeCatchUp(o), "repo.catchUp", o, 10 * 60_000);
+    }
   }
 
   /** The task's worktree on another computer goes; the hub's clone there stays for the project's next tasks. */
-  async awayRemove(task: Pick<Task, "id" | "branch">, p: Project, machine: string, worktree: string): Promise<void> {
-    const o = { mirror: this.awayPaths(p, task.id, machine).mirror, worktree, branch: task.branch! };
-    await this.there({ ...p, machine }, () => awayRemove(o), "repo.awayRemove", o);
+  async awayRemove(task: Pick<Task, "id" | "branch" | "repos">, p: Project, machine: string, worktree: string): Promise<void> {
+    const view: Project = { ...p, machine, path: this.awayPaths(p, task.id, machine).mirror };
+    // The nested repositories' worktrees first: the root's (the workspace itself) goes last.
+    for (const v of outerFirst(this.perRepo({ ...task, worktree }, view), (v) => v.r.path).reverse()) {
+      const o = { mirror: v.p.path, worktree: v.task.worktree!, branch: task.branch! };
+      await this.there(view, () => awayRemove(o), "repo.awayRemove", o);
+    }
+    // A plain folder of repositories: its workspace there is no worktree of its own.
+    if (p.repos?.length && !p.repos.some((r) => r.path === ".") && this.isLocal({ machine })) rmSync(worktree, { recursive: true, force: true });
   }
 
   /** A task cannot start in a project in the archive. */
@@ -859,7 +1111,7 @@ export class Projects {
   }
 
   private taskRows(projectId: string): TaskRow[] {
-    return this.h.db.prepare("select id, title, status, worktree, branch from tasks where project_id = ?").all(projectId) as unknown as TaskRow[];
+    return this.h.db.prepare("select id, title, status, worktree, branch, repos from tasks where project_id = ?").all(projectId) as unknown as TaskRow[];
   }
 
   private reachable(p: Project): boolean {
@@ -879,9 +1131,12 @@ export class Projects {
     let unmerged = 0;
     if (reachable && named.length) {
       try {
-        const st: Array<{ exists: boolean; merged: boolean }> = this.isLocal(p)
-          ? await branchesState(p.path, p.baseBranch, named)
-          : await this.h.call(p.machine, "repo.branches", { repo: p.path, base: p.baseBranch, branches: named }, 30_000);
+        const st: Array<{ exists: boolean; merged: boolean }> = [];
+        // A project of many: a task's branch in each repository counts.
+        for (const r of reposOf(p)) {
+          const v = this.repoView(p, r);
+          st.push(...(this.isLocal(p) ? await branchesState(v.path, v.baseBranch, named) : await this.h.call<typeof st>(p.machine, "repo.branches", { repo: v.path, base: v.baseBranch, branches: named }, 30_000)));
+        }
         branches = st.filter((b) => b.exists).length;
         unmerged = st.filter((b) => b.exists && !b.merged).length;
       } catch {
@@ -951,9 +1206,14 @@ export class Projects {
     for (const r of this.taskRows(p.id)) {
       if (!r.worktree && !r.branch) continue;
       try {
-        const rm = { repo: p.path, path: r.worktree ?? this.where(r, p), branch: r.branch ?? branchFor(r), deleteBranch: !!r.branch, force: true };
-        if (this.isLocal(p)) await worktreeRemove(rm);
-        else await this.h.call(p.machine, "repo.worktreeRemove", rm, 120_000);
+        const workspace = r.worktree ?? this.where(r, p);
+        const repos = r.repos ? (JSON.parse(r.repos) as string[]) : undefined;
+        for (const v of this.perRepo({ worktree: workspace, branch: undefined, repos }, p).reverse()) {
+          const rm = { repo: v.p.path, path: v.task.worktree!, branch: r.branch ?? branchFor(r), deleteBranch: !!r.branch, force: true };
+          if (this.isLocal(p)) await worktreeRemove(rm);
+          else await this.h.call(p.machine, "repo.worktreeRemove", rm, 120_000);
+        }
+        if (p.repos?.length && this.isLocal(p)) rmSync(workspace, { recursive: true, force: true });
         this.h.db.prepare("update tasks set worktree = null where id = ?").run(r.id);
       } catch (e) {
         const own = this.isLocal(p) ? this.where(r, p) : undefined;

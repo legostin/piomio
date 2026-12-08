@@ -48,17 +48,19 @@ export class ProjectForges {
 
   /** The person changed the project: detect its remote again next time. */
   forget(projectId: string): void {
-    this.detected.delete(projectId);
+    for (const k of [...this.detected.keys()]) if (k === projectId || k.startsWith(`${projectId}:`)) this.detected.delete(k);
   }
 
   private async detect(p: Project): Promise<{ forge?: ForgeKind; repoUrl?: string }> {
-    const known = this.detected.get(p.id);
+    // Per repository: a project of many has one forge per repository (Projects.repoView).
+    const key = `${p.id}:${p.path}`;
+    const known = this.detected.get(key);
     if (known && Date.now() - known.at < DETECTED_MS) return known;
     // The computer is away: GitHub as before, and no memory of it, so the next call asks again.
     const info = await this.h.detect(p).catch(() => undefined);
     if (!info) return {};
     const d = { at: Date.now(), ...(info.forge ? { forge: info.forge } : {}), ...(info.repoUrl ? { repoUrl: info.repoUrl } : {}) };
-    this.detected.set(p.id, d);
+    this.detected.set(key, d);
     return d;
   }
 

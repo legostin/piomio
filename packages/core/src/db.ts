@@ -247,6 +247,9 @@ const MIGRATIONS: string[] = [
   alter table projects add column description text;
   alter table projects add column meta text;
   alter table tasks add column flow text;`,
+  // Projects of many repositories: a project's repositories in merge order (JSON), and the ones a task has (JSON).
+  `alter table projects add column repos text;
+  alter table tasks add column repos text;`,
 ];
 
 /**

@@ -23,6 +23,7 @@ interface Row {
   workflows: string | null;
   description: string | null;
   meta: string | null;
+  repos: string | null;
 }
 
 function json<T>(s: string | null, fallback: T): T {
@@ -54,6 +55,7 @@ const toProject = (r: Row): Project => ({
   ...(r.description ? { description: r.description } : {}),
   ...(r.meta ? { meta: json<NonNullable<Project["meta"]>>(r.meta, {}) } : {}),
   ...(r.workflows ? { workflows: json<NonNullable<Project["workflows"]>>(r.workflows, []) } : {}),
+  ...(r.repos ? { repos: json<NonNullable<Project["repos"]>>(r.repos, []) } : {}),
 });
 
 export class ProjectStore {
@@ -74,13 +76,13 @@ export class ProjectStore {
   put(p: Project): void {
     this.db
       .prepare(
-        `insert into projects(id, name, machine, path, base_branch, remote, setup, setup_approved, run, instructions, lead, agents, max_parallel, created_at, updated_at, archived_at, workflows, description, meta)
-         values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `insert into projects(id, name, machine, path, base_branch, remote, setup, setup_approved, run, instructions, lead, agents, max_parallel, created_at, updated_at, archived_at, workflows, description, meta, repos)
+         values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          on conflict(id) do update set name = excluded.name, machine = excluded.machine, path = excluded.path,
            base_branch = excluded.base_branch, remote = excluded.remote, setup = excluded.setup,
            setup_approved = excluded.setup_approved, run = excluded.run, instructions = excluded.instructions,
            lead = excluded.lead, agents = excluded.agents, max_parallel = excluded.max_parallel, updated_at = excluded.updated_at,
-           archived_at = excluded.archived_at, workflows = excluded.workflows, description = excluded.description, meta = excluded.meta`,
+           archived_at = excluded.archived_at, workflows = excluded.workflows, description = excluded.description, meta = excluded.meta, repos = excluded.repos`,
       )
       .run(
         p.id,
@@ -102,6 +104,7 @@ export class ProjectStore {
         p.workflows ? JSON.stringify(p.workflows) : null,
         p.description ?? null,
         p.meta && Object.keys(p.meta).length ? JSON.stringify(p.meta) : null,
+        p.repos?.length ? JSON.stringify(p.repos) : null,
       );
   }
 

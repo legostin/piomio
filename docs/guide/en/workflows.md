@@ -75,11 +75,18 @@ The ship node opens the pull request on the service your repository lives on: Gi
 - It merges the pull request (squash by default; merge or rebase if the workflow says so), only at the commit that passed. Then the task's branch and worktree are removed.
 - Without a remote it merges the branch into the base branch in your repository's folder. That folder must have the base branch checked out and no uncommitted changes, or the node fails and says why.
 
+In a [project of several repositories](projects.md#a-folder-of-repositories) the ship node does this for each repository the task changed; the others are left alone:
+
+- one pull request in each, and each says which others belong with it;
+- it waits for each one's checks in turn; the first that fails sends the work back to the coder, naming the repository;
+- it merges them in the project's order. A repository without a remote merges into its base in your folder, next to the pull requests of the others;
+- if a merge fails after others merged, the task stops and says which are merged and which are not. **Retry** goes on with the ones not merged yet; the merged ones are not touched again. Back to rework is refused then (a new round would lose what is merged): retry or finish.
+
 A workflow you set up is your say-so for the push, pull request and merge in it. When the task's work read something from outside (a web page, an email, a webhook), in its own turns or in any of its reviews, the ship node asks on a card before it pushes or merges, and such work is not moved to another computer. Declining the card stops the task; **Retry** asks again. Agents send work back or retry a node when you ask; approving a gate, skipping a node or finishing the task they do only on your own words in the chat, and a delivery card only you answer.
 
 ## Where a node runs
 
-A node runs on the project's computer unless it names another one of yours: "run the tests on the Linux server", "review on the Mac". The code gets there through the repository's remote, so this needs one (a workflow with such a node cannot be saved without it).
+A node runs on the project's computer unless it names another one of yours: "run the tests on the Linux server", "review on the Mac". The code gets there through the repository's remote, so this needs one (a workflow with such a node cannot be saved without it); in a project of several repositories, every one of them needs a remote.
 
 - Before the node starts, the task's branch is pushed from where the work was last done (what was left uncommitted there is committed first).
 - On that computer Piomio keeps its own copy of the project, cloned once with that computer's own git sign-in and fetched after, and makes a worktree of it on the task's branch. The project's setup runs in it the first time, as in any new worktree.

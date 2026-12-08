@@ -4,7 +4,7 @@
 // outside the sandbox.
 
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { DEFAULT_GITIGNORE } from "./folders.ts";
 
@@ -55,6 +55,77 @@ export async function repoDetect(path: string): Promise<{ root: string; baseBran
   const dirty = !!line((await git(root, ["status", "--porcelain"])).out);
   const empty = (await git(root, ["rev-parse", "--verify", "--quiet", "HEAD"], { ok: [1, 128] })).code !== 0;
   return { root, baseBranch, remote, dirty, empty };
+}
+
+/** Folders a project scan never looks into: dependencies and build output (hidden folders are skipped too). */
+const SCAN_SKIP = new Set(["node_modules", "vendor", "target", "dist", "build"]);
+export const SCAN_DEPTH = 3;
+export const SCAN_MAX = 50;
+
+/**
+ * The git repositories in a folder (a project of many): the folder itself as "." when it is one, and repositories
+ * below it down to `depth` folders (nested ones inside a repository too: gitignored clones). A folder whose `.git` is
+ * a file (a submodule, another worktree) belongs to the repository around it. `loose`: the folder's top-level entries
+ * inside no repository. `wide`: more than `max` were found (the list stops at `max`).
+ */
+export async function repoScan(path: string, o: { depth?: number; max?: number } = {}): Promise<{
+  repos: Array<{ path: string; root: string; baseBranch: string; remote: boolean; empty: boolean }>;
+  loose: string[];
+  /** Folders with a .git that did not read as a repository this time (broken HEAD, a lock): not gone. */
+  unreadable?: string[];
+  wide?: true;
+}> {
+  if (!existsSync(path)) throw new Error(`${path} does not exist`);
+  const top = realpathSync(path);
+  const depth = o.depth ?? SCAN_DEPTH;
+  const max = o.max ?? SCAN_MAX;
+  const found: string[] = [];
+  let wide = false;
+  const isRepo = (dir: string): boolean => {
+    try {
+      return lstatSync(join(dir, ".git")).isDirectory();
+    } catch {
+      return false;
+    }
+  };
+  let level: string[] = [""];
+  for (let d = 0; d <= depth && level.length && !wide; d++) {
+    const next: string[] = [];
+    for (const rel of level) {
+      const dir = rel ? join(top, rel) : top;
+      if (isRepo(dir)) {
+        if (found.length === max) {
+          wide = true;
+          break;
+        }
+        found.push(rel || ".");
+      } else if (rel && existsSync(join(dir, ".git"))) continue; // a submodule or another worktree
+      if (d === depth) continue;
+      let entries;
+      try {
+        entries = readdirSync(dir, { withFileTypes: true });
+      } catch {
+        continue;
+      }
+      for (const e of entries) if (e.isDirectory() && !e.name.startsWith(".") && !SCAN_SKIP.has(e.name)) next.push(rel ? `${rel}/${e.name}` : e.name);
+    }
+    level = next;
+  }
+  found.sort((a, b) => (a === "." ? -1 : b === "." ? 1 : a < b ? -1 : a > b ? 1 : 0));
+  const repos = [];
+  const unreadable: string[] = [];
+  for (const rel of found) {
+    // A broken .git (no branch, not a repository after all) is no repository of the project.
+    const d = await repoDetect(rel === "." ? top : join(top, rel)).catch(() => undefined);
+    if (d) repos.push({ path: rel, root: d.root, baseBranch: d.baseBranch, remote: d.remote, empty: d.empty });
+    else unreadable.push(rel);
+  }
+  const loose = found.includes(".")
+    ? []
+    : readdirSync(top)
+        .filter((n) => !n.startsWith(".") && !found.some((r) => r === n || r.startsWith(`${n}/`)))
+        .sort();
+  return { repos, loose, ...(unreadable.length ? { unreadable } : {}), ...(wide ? { wide: true as const } : {}) };
 }
 
 /** A new branch from `base`, checked out at `path`. The main checkout (its files, index, HEAD) is not touched. */
@@ -122,17 +193,24 @@ export async function branchesState(repo: string, base: string, branches: string
   return out;
 }
 
-/** Commits what changed in the worktree (or only `files`) on its branch. */
-export async function repoCommit(o: { worktree: string; message: string; files?: string[] }): Promise<{ commit: string } | { nothing: true }> {
-  await git(o.worktree, o.files?.length ? ["add", "--", ...o.files] : ["add", "-A"]);
+/**
+ * Commits what changed in the worktree (or only `files`) on its branch. `exclude`: folders inside it that are other
+ * repositories' worktrees (a project of many with the folder itself a repository): never added, not even as a link.
+ */
+export async function repoCommit(o: { worktree: string; message: string; files?: string[]; exclude?: string[] }): Promise<{ commit: string } | { nothing: true }> {
+  const skip = (o.exclude ?? []).map((x) => `:(exclude,top)${x}`);
+  await git(o.worktree, o.files?.length ? ["add", "--", ...o.files, ...skip] : ["add", "-A", "--", ".", ...skip]);
   const staged = await git(o.worktree, ["diff", "--cached", "--quiet"], { ok: [1] });
   if (staged.code === 0) return { nothing: true };
   await git(o.worktree, [...(await identity(o.worktree)), "commit", "--quiet", "--no-verify", "-m", o.message]);
   return { commit: line((await git(o.worktree, ["rev-parse", "HEAD"])).out) };
 }
 
-/** What is not committed in the worktree, and how many commits its branch has over `base`. */
-export async function repoStatus(worktree: string, base?: string): Promise<{ files: Array<{ path: string; status: string }>; ahead: number }> {
+/**
+ * What is not committed in the worktree, and how many commits its branch has over `base`. `upstream`: over the remote's
+ * `base` as fetched now (the hub's clone on another computer, whose own `base` is as old as the clone).
+ */
+export async function repoStatus(worktree: string, base?: string, o?: { upstream?: boolean }): Promise<{ files: Array<{ path: string; status: string }>; ahead: number }> {
   const out = (await git(worktree, ["status", "--porcelain=v1", "-z", "--untracked-files=all"])).out;
   const parts = out.split("\0");
   const files: Array<{ path: string; status: string }> = [];
@@ -143,7 +221,13 @@ export async function repoStatus(worktree: string, base?: string): Promise<{ fil
     files.push({ path: p.slice(3), status });
     if (p[0] === "R" || p[0] === "C") i++; // the original name follows a rename
   }
-  const ahead = base ? Number(line((await git(worktree, ["rev-list", "--count", `${base}..HEAD`])).out)) || 0 : 0;
+  let from = base;
+  if (base && o?.upstream) {
+    safeRef(base);
+    await git(worktree, [...NO_EXT, "fetch", "--quiet", "origin", "--", base]);
+    from = "FETCH_HEAD";
+  }
+  const ahead = from ? Number(line((await git(worktree, ["rev-list", "--count", `${from}..HEAD`])).out)) || 0 : 0;
   return { files, ahead };
 }
 

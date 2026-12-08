@@ -313,6 +313,7 @@ function ShipPanel({ project, run, node, job }: { project: Project; run: Workflo
           </li>
         ))}
       </ol>
+      <ShipRepos project={project} run={run} job={job} />
       {run.pr && !steps.some((st) => st.url === run.pr!.url) && (
         <a href={run.pr.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 self-start text-[13px] text-link hover:underline">
           {requestShort(forge)} #{run.pr.number}
@@ -321,5 +322,40 @@ function ShipPanel({ project, run, node, job }: { project: Project; run: Workflo
       )}
       {job?.log && <LogView job={job} />}
     </Scroll>
+  );
+}
+
+/**
+ * A project of many repositories: a row per repository the ship reached, with its pull request and whether it merged.
+ * Merging stopped part way (some merged, the ship failed): the ones not merged are red.
+ */
+function ShipRepos({ project, run, job }: { project: Project; run: WorkflowRun; job?: JobRun }) {
+  const forge = forgeOf(project);
+  const rows = (project.repos ?? []).filter((r) => run.prs?.[r.path] || run.merged?.includes(r.path));
+  if (!rows.length) return null;
+  const partial = job?.status === "failed" && !!run.merged?.length;
+  return (
+    <ol className="overflow-hidden rounded-xl border border-hairline bg-surface">
+      {rows.map((r, i) => {
+        const pr = run.prs?.[r.path];
+        const merged = run.merged?.includes(r.path);
+        const status = merged ? "passed" : partial ? "failed" : job?.status === "running" ? "running" : "pending";
+        return (
+          <li key={r.path} className={cx("flex items-center gap-3 px-3.5 py-2.5", i > 0 && "border-t border-hairline")}>
+            <StatusDot status={status} />
+            <span className="w-24 shrink-0 truncate font-mono text-[12.5px]">{r.path}</span>
+            <span className={cx("min-w-0 flex-1 truncate text-[12.5px]", status === "failed" ? "text-danger" : "text-muted")}>
+              {merged ? t("flow.repo.merged") : partial ? t("flow.repo.notMerged") : t("flow.repo.open")}
+            </span>
+            {pr && (
+              <a href={pr.url} target="_blank" rel="noreferrer" className="inline-flex shrink-0 items-center gap-1 text-[12px] text-link hover:underline">
+                {requestShort(forge)} #{pr.number}
+                <ExternalLink className="size-3" />
+              </a>
+            )}
+          </li>
+        );
+      })}
+    </ol>
   );
 }

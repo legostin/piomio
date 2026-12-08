@@ -6,7 +6,7 @@ import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { privateDirs } from "@piomio/shared/private-dirs";
-import { awayRemove, awayWorktree, branchesState, fetchableUrl, initRepo, remoteUrl, repoCommit, repoDetect, repoRoot, repoStatus, worktreeAdd, worktreeCatchUp, worktreeRemove } from "@piomio/shared/repo";
+import { awayRemove, awayWorktree, branchesState, fetchableUrl, initRepo, remoteUrl, repoCommit, repoDetect, repoRoot, repoScan, repoStatus, worktreeAdd, worktreeCatchUp, worktreeRemove } from "@piomio/shared/repo";
 import { folderPreview, listFolders } from "@piomio/shared/folders";
 import { deleteRemoteBranch, LOG_TAIL, repoDiff, repoHead, repoInfo, repoMerge, repoPush, tail } from "@piomio/shared/repo-flow";
 import { forgeFor } from "@piomio/shared/forges";
@@ -90,6 +90,7 @@ export class NodeRepo {
     peer.handle("sandbox.run", async (p: any) => this.sandbox(p));
     // Git for the hub's projects: a repository in the allowed folders, its worktrees only under <workspacesRoot>/projects.
     peer.handle("repo.detect", async (p: any) => repoDetect(this.repoPath(p?.path)));
+    peer.handle("repo.scan", async (p: any) => repoScan(this.repoPath(p?.path)));
     peer.handle("repo.worktreeAdd", async (p: any) => {
       await worktreeAdd({ repo: this.repoPath(p?.repo), path: this.worktree(p?.path), branch: ref(p?.branch, true), base: ref(p?.base) });
       return {};
@@ -114,9 +115,10 @@ export class NodeRepo {
     peer.handle("repo.commit", async (p: any) => {
       if (typeof p?.message !== "string" || !p.message.trim() || p.message.length > 5000) throw new Error("repo.commit: bad message");
       const files = Array.isArray(p.files) ? p.files.filter((f: unknown): f is string => typeof f === "string" && !!f) : undefined;
-      return repoCommit({ worktree: this.worktree(p.worktree), message: p.message, ...(files?.length ? { files } : {}) });
+      const exclude = Array.isArray(p.exclude) ? p.exclude.filter((f: unknown): f is string => typeof f === "string" && !!f && !f.startsWith("-")) : undefined;
+      return repoCommit({ worktree: this.worktree(p.worktree), message: p.message, ...(files?.length ? { files } : {}), ...(exclude?.length ? { exclude } : {}) });
     });
-    peer.handle("repo.status", async (p: any) => repoStatus(this.worktree(p?.worktree), p?.base === undefined ? undefined : ref(p.base)));
+    peer.handle("repo.status", async (p: any) => repoStatus(this.worktree(p?.worktree), p?.base === undefined ? undefined : ref(p.base), p?.upstream === true ? { upstream: true } : undefined));
     // A workflow's steps (the hub's projects/workflow.ts): its commands in the sandbox, one after another, stopping at
     // the first that fails; then git and GitHub for the task's branch, `gh` with this computer's own sign-in.
     peer.handle("repo.run", async (p: any) => {
@@ -149,6 +151,10 @@ export class NodeRepo {
     peer.handle("repo.prCreate", async (p: any) =>
       forge(p?.forge).prCreate({ worktree: this.worktree(p?.worktree), base: ref(p?.base), branch: ref(p?.branch, true), title: text(p?.title, 300, "title"), body: text(p?.body ?? "", 60_000, "body") }),
     );
+    peer.handle("repo.prEdit", async (p: any) => {
+      await forge(p?.forge).prEdit({ worktree: this.worktree(p?.worktree), pr: prNumber(p?.pr), body: text(p?.body ?? "", 60_000, "body") });
+      return { edited: true };
+    });
     peer.handle("repo.prChecks", async (p: any) => forge(p?.forge).prChecks({ worktree: this.worktree(p?.worktree), pr: prNumber(p?.pr) }));
     peer.handle("repo.ciLog", async (p: any) => ({
       log: await forge(p?.forge).ciLog({ worktree: this.worktree(p?.worktree), runs: (Array.isArray(p?.runs) ? p.runs : []).filter((r: unknown): r is string => typeof r === "string") }),

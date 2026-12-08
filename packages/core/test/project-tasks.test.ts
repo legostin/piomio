@@ -145,6 +145,34 @@ describe("project tasks (integration)", () => {
     expect((await fetch(`${base}/api/terminals`, { method: "POST", headers: { ...headers, "content-type": "application/json" }, body: "{}" })).status).toBe(404);
   });
 
+  it("a task started before a repository was added keeps its list; the next task gets the new one", async () => {
+    const dir = join(realpathSync(mkdtempSync(join(tmpdir(), "owl-ptask-many-"))), "many");
+    const add = (n: string) => {
+      const d = join(dir, n);
+      mkdirSync(d, { recursive: true });
+      git(d, "init", "-q", "-b", "main");
+      git(d, "config", "user.email", "test@example.com");
+      git(d, "config", "user.name", "Test");
+      writeFileSync(join(d, "README.md"), `${n}\n`);
+      git(d, "add", "-A");
+      git(d, "commit", "-q", "-m", "first");
+    };
+    add("a");
+    add("b");
+    const many = await hub.projects.create({ name: "Many tasks", machine: "local", path: dir });
+    const a = hub.runner.createTask({ agentId: "assistant", title: "First", goal: "WHERE?", background: true, createdBy: "user", projectId: many.id });
+    await until(() => task(a.id).worktree, "the first task's workspace");
+    add("c");
+    const b = hub.runner.createTask({ agentId: "assistant", title: "Second", goal: "WHERE?", background: true, createdBy: "user", projectId: many.id });
+    await until(() => task(b.id).worktree, "the second task's workspace");
+    expect(task(a.id).repos).toEqual(["a", "b"]);
+    expect(task(b.id).repos).toEqual(["a", "b", "c"]);
+    expect(hub.projects.get(many.id)!.repos!.map((r) => r.path)).toEqual(["a", "b", "c"]);
+    expect(existsSync(join(task(b.id).worktree!, "c", "README.md"))).toBe(true);
+    await ended(a.id);
+    await ended(b.id);
+  });
+
   it("project_commit refuses outside a project task", async () => {
     const main = hub.store.agentConversation("assistant");
     await hub.runner.userMessage(main.id, 'CALL project_commit {"message":"sneaky"}');

@@ -8,8 +8,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { WebSocket } from "ws";
-import type { AgentDef, JobStatus, LibraryKind, ProjectSession, SpendPeriod, Task, TaskStatus } from "@piomio/shared";
-import { validateWorkflow } from "@piomio/shared";
+import type { AgentDef, JobStatus, LibraryKind, Project, ProjectSession, SpendPeriod, Task, TaskStatus } from "@piomio/shared";
+import { allRemote, validateWorkflow } from "@piomio/shared";
 import { workflowTemplates } from "@piomio/shared/workflow-templates";
 import { cleanWorkflow } from "../projects/index.ts";
 import { draftWorkflow } from "../projects/draft.ts";
@@ -429,11 +429,29 @@ export async function registerApi(api: FastifyInstance, hub: Hub, opts: ApiOptio
   // The Info panel: what the person set, what the repository says of itself, and the tasks in four numbers.
   api.get("/api/projects/:id/info", async (req) => {
     const p = mustProject(req);
-    const info = await hub.projects.detect(p).catch(() => undefined);
-    const detected = info ? { ...(info.version ? { version: info.version } : {}), ...(info.repoUrl ? { repoUrl: info.repoUrl } : {}), ...(info.forge ? { forge: info.forge } : {}), ...(info.stack.length ? { stack: info.stack } : {}), ...(info.lastCommit ? { lastCommit: info.lastCommit } : {}) } : {};
+    const detectedOf = async (v: Project) => {
+      const info = await hub.projects.detect(v).catch(() => undefined);
+      return info ? { ...(info.version ? { version: info.version } : {}), ...(info.repoUrl ? { repoUrl: info.repoUrl } : {}), ...(info.forge ? { forge: info.forge } : {}), ...(info.stack.length ? { stack: info.stack } : {}), ...(info.lastCommit ? { lastCommit: info.lastCommit } : {}) } : {};
+    };
+    const detected = await detectedOf(p);
+    // A project of many repositories: each one as its repository says, and the loose files at its folder.
+    const many = p.repos?.length
+      ? {
+          repos: await Promise.all(p.repos.map(async (r) => ({ path: r.path, detected: await detectedOf(hub.projects.repoView(p, r)) }))),
+          loose: (await hub.projects.scan(p).catch(() => undefined))?.loose ?? [],
+        }
+      : {};
     const tasks = hub.store.projectTasks(p.id).filter((t) => t.kind !== "stage");
     const n = (want: TaskStatus[]) => tasks.filter((t) => want.includes(t.status)).length;
-    return { project: p, detected, stats: { working: n(["queued", "running"]), needsYou: n(["waiting_input", "waiting_approval", "paused", "interrupted"]), done: n(["done"]), failed: n(["failed"]) } };
+    return { project: p, detected, ...many, stats: { working: n(["queued", "running"]), needsYou: n(["waiting_input", "waiting_approval", "paused", "interrupted"]), done: n(["done"]), failed: n(["failed"]) } };
+  });
+  // What the project's folder holds now (repositories, loose files): nothing changes until the person says so.
+  api.post("/api/projects/:id/rescan", async (req) => hub.projects.scan(mustProject(req)));
+  // The person's own order of the repositories; `switch`: a project of one repository becomes one of all its folder holds.
+  api.post("/api/projects/:id/repos", async (req) => {
+    const b = (req.body ?? {}) as { order?: unknown; switch?: unknown };
+    if (!Array.isArray(b.order)) throw new HttpError(400, "projects.reposOrder");
+    return hub.projects.setRepos(mustProject(req).id, b.order.map(String), { switch: b.switch === true });
   });
   // The person's own changes to a project (the Info panel, the sheet): a setup list they set themselves runs without a card.
   api.patch("/api/projects/:id", async (req) => {
@@ -441,14 +459,15 @@ export async function registerApi(api: FastifyInstance, hub: Hub, opts: ApiOptio
     const b = (req.body ?? {}) as Record<string, unknown>;
     const fields = ["name", "setup", "run", "instructions", "lead", "agents", "maxParallel", "description", "meta"] as const;
     const patch = Object.fromEntries(fields.filter((k) => k in b).map((k) => [k, b[k]]));
-    let now = hub.projects.update(p.id, patch);
+    if (Array.isArray(b.repos)) await hub.projects.setRepos(p.id, b.repos.map(String));
+    let now = Object.keys(patch).length ? hub.projects.update(p.id, patch) : hub.projects.get(p.id)!;
     if ("setup" in patch && now.setup.length) now = hub.projects.approveSetup(now.id);
     return now;
   });
   // Workflows: the builder saves them whole; the same is done in the chat with project_workflow_save.
   api.post("/api/projects/:id/workflows/validate", async (req) => {
     const p = mustProject(req);
-    return { problems: validateWorkflow(cleanWorkflow(req.body), { remote: p.remote, machine: p.machine }) };
+    return { problems: validateWorkflow(cleanWorkflow(req.body), { remote: p.remote, allRemote: allRemote(p), machine: p.machine }) };
   });
   api.post("/api/projects/:id/workflows/draft", async (req) => {
     const p = mustProject(req);
@@ -504,9 +523,9 @@ export async function registerApi(api: FastifyInstance, hub: Hub, opts: ApiOptio
     return hub.projects.check({ machine: str(q.machine), path: str(q.path) ?? "" }, requestLocale(req));
   });
   api.post("/api/projects", async (req) => {
-    const b = (req.body ?? {}) as { machine?: unknown; path?: unknown; name?: unknown; init?: unknown; allow?: unknown };
+    const b = (req.body ?? {}) as { machine?: unknown; path?: unknown; name?: unknown; init?: unknown; allow?: unknown; repos?: unknown };
     const name = str(b.name)?.trim();
-    return hub.projects.create({ machine: str(b.machine), path: str(b.path) ?? "", ...(name ? { name } : {}), init: b.init === true, allow: b.allow === true });
+    return hub.projects.create({ machine: str(b.machine), path: str(b.path) ?? "", ...(name ? { name } : {}), init: b.init === true, allow: b.allow === true, ...(Array.isArray(b.repos) ? { repos: b.repos.map(String) } : {}) });
   });
   const projectId = (req: FastifyRequest) => (req.params as { id: string }).id;
   api.get("/api/projects/:id/archive-summary", async (req) => hub.projects.archiveSummary(projectId(req)));

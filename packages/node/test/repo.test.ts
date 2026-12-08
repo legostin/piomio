@@ -93,6 +93,21 @@ describe("node projects", () => {
 });
 
 describe("project repositories on a node", () => {
+  it("repo.scan lists the repositories in a folder it may read, and nothing outside", async () => {
+    const s = setup(false);
+    const code = realpathSync(join(s.root, "code"));
+    const git = (cwd: string, ...a: string[]) => execFileSync("git", a, { cwd, encoding: "utf8" }).trim();
+    for (const n of ["api", "web"]) {
+      const d = join(code, n);
+      mkdirSync(d);
+      git(d, "init", "-q", "-b", "main");
+      git(d, "-c", "user.email=t@example.com", "-c", "user.name=T", "commit", "-q", "--allow-empty", "-m", "first");
+    }
+    writeFileSync(join(code, "notes.txt"), "x");
+    await expect(s.peer.call("repo.scan", { path: code })).resolves.toMatchObject({ repos: [{ path: "api", baseBranch: "main" }, { path: "web" }], loose: ["notes.txt"] });
+    await expect(s.peer.call("repo.scan", { path: s.root })).rejects.toThrow(/outside the allowed folders/);
+  });
+
   const git = (cwd: string, ...a: string[]) => execFileSync("git", a, { cwd, encoding: "utf8" }).trim();
   it("a repository the person allowed for projects is usable; one outside both lists is not", async () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "owl-node-repos-")));
@@ -169,6 +184,18 @@ describe("a workflow's steps on a node", () => {
     await s.peer.call("repo.commit", { worktree: wt, message: "b" });
     return { code, wt, origin };
   }
+
+  it("repo.prEdit edits the pull request's description in a task's worktree only", async () => {
+    const s = setup(false);
+    const { wt } = await project(s);
+    await s.peer.call("repo.push", { worktree: wt, branch: "piomio/x-0003" });
+    const pr: any = await s.peer.call("repo.prCreate", { worktree: wt, base: "main", branch: "piomio/x-0003", title: "X", body: "first" });
+    await s.peer.call("repo.prEdit", { worktree: wt, pr: pr.number, body: "second" });
+    expect(gh.state().prs!.find((x) => x.number === pr.number)!.body).toBe("second");
+    await expect(s.peer.call("repo.prEdit", { worktree: "/etc", pr: pr.number, body: "x" })).rejects.toThrow();
+  // The fake's pull requests are shared by this file's tests: this one leaves none.
+    gh.set({ prs: [] });
+  });
 
   it("repo.run runs each command in the worktree's sandbox and stops at the first that fails", async () => {
     const s = setup(false);
