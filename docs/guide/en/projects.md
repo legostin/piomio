@@ -1,10 +1,10 @@
 ---
 title: Projects
 nav: Projects
-description: Agents working on the code of your git repositories (added from a folder picker or in the chat, archived when done), several tasks at once, each on its own branch in its own worktree and through the project's workflow; tasks from the project's page, the Info panel, which agents may use a project, setup commands.
+description: Agents working on the code of your git repositories (added from a folder picker or in the chat, one repository or a folder of several, archived when done), several tasks at once, each on its own branch in its own worktree and through the project's workflow; tasks from the project's page, the Info panel, which agents may use a project, setup commands.
 ---
 
-A project is one of your git repositories that agents work on. Each task of a project gets its own branch and its own copy of the code (a git worktree), so several agents can work at once without getting in each other's way. Each task goes through the project's [workflow](workflows.md): the code, then whatever the workflow adds (a review, the tests, a pull request, CI, a merge). The **Projects** tab shows your projects, their tasks and, for each task, its chat.
+A project is one of your git repositories that agents work on, or a folder holding several of them (see [A folder of repositories](#a-folder-of-repositories)). Each task of a project gets its own branch and its own copy of the code (a git worktree), so several agents can work at once without getting in each other's way. Each task goes through the project's [workflow](workflows.md): the code, then whatever the workflow adds (a review, the tests, a pull request, CI, a merge). The **Projects** tab shows your projects, their tasks and, for each task, its chat.
 
 ## Adding a project
 
@@ -13,12 +13,25 @@ Press **+** at the top of the Projects column. Pick the computer (this one, or a
 The line under the list says what adding the chosen folder does, and the button says the same:
 
 - **Add**: a git repository. The project is named after the folder (change the name there), and its tasks branch from the repository's current branch.
+- **Add** for a folder that holds several git repositories: the line lists them, in the order their work merges, and the files at the top of the folder that are in none of them. See [A folder of repositories](#a-folder-of-repositories).
 - **Make it a repository and add**: a folder that is not a git repository yet. Piomio runs `git init` there and makes a first commit of what is in it; the line says how many files that is and how big. It writes a `.gitignore` first only if the folder has none (leaving out `node_modules/`, `.env` files, `dist/`, `build/` and the like), and it pushes nothing anywhere. Your files stay as they are.
 - **Allow and add**: a folder on a connected computer outside the folders Piomio may work in there (by default only `~/piomio-workspace`). The line asks whether project tasks may use this folder. Your tap allows only this folder, and only for projects: agents' other tools on that computer get no new access. The computer's card in **Machines** lists such folders under **Project folders**, with **×** to take one back. A computer whose owner keeps its permissions to themselves (`hubChanges` off in its `policy.json`) refuses, and a computer with an older Piomio asks to be updated.
 
 A folder that already is a project opens that project instead. Your home folder or anything wider, system folders and the hub's own data are refused, with the reason in that line.
 
 All of this works in the chat too, from the sheet's **or ask in the chat** or any dialog: "take my site in ~/code/site as a project". The agent shows a card with the same words (the repository and its base branch, or that the folder becomes a repository, or that it will be allowed on that computer) and does it on your yes. Allowing a folder always takes your tap on that card, even when you asked for it in your own words.
+
+## A folder of repositories
+
+A project can be a folder that holds several git repositories, such as `~/code/shop` with `api/` and `web/` inside (up to three folders deep, at most 50; the folder itself may be one of them). Each task works in all of them at once, on the same branch name in each:
+
+- The task gets one folder, its workspace, with a worktree of each repository inside it at the same place as in your folder. The agent commits with `project_commit`, which commits each repository that changed.
+- Files at the top of the folder that are in no repository (a `docker-compose.yml` next to the repositories) are not in the workspace, and tasks do not change them. The agents are told which they are.
+- The repositories' work merges in an order: the add sheet and the Info panel's **Repositories** list it, and you change it by dragging a row (or Alt+↑/↓ on it). Put the one others depend on first, such as `api` before `web`.
+- A repository added to the folder later joins the next task that starts; one that was removed leaves the project. Tasks already at work keep theirs.
+- A project of one repository whose folder now holds several does not change by itself: the Info panel's quiet **Several repositories here?** looks and offers to take them all, or say it in the chat ("the site project has more repositories now, take them all").
+
+How such a project ships, and what moving a task to another computer needs, is in [Workflows](workflows.md#shipping).
 
 Then tell the agent what the project needs, in your own words, and it sets it up:
 

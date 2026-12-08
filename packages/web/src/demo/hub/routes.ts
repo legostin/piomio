@@ -236,6 +236,8 @@ export function registerRoutes(hub: DemoHub, notInDemo: string): void {
     ["GET", "/api/projects/:id/archive-summary"],
     ["POST", "/api/projects/:id/archive"],
     ["POST", "/api/projects/:id/restore"],
+    ["POST", "/api/projects/:id/rescan"],
+    ["POST", "/api/projects/:id/repos"],
     ["POST", "/api/projects/:id/tasks"],
     ["POST", "/api/projects/:id/workflows"],
     ["PUT", "/api/projects/:id/workflows/:wf"],

@@ -105,6 +105,7 @@ const taskFrom = (r: any): Task => ({
   ...(r.branch ? { branch: r.branch } : {}),
   ...(r.worktree ? { worktree: r.worktree } : {}),
   ...(r.flow ? { flow: json<NonNullable<Task["flow"]>>(r.flow, undefined as never) } : {}),
+  ...(r.repos ? { repos: json<string[]>(r.repos, []) } : {}),
   ...(parseThinkingChoice(json(r.thinking, undefined)) ? { thinking: parseThinkingChoice(json(r.thinking, undefined)) } : {}),
   createdAt: r.created_at,
   updatedAt: r.updated_at,
@@ -477,7 +478,7 @@ export class Store {
     const task: Task = { ...t, id, conversationId: conv.id, status: t.status ?? "queued", createdAt: now, updatedAt: now };
     this.db
       .prepare(
-        "insert into tasks(id, conversation_id, parent_conversation_id, parent_task_id, agent_id, title, goal, status, brain_ref, created_by, trigger_id, background, result, error, resume_at, kind, tainted, from_agent, feed_id, thinking, skill, script, deliver, machine_id, project_id, branch, worktree, flow, created_at, updated_at) values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        "insert into tasks(id, conversation_id, parent_conversation_id, parent_task_id, agent_id, title, goal, status, brain_ref, created_by, trigger_id, background, result, error, resume_at, kind, tainted, from_agent, feed_id, thinking, skill, script, deliver, machine_id, project_id, branch, worktree, flow, repos, created_at, updated_at) values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
       )
       .run(
         task.id,
@@ -508,6 +509,7 @@ export class Store {
         task.branch ?? null,
         task.worktree ?? null,
         task.flow ? JSON.stringify(task.flow) : null,
+        task.repos?.length ? JSON.stringify(task.repos) : null,
         now,
         now,
       );
@@ -544,7 +546,7 @@ export class Store {
     return this.db.prepare(q).all(agentId, limit).map(taskFrom);
   }
 
-  updateTask(id: string, patch: Partial<Pick<Task, "status" | "brainRef" | "machineId" | "result" | "error" | "resumeAt" | "title" | "question" | "tainted" | "rounds" | "kind" | "rule" | "thinking" | "progress" | "owesReply" | "branch" | "worktree" | "flow">>): Task | undefined {
+  updateTask(id: string, patch: Partial<Pick<Task, "status" | "brainRef" | "machineId" | "result" | "error" | "resumeAt" | "title" | "question" | "tainted" | "rounds" | "kind" | "rule" | "thinking" | "progress" | "owesReply" | "branch" | "worktree" | "flow" | "repos">>): Task | undefined {
     const cols: Record<string, string> = { status: "status", brainRef: "brain_ref", machineId: "machine_id", result: "result", error: "error", resumeAt: "resume_at", title: "title", question: "question", rounds: "rounds", kind: "kind", rule: "rule", branch: "branch", worktree: "worktree" };
     for (const [k, col] of Object.entries(cols)) {
       if (k in patch) this.db.prepare(`update tasks set ${col} = ? where id = ?`).run((patch as any)[k] ?? null, id);
@@ -554,6 +556,7 @@ export class Store {
     if ("progress" in patch) this.db.prepare("update tasks set progress = ?, progress_at = ? where id = ?").run(patch.progress?.text ?? null, patch.progress?.at ?? null, id);
     if (patch.owesReply !== undefined) this.db.prepare("update tasks set owes_reply = ? where id = ?").run(patch.owesReply ? 1 : 0, id);
     if ("flow" in patch) this.db.prepare("update tasks set flow = ? where id = ?").run(patch.flow ? JSON.stringify(patch.flow) : null, id);
+    if ("repos" in patch) this.db.prepare("update tasks set repos = ? where id = ?").run(patch.repos?.length ? JSON.stringify(patch.repos) : null, id);
     this.db.prepare("update tasks set updated_at = ? where id = ?").run(nowIso(), id);
     const t = this.getTask(id);
     if (t) this.bus.emit("task.updated", t);

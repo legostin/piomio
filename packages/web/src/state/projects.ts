@@ -82,7 +82,7 @@ export function checkFolder(machine: string, path: string): Promise<FolderCheck>
   return api.get<FolderCheck>(`/api/projects/check?${q({ machine, path })}`);
 }
 
-export async function addProject(o: { machine: string; path: string; name?: string; init?: boolean; allow?: boolean }): Promise<Project> {
+export async function addProject(o: { machine: string; path: string; name?: string; init?: boolean; allow?: boolean; repos?: string[] }): Promise<Project> {
   const p = await api.post<Project>("/api/projects", o);
   projects.set((list) => (list ? upsert(list, p) : [p]));
   return p;

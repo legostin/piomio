@@ -51,6 +51,9 @@ export interface PromptContext {
     workflow?: { name: string; line: string; ships: boolean };
     /** This session is one node of the task's workflow (a review or an agent node), not the coder. */
     node?: boolean;
+    /** A project of many repositories: the task's, in merge order, and the loose files at the project's folder. */
+    repos?: Array<{ path: string; base: string }>;
+    loose?: string[];
   };
   /** The person's projects (the agent's own dialog): by name, for task_delegate's `project`. */
   projects?: Array<{ name: string; computer: string; base: string }>;
@@ -137,6 +140,14 @@ function projectBlock(p: NonNullable<PromptContext["project"]>): string[] {
     `## Project: ${p.name}`,
     ...(p.description?.trim() ? [p.description.trim(), ""] : []),
     `This task is part of the project "${p.name}" on ${p.computer}. You work in its git worktree ${p.worktree}, on the branch \`${p.branch}\` made from \`${p.base}\`; other tasks of the project work on their own branches at the same time, so stay in this worktree.`,
+    ...(p.repos?.length
+      ? [
+          "- Your workspace holds one worktree per repository, all on your branch. Commit with project_commit: it commits each changed repository. Loose files at the project's path are not in your workspace and are not changed by tasks.",
+          "  The repositories (merged in this order):",
+          ...p.repos.map((r) => `  - ${r.path} (base ${r.base})`),
+          ...(p.loose?.length ? [`  Loose files at the project's path: ${p.loose.join(", ")}`] : []),
+        ]
+      : []),
     ...(w ? [`- The task goes through the workflow “${w.name}”: ${w.line}. The hub moves it from stage to stage by itself; each stage's job comes to you in a message.`] : []),
     ...(p.node
       ? ["- You are one node of that workflow (not the coder): do this node's job, and use workflow_verdict when the job asks for a verdict."]

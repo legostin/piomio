@@ -80,6 +80,41 @@ describe("projects API", () => {
     expect(existsSync(join(notes, ".git"))).toBe(true);
   });
 
+  it("a folder of repositories: added in an order; rescan reports without changing; repos reorders; info lists each repository", async () => {
+    const root = join(realpathSync(mkdtempSync(join(tmpdir(), "owl-papi-many-"))), "many");
+    for (const n of ["a", "b"]) {
+      const d = join(root, n);
+      mkdirSync(d, { recursive: true });
+      git(d, "init", "-q", "-b", "main");
+      git(d, "config", "user.email", "test@example.com");
+      git(d, "config", "user.name", "Test");
+      writeFileSync(join(d, "README.md"), `${n}\n`);
+      git(d, "add", "-A");
+      git(d, "commit", "-q", "-m", "first");
+    }
+    writeFileSync(join(root, "notes.txt"), "loose");
+    const check = (await (await get(`/api/projects/check?machine=local&path=${encodeURIComponent(root)}`)).json()) as FolderCheck;
+    expect(check).toMatchObject({ kind: "repos", repos: [{ path: "a" }, { path: "b" }], loose: ["notes.txt"] });
+    const p = (await (await send("POST", "/api/projects", { machine: "local", path: root, repos: ["b", "a"] })).json()) as Project;
+    expect(p.repos!.map((x) => x.path)).toEqual(["b", "a"]);
+    const id = p.id;
+
+    const r = (await (await send("POST", `/api/projects/${id}/rescan`)).json()) as { repos: Array<{ path: string }>; loose: string[] };
+    expect(r.repos.map((x) => x.path)).toEqual(["a", "b"]);
+    expect(r.loose).toEqual(["notes.txt"]);
+    expect(hub.projects.get(id)!.repos!.map((x) => x.path)).toEqual(["b", "a"]);
+
+    expect((await send("POST", `/api/projects/${id}/repos`, { order: ["a", "b"] })).status).toBe(200);
+    expect(((await (await get(`/api/projects/${id}`)).json()) as { project: Project }).project.repos!.map((x) => x.path)).toEqual(["a", "b"]);
+    expect((await send("POST", `/api/projects/${id}/repos`, { order: ["a"] })).status).toBe(400);
+    expect(((await (await send("PATCH", `/api/projects/${id}`, { repos: ["b", "a"] })).json()) as Project).repos!.map((x) => x.path)).toEqual(["b", "a"]);
+
+    const info = (await (await get(`/api/projects/${id}/info`)).json()) as { repos: Array<{ path: string; detected: { lastCommit?: { subject: string } } }>; loose: string[] };
+    expect(info.repos.map((x) => x.path)).toEqual(["b", "a"]);
+    expect(info.repos[0].detected.lastCommit?.subject).toBe("first");
+    expect(info.loose).toEqual(["notes.txt"]);
+  });
+
   it("lists each active project's open sessions with the brain each thinks with", async () => {
     const dir = realpathSync(mkdtempSync(join(tmpdir(), "owl-papi-s-")));
     git(dir, "init", "-q", "-b", "main");

@@ -2,7 +2,7 @@
 // the hub checks the result with the same rules as a save, and asks once more with the problems when it broke them.
 
 import type { Project, Workflow } from "@piomio/shared";
-import { validateWorkflow } from "@piomio/shared";
+import { allRemote, validateWorkflow } from "@piomio/shared";
 import type { QuickModel } from "../bare-ask.ts";
 import { LocalizedError } from "../i18n.ts";
 import { cleanWorkflow, problemsText } from "./index.ts";
@@ -42,7 +42,7 @@ function jsonOf(text: string): unknown {
 }
 
 /** {workflow, said?}: valid for the project, not saved. Throws workflow.draftFailed or workflow.noQuickModel. */
-export async function draftWorkflow(model: QuickModel, p: Pick<Project, "name" | "remote" | "machine" | "run">, text: string, c: DraftContext, current?: unknown): Promise<{ workflow: Workflow; said?: string }> {
+export async function draftWorkflow(model: QuickModel, p: Pick<Project, "name" | "remote" | "machine" | "run" | "baseBranch" | "repos" | "meta">, text: string, c: DraftContext, current?: unknown): Promise<{ workflow: Workflow; said?: string }> {
   const facts = [
     `Project: ${p.name}; ${p.remote ? "has a remote (PR and CI possible)" : "no remote (no PR or CI; ship merges locally)"}.`,
     `Its run commands (names a run node may use): ${Object.entries(p.run ?? {}).map(([k, v]) => `${k} = ${v}`).join("; ") || "none"}.`,
@@ -67,7 +67,7 @@ export async function draftWorkflow(model: QuickModel, p: Pick<Project, "name" |
       const o = jsonOf(answer) as { workflow?: unknown; said?: unknown };
       const w = cleanWorkflow(o.workflow ?? o);
       if (!w.name) w.name = "Workflow";
-      const found = validateWorkflow(w, { remote: p.remote, machine: p.machine });
+      const found = validateWorkflow(w, { remote: p.remote, allRemote: allRemote(p), machine: p.machine });
       if (!found.length) return { workflow: w, ...(typeof o.said === "string" && o.said.trim() ? { said: o.said.trim().slice(0, 500) } : {}) };
       problems = problemsText(found);
     } catch (e) {

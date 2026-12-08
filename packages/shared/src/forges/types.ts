@@ -41,4 +41,6 @@ export interface Forge {
   /** The failing runs' logs, their end. */
   ciLog(o: { worktree: string; runs: string[] }): Promise<string>;
   merge(o: { worktree: string; pr: number; method: MergeMethod; head?: string }): Promise<{ merged: true; already?: true }>;
+  /** Its description becomes `body` (the pull requests of one task name each other). */
+  prEdit(o: { worktree: string; pr: number; body: string }): Promise<void>;
 }

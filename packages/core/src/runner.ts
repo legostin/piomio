@@ -1301,6 +1301,12 @@ export class SessionRunner {
         ? { workflow: { name: flowOf.name, line: pipelineLine(flowOf.stages, { remote: project.remote, agentName: name }), ships: flowOf.stages.some((s) => s.nodes.some((n) => n.kind === "ship")) } }
         : {}),
       ...(task.kind === "stage" ? { node: true } : {}),
+      ...(project.repos?.length
+        ? {
+            repos: this.d.projects!()!.perRepo(task, project).map((x) => ({ path: x.r.path, base: x.r.baseBranch })),
+            ...(this.d.projects!()!.loose(project.id)?.length ? { loose: this.d.projects!()!.loose(project.id) } : {}),
+          }
+        : {}),
     };
   }
 
@@ -1519,9 +1525,12 @@ export class SessionRunner {
       try {
         if (!projects || !project) throw new LocalizedError("projects.notFound");
         projects.assertActive(project);
-        const w = await projects.prepareWorktree(fresh, project);
-        Object.assign(fresh, { branch: w.branch, worktree: w.worktree });
-        this.d.store.updateTask(fresh.id, { branch: w.branch, worktree: w.worktree });
+        // A project of many repositories as its folder is now: a repository added since joins this task.
+        const w = await projects.prepareWorktree(fresh, await projects.refreshRepos(project));
+        // A project of many repositories: the ones the task has a worktree of (its later steps go by these).
+        const made = { branch: w.branch, worktree: w.worktree, ...(w.repos ? { repos: w.repos } : {}) };
+        Object.assign(fresh, made);
+        this.d.store.updateTask(fresh.id, made);
         setupNote = w.setupOutput;
         // The project's computer cannot run the setup at all: the person reads why, and what to change there.
         if (w.setupProblem) this.d.store.addMessage({ conversationId: fresh.conversationId, role: "system", parts: [{ type: "error", message: w.setupProblem }], status: "complete", taskId: fresh.id });

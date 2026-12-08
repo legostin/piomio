@@ -12,11 +12,12 @@ import { errorText } from "../../lib/api";
 import { relativeTime } from "../../lib/format";
 import { useStore } from "../../lib/store";
 import { agents, ensureAgents, ensureMachineActivity, machineActivity, session } from "../../state/app";
-import { patchProject, projectInfo, type ProjectInfo, type ProjectPatch } from "../../state/workflows";
+import { patchProject, projectInfo, rescanProject, setProjectRepos, type ProjectInfo, type ProjectPatch } from "../../state/workflows";
 import { toast } from "../../state/toast";
 import { AgentAvatar } from "../../components/AgentAvatar";
-import { cx, IconButton, Spinner, Toggle } from "../../components/ui";
+import { Button, cx, IconButton, Spinner, Toggle } from "../../components/ui";
 import { typeInChat } from "./type-in-chat";
+import { RepoList } from "./RepoList";
 import { forgeName, forgeOf } from "./workflows/kinds";
 import { t } from "../../i18n";
 
@@ -59,6 +60,8 @@ export function ProjectInfoPanel({ project, onClose }: { project: Project; onClo
   const forge = meta.forge ?? found.forge ?? forgeOf(project);
   const computer = machines?.find((m) => m.id === project.machine)?.name ?? (project.machine === "local" ? t("projects.add.thisComputer") : project.machine);
   const stats = info?.stats;
+  // A project of many repositories: the repository, its base and its last commit are each repository's own.
+  const many = !!project.repos?.length;
 
   return (
     <aside className="animate-slide flex h-full w-full flex-col bg-surface">
@@ -77,7 +80,7 @@ export function ProjectInfoPanel({ project, onClose }: { project: Project; onClo
             <Fact label={t("projects.info.version")}>
               <Inline value={meta.version} detected={found.version} onSave={(v) => setMeta({ version: v })} mono />
             </Fact>
-            <Fact label={t("projects.info.repo")}>
+            {!many && <Fact label={t("projects.info.repo")}>
               <Inline
                 value={meta.repoUrl}
                 detected={found.repoUrl}
@@ -92,7 +95,7 @@ export function ProjectInfoPanel({ project, onClose }: { project: Project; onClo
                 }
               />
               {forge && <span className="mt-0.5 block text-[11.5px] text-muted">{forgeName(forge)}</span>}
-            </Fact>
+            </Fact>}
             {forge === "bitbucket" && (
               <Fact label={t("projects.info.forgeToken")}>
                 <Inline value={forgeToken} onSave={(v) => setMeta({ forgeToken: v.trim() } as Partial<ProjectMeta>)} mono />
@@ -123,10 +126,12 @@ export function ProjectInfoPanel({ project, onClose }: { project: Project; onClo
                 {project.path}
               </span>
             </Fact>
-            <Fact label={t("projects.info.base")}>
-              <span className="font-mono text-[12.5px]">{project.baseBranch}</span>
-            </Fact>
-            {found.lastCommit && (
+            {!many && (
+              <Fact label={t("projects.info.base")}>
+                <span className="font-mono text-[12.5px]">{project.baseBranch}</span>
+              </Fact>
+            )}
+            {!many && found.lastCommit && (
               <Fact label={t("projects.info.lastCommit")}>
                 <span className="line-clamp-2 block">{found.lastCommit.subject}</span>
                 <span className="block font-mono text-[11.5px] text-muted">
@@ -151,6 +156,8 @@ export function ProjectInfoPanel({ project, onClose }: { project: Project; onClo
               )}
             </Fact>
           </dl>
+
+          <Repositories project={project} info={info} />
 
           <Links value={meta.links ?? found.links ?? []} onSave={(links) => setMeta({ links })} />
           <Notes value={meta.notes ?? {}} onSave={(notes) => setMeta({ notes: Object.keys(notes).length ? notes : undefined })} />
@@ -402,6 +409,66 @@ function Access({ project, onSave }: { project: Project; onSave: (agents: string
             <Toggle checked={on(a.id)} disabled={on(a.id) && team.filter((x) => on(x.id)).length === 1} onChange={(v) => set(a.id, v)} label={<span className="sr-only">{a.name}</span>} />
           </div>
         ))}
+      </div>
+    </section>
+  );
+}
+
+/**
+ * A project of many repositories: their merge order (dragged to change) and the loose files at its folder. A project
+ * of one repository: only a quiet "Several repositories here?" that looks at its folder and offers to take them all.
+ */
+function Repositories({ project, info }: { project: Project; info?: ProjectInfo }) {
+  const [found, setFound] = useState<Awaited<ReturnType<typeof rescanProject>>>();
+  const [looking, setLooking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const order = async (paths: string[], o: { switch?: boolean } = {}) => {
+    setBusy(true);
+    try {
+      await setProjectRepos(project.id, paths, o);
+      setFound(undefined);
+    } catch (e) {
+      toast(errorText(e), "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (project.repos?.length)
+    return (
+      <section>
+        <h3 className="mb-1.5 text-[12px] font-semibold tracking-wide text-muted uppercase">{t("projects.repos.title")}</h3>
+        <RepoList repos={project.repos.map((r) => ({ ...r, url: r.repoUrl ?? info?.repos?.find((x) => x.path === r.path)?.detected.repoUrl }))} onOrder={(paths) => !busy && void order(paths)} />
+        {!!info?.loose?.length && <p className="mt-1.5 text-[12px] leading-snug text-muted">{t("projects.repos.loose", { files: info.loose.join(", ") })}</p>}
+      </section>
+    );
+  const look = async () => {
+    setLooking(true);
+    try {
+      setFound(await rescanProject(project.id));
+    } catch (e) {
+      toast(errorText(e), "error");
+    } finally {
+      setLooking(false);
+    }
+  };
+  if (!found)
+    return (
+      <button type="button" onClick={() => void look()} disabled={looking} className="press -mt-2 self-start rounded px-0 text-[12px] text-muted hover:text-fg disabled:opacity-60">
+        {looking ? t("projects.repos.looking") : t("projects.repos.several")}
+      </button>
+    );
+  if (found.repos.length < 2) return <p className="-mt-2 text-[12px] text-muted">{t("projects.repos.onlyOne")}</p>;
+  return (
+    <section>
+      <h3 className="mb-1.5 text-[12px] font-semibold tracking-wide text-muted uppercase">{t("projects.repos.title")}</h3>
+      <RepoList repos={found.repos} onOrder={(paths) => setFound({ ...found, repos: paths.map((p) => found.repos.find((r) => r.path === p)!) })} />
+      <div className="mt-2 flex items-center gap-2">
+        <Button variant="primary" size="sm" loading={busy} onClick={() => void order(found.repos.map((r) => r.path), { switch: true })}>
+          {t("projects.repos.switch", { n: found.repos.length })}
+        </Button>
+        <Button variant="ghost" size="sm" onClick={() => setFound(undefined)}>
+          {t("common.cancel")}
+        </Button>
       </div>
     </section>
   );

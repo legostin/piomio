@@ -37,6 +37,24 @@ function repo(name = "site"): string {
   return dir;
 }
 
+/** A plain folder holding the repositories `names` and a loose notes.txt. */
+function folderOf(names: string[]): string {
+  const dir = join(realpathSync(mkdtempSync(join(tmpdir(), "owl-ptool-many-"))), "many");
+  mkdirSync(dir);
+  for (const n of names) {
+    const d = join(dir, n);
+    mkdirSync(d);
+    git(d, "init", "-q", "-b", "main");
+    git(d, "config", "user.email", "test@example.com");
+    git(d, "config", "user.name", "Test");
+    writeFileSync(join(d, "README.md"), `${n}\n`);
+    git(d, "add", "-A");
+    git(d, "commit", "-q", "-m", "first");
+  }
+  writeFileSync(join(dir, "notes.txt"), "loose");
+  return dir;
+}
+
 describe("project tools", () => {
   let hub: Hub;
   let session: string;
@@ -58,6 +76,55 @@ describe("project tools", () => {
 
   afterAll(async () => {
     await hub?.stop();
+  });
+
+  it("project_create on a folder of repositories names them on the card, in merge order, with the loose files", async () => {
+    const dir = folderOf(["api", "web"]);
+    const made = call("project_create", { name: "Many tools", path: dir });
+    const card = await until(() => pending("project_create"), "the card");
+    expect(card.summary).toMatch(/api.*web/s);
+    expect(card.summary).toContain("notes.txt");
+    hub.approvals.resolve(card.id, "approve", { via: "web" });
+    const out = textOf(await made);
+    expect(out).toContain("Project “Many tools” made");
+    expect(out).toContain("api, web");
+    expect(hub.projects.find("Many tools")!.repos!.map((r) => r.path)).toEqual(["api", "web"]);
+  });
+
+  it("project_update repos reorders without a card; rescan asks on a card", async () => {
+    const many = await hub.projects.create({ name: "Order", machine: "local", path: folderOf(["api", "web"]), agents: ["assistant"] });
+    const r = await call("project_update", { project: "Order", repos: ["web", "api"] });
+    expect(r.isError, textOf(r)).toBeFalsy();
+    expect(pending("project_update")).toBeUndefined();
+    expect(hub.projects.get(many.id)!.repos!.map((x) => x.path)).toEqual(["web", "api"]);
+    expect((await call("project_update", { project: "Order", repos: ["web"] })).isError).toBe(true);
+
+    // A single-repository project whose folder now holds a second one: the switch is the person's, on a card.
+    const site = repo("single");
+    const one = await hub.projects.create({ name: "Single", machine: "local", path: site, agents: ["assistant"] });
+    const lib = join(site, "lib");
+    mkdirSync(lib);
+    git(lib, "init", "-q", "-b", "main");
+    git(lib, "config", "user.email", "test@example.com");
+    git(lib, "config", "user.name", "Test");
+    writeFileSync(join(lib, "x.ts"), "x");
+    git(lib, "add", "-A");
+    git(lib, "commit", "-q", "-m", "first");
+    const switched = call("project_update", { project: "Single", rescan: true });
+    const card = await until(() => pending("project_update"), "the switch card");
+    expect(card.summary).toContain("lib");
+    expect(hub.projects.get(one.id)!.repos).toBeUndefined();
+    hub.approvals.resolve(card.id, "approve", { via: "web" });
+    expect((await switched).isError).toBeFalsy();
+    expect(hub.projects.get(one.id)!.repos!.map((x) => x.path)).toEqual([".", "lib"]);
+  });
+
+  it("project_info lists the repositories and the loose files", async () => {
+    await hub.projects.create({ name: "Info many", machine: "local", path: folderOf(["api", "web"]), agents: ["assistant"] });
+    const out = textOf(await call("project_info", { project: "Info many" }));
+    expect(out).toMatch(/Repositories.*\n- api: base main/);
+    expect(out).toContain("- web: base main");
+    expect(out).toMatch(/Loose files.*notes\.txt/);
   });
 
   it("project_create on a plain folder shows the init card and makes it on yes", async () => {
