@@ -93,6 +93,8 @@ export default {
   "workflow.away.tainted": "Эта работа читала внешнее содержимое, поэтому остаётся здесь и не пушится на {computer}: выполните шаг на компьютере проекта или пропустите его",
   "workflow.away.needsRemote": "Этот шаг идёт на {computer}, а код попадает туда через удалённый репозиторий: у проекта его нет",
   "workflow.away.unknown": "Компьютера «{computer}» больше нет: выберите для этого шага другой",
+  "workflow.preparing": "Готовлю рабочую копию задачи",
+  "workflow.nothingToReview": "Нечего проверять: изменений нет",
   "workflow.away.moving": "Код едет на {computer}",
   "workflow.away.waiting": "Ждёт, когда {computer} появится в сети",
   "workflow.away.offline": "{computer} не появился в сети за {hours} ч",

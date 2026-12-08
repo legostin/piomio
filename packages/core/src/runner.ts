@@ -415,6 +415,7 @@ export class SessionRunner {
           ...(parent.tainted ? { tainted: true } : {}),
         }),
       cancelTask: (id) => void this.cancelTask(id),
+      prepareWorkspace: (task) => this.prepareFlowWorkspace(task),
       reportDone: (task) => this.reportTaskDone(task),
       notifyStopped: async (task, question) =>
         void await this.d.notifier.notify({ level: "notify", title: t("workflow.stoppedTitle", { title: task.title }), body: question, agentId: task.agentId, taskId: task.id }),
@@ -1268,6 +1269,46 @@ export class SessionRunner {
     return here ? p : undefined;
   }
 
+  /**
+   * A project task's branch and worktree on the project's computer, then its setup (its output for the agent). Throws
+   * when they cannot be made.
+   */
+  private async makeWorkspace(task: Task): Promise<{ made: Pick<Task, "branch" | "worktree" | "repos">; setupNote?: string }> {
+    const projects = this.d.projects?.();
+    const project = task.projectId ? projects?.get(task.projectId) : undefined;
+    if (!projects || !project) throw new LocalizedError("projects.notFound");
+    projects.assertActive(project);
+    // A project of many repositories as its folder is now: a repository added since joins this task.
+    const w = await projects.prepareWorktree(task, await projects.refreshRepos(project));
+    // A project of many repositories: the ones the task has a worktree of (its later steps go by these).
+    const made = { branch: w.branch, worktree: w.worktree, ...(w.repos ? { repos: w.repos } : {}) };
+    this.d.store.updateTask(task.id, made);
+    // The project's computer cannot run the setup at all: the person reads why, and what to change there.
+    if (w.setupProblem) this.d.store.addMessage({ conversationId: task.conversationId, role: "system", parts: [{ type: "error", message: w.setupProblem }], status: "complete", taskId: task.id });
+    return { made, ...(w.setupOutput ? { setupNote: w.setupOutput } : {}) };
+  }
+
+  /**
+   * A workflow's first stage that writes: the task's worktree now. The setup's note goes into its conversation; a task
+   * that talked already starts its next turn afresh (with the recap), in the worktree instead of its own folder.
+   */
+  private async prepareFlowWorkspace(task: Task): Promise<Task> {
+    const w = await this.makeWorkspace(task);
+    const now = this.d.store.getTask(task.id);
+    // Ended while it was made: that worktree goes too.
+    if (!now || !["running", "waiting_input", "waiting_approval", "queued", "paused"].includes(now.status)) {
+      void this.dropWorktree({ ...task, ...w.made });
+      throw new Error("the task ended while its worktree was made");
+    }
+    if (w.setupNote) this.d.store.addMessage({ conversationId: task.conversationId, role: "system", parts: [{ type: "text", text: `[Setup in the new worktree] ${w.setupNote}` }], status: "complete", taskId: task.id });
+    const talked = this.d.store.listMessages(task.conversationId, { limit: 500 }).some((m) => m.role === "assistant");
+    if (talked) {
+      const rows = this.d.store.db.prepare("select id from sessions where conversation_id = ? and status != 'closed'").all(task.conversationId) as Array<{ id: string }>;
+      for (const row of rows) this.d.store.updateSession(row.id, { resumeToken: null });
+    }
+    return now;
+  }
+
   /** A project task (or a node of one) with no worktree, when the project's own folder is where the session's brain runs. */
   private readingProjectOf(task: Task | undefined, brainMachine: string) {
     if (!task?.projectId || task.worktree) return undefined;
@@ -1534,15 +1575,9 @@ export class SessionRunner {
       }
       const stage = fresh.flow?.stages[fresh.flow.at];
       if (!stage || stageNeedsWorktree(stage, (n) => projects.nodeMachine(project, n.machine) !== project.machine)) try {
-        // A project of many repositories as its folder is now: a repository added since joins this task.
-        const w = await projects.prepareWorktree(fresh, await projects.refreshRepos(project));
-        // A project of many repositories: the ones the task has a worktree of (its later steps go by these).
-        const made = { branch: w.branch, worktree: w.worktree, ...(w.repos ? { repos: w.repos } : {}) };
-        Object.assign(fresh, made);
-        this.d.store.updateTask(fresh.id, made);
-        setupNote = w.setupOutput;
-        // The project's computer cannot run the setup at all: the person reads why, and what to change there.
-        if (w.setupProblem) this.d.store.addMessage({ conversationId: fresh.conversationId, role: "system", parts: [{ type: "error", message: w.setupProblem }], status: "complete", taskId: fresh.id });
+        const w = await this.makeWorkspace(fresh);
+        Object.assign(fresh, w.made);
+        setupNote = w.setupNote;
       } catch (e) {
         this.d.store.updateTask(fresh.id, { status: "failed", error: (e as Error).message });
         return;

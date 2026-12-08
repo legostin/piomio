@@ -94,6 +94,8 @@ export default {
   "workflow.away.tainted": "This work read outside content, so it stays here instead of being pushed to {computer}: run this node on the project’s computer, or skip it",
   "workflow.away.needsRemote": "This node runs on {computer}, and the code gets there through the repository's remote: the project has none",
   "workflow.away.unknown": "There is no computer “{computer}” any more: pick another one for this node",
+  "workflow.preparing": "Preparing the task's worktree",
+  "workflow.nothingToReview": "Nothing changed to review",
   "workflow.away.moving": "Getting the code to {computer}",
   "workflow.away.waiting": "Waiting for {computer} to come online",
   "workflow.away.offline": "{computer} did not come online in {hours} h",

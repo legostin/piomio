@@ -139,6 +139,8 @@ export interface WorkflowRun {
   away?: Record<string, string>;
   /** The current stage's code is on its way to the computers its nodes run on. */
   moving?: boolean;
+  /** The current stage is the first that writes: the task's worktree is being made before its nodes start. */
+  preparing?: boolean;
   /** A multi-repository task's pull requests, by repository path (a single-repository task keeps `pr`). */
   prs?: Record<string, { number: number; url: string }>;
   /** A multi-repository task's repositories ship has merged so far (a retry merges only the rest). */
