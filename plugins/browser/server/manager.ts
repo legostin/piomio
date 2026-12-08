@@ -9,6 +9,7 @@ import { mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs
 import { join } from "node:path";
 import type { ToolResult } from "@piomio/shared";
 import type { PluginContext } from "@piomio/plugin-sdk";
+import { ownChromeCopy, removeCopy, unlistCopy } from "./chrome-copy.ts";
 import { HistoryStore } from "./history.ts";
 import { createChromiumInstaller, INSTALL_WAIT_MS, isMissingExecutableError, type ChromiumInstaller } from "./install.ts";
 import { Learning } from "./learning.ts";
@@ -158,6 +159,8 @@ export class BrowserManager {
     this.ctx = ctx;
     this.settings = readSettings(ctx.settings);
     this.chrome = findChrome(process.platform, process.env);
+    // Chrome was removed from this computer: its copy (chrome-copy.ts) would be the only thing holding its files.
+    if (!this.chrome) removeCopy(join(ctx.dataDir, "chrome"));
     this.installer = createChromiumInstaller({
       // With Google Chrome nothing is downloaded; if Chrome then fails to start, the launch installs Chromium itself.
       executables: () => (this.chrome ? [] : [chromium.executablePath()]),
@@ -295,10 +298,22 @@ export class BrowserManager {
     };
     const openOrInstall = async (h: boolean): Promise<BrowserContext> => {
       if (this.chrome) {
-        try {
-          return await open(h, { executablePath: this.chrome });
-        } catch (e: any) {
-          this.ctx.log.warn(`Google Chrome did not start (${String(e?.message ?? e).split("\n")[0]}): using Playwright's Chromium`);
+        // A Mac's windowless Chrome runs from our own copy of the app: started from /Applications it would take the
+        // person's clicks on Chrome's Dock icon, and nothing would open (chrome-copy.ts).
+        const copies = join(this.ctx.dataDir, "chrome");
+        const own = h ? ownChromeCopy(this.chrome, copies, { log: this.ctx.log }) : this.chrome;
+        for (const executablePath of own === this.chrome ? [own] : [own, this.chrome]) {
+          const copy = executablePath !== this.chrome;
+          try {
+            const c = await open(h, { executablePath });
+            if (copy) unlistCopy(executablePath);
+            return c;
+          } catch (e: any) {
+            const why = String(e?.message ?? e).split("\n")[0];
+            this.ctx.log.warn(`Google Chrome did not start${copy ? " from its copy" : ""} (${why}): using ${copy ? "the app itself" : "Playwright's Chromium"}`);
+            // Made again at the next launch, in case the copy is what was wrong.
+            if (copy) removeCopy(copies);
+          }
         }
       }
       return openChromium(h);
