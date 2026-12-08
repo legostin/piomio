@@ -26,6 +26,16 @@ function personAsked(hub: Hub, ctx: ToolCallContext, quote: unknown): boolean {
     .slice(-3)
     .some((m) => norm(m.parts.map((p) => (p.type === "text" ? p.text : "")).join(" ")).includes(q));
 }
+/**
+ * The person is in this conversation: a dialog or a group, or a task's chat they wrote in (beyond its goal). A trigger's
+ * run or a task nobody writes in has no one to show a card to.
+ */
+function personHere(hub: Hub, ctx: ToolCallContext): boolean {
+  const conv = hub.store.getConversation(ctx.conversationId);
+  if (!conv) return false;
+  if (conv.kind !== "task") return true;
+  return hub.store.listMessages(conv.id, { limit: 200 }).filter((m) => m.role === "user" && !m.agentId).length > 1;
+}
 const norm = (s: string) => s.normalize("NFKC").toLowerCase().replace(/ё/g, "е").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 
 /** A task's place in its workflow, in a line: "stage 2/4 “Review” (running), round 1". */
@@ -446,7 +456,8 @@ export function registerProjectTools(hub: Hub): void {
         const r = startProjectTask(hub, { ...args, once }, ctx);
         return "error" in r ? text(r.error, true) : text(r.text);
       };
-      if (ctx.approved || personAsked(hub, ctx, i.asked)) return start();
+      // From a trigger or another task with nobody in its conversation: it starts without a card.
+      if (ctx.approved || personAsked(hub, ctx, i.asked) || !personHere(hub, ctx)) return start();
       const c = await card(ctx, "project_task_create", i, onceCard(p, args.title || args.goal, checked.stages));
       if (c.outcome === "approved") {
         const r = start();

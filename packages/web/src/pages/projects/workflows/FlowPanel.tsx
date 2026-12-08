@@ -10,7 +10,7 @@ import { findNode, ONCE_WORKFLOW_ID, type JobRun, type WorkflowNode, type Workfl
 import { errorText } from "../../../lib/api";
 import { failingLines, focusNode, formatCost, jobSeconds, runPosition, shipSteps, shortDuration, totalCost } from "../../../lib/workflows";
 import { flowAction, getTask, saveWorkflow, type FlowAction } from "../../../state/workflows";
-import { onceToSave } from "../../../lib/once-workflow";
+import { onceSaves } from "../../../lib/once-workflow";
 import { toast } from "../../../state/toast";
 import { Badge, Button, cx, EmptyState, Spinner, Textarea } from "../../../components/ui";
 import { ChatView } from "../../chat/ChatView";
@@ -58,7 +58,7 @@ function OnceLabel({ project, run }: { project: Project; run: WorkflowRun }) {
   const save = async () => {
     setState("saving");
     try {
-      await saveWorkflow(project.id, { id: "", ...onceToSave(run) });
+      for (const w of onceSaves(project, run)) await saveWorkflow(project.id, w);
       setState("saved");
     } catch (e) {
       setState("idle");

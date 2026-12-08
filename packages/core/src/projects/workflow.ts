@@ -57,7 +57,7 @@ export interface FlowHost {
    * The task's branch and worktree, made now (its first stage that writes): the task holding them. Its setup's note goes
    * into its conversation. Throws when they cannot be made, or the task ended meanwhile (then nothing is left behind).
    */
-  prepareWorkspace(task: Task): Promise<Task>;
+  prepareWorkspace(task: Task): Promise<{ task: Task; setupNote?: string }>;
   /** The task ended done: its starter hears, as of any task. */
   reportDone(task: Task): Promise<void>;
   /** The task stopped on a failure (or waits at a gate): the person hears. */
@@ -293,8 +293,9 @@ export class WorkflowEngine {
         this.save(task, f);
         return;
       }
-      if (!code || job?.status !== "running") {
-        // A turn in between (the person or the starter wrote to it): the flow stands where it was.
+      if (!code || job?.status !== "running" || f.preparing || f.moving) {
+        // A turn in between (the person or the starter wrote to it, maybe while the code node's worktree was made or its
+        // code was on its way): the flow stands where it was.
         this.save(task, f, { ...this.settled(f), ...(f.at >= f.stages.length ? {} : { result: said || task.result }) });
         return;
       }
@@ -321,7 +322,7 @@ export class WorkflowEngine {
       const f = task?.flow;
       if (!task || !f || f.at >= f.stages.length) return;
       const code = f.stages[f.at].nodes.find((n) => n.kind === "code");
-      if (!code || f.jobs[code.id]?.status !== "running") return;
+      if (!code || f.jobs[code.id]?.status !== "running" || f.preparing || f.moving) return;
       const cost = addCost(f.jobs[code.id].cost, this.h.spent?.(task.conversationId, f.jobs[code.id].startedAt));
       f.jobs[code.id] = { ...f.jobs[code.id], status: "failed", endedAt: nowIso(), summary: firstLine(error), ...(cost ? { cost } : {}) };
       this.save(task, f);
@@ -449,18 +450,22 @@ export class WorkflowEngine {
     const at = first.flow.at;
     const attempts = new Map(nodes.map((n) => [n.id, first.flow!.jobs[n.id]?.attempts ?? 0]));
     let error: Error | undefined;
+    let setupNote: string | undefined;
     try {
-      await this.h.prepareWorkspace(first);
+      // Made already (by an earlier try that the hub's stop cut off before it was through): nothing to make.
+      if (!first.worktree) setupNote = (await this.h.prepareWorkspace(first)).setupNote;
     } catch (e) {
       error = e as Error;
     }
     await this.locked(taskId, () => {
       const now = this.get(taskId);
       const f = now?.flow;
-      if (!now || !f) return;
-      const live = this.stopped || now.status === "cancelled" || f.at !== at ? [] : nodes.filter((n) => f.jobs[n.id]?.attempts === attempts.get(n.id) && ["running", "waiting"].includes(f.jobs[n.id]?.status));
+      // The hub stops: the flag stays for resume() to make it (again).
+      if (!now || !f || this.stopped) return;
+      const live = now.status === "cancelled" || f.at !== at ? [] : nodes.filter((n) => f.jobs[n.id]?.attempts === attempts.get(n.id) && ["running", "waiting"].includes(f.jobs[n.id]?.status));
       if (!live.length) {
-        if (f.preparing) {
+        // Its stage is over (skipped, sent back): a flag a later stage set is that stage's.
+        if (f.preparing && f.at === at) {
           delete f.preparing;
           this.save(now, f);
         }
@@ -478,7 +483,13 @@ export class WorkflowEngine {
         return;
       }
       for (const n of live) if (n.kind !== "gate" && f.jobs[n.id]) delete f.jobs[n.id].summary;
-      this.goOn(this.save(now, f), live, o);
+      const saved = this.save(now, f);
+      // The setup's note goes to whoever works in the worktree first: the coder's turn, else the task's chat.
+      const code = live.find((n) => n.kind === "code");
+      const note = setupNote ? `[Setup in the new worktree] ${setupNote}` : undefined;
+      if (note && !code) this.h.store.addMessage({ conversationId: saved.conversationId, role: "system", parts: [{ type: "text", text: note }], status: "complete", taskId: saved.id });
+      const codeText = note && code ? `${note}\n\n${o.codeText ?? this.codeBrief(saved, code, { first: !this.codeRan(saved) })}` : o.codeText;
+      this.goOn(saved, live, { ...(codeText ? { codeText } : {}) });
     });
   }
 

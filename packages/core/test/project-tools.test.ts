@@ -343,6 +343,17 @@ describe("project tools", () => {
     expect(textOf(await declining)).toMatch(/ask what to change/i);
   });
 
+  it("project_task_create with stages from a task nobody writes in: no card, it starts", async () => {
+    const dir = repo("onceinner");
+    const p = await hub.projects.create({ name: "Once inside", machine: "local", path: dir });
+    const parent = hub.store.createTask({ agentId: "assistant", title: "Parent", goal: "Plan the work", background: false, createdBy: "trigger", status: "running" });
+    hub.store.addMessage({ conversationId: parent.conversationId, role: "user", parts: [{ type: "text", text: "Plan the work" }], status: "complete" });
+    const inner = hub.store.createSession({ conversationId: parent.conversationId, taskId: parent.id, agentId: "assistant", brainRef: "fake@local", background: false }).row.id;
+    const r = await hub.gateway.call(inner, "project_task_create", { project: p.id, goal: "Look", stages: [{ id: "look", nodes: [{ id: "look", kind: "agent", workspace: "read" }] }] });
+    expect(textOf(r)).toContain("Task created");
+    expect(pending("project_task_create")).toBeUndefined();
+  });
+
   it("project_workflow_save: problems come back to fix; a card with the pipeline; the person's own words save at once", async () => {
     const dir = repo("flows");
     await hub.projects.create({ name: "Flows", machine: "local", path: dir });

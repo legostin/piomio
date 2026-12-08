@@ -340,6 +340,51 @@ describe("a project task through its workflow (integration)", () => {
     expect(done.worktree).toBeUndefined();
   }, 60_000);
 
+  it("a word from the person while the worktree is made: it does not pass the code node, and the coder works in the worktree, told of the setup", async () => {
+    const other = repo();
+    let p = await hub.projects.create({ name: "Words", machine: "local", path: other.dir, agents: ["assistant"] });
+    p = hub.projects.update(p.id, { setup: ["sleep 2 && echo setup-ran-here"] });
+    p = hub.projects.approveSetup(p.id);
+    p = hub.projects.saveWorkflow(p.id, { name: "Look then code", maxRounds: 3, stages: [{ id: "look", nodes: [{ id: "look", kind: "agent", workspace: "read" }] }, { id: "code", nodes: [{ id: "code", kind: "code" }] }] });
+    const t = hub.runner.createTask({ agentId: "assistant", title: "Words meanwhile", goal: "Fix it READS?", background: true, createdBy: "user", projectId: p.id, flow: hub.runner.flows.runFor(p, "Look then code") as any });
+    await until(() => task(t.id).flow?.preparing, "the worktree being made");
+    await hub.runner.userMessage(t.conversationId, "How is it going? READS?");
+    const done = await until(() => ["done", "failed", "cancelled", "waiting_input"].includes(task(t.id).status) && task(t.id), "the task to end", 60_000);
+    expect(done.status, JSON.stringify({ e: done.error, q: done.question, f: done.flow?.jobs })).toBe("done");
+    const said = hub.store.listMessages(t.conversationId, { limit: 200 });
+    const answers = said.filter((m) => m.role === "assistant").map(textOf);
+    expect(answers.some((a) => a.includes(`works in ${done.worktree} |`) && a.includes("told read-only: false")), JSON.stringify(answers)).toBe(true);
+    expect(said.some((m) => m.role === "system" && textOf(m).includes("setup-ran-here") && textOf(m).includes("stage 2 of 2")), JSON.stringify(said.filter((m) => m.role === "system").map((m) => textOf(m).slice(0, 300)))).toBe(true);
+  }, 60_000);
+
+  it("a restart after the worktree was made but before the task kept it: the same worktree is taken, the stage goes on", async () => {
+    project = hub.projects.saveWorkflow(project.id, { name: "Look then code", maxRounds: 3, stages: [{ id: "look", nodes: [{ id: "look", kind: "agent", workspace: "read" }] }, { id: "code", nodes: [{ id: "code", kind: "code" }] }] });
+    const run = hub.runner.flows.runFor(project, "Look then code") as WorkflowRun;
+    const at = new Date().toISOString();
+    const flow: WorkflowRun = { ...run, at: 1, preparing: true, jobs: { look: { status: "passed", attempts: 1, startedAt: at, endedAt: at }, code: { status: "running", attempts: 1, startedAt: at } } };
+    const t = hub.store.createTask({ agentId: "assistant", title: "Made twice", goal: "Fix it", background: true, createdBy: "user", projectId: project.id, flow, status: "running" });
+    const made = await hub.projects.prepareWorktree(task(t.id), project);
+    hub.runner.flows.resume();
+    const done = await until(() => ["done", "failed", "cancelled", "waiting_input"].includes(task(t.id).status) && task(t.id), "the task to end", 60_000);
+    expect(done.status, JSON.stringify({ e: done.error, q: done.question, f: done.flow?.jobs })).toBe("done");
+    expect(done.worktree).toBe(made.worktree);
+  }, 60_000);
+
+  it("a node skipped while the worktree is made: the next stage that writes still gets it", async () => {
+    const other = repo();
+    let p = await hub.projects.create({ name: "Skips", machine: "local", path: other.dir, agents: ["assistant"] });
+    p = hub.projects.update(p.id, { setup: ["sleep 2"] });
+    p = hub.projects.approveSetup(p.id);
+    p = hub.projects.saveWorkflow(p.id, { name: "Look, build, code", maxRounds: 3, stages: [{ id: "look", nodes: [{ id: "look", kind: "agent", workspace: "read" }] }, { id: "build", nodes: [{ id: "build", kind: "run", commands: ["echo hi"] }] }, { id: "code", nodes: [{ id: "code", kind: "code" }] }] });
+    const t = hub.runner.createTask({ agentId: "assistant", title: "Skip it", goal: "Fix it", background: true, createdBy: "user", projectId: p.id, flow: hub.runner.flows.runFor(p, "Look, build, code") as any });
+    await until(() => task(t.id).flow?.preparing && task(t.id).flow?.at === 1, "the build stage waiting for the worktree");
+    await hub.runner.flows.act(t.id, "skip", { node: "build" });
+    const done = await until(() => ["done", "failed", "cancelled", "waiting_input"].includes(task(t.id).status) && task(t.id), "the task to end", 60_000);
+    expect(done.status, JSON.stringify({ e: done.error, q: done.question, f: done.flow?.jobs })).toBe("done");
+    expect(done.flow?.jobs.code?.status).toBe("passed");
+    expect(existsSync(done.worktree!)).toBe(true);
+  }, 60_000);
+
   it("a task without a workflow takes no flow actions and no verdicts", async () => {
     const plain = hub.runner.createTask({ agentId: "assistant", title: "Plain", goal: "hello", background: false, createdBy: "user" });
     await expect(hub.runner.flows.act(plain.id, "finish")).rejects.toThrow();
