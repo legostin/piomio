@@ -52,7 +52,7 @@ The same goes for run commands: new or changed ones show a card with the exact c
 
 ## Tasks
 
-Ask for the change: "in the site project, fix the broken footer links". The agent starts a task: it works on its own branch (`piomio/<words from the title>-…`) in its own worktree on the project's computer, goes through the project's default workflow (or the one you named: "…through Classic CI"), and reports back in the chat where you asked. Two independent changes become two tasks that run side by side.
+Ask for the change: "in the site project, fix the broken footer links". The agent starts a task: it works on its own branch (`piomio/<words from the title>-…`) in its own worktree on the project's computer, goes through the project's default workflow (or the one you named: "…through Classic CI"), and reports back in the chat where you asked. Two independent changes become two tasks that run side by side. A task that only reads ("in the site project, find out why the build is slow") goes through stages that only read and leaves no branch (see [Workflows](workflows.md#stages-that-only-read)).
 
 The project's page has the same at the top: write what should be done, pick the workflow and the agent if you want others than the default ones, and send. The task starts with no chat needed; its chat opens from its row.
 
