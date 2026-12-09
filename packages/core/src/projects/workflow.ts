@@ -1503,7 +1503,7 @@ export class WorkflowEngine {
     const f = task?.flow;
     if (!task || !f || f.at < f.stages.length || !f.endReview || f.endReview.reviewId || f.endReview.asking || task.status === "cancelled" || task.status === "done") return;
     const p = this.project(task);
-    const required = !!(p && task.worktree && (await this.h.projects()?.changed(task, p).catch(() => []))?.length);
+    const required = !!(p && task.worktree && (await this.h.projects()?.touched(task, p).catch(() => []))?.length);
     const offered = !required && !task.worktree && this.sentFiles(task, f);
     const now = this.get(taskId)!;
     const g = now.flow!;

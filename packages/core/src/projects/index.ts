@@ -816,6 +816,21 @@ export class Projects {
     return out;
   }
 
+  /**
+   * The repositories the task's work really touched: commits ahead of the base or files not committed yet. Unlike
+   * changed(), a single-repository project is checked too (the end-of-task review waits only when there is work to see).
+   */
+  async touched(task: Pick<Task, "worktree" | "branch" | "repos">, p: Project): Promise<ProjectRepo[]> {
+    const out: ProjectRepo[] = [];
+    const away = p.machine !== this.store.get(p.id)?.machine;
+    for (const v of this.perRepo(task, p)) {
+      const o = { worktree: v.task.worktree!, base: v.r.baseBranch, ...(away ? { upstream: true } : {}) };
+      const st = await this.there(v.p, () => repoStatus(o.worktree, o.base, o.upstream ? { upstream: true } : undefined), "repo.status", o);
+      if (st.ahead > 0 || st.files.length > 0) out.push(v.r);
+    }
+    return out;
+  }
+
   /** Where the project's pull requests live (projects/forges.ts); one not supported yet is refused in the person's words. */
   private forge(p: Project) {
     return this.forges.of(p);

@@ -43,7 +43,7 @@ The task line sits inside the agent's message. It shows the agent's face (pulsin
 | **queued** | Waits for its agent's brain to be free, or for a brain or computer to come online (**waiting for LEGOSTIN-PC to come online, then it starts**) |
 | **running** | Working |
 | **awaiting approval** | An action needs your yes (see [Approvals and auto mode](approvals.md)) |
-| **awaiting reply** | It asked a question and waits for the answer |
+| **awaiting reply** | It asked a question and waits for the answer; a project task also waits like this for [your check of its work](workflows.md#checking-the-work) (**Ready to check · 3 items**) |
 | **paused** | The brain hit its plan's limit and the task carries on at the reset (**resumes 14:30**), or you paused a goal |
 | **done** | Finished |
 | **failed** | It didn't work out |

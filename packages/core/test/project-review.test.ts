@@ -233,6 +233,19 @@ describe("reviews in a project task's workflow", () => {
     expect(heard(t.id, "is finished")).toEqual([]);
   }, 60_000);
 
+  it("Quick that changed nothing ends without a check; uncommitted changes count as changes", async () => {
+    const none = await fromDialog("Quick look", "Just answer.");
+    const done = await until(() => ["done", "failed", "waiting_input"].includes(task(none.id).status) && task(none.id), "the end");
+    expect(done.status, JSON.stringify(done.flow?.endReview)).toBe("done");
+    expect(hub.reviews.forTask(none.id)).toEqual([]);
+    const dirty = await fromDialog("Quick edit", "Edit it. LINGER");
+    await until(() => task(dirty.id).worktree && task(dirty.id).flow?.jobs.code?.status === "running", "the coder");
+    writeFileSync(join(task(dirty.id).worktree!, "u.txt"), "u\n");
+    const r = await until(() => endReviewOf(dirty.id), "the end review");
+    await hub.runner.flows.answerReview(r.id, "accept", { by: "user" });
+    expect(task(dirty.id).status).toBe("done");
+  }, 60_000);
+
   it("a workflow that merges gets no end review", async () => {
     project = hub.projects.saveWorkflow(project.id, { name: "Code and merge", maxRounds: 2, stages: [{ id: "code", nodes: [{ id: "code", kind: "code" }] }, { id: "ship", nodes: [{ id: "ship", kind: "ship", ship: { pr: false, waitCi: false, merge: true } }] }] });
     const t = start("Merge it", "Code and merge", "Fix it. LINGER");
