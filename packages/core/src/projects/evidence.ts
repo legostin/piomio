@@ -118,7 +118,7 @@ export async function evidenceContent(hub: EvidenceHub, review: Review, itemId: 
         }
         const f = await hub.projects.readFile(task, p, { ...(e.repo ? { repo: e.repo } : {}), path: e.path, max: REVIEW_FILE_MAX });
         if ("gone" in f) return { kind: "gone", why: `${e.path} is not in the worktree now` };
-        return { kind: "file", from: "git", path: e.path, ...(f.text !== undefined ? { text: f.text } : {}), ...(f.image ? { image: f.image } : {}), ...(f.truncated ? { truncated: true } : {}) };
+        return { kind: "file", from: "git", path: e.path, ...(f.text !== undefined ? { text: f.text } : {}), ...(f.image ? { image: f.image } : {}), ...(f.binary ? { binary: true } : {}), ...(f.truncated ? { truncated: true } : {}) };
       }
     }
   } catch (err) {

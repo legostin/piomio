@@ -113,6 +113,12 @@ describe("review evidence", () => {
     expect(await evidenceContent(hub, r, "i1", 2)).toMatchObject({ kind: "gone" });
   });
 
+  it("says a binary file is binary", async () => {
+    writeFileSync(join(task.worktree!, "blob.bin"), Buffer.from([1, 0, 2, 0, 3]));
+    const r = review([{ id: "i1", title: "Blob", evidence: [{ kind: "file", path: "blob.bin" }] }]);
+    expect(await evidenceContent(hub, r, "i1", 0)).toEqual({ kind: "file", from: "git", path: "blob.bin", binary: true });
+  });
+
   it("cuts a huge diff and says so", async () => {
     writeFileSync(join(task.worktree!, "big.lock"), "x".repeat(REVIEW_DIFF_MAX + 50_000).replace(/x{100}/g, (m) => `${m}\n`));
     git(task.worktree!, "add", "-A");

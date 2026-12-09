@@ -42,6 +42,31 @@ describe("repoDiff for a review", () => {
     expect(cut.truncated).toBe(true);
     expect(cut.diff.length).toBeLessThanOrEqual(102);
   });
+
+  it("a huge file (a lockfile) takes only its share: the other files' changes still show", async () => {
+    const dir = repo();
+    writeFileSync(join(dir, "a.lock"), Array.from({ length: 20_000 }, (_, i) => `"dep-${i}": "1.0.${i}"`).join("\n"));
+    git(dir, "add", "-A");
+    git(dir, "commit", "-qm", "lock");
+    const d = await repoDiff({ worktree: dir, base: "main", max: 50_000 });
+    expect(d.truncated).toBe(true);
+    expect(d.diff).toContain("+buzz");
+    expect(d.diff).toContain("diff --git a/a.lock b/a.lock");
+    expect(d.diff.length).toBeLessThanOrEqual(50_100);
+  });
+
+  it("a diff larger than git's output buffer is cut, not an error", async () => {
+    const dir = repo();
+    writeFileSync(join(dir, "huge.txt"), "x".repeat(99) + "\n".repeat(1) + ("y".repeat(99) + "\n").repeat(350_000));
+    git(dir, "add", "-A");
+    git(dir, "commit", "-qm", "huge");
+    const one = await repoDiff({ worktree: dir, base: "main", path: "huge.txt", max: 10_000 });
+    expect(one.truncated).toBe(true);
+    expect(one.diff.length).toBeLessThanOrEqual(10_002);
+    const all = await repoDiff({ worktree: dir, base: "main", max: 10_000 });
+    expect(all.truncated).toBe(true);
+    expect(all.diff).toContain("+buzz");
+  }, 30_000);
 });
 
 describe("repoLog", () => {
@@ -62,6 +87,12 @@ describe("repoReadFile", () => {
     const pic = await repoReadFile({ worktree: dir, path: "img/dot.png", max: 1000 });
     expect(pic).toMatchObject({ image: { mime: "image/png", base64: PNG.toString("base64") }, size: PNG.length });
     expect(await repoReadFile({ worktree: dir, path: "nope.txt", max: 1000 })).toEqual({ gone: true });
+  });
+
+  it("says a binary file is binary instead of showing its bytes as text", async () => {
+    const dir = repo();
+    writeFileSync(join(dir, "blob.bin"), Buffer.from([0x7f, 0x45, 0x4c, 0x46, 0, 0, 1, 2, 3]));
+    expect(await repoReadFile({ worktree: dir, path: "blob.bin", max: 1000 })).toEqual({ binary: true, size: 9 });
   });
 
   it("never reads outside the worktree", async () => {

@@ -152,6 +152,47 @@ describe("reviews in a project task's workflow", () => {
     await hub.runner.flows.act(t.id, "finish");
   }, 60_000);
 
+  it("a review says the work read outside content when the coder's session did (not only the task)", async () => {
+    const t = start("Tainted session", "Code then look", "Fix it. LINGER");
+    await until(() => task(t.id).worktree && task(t.id).flow?.jobs.code?.status === "running" && hub.store.activeSession(t.conversationId, t.agentId), "the coder");
+    hub.store.db.prepare("update sessions set tainted = 1 where conversation_id = ?").run(t.conversationId);
+    const r = await until(() => reviewOf(t.id), "the review");
+    expect(task(t.id).tainted).toBeFalsy();
+    expect(r.tainted).toBe(true);
+    await hub.runner.flows.act(t.id, "finish");
+  }, 60_000);
+
+  it("a review is closed when its gate stops waiting without an answer: skip, finish, cancel", async () => {
+    const atGate = async (title: string) => {
+      const t = start(title, "Code then look", "Fix it.");
+      return { t, r: await until(() => reviewOf(t.id), "the review") };
+    };
+    const skipped = await atGate("Skip the gate");
+    await hub.runner.flows.act(skipped.t.id, "skip", { node: "you" });
+    expect(hub.reviews.get(skipped.r.id)!.status).toBe("closed");
+    const finished = await atGate("Finish at the gate");
+    await hub.runner.flows.act(finished.t.id, "finish");
+    expect(hub.reviews.get(finished.r.id)!.status).toBe("closed");
+    const cancelled = await atGate("Cancel at the gate");
+    hub.runner.cancelTask(cancelled.t.id);
+    await until(() => hub.reviews.get(cancelled.r.id)!.status === "closed", "the cancelled task's review closed");
+  }, 60_000);
+
+  it("Back to rework from the panel (or a tool) carries the item comments too, with the note", async () => {
+    const t = start("Panel send back", "Code then look", "Fix it. LINGER");
+    await until(() => task(t.id).worktree && task(t.id).flow?.jobs.code?.status === "running", "the coder");
+    commit(t, "p.txt", "p\n");
+    const r = await until(() => reviewOf(t.id), "the facts review");
+    hub.reviews.mark(r.id, "i1", { comment: "split the file" });
+    await hub.runner.flows.act(t.id, "rework", { node: "you", note: "and rename it" });
+    expect(hub.reviews.get(r.id)!.status).toBe("sent_back");
+    // The coder's rework turn itself (not the next review request) carries both.
+    const turns = () => hub.store.listMessages(t.conversationId, { limit: 200 }).map(textOf).filter((x) => !x.startsWith("[Review]"));
+    await until(() => turns().some((x) => x.includes("and rename it")), "the rework turn");
+    expect(turns().find((x) => x.includes("and rename it"))).toContain("split the file");
+    await hub.runner.flows.act(t.id, "finish");
+  }, 60_000);
+
   it("a rework while the review turn still runs: that turn's end neither opens a facts page nor passes the new attempt", async () => {
     const t = start("Rework at once LINGER", "Code then look", "Fix it. LINGER");
     await until(() => task(t.id).worktree && task(t.id).flow?.jobs.code?.status === "running", "the coder");
@@ -242,6 +283,10 @@ describe("reviews in a project task's workflow", () => {
     await until(() => task(dirty.id).worktree && task(dirty.id).flow?.jobs.code?.status === "running", "the coder");
     writeFileSync(join(task(dirty.id).worktree!, "u.txt"), "u\n");
     const r = await until(() => endReviewOf(dirty.id), "the end review");
+    // What was left uncommitted is committed before the check: the page's diff shows it, and Accept leaves no loose work.
+    const wt = task(dirty.id).worktree!;
+    expect(git(wt, "status", "--porcelain")).toBe("");
+    expect(git(wt, "log", "--format=%s", "main..HEAD")).toContain("Quick edit");
     await hub.runner.flows.answerReview(r.id, "accept", { by: "user" });
     expect(task(dirty.id).status).toBe("done");
   }, 60_000);
@@ -294,6 +339,52 @@ describe("reviews in a project task's workflow", () => {
     await until(() => heard(t.id, "is checking it now").length === 2, "the starter hears again");
     await hub.runner.flows.act(t.id, "finish");
     expect(task(t.id).status).toBe("done");
+  }, 60_000);
+
+  // ----- the writer's review turn still running (C1 of the final review) -----
+
+  const CODE_GATE_BUILD: Omit<Workflow, "id"> = { name: "Look then build", maxRounds: 3, stages: [...CODE_GATE.stages, { id: "build", nodes: [{ id: "build", kind: "code", prompt: "Build it." }] }] };
+  const said = (id: string) => hub.store.listMessages(task(id).conversationId, { limit: 200 }).filter((m) => m.role === "assistant").length;
+
+  it("approving while the review turn still runs: that turn's end does not pass the next code stage", async () => {
+    project = hub.projects.saveWorkflow(project.id, CODE_GATE_BUILD);
+    const t = start("Approve mid LINGER", "Look then build", "Fix it.");
+    await until(() => task(t.id).flow?.reviewAsk, "the review turn");
+    await hub.runner.flows.act(t.id, "approve", { node: "you" });
+    await until(() => task(t.id).flow?.jobs.build?.status === "passed", "the build stage", 30_000);
+    // The build stage passed on its own turn's answer, not on the review turn's ("fake is thinking": LINGER in the title).
+    expect(task(t.id).flow!.jobs.build.summary).toMatch(/^fake heard: /);
+    await until(() => ["done", "waiting_input"].includes(task(t.id).status), "the end");
+    if (task(t.id).status !== "done") await hub.runner.flows.act(t.id, "finish");
+  }, 60_000);
+
+  it("a send-back after the wait ran out: the old review turn's end does not pass the rework", async () => {
+    project = hub.projects.saveWorkflow(project.id, CODE_GATE);
+    hub.runner.flows.configure({ reviewWaitMs: 100 });
+    try {
+      const t = start("Late review LINGER", "Code then look", "Fix it.");
+      const facts = await until(() => reviewOf(t.id)?.facts && reviewOf(t.id), "the facts page after the wait");
+      expect(task(t.id).flow!.writing).toBeTruthy();
+      const before = said(t.id);
+      await hub.runner.flows.answerReview(facts.id, "send_back", { note: "again", by: "user" });
+      await until(() => task(t.id).flow?.jobs.code?.attempts === 2 && task(t.id).flow?.jobs.code?.status === "passed", "the rework", 30_000);
+      expect(said(t.id)).toBeGreaterThanOrEqual(before + 2);
+      await hub.runner.flows.act(t.id, "finish");
+    } finally {
+      hub.runner.flows.configure({ reviewWaitMs: 10 * 60_000 });
+    }
+  }, 60_000);
+
+  it("a review turn that breaks opens the facts page at once and leaves the gate waiting, not failed", async () => {
+    const t = start("Broken review LINGER", "Code then look", "Fix it.");
+    await until(() => task(t.id).flow?.reviewAsk, "the review turn");
+    hub.store.updateTask(t.id, { status: "failed", error: "brain broke" });
+    await hub.runner.flows.codeTurnFailed(t.id, "brain broke");
+    const r = await until(() => reviewOf(t.id), "the facts page");
+    expect(r.facts).toBe(true);
+    expect(task(t.id).status).toBe("waiting_input");
+    expect(task(t.id).flow!.writing).toBeUndefined();
+    await hub.runner.flows.act(t.id, "finish");
   }, 60_000);
 });
 

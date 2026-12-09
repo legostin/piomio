@@ -85,6 +85,12 @@ export class ReviewStore {
     return next;
   }
 
+  /** The task's open reviews no answer will come to (its gate skipped, the task finished or cancelled): closed. */
+  closeOpen(taskId: string, by: string): void {
+    const rows = this.db.prepare("select * from reviews where task_id = ? and status = 'open'").all(taskId) as unknown as Row[];
+    for (const r of rows) this.put({ ...toReview(r), status: "closed", by, answeredAt: nowIso() });
+  }
+
   /** The agent's own review takes the place of the hub's facts page: the old one is "replaced", the new one open. */
   replace(id: string, next: Omit<Review, "id" | "createdAt" | "status">): Review {
     const old = this.mustOpen(id);

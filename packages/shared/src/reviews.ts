@@ -35,8 +35,8 @@ export interface ReviewItem {
   prev?: { comment: string; answer?: string };
 }
 
-/** replaced: a facts page the agent's own review took the place of. */
-export type ReviewStatus = "open" | "accepted" | "sent_back" | "replaced";
+/** replaced: a facts page the agent's own review took the place of; closed: its gate stopped waiting without an answer (skipped, the task finished or was cancelled). */
+export type ReviewStatus = "open" | "accepted" | "sent_back" | "replaced" | "closed";
 
 export interface Review {
   id: string;
@@ -52,6 +52,8 @@ export interface Review {
   answers?: Array<{ itemId: string; text: string }>;
   /** Built by the hub from facts alone (no review came from the agent). */
   facts?: true;
+  /** The work had read outside content (a web page, an email…) when the page was made: links and commands need a look. */
+  tainted?: true;
   status: ReviewStatus;
   /** The person's comment on the whole. */
   note?: string;
@@ -219,7 +221,7 @@ export type EvidenceContent =
   | { kind: "run"; from: "hub"; node: string; status: JobStatus; summary?: string; log?: string }
   | { kind: "ci"; from: "ci"; checks: Check[]; pr?: { number: number; url: string } }
   | { kind: "pr"; from: "forge"; pr?: { number: number; url: string } }
-  | { kind: "file"; from: "git"; path: string; text?: string; image?: { mime: string; base64: string }; truncated?: boolean }
+  | { kind: "file"; from: "git"; path: string; text?: string; image?: { mime: string; base64: string }; binary?: true; truncated?: boolean }
   | { kind: "attachment"; from: "agent"; item: LibraryItem }
   | { kind: "link"; from: "agent"; url: string; label?: string }
   | { kind: "note"; from: "agent"; text: string }

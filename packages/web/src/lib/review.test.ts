@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Review, ReviewItem } from "@piomio/shared";
-import { answeredLine, evidenceChip, nextItem, reviewKey } from "./review";
+import { answeredLine, commentToSave, evidenceChip, nextItem, reviewKey } from "./review";
 
 const items: ReviewItem[] = ["i1", "i2", "i3"].map((id) => ({ id, title: id, evidence: [] }));
 const key = (k: string, o: { meta?: boolean; ctrl?: boolean; target?: unknown } = {}) => ({ key: k, metaKey: !!o.meta, ctrlKey: !!o.ctrl, target: o.target ?? null }) as unknown as KeyboardEvent;
@@ -53,6 +53,17 @@ describe("how an answered review says it was answered", () => {
     expect(answeredLine(r("accepted", "user"))).toBe("Accepted by you");
     expect(answeredLine(r("sent_back", "agent:assistant"), () => "Ada")).toBe("Sent back by Ada");
     expect(answeredLine(r("replaced"))).toBe("Replaced by the agent's own review");
+    expect(answeredLine(r("closed", "user"))).toBe("Closed without an answer");
     expect(answeredLine(r("open"))).toBeUndefined();
+  });
+});
+
+describe("what the comment box saves", () => {
+  it("saves only what was typed here, so another device's comment is not wiped by an untouched box", () => {
+    expect(commentToSave("", false, "fix cache")).toBeUndefined();
+    expect(commentToSave("mine", true, "fix cache")).toBe("mine");
+    expect(commentToSave("  ", true, "fix cache")).toBeNull();
+    expect(commentToSave("same", true, "same")).toBeUndefined();
+    expect(commentToSave("", true, undefined)).toBeUndefined();
   });
 });

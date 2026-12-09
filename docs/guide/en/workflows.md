@@ -100,11 +100,11 @@ You can answer in the chat as well: "looks good" accepts, "the button should say
 
 If the agent sends no page within 10 minutes, or its turn ends without one, the hub makes one from the facts: **Built from facts: the agent sent no review**, with the changes, the commits, each script's result and the pull request. The agent can still send its own page until you mark anything.
 
-After **Send back** the next page, in the next round, shows under each item what you said last time and what the agent answered. The earlier rounds stay under **Rounds**, read-only, with how each was answered.
+After **Send back** the next page, in the next round, shows under each item what you said last time and what the agent answered. The earlier rounds stay under **Rounds**, read-only, with how each was answered. A page nobody answered, because the stage was skipped or the task finished or was cancelled, is **Closed**. **Back to rework** from the workflow panel takes your comments on the page too.
 
 ### At the end of a task
 
-A task that changed code and did not go through a **You decide** stage or a merge after its last change waits for your check at the end, the same way: its status is **awaiting reply** with **Ready to check · N items**, and the chat where you started it hears that the work is done and you are checking it. **Accept all** (or **Finish**) makes it **Done**; **Send back** returns it to the agent. A task that changed nothing waits for no check; one that changed no code but sent you files waits only if its agent makes a page for them.
+A task that changed code and did not go through a **You decide** stage or a merge after its last change waits for your check at the end, the same way: its status is **awaiting reply** with **Ready to check · N items**, and the chat where you started it hears that the work is done and you are checking it. What the agent left uncommitted is committed first, so the page shows all of it. **Accept all** (or **Finish**) makes it **Done**; **Send back** returns it to the agent. A task that changed nothing waits for no check; one that changed no code but sent you files waits only if its agent makes a page for them.
 
 ## Shipping
 

@@ -304,6 +304,8 @@ export class WorkflowEngine {
       const f = task?.flow;
       if (!task || !f || task.status === "cancelled") return;
       const said = (r.answer || r.text || "").trim();
+      // The turn a review was asked in: its end is that turn's, never a code node's.
+      if (f.writing) return this.writerTurnOver(task);
       const stage = f.stages[f.at];
       const code = stage?.nodes.find((n) => n.kind === "code");
       const job = code ? f.jobs[code.id] : undefined;
@@ -344,13 +346,35 @@ export class WorkflowEngine {
     return this.locked(taskId, () => {
       const task = this.get(taskId);
       const f = task?.flow;
-      if (!task || !f || f.at >= f.stages.length) return;
+      if (!task || !f) return;
+      // The review turn broke: the facts page now, the gate (or the end) still waits for the person.
+      if (f.writing) return this.writerTurnOver(task, { error: true });
+      if (f.at >= f.stages.length) return;
       const code = f.stages[f.at].nodes.find((n) => n.kind === "code");
       if (!code || f.jobs[code.id]?.status !== "running" || f.preparing || f.moving) return;
       const cost = addCost(f.jobs[code.id].cost, this.h.spent?.(task.conversationId, f.jobs[code.id].startedAt));
       f.jobs[code.id] = { ...f.jobs[code.id], status: "failed", endedAt: nowIso(), summary: firstLine(error), ...(cost ? { cost } : {}) };
       this.save(task, f);
     });
+  }
+
+  /** The task's own review turn will not end in the engine's hearing (its brain hit a limit): as if it ended now. */
+  reviewTurnStopped(taskId: string): Promise<void> {
+    return this.locked(taskId, () => {
+      const task = this.get(taskId);
+      if (task?.flow?.writing) return this.writerTurnOver(task, { error: true });
+    });
+  }
+
+  /** The end of the task's own review turn (or its break): the review it was for, if still wanted; else nothing moves. Inside the lock. */
+  private writerTurnOver(task: Task, o: { error?: boolean } = {}): Promise<void> {
+    const f = task.flow!;
+    delete f.writing;
+    // A broken or limited turn left the task failed or paused: it stands where the flow is.
+    const now = this.save(task, f, { ...this.settled(f), ...(o.error ? { error: undefined, resumeAt: undefined } : {}) });
+    if (f.reviewAsk?.writer === now.id) return this.reviewTurnEnded(now);
+    if (f.endReview?.asking === now.id) return this.endReviewTurnEnded(now);
+    return Promise.resolve();
   }
 
   // ----- child tasks (review and agent nodes) -----
@@ -748,6 +772,8 @@ export class WorkflowEngine {
    * one of them goes back to the remote first, and the project's own worktree catches up with it (both best effort).
    */
   async leave(taskId: string): Promise<void> {
+    // Nothing answers a review of a task that is over.
+    this.h.reviews.closeOpen(taskId, "user");
     const task = this.get(taskId);
     const f = task?.flow;
     const p = task && this.project(task);
@@ -951,21 +977,15 @@ export class WorkflowEngine {
   /** Back to `target`: a round more, that stage and those after it from scratch, the coder told why. */
   private rework(task: Task, target: number, text: string, note: string): void {
     const f = task.flow!;
-    // The task's own turn a gate asked for its review still runs: its end is not the new attempt's either.
-    const reviewing = f.reviewAsk?.writer === task.id || f.endReview?.asking === task.id;
+    // The task's own review turn, if it still runs, is marked `writing`: its end is not the new attempt's.
     delete f.reviewAsk;
     delete f.endReview;
-    let reviewStale = reviewing;
     for (let i = target; i < f.stages.length; i++) {
       for (const n of f.stages[i].nodes) {
         const j = f.jobs[n.id];
         if (j?.taskId && j.status === "running") this.cancelChild(j.taskId);
         // A coder's turn still running ends after this: its end is not the new attempt's.
-        let stale = (j?.staleTurns ?? 0) + (n.kind === "code" && j?.status === "running" && i === f.at && !f.moving ? 1 : 0);
-        if (n.kind === "code" && i === target && reviewStale) {
-          stale++;
-          reviewStale = false;
-        }
+        const stale = (j?.staleTurns ?? 0) + (n.kind === "code" && j?.status === "running" && i === f.at && !f.moving ? 1 : 0);
         // What the node spent stays with it across rounds.
         f.jobs[n.id] = { status: "pending", attempts: j?.attempts ?? 0, ...(j?.cost ? { cost: j.cost } : {}), ...(stale ? { staleTurns: stale } : {}) };
       }
@@ -1427,6 +1447,7 @@ export class WorkflowEngine {
     }
     const at = nowIso();
     f.reviewAsk = { writer: writer.id, node: gate.id, at };
+    if (writer.id === task.id) f.writing = { at };
     const now = this.save(task, f);
     this.h.reviewTurn(writer.id === task.id ? now : writer, this.reviewRequest(now, f, gate.id));
     void this.sleep(this.reviewWaitMs).then(() =>
@@ -1504,6 +1525,13 @@ export class WorkflowEngine {
     if (!task || !f || f.at < f.stages.length || !f.endReview || f.endReview.reviewId || f.endReview.asking || task.status === "cancelled" || task.status === "done") return;
     const p = this.project(task);
     const required = !!(p && task.worktree && (await this.h.projects()?.touched(task, p).catch(() => []))?.length);
+    // What the coder left uncommitted is committed first: the page's diff shows it, and Accept leaves no loose work.
+    if (required && p) {
+      await this.h
+        .projects()!
+        .commit(task, `${task.title}\n\n${firstLine(task.result ?? "", 400)}`.trim(), undefined, p)
+        .catch((e) => this.h.audit.append("core", "workflow.endReview.commit", task.id, { error: (e as Error).message }));
+    }
     const offered = !required && !task.worktree && this.sentFiles(task, f);
     const now = this.get(taskId)!;
     const g = now.flow!;
@@ -1524,6 +1552,7 @@ export class WorkflowEngine {
     }
     const at = nowIso();
     g.endReview = { required, asking: writer.id, at };
+    if (writer.id === now.id) g.writing = { at };
     const saved = this.save(now, g, { status: "running", question: undefined });
     if (required) await this.h.reportReviewing(saved);
     this.h.reviewTurn(writer.id === saved.id ? saved : writer, this.reviewRequest(saved, g, undefined, { offered }));
@@ -1569,6 +1598,8 @@ export class WorkflowEngine {
       items: carryPrev(input.items, prev, input.answers),
       ...(input.answers?.length ? { answers: input.answers } : {}),
       ...(o.facts ? { facts: true as const } : {}),
+      // The hub's own rule (the task, its sessions, its stages' children): the page warns the person.
+      ...(task.tainted || this.h.tainted?.(task) ? { tainted: true as const } : {}),
     };
     const review = o.replaces ? this.h.reviews.replace(o.replaces, next) : this.h.reviews.create(next);
     const n = review.items.length;
@@ -1722,8 +1753,10 @@ export class WorkflowEngine {
         // The review the person had open at the gate is answered: sent back.
         const review = finished ? endOpen : this.openReviewAt(f, stage);
         const answered = review ? this.h.reviews.answer(review.id, "sent_back", { by: o.by ?? "user", ...(note ? { note } : {}) }) : undefined;
+        // From the page, or with marks on it (a send-back from the panel, a tool, the API): the items and comments go too.
+        const marked = !!answered?.items.some((i) => i.ok || i.comment?.trim());
         const text =
-          answered && o.fromPage
+          answered && (o.fromPage || marked)
             ? sendBackText(answered)
             : [why, note ? `The person ${o.quiet ? "wrote" : "says"}: ${note}` : "The person sent the work back to rework.", target === undefined ? "Do it again with that, and end your turn." : "Fix it, commit with project_commit, and end your turn."].filter(Boolean).join("\n");
         if (target === undefined) {
@@ -1767,6 +1800,9 @@ export class WorkflowEngine {
         if (n.kind === "code" && f.jobs[n.id].status === "running" && !f.moving) throw new LocalizedError("workflow.codeRunning", undefined, 409);
         const j = f.jobs[n.id];
         if (j.taskId && j.status === "running") this.cancelChild(j.taskId);
+        // A gate skipped: its page waits for no answer now.
+        const open = n.kind === "gate" ? this.openReviewAt(f, stage, n.id) : undefined;
+        if (open) this.h.reviews.answer(open.id, "closed", { by: o.by ?? "user" });
         delete f.stopped;
         f.jobs[n.id] = { ...j, status: "skipped", endedAt: nowIso(), summary: t("workflow.skipped") };
         const now = this.save(task, f, { status: "running", question: undefined });
@@ -1795,6 +1831,11 @@ export class WorkflowEngine {
         const task = this.get(r.id);
         const f = task?.flow;
         if (!task || !f || f.stopped) return;
+        // The stop cut the task's own review turn off: no end of it will come.
+        if (f.writing) {
+          delete f.writing;
+          this.save(task, f);
+        }
         if (f.at >= f.stages.length) {
           // The end review was being made when the hub stopped: the facts page (or done, when none was due).
           if (f.endReview && !f.endReview.reviewId && task.status !== "done") void Promise.resolve().then(() => this.locked(task.id, () => (f.endReview?.asking ? this.endReviewTurnEnded(this.get(task.id)!) : this.startEndReview(task.id))));

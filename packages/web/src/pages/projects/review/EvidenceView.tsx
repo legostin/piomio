@@ -134,6 +134,7 @@ function FileBody({ c }: { c: Extract<EvidenceContent, { kind: "file" }> }) {
       </button>
     );
   }
+  if (c.binary) return <p className="text-[12px] text-muted">{t("review.file.binary")}</p>;
   const md = /\.(md|markdown)$/i.test(c.path);
   return (
     <div className="flex flex-col gap-1">

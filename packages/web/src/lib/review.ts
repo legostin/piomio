@@ -65,6 +65,18 @@ export function evidenceChip(e: EvidenceRef): { icon: string; label: string } {
 export function answeredLine(r: Pick<Review, "status" | "by">, agentName: (id: string) => string = (id) => id): string | undefined {
   if (r.status === "open") return undefined;
   if (r.status === "replaced") return t("review.answered.replaced");
+  if (r.status === "closed") return t("review.answered.closed");
   const who = !r.by || r.by === "user" ? t("review.who.you") : r.by.startsWith("agent:") ? agentName(r.by.slice(6)) : r.by;
   return t(r.status === "accepted" ? "review.answered.accepted" : "review.answered.sent_back", { who });
+}
+
+/**
+ * What the comment box saves: what was typed in it (null clears the comment), or nothing when it was not edited here or
+ * says what the hub has already. An untouched box never writes, so a comment saved on another device stays.
+ */
+export function commentToSave(value: string, edited: boolean, stored: string | undefined): string | null | undefined {
+  if (!edited) return undefined;
+  const text = value.trim();
+  if (text === (stored ?? "").trim()) return undefined;
+  return text || null;
 }

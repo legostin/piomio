@@ -100,9 +100,14 @@ describe("words in the task's chat at an open review", () => {
 
   it("\"question\": the review stays open and the task's agent answers the words", async () => {
     const { t, rid } = await atReview("Words question");
+    const result = task(t.id).result;
+    expect(result).toBeTruthy();
     quickSays("question");
     await hub.runner.userMessage(t.conversationId, "а почему кеш так?");
     await until(() => said(t.id).some((x) => x.startsWith("fake") && x.includes("а почему кеш так?")), "the agent's answer");
+    // The answer is talk at the gate, not the task's result (which ships as the commit message and the report).
+    await until(() => !hub.runner.isRunning(t.conversationId), "the turn's end");
+    expect(task(t.id).result).toBe(result);
     expect(hub.reviews.get(rid)!.status).toBe("open");
     expect(task(t.id).flow!.round).toBe(0);
     expect(task(t.id).flow!.jobs.you.status).toBe("waiting");

@@ -141,6 +141,11 @@ export interface WorkflowRun {
   away?: Record<string, string>;
   /** The review the engine asked the worker for and has not got yet: who writes it, for which gate (none: the task's end). */
   reviewAsk?: { writer: string; node?: string; at: string };
+  /**
+   * The task's own turn asked for a review is still running (set when the task itself is the writer): its end belongs to
+   * no code node, whatever happened meanwhile (an approve, a send-back, the wait running out).
+   */
+  writing?: { at: string };
   /** The end-of-task review: the one kept, the worker asked for it, and whether it must come (the task changed code). */
   endReview?: { reviewId?: string; asking?: string; at?: string; required: boolean };
   /** A send-back to a stage without a code node: its next child hears it, with what it answered the last time. */

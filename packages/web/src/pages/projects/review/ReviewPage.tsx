@@ -9,7 +9,7 @@ import type { Task } from "@piomio/shared";
 import { canSendBack, reviewCounts, type Review, type ReviewItem } from "@piomio/shared/reviews";
 import { useStore } from "../../../lib/store";
 import { errorText } from "../../../lib/api";
-import { answeredLine, nextItem, reviewKey } from "../../../lib/review";
+import { answeredLine, commentToSave, nextItem, reviewKey } from "../../../lib/review";
 import { acceptAll as acceptEvery, markItem, sendBackReview } from "../../../state/reviews";
 import { agents } from "../../../state/app";
 import { toast } from "../../../state/toast";
@@ -19,7 +19,7 @@ import { EvidenceView } from "./EvidenceView";
 import { ItemList } from "./ItemList";
 import { t } from "../../../i18n";
 
-const STATUS_TONE = { open: "warning", accepted: "success", sent_back: "danger", replaced: "neutral" } as const;
+const STATUS_TONE = { open: "warning", accepted: "success", sent_back: "danger", replaced: "neutral", closed: "neutral" } as const;
 
 export function ReviewPage({ review: r, task, where }: { review: Review; task: Task; where: string }) {
   const list = useStore(agents);
@@ -30,7 +30,13 @@ export function ReviewPage({ review: r, task, where }: { review: Review; task: T
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState<"accept" | "send">();
   const comment = useRef<HTMLTextAreaElement>(null);
+  // Typed in the box since it was last saved: only then does it write (another device's comment is not wiped).
+  const edited = useRef(false);
   const item = r.items.find((i) => i.id === selected);
+  // An untouched box follows the hub (a comment from another device shows up here).
+  useEffect(() => {
+    if (comment.current && !edited.current) comment.current.value = item?.comment ?? "";
+  }, [item?.id, item?.comment]);
   const counts = reviewCounts(r);
   const sendable = canSendBack(r, note);
 
@@ -44,9 +50,9 @@ export function ReviewPage({ review: r, task, where }: { review: Review; task: T
   const saveComment = async () => {
     const el = comment.current;
     if (!el || !item || readOnly) return;
-    const text = el.value.trim();
-    if (text === (item.comment ?? "").trim()) return;
-    await mark(item, { comment: text || null });
+    const next = commentToSave(el.value, edited.current, item.comment);
+    edited.current = false;
+    if (next !== undefined) await mark(item, { comment: next });
   };
   const acceptAll = async () => {
     setBusy("accept");
@@ -120,7 +126,7 @@ export function ReviewPage({ review: r, task, where }: { review: Review; task: T
                 <Markdown text={r.doubts} />
               </div>
             )}
-            {task.tainted && (
+            {(r.tainted || task.tainted) && (
               <p className="flex items-start gap-2 rounded-xl bg-danger-soft px-3 py-2.5 text-[13px] text-danger">
                 <TriangleAlert className="mt-0.5 size-4 shrink-0" />
                 {t("review.tainted")}
@@ -158,7 +164,7 @@ export function ReviewPage({ review: r, task, where }: { review: Review; task: T
                   {readOnly ? (
                     item.comment && <p className="rounded-xl bg-surface-2 px-3 py-2.5 text-[13px]">{item.comment}</p>
                   ) : (
-                    <textarea key={item.id} ref={comment} rows={3} defaultValue={item.comment ?? ""} placeholder={t("review.comment")} onBlur={() => void saveComment()} className="w-full rounded-lg border border-hairline bg-surface px-3 py-2 text-[13.5px] leading-relaxed outline-none focus:border-fg/30" />
+                    <textarea key={item.id} ref={comment} rows={3} defaultValue={item.comment ?? ""} placeholder={t("review.comment")} onInput={() => (edited.current = true)} onBlur={() => void saveComment()} className="w-full rounded-lg border border-hairline bg-surface px-3 py-2 text-[13.5px] leading-relaxed outline-none focus:border-fg/30" />
                   )}
                 </>
               )}

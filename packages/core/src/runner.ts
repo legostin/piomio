@@ -1799,6 +1799,8 @@ export class SessionRunner {
     }
     // A goal the person paused stays paused, also when the pause cut its turn off.
     if (cur.kind === "goal" && cur.status === "paused" && !cur.resumeAt) return;
+    // A project task's review turn that hit a limit: the review goes on without it (the facts page), the task waits for the person.
+    if (r.limited && cur.flow?.writing && cur.kind !== "stage") return this.flows.reviewTurnStopped(cur.id);
     if (r.limited) {
       this.d.store.updateTask(cur.id, {
         status: "paused",
@@ -1849,7 +1851,8 @@ export class SessionRunner {
       return;
     }
     if (cur.question) {
-      this.d.store.updateTask(cur.id, { status: "waiting_input", result: r.text || cur.result, error: undefined });
+      // A project task's result is its workflow's (the coder's answer, then the report): talk at a gate does not replace it.
+      this.d.store.updateTask(cur.id, { status: "waiting_input", result: cur.flow ? cur.result : r.text || cur.result, error: undefined });
       return;
     }
     if (cur.kind === "goal") {
