@@ -113,6 +113,8 @@ export interface JobRun {
   cost?: { usd?: number; tokens?: number };
   /** code: turns of an earlier attempt still to end (a rework came while one ran); their ends do not count. */
   staleTurns?: number;
+  /** gate: the review the person checks there (reviews table). */
+  reviewId?: string;
 }
 
 /** A task's way through its workflow. */
@@ -137,6 +139,12 @@ export interface WorkflowRun {
   head?: string;
   /** The task's worktrees of the hub's own clones on other computers than the project's, by computer (they go when the task ends). */
   away?: Record<string, string>;
+  /** The review the engine asked the worker for and has not got yet: who writes it, for which gate (none: the task's end). */
+  reviewAsk?: { writer: string; node?: string; at: string };
+  /** The end-of-task review: the one kept, the worker asked for it, and whether it must come (the task changed code). */
+  endReview?: { reviewId?: string; asking?: string; required: boolean };
+  /** A send-back to a stage without a code node: its next child hears it, with what it answered the last time. */
+  sentBack?: { stage: string; text: string; prevResult?: string };
   /** The current stage's code is on its way to the computers its nodes run on. */
   moving?: boolean;
   /** The current stage is the first that writes: the task's worktree is being made before its nodes start. */
