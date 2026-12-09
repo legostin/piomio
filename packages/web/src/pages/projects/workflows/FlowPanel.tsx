@@ -6,10 +6,11 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ExternalLink, RotateCcw, SkipForward, Undo2, Check } from "lucide-react";
 import type { Project, Task } from "@piomio/shared";
-import { findNode, type JobRun, type WorkflowNode, type WorkflowRun } from "@piomio/shared/workflows";
+import { findNode, ONCE_WORKFLOW_ID, type JobRun, type WorkflowNode, type WorkflowRun } from "@piomio/shared/workflows";
 import { errorText } from "../../../lib/api";
 import { failingLines, focusNode, formatCost, jobSeconds, runPosition, shipSteps, shortDuration, totalCost } from "../../../lib/workflows";
-import { flowAction, getTask, type FlowAction } from "../../../state/workflows";
+import { flowAction, getTask, saveWorkflow, type FlowAction } from "../../../state/workflows";
+import { onceSaves } from "../../../lib/once-workflow";
 import { toast } from "../../../state/toast";
 import { Badge, Button, cx, EmptyState, Spinner, Textarea } from "../../../components/ui";
 import { ChatView } from "../../chat/ChatView";
@@ -34,6 +35,7 @@ export function FlowStrip({ project, task, selected, onSelect }: { project: Proj
     <div className="shrink-0 border-b border-hairline bg-surface/60">
       <div className="flex items-center gap-2 px-4 pt-2.5 text-[12px] text-muted">
         <span className="font-medium text-fg/80">{run.name}</span>
+        {run.workflowId === ONCE_WORKFLOW_ID && <OnceLabel project={project} run={run} />}
         {run.round > 0 && <span>· {t("flow.round", { n: run.round, max: run.maxRounds })}</span>}
         {pos.finished && <span className="text-success">· {t("flow.finished")}</span>}
         <span className="flex-1" />
@@ -47,6 +49,33 @@ export function FlowStrip({ project, task, selected, onSelect }: { project: Proj
         <PipelineStrip stages={run.stages} jobs={run.jobs} at={run.at} size="full" selected={selected} onSelect={onSelect} remote={project.remote} forge={forgeOf(project)} />
       </div>
     </div>
+  );
+}
+
+/** A workflow made for this task alone: said so, and saved to the project on a tap when the person wants it again. */
+function OnceLabel({ project, run }: { project: Project; run: WorkflowRun }) {
+  const [state, setState] = useState<"idle" | "saving" | "saved">("idle");
+  const save = async () => {
+    setState("saving");
+    try {
+      for (const w of onceSaves(project, run)) await saveWorkflow(project.id, w);
+      setState("saved");
+    } catch (e) {
+      setState("idle");
+      toast(errorText(e), "error");
+    }
+  };
+  return (
+    <>
+      <span>· {t("flow.once")}</span>
+      {state === "saved" ? (
+        <span className="text-success">· {t("flow.savedOnce")}</span>
+      ) : (
+        <button type="button" className="text-fg/80 underline-offset-2 hover:underline disabled:opacity-50" disabled={state === "saving"} onClick={() => void save()}>
+          {t("flow.saveOnce")}
+        </button>
+      )}
+    </>
   );
 }
 
