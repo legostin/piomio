@@ -5,8 +5,8 @@
 // repository's hooks; `gh` uses the person's own sign-in on that computer.
 
 import { execFile } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { extname, isAbsolute, join, resolve, sep } from "node:path";
 import { forgeFor } from "./forges/index.ts";
 import type { MergeMethod } from "./forges/types.ts";
 import { forgeOf, type ForgeKind } from "./workflows.ts";
@@ -108,14 +108,64 @@ async function identity(cwd: string): Promise<string[]> {
   return email ? [] : ["-c", "user.name=Piomio", "-c", "user.email=piomio@localhost"];
 }
 
-/** The branch's change against the base: the files and lines, and the diff's start (a reviewer reads the rest itself). */
-export async function repoDiff(o: { worktree: string; base: string }): Promise<{ stat: string; diff: string; head: string }> {
+/**
+ * The branch's change against the base: the files and lines, and the diff's start (a reviewer reads the rest itself).
+ * `path`: one file only; `max`: where the diff is cut (default LOG_TAIL), `truncated` says it was.
+ */
+export async function repoDiff(o: { worktree: string; base: string; path?: string; max?: number }): Promise<{ stat: string; diff: string; head: string; truncated: boolean }> {
   safeRef(o.base);
   const range = `${o.base}...HEAD`;
-  const stat = (await git(o.worktree, ["diff", "--stat", range])).out.trim();
-  const diff = (await git(o.worktree, ["diff", range])).out;
+  const only = o.path ? ["--", safePath(o.path)] : [];
+  const stat = (await git(o.worktree, ["diff", "--stat", range, ...only])).out.trim();
+  const diff = (await git(o.worktree, ["diff", range, ...only])).out;
   const head = line((await git(o.worktree, ["rev-parse", "HEAD"])).out);
-  return { stat, diff: diff.length > LOG_TAIL ? `${diff.slice(0, LOG_TAIL)}\n…` : diff, head };
+  const max = o.max ?? LOG_TAIL;
+  return { stat, diff: diff.length > max ? `${diff.slice(0, max)}\n…` : diff, head, truncated: diff.length > max };
+}
+
+/** A path inside a repository as git takes it: relative, no "..", no option. */
+function safePath(p: string): string {
+  if (!p || isAbsolute(p) || p.startsWith("-") || p.split(/[\\/]/).includes("..")) throw new Error(`outside the worktree: ${p}`);
+  return p;
+}
+
+/** The branch's commits the base has not, newest first. */
+export async function repoLog(o: { worktree: string; base: string; max?: number }): Promise<Array<{ sha: string; subject: string; at: string }>> {
+  safeRef(o.base);
+  const out = (await git(o.worktree, ["log", `--max-count=${o.max ?? 100}`, "--format=%H%x1f%cI%x1f%s", `${o.base}..HEAD`])).out;
+  return out
+    .split("\n")
+    .filter(Boolean)
+    .map((l) => {
+      const [sha, at, subject] = l.split("\x1f");
+      return { sha, at, subject };
+    });
+}
+
+const PICTURES: Record<string, string> = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp", ".svg": "image/svg+xml" };
+/** The largest picture a review shows. */
+export const REVIEW_PICTURE_MAX = 5 * 1024 * 1024;
+
+/**
+ * A file of the worktree as a review shows it: text (cut at `max`), or a picture as data. Refuses any path that leaves
+ * the worktree, links included; `{ gone: true }` when the file is not there.
+ */
+export async function repoReadFile(o: { worktree: string; path: string; max: number }): Promise<{ text?: string; image?: { mime: string; base64: string }; size: number; truncated?: boolean } | { gone: true }> {
+  const root = realpathSync(o.worktree);
+  const want = resolve(root, o.path);
+  if (isAbsolute(o.path) || (want !== root && !want.startsWith(root + sep))) throw new Error(`outside the worktree: ${o.path}`);
+  if (!existsSync(want)) return { gone: true };
+  const real = realpathSync(want);
+  if (real !== root && !real.startsWith(root + sep)) throw new Error(`outside the worktree: ${o.path}`);
+  const st = statSync(real);
+  if (!st.isFile()) return { gone: true };
+  const mime = PICTURES[extname(real).toLowerCase()];
+  if (mime) {
+    if (st.size > REVIEW_PICTURE_MAX) return { size: st.size, truncated: true };
+    return { image: { mime, base64: readFileSync(real).toString("base64") }, size: st.size };
+  }
+  const text = readFileSync(real, "utf8");
+  return text.length > o.max ? { text: text.slice(0, o.max), size: st.size, truncated: true } : { text, size: st.size };
 }
 
 /** The commit the worktree is at. */
