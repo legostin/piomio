@@ -22,6 +22,8 @@ import { LocalizedError, t } from "../i18n.ts";
 import { cleanWorkflow, problemsText, type Projects } from "./index.ts";
 import type { ReviewStore } from "./reviews.ts";
 import { checkRefs, factsItems, type EvidenceHub } from "./evidence.ts";
+import { readWords } from "./review-words.ts";
+import type { QuickModel } from "../bare-ask.ts";
 
 /** How often a ship node looks at the PR's checks. */
 export const CI_POLL_MS = 30_000;
@@ -78,6 +80,8 @@ export interface FlowHost {
   reviewTurn(writer: Task, text: string): void;
   /** What a review's evidence reads (projects/evidence.ts); unset without projects. */
   evidence(): EvidenceHub | undefined;
+  /** The quick model that reads the person's words at an open review (unset: words send the work back). */
+  quick?(): QuickModel | undefined;
 }
 
 export interface FlowOptions {
@@ -1641,8 +1645,25 @@ export class WorkflowEngine {
     return !!f.stopped || f.stages[f.at].nodes.some((n) => n.kind === "gate" && f.jobs[n.id]?.status === "waiting");
   }
 
-  async personWrote(taskId: string, words: string): Promise<void> {
-    await this.act(taskId, "rework", { note: words, quiet: true }).catch((e) => this.h.audit.append("core", "workflow.words", taskId, { error: (e as Error).message }));
+  /**
+   * The person wrote into the task's chat where their say is wanted. At an open review the quick model reads whether
+   * they accept, send back or only ask ("message": an ordinary message to the task's agent, the review stays open);
+   * elsewhere (a red stage, a gate with no page yet) the words send the work back.
+   */
+  async personWrote(taskId: string, words: string): Promise<"handled" | "message"> {
+    const task = this.get(taskId);
+    const f = task?.flow;
+    const open = f ? (f.at >= f.stages.length ? this.openEndReview(f) : this.openReviewAt(f, f.stages[f.at])) : undefined;
+    const fail = (e: unknown) => void this.h.audit.append("core", "workflow.words", taskId, { error: (e as Error).message });
+    if (open) {
+      const meaning = await readWords(this.h.quick?.(), words, open);
+      this.h.audit.append("user", "review.words", taskId, { review: open.id, meaning });
+      if (meaning === "question") return "message";
+      await this.answerReview(open.id, meaning === "accept" ? "accept" : "send_back", { note: words, by: "user" }).catch(fail);
+      return "handled";
+    }
+    await this.act(taskId, "rework", { note: words, quiet: true }).catch(fail);
+    return "handled";
   }
 
   /** rework, retry, skip, approve (a gate, or a ship node's card), finish. Throws a LocalizedError when it cannot. */

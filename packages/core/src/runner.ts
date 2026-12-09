@@ -424,6 +424,7 @@ export class SessionRunner {
       cancelTask: (id) => void this.cancelTask(id),
       prepareWorkspace: (task) => this.prepareFlowWorkspace(task),
       reviews: this.reviews,
+      quick: () => this.d.quick,
       // The worker's turn that prepares a gate's review: written into its conversation, run after what runs there now.
       // The gate's question waits until the page is there: the turn's end is the engine's, not a question to the person.
       reviewTurn: (writer, text) => this.flowTurn(writer.flow ? (this.d.store.updateTask(writer.id, { question: undefined }) ?? writer) : writer, text),
@@ -1925,9 +1926,9 @@ export class SessionRunner {
     const cur = this.d.store.getTask(task.id) ?? task;
     const words = truncate((opts.quote ?? text).trim(), ADDED_CHARS);
     // The person writing to a task stopped on a red stage (or at a gate): back to rework with their words.
-    if (opts.fromUser && this.flows.takesWords(cur)) {
+    // At an open review only what decides goes to the flow; a question is an ordinary message to the task's agent.
+    if (opts.fromUser && this.flows.takesWords(cur) && (await this.flows.personWrote(cur.id, words)) === "handled") {
       for (const id of opts.inputMessageIds ?? []) this.inputStatus(id, "steered");
-      await this.flows.personWrote(cur.id, words);
       return "started";
     }
     if (cur.status === "cancelled") {
