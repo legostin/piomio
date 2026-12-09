@@ -57,9 +57,13 @@ jobs:
           cache-dependency-path: packages/tailnet/go.sum
       # Pinned to a commit of its `stable` branch: a moved branch or tag would run in the job that signs.
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable, 2026-11-15
+      # Restored from main's cache, which rust-cache.yml keeps: a tag or a PR reads only its own ref's caches and
+      # main's, and a release tag never has one of its own, so this saves none.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: packages/desktop/src-tauri
+          shared-key: desktop-windows
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: npm ci
       - name: Stamp the version before compiling or staging the hub
         if: inputs.release_version != ''
@@ -210,9 +214,13 @@ jobs:
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable, 2026-11-15
         with:
           targets: aarch64-apple-darwin,x86_64-apple-darwin
+      # Restored from main's cache, which rust-cache.yml keeps: a tag or a PR reads only its own ref's caches and
+      # main's, and a release tag never has one of its own, so this saves none.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: packages/desktop/src-tauri
+          shared-key: desktop-macos
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: npm ci
       - name: Stamp the version before compiling or staging the hub
         if: inputs.release_version != ''

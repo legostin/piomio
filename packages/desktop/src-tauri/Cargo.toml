@@ -55,6 +55,7 @@ xcap = "0.9"
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
 
 [profile.release]
-codegen-units = 1
-lto = true
+# Thin LTO over the default codegen units: fat LTO in one unit compiled the app in a single thread, twice for the
+# universal Mac build (about 7 minutes per architecture on CI runners), for a binary that is a small part of the app.
+lto = "thin"
 strip = true
