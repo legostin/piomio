@@ -452,8 +452,8 @@ export class WorkflowEngine {
     let error: Error | undefined;
     let setupNote: string | undefined;
     try {
-      // Made already (by an earlier try that the hub's stop cut off before it was through): nothing to make.
-      if (!first.worktree) setupNote = (await this.h.prepareWorkspace(first)).setupNote;
+      // Kept already by an earlier try the hub's stop cut off: the host makes nothing, it only moves the sessions over.
+      setupNote = (await this.h.prepareWorkspace(first)).setupNote;
     } catch (e) {
       error = e as Error;
     }

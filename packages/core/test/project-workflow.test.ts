@@ -253,7 +253,8 @@ describe("a project task through its workflow (integration)", () => {
     expect(said).toContain("told read-only: true");
     const reads = JSON.parse(/reads (\[.*?\]) \|/.exec(said)![1]) as string[];
     const writes = JSON.parse(/writes (\[.*?\]) \|/.exec(said)![1]) as string[];
-    expect(reads).toContain(site.dir);
+    // The brain's sandbox (macOS): the project's folder is in what it reads, not in what it writes.
+    if (hub.config.sandboxBrains) expect(reads).toContain(site.dir);
     expect(writes).not.toContain(site.dir);
   }, 60_000);
 
@@ -355,6 +356,38 @@ describe("a project task through its workflow (integration)", () => {
     const answers = said.filter((m) => m.role === "assistant").map(textOf);
     expect(answers.some((a) => a.includes(`works in ${done.worktree} |`) && a.includes("told read-only: false")), JSON.stringify(answers)).toBe(true);
     expect(said.some((m) => m.role === "system" && textOf(m).includes("setup-ran-here") && textOf(m).includes("stage 2 of 2")), JSON.stringify(said.filter((m) => m.role === "system").map((m) => textOf(m).slice(0, 300)))).toBe(true);
+  }, 60_000);
+
+  it("a word still being answered when the worktree is ready: its end does not pass the code node", async () => {
+    const other = repo();
+    let p = await hub.projects.create({ name: "Long word", machine: "local", path: other.dir, agents: ["assistant"] });
+    p = hub.projects.update(p.id, { setup: ["sleep 1"] });
+    p = hub.projects.approveSetup(p.id);
+    p = hub.projects.saveWorkflow(p.id, { name: "Look then code", maxRounds: 3, stages: [{ id: "look", nodes: [{ id: "look", kind: "agent", workspace: "read" }] }, { id: "code", nodes: [{ id: "code", kind: "code" }] }] });
+    const t = hub.runner.createTask({ agentId: "assistant", title: "Long word meanwhile", goal: "Fix it READS?", background: true, createdBy: "user", projectId: p.id, flow: hub.runner.flows.runFor(p, "Look then code") as any });
+    await until(() => task(t.id).flow?.preparing, "the worktree being made");
+    await hub.runner.userMessage(t.conversationId, "Tell me something long SLOW");
+    const done = await until(() => ["done", "failed", "cancelled", "waiting_input"].includes(task(t.id).status) && task(t.id), "the task to end", 60_000);
+    expect(done.status, JSON.stringify({ e: done.error, q: done.question, f: done.flow?.jobs })).toBe("done");
+    expect(done.flow?.jobs.code?.summary ?? "").toContain(`works in ${done.worktree} |`);
+  }, 60_000);
+
+  it("a restart after the worktree was kept but before the task's reading sessions ended: the coder does not resume one", async () => {
+    project = hub.projects.saveWorkflow(project.id, { name: "Look then code", maxRounds: 3, stages: [{ id: "look", nodes: [{ id: "look", kind: "agent", workspace: "read" }] }, { id: "code", nodes: [{ id: "code", kind: "code" }] }] });
+    const run = hub.runner.flows.runFor(project, "Look then code") as WorkflowRun;
+    const at = new Date().toISOString();
+    const flow: WorkflowRun = { ...run, at: 1, preparing: true, jobs: { look: { status: "passed", attempts: 1, startedAt: at, endedAt: at }, code: { status: "running", attempts: 1, startedAt: at } } };
+    const t = hub.store.createTask({ agentId: "assistant", title: "Kept, not moved", goal: "Fix it READS?", background: true, createdBy: "user", projectId: project.id, flow, status: "running" });
+    const made = await hub.projects.prepareWorktree(task(t.id), project);
+    hub.store.updateTask(t.id, { worktree: made.worktree, branch: made.branch });
+    const old = hub.store.createSession({ conversationId: t.conversationId, taskId: t.id, agentId: "assistant", brainRef: "fake@local", background: true }).row.id;
+    hub.store.updateSession(old, { resumeToken: "old-reading-token" });
+    hub.runner.flows.resume();
+    const done = await until(() => ["done", "failed", "cancelled", "waiting_input"].includes(task(t.id).status) && task(t.id), "the task to end", 60_000);
+    expect(done.status, JSON.stringify({ e: done.error, q: done.question, f: done.flow?.jobs })).toBe("done");
+    const answers = hub.store.listMessages(t.conversationId, { limit: 50 }).filter((m) => m.role === "assistant").map(textOf).join("\n");
+    expect(answers).toContain(`works in ${made.worktree} |`);
+    expect(answers).not.toContain("resumed: old-reading-token");
   }, 60_000);
 
   it("a restart after the worktree was made but before the task kept it: the same worktree is taken, the stage goes on", async () => {

@@ -1289,24 +1289,28 @@ export class SessionRunner {
   }
 
   /**
-   * A workflow's first stage that writes: the task's worktree now, and its setup's note for whoever works in it first.
-   * The task's sessions so far worked in its own folder with the project's read only: they end (after a turn still
-   * going), so its next turn opens afresh in the worktree, with the recap when it talked already.
+   * A workflow's first stage that writes: the task's worktree now (kept already when the hub stopped halfway), and its
+   * setup's note for whoever works in it first. The task's sessions so far worked in its own folder with the project's
+   * read only: they end, after a turn of theirs still going (whose end is then not the coder's), so its next turn opens
+   * afresh in the worktree, with the recap when it talked already.
    */
   private async prepareFlowWorkspace(task: Task): Promise<{ task: Task; setupNote?: string }> {
-    const w = await this.makeWorkspace(task);
+    const kept = this.d.store.getTask(task.id)?.worktree;
+    const w = kept ? undefined : await this.makeWorkspace(task);
     const now = this.d.store.getTask(task.id);
     // Ended while it was made: that worktree goes too.
     if (!now || !["running", "waiting_input", "waiting_approval", "queued", "paused"].includes(now.status)) {
-      void this.dropWorktree({ ...task, ...w.made });
+      if (w) void this.dropWorktree({ ...task, ...w.made });
       throw new Error("the task ended while its worktree was made");
     }
-    const rows = this.d.store.db.prepare("select id from sessions where conversation_id = ? and status != 'closed'").all(task.conversationId) as Array<{ id: string }>;
-    for (const row of rows) this.d.store.updateSession(row.id, { resumeToken: null });
-    void this.enqueue(task.conversationId, async () => {
-      for (const row of rows) await this.closeLive(row.id);
+    await this.enqueue(task.conversationId, async () => {
+      const rows = this.d.store.db.prepare("select id from sessions where conversation_id = ? and status != 'closed'").all(task.conversationId) as Array<{ id: string }>;
+      for (const row of rows) {
+        this.d.store.updateSession(row.id, { resumeToken: null });
+        await this.closeLive(row.id);
+      }
     });
-    return { task: now, ...(w.setupNote ? { setupNote: w.setupNote } : {}) };
+    return { task: this.d.store.getTask(task.id) ?? now, ...(w?.setupNote ? { setupNote: w.setupNote } : {}) };
   }
 
   /** A project task (or a node of one) with no worktree, when the project's own folder is where the session's brain runs. */
