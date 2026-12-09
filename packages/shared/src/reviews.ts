@@ -3,6 +3,10 @@
 // words; the person ticks or comments each item, then accepts or sends the work back. Design:
 // docs/superpowers/specs/2026-12-08-review-page-design.md (Part 3).
 
+import type { LibraryItem } from "./types.ts";
+import type { JobStatus } from "./workflows.ts";
+import type { Check } from "./forges/types.ts";
+
 /** What an item points at: the hub fills the facts (diff, commits, run, ci, pr, file), the rest is the agent's. */
 export type EvidenceRef =
   | { kind: "diff"; repo?: string; path?: string }
@@ -207,3 +211,16 @@ export function sendBackText(r: Review): string {
   if (r.note?.trim()) lines.push("", `On the whole: ${r.note.trim()}`);
   return lines.join("\n");
 }
+
+/** What one evidence reference of a review shows now, and where it comes from (the hub reads it when the page opens it). */
+export type EvidenceContent =
+  | { kind: "diff"; from: "git"; diff: string; truncated: boolean }
+  | { kind: "commits"; from: "git"; commits: Array<{ sha: string; subject: string; at: string }> }
+  | { kind: "run"; from: "hub"; node: string; status: JobStatus; summary?: string; log?: string }
+  | { kind: "ci"; from: "ci"; checks: Check[]; pr?: { number: number; url: string } }
+  | { kind: "pr"; from: "forge"; pr?: { number: number; url: string } }
+  | { kind: "file"; from: "git"; path: string; text?: string; image?: { mime: string; base64: string }; truncated?: boolean }
+  | { kind: "attachment"; from: "agent"; item: LibraryItem }
+  | { kind: "link"; from: "agent"; url: string; label?: string }
+  | { kind: "note"; from: "agent"; text: string }
+  | { kind: "gone"; why: string };

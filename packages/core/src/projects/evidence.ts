@@ -2,8 +2,7 @@
 // agent's library, web links), the hub fetches what they show from git, the flow and the forge, and a review the agent
 // never sent is built from facts alone. Design: docs/superpowers/specs/2026-12-08-review-page-design.md (Part 3).
 
-import type { EvidenceRef, JobStatus, LibraryItem, Review, ReviewInput, Task } from "@piomio/shared";
-import type { Check } from "@piomio/shared/repo-flow";
+import type { EvidenceContent, EvidenceRef, LibraryItem, Review, ReviewInput, Task } from "@piomio/shared";
 import type { Store } from "../store.ts";
 import type { LibraryQuery } from "../library.ts";
 import type { Projects } from "./index.ts";
@@ -22,17 +21,8 @@ export const REVIEW_DIFF_MAX = 400_000;
 /** The most of a text file a review shows (chars). */
 export const REVIEW_FILE_MAX = 200_000;
 
-export type EvidenceContent =
-  | { kind: "diff"; from: "git"; diff: string; truncated: boolean }
-  | { kind: "commits"; from: "git"; commits: Array<{ sha: string; subject: string; at: string }> }
-  | { kind: "run"; from: "hub"; node: string; status: JobStatus; summary?: string; log?: string }
-  | { kind: "ci"; from: "ci"; checks: Check[]; pr?: { number: number; url: string } }
-  | { kind: "pr"; from: "forge"; pr?: { number: number; url: string } }
-  | { kind: "file"; from: "git"; path: string; text?: string; image?: { mime: string; base64: string }; truncated?: boolean }
-  | { kind: "attachment"; from: "agent"; item: LibraryItem }
-  | { kind: "link"; from: "agent"; url: string; label?: string }
-  | { kind: "note"; from: "agent"; text: string }
-  | { kind: "gone"; why: string };
+
+export type { EvidenceContent };
 
 const LIBRARY_MAX = 500;
 
