@@ -58,6 +58,8 @@ export default {
   "projects.notProjectTask": "This task is not a project’s task",
   "workflow.invalid": "The workflow cannot be saved:\n{problems}",
   "workflow.notFound": "No such workflow in this project",
+  "review.notFound": "No such review",
+  "review.closed": "This review is answered already",
   "workflow.forge.unsupported": "Pull requests on {forge} are not supported",
   "workflow.kind.code": "Code",
   "workflow.kind.review": "Review",

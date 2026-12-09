@@ -57,6 +57,8 @@ export default {
   "projects.notProjectTask": "Это задача не из проекта",
   "workflow.invalid": "Воркфлоу нельзя сохранить:\n{problems}",
   "workflow.notFound": "В этом проекте нет такого воркфлоу",
+  "review.notFound": "Такой проверки нет",
+  "review.closed": "Эта проверка уже закрыта",
   "workflow.forge.unsupported": "Pull request’ы на {forge} не поддерживаются",
   "workflow.kind.code": "Код",
   "workflow.kind.review": "Ревью",

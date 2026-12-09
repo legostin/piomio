@@ -62,6 +62,7 @@ import { runSkillScript } from "./skill-scripts.ts";
 import type { Habits } from "./habits/index.ts";
 import type { Projects } from "./projects/index.ts";
 import { pipelineLine, SHIP_CARD, WorkflowEngine } from "./projects/workflow.ts";
+import { ReviewStore } from "./projects/reviews.ts";
 import { readSkillScript } from "./taught-skills.ts";
 import { SCRIPT_BRAIN, SCRIPT_RUN_MARK, scriptHandover, scriptMissing, scriptNoteIn, scriptStarted, scriptValue, scriptWaiting, scriptWords } from "./script-runs.ts";
 
@@ -385,9 +386,12 @@ export class SessionRunner {
 
   /** Project tasks' workflows (projects/workflow.ts): the stages after and around a task's own turns. */
   readonly flows: WorkflowEngine;
+  /** What the person checks on project tasks (projects/reviews.ts). */
+  readonly reviews: ReviewStore;
 
   constructor(deps: RunnerDeps) {
     this.d = deps;
+    this.reviews = new ReviewStore(deps.store.db, deps.bus);
     this.flows = new WorkflowEngine({
       store: deps.store,
       projects: () => deps.projects?.(),

@@ -43,6 +43,8 @@ export const MAIN_TABLES: ReplTable[] = [
   { name: "tasks", pk: ["id"] },
   // Tasks name their project: every replica has them.
   { name: "projects", pk: ["id"] },
+  // What the person checks on a task (projects/reviews.ts): any replica may lead when they answer it.
+  { name: "reviews", pk: ["id"] },
   { name: "sessions", pk: ["id"] },
   { name: "approvals", pk: ["id"] },
   { name: "rules", pk: ["id"] },
