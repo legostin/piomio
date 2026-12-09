@@ -62,6 +62,7 @@ export default {
   "review.changesIn": "Изменения в {repo}",
   "review.pullRequest": "Пулл-реквест #{n}",
   "review.result": "Результат",
+  "review.nothingToSendBack": "Нечего возвращать: все пункты приняты",
   "review.preparing": "Готовлю страницу проверки",
   "review.ready": "Готово к проверке · {n, plural, one {# пункт} few {# пункта} many {# пунктов} other {# пункта}}",
   "review.facts": "Собрано из фактов: агент не прислал проверку",

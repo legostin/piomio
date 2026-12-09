@@ -63,6 +63,7 @@ export default {
   "review.changesIn": "Changes in {repo}",
   "review.pullRequest": "Pull request #{n}",
   "review.result": "Result",
+  "review.nothingToSendBack": "Nothing to send back: every item is accepted",
   "review.preparing": "Preparing the review",
   "review.ready": "Ready to check · {n, plural, one {# item} other {# items}}",
   "review.facts": "Built from facts: the agent sent no review",
