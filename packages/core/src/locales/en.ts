@@ -197,6 +197,7 @@ export default {
   "notify.report.emptyTitle": "“{title}” came back empty",
   "notify.report.emptyBody": "The run finished without a reply. The task has the details.",
   "notify.taskDone": "Done: {title}",
+  "notify.taskChecking": "Ready to check: {title}",
   "notify.digest.morning": "Morning digest · {date}",
   "notify.digest.day": "Afternoon digest · {date}",
   "notify.digest.evening": "Evening digest · {date}",

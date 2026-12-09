@@ -432,6 +432,7 @@ export class SessionRunner {
         return projects ? { store: deps.store, projects, library: (q) => deps.library?.(q) ?? { items: [] } } : undefined;
       },
       reportDone: (task) => this.reportTaskDone(task),
+      reportReviewing: (task) => this.reportReviewing(task),
       notifyStopped: async (task, question) =>
         void await this.d.notifier.notify({ level: "notify", title: t("workflow.stoppedTitle", { title: task.title }), body: question, agentId: task.agentId, taskId: task.id }),
       spent: (conversationId, since) => conversationSpend(this.d.store.db, conversationId, since),
@@ -2493,6 +2494,20 @@ export class SessionRunner {
       await this.d.notifier.notify({ level: "notify", title: t("notify.taskDone", { title: task.title }), body: result, agentId: task.agentId, taskId: task.id });
     }
     // Trigger tasks report through the agent's own notify() call.
+  }
+
+  /**
+   * A project task's work is done and the person checks it now (its end review): its starter hears the result at once
+   * (an agent goes on with it; nothing waits on the check), the person who started it gets "ready to check".
+   */
+  private async reportReviewing(task: Task): Promise<void> {
+    if (task.owesReply) this.d.store.updateTask(task.id, { owesReply: false });
+    const result = taskResult(task);
+    if (task.createdBy === "agent" && task.parentConversationId) {
+      await this.tellStarter(task, `[System] Task ${task.id} “${task.title}” is done. The person is checking it now (a review); nothing waits on that for you.\nResult:\n${result}`);
+      return;
+    }
+    if (task.createdBy === "user") await this.d.notifier.notify({ level: "notify", title: t("notify.taskChecking", { title: task.title }), body: result, agentId: task.agentId, taskId: task.id });
   }
 
   // ---------- deferred approvals ----------

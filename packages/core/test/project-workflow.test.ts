@@ -8,7 +8,7 @@ import { execFile, execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Message, Project, RpcPeer, Workflow, WorkflowRun } from "@piomio/shared";
+import type { Message, Project, RpcPeer, Task, Workflow, WorkflowRun } from "@piomio/shared";
 import type { SandboxRunSpec } from "@piomio/shared/sandbox-run";
 import { defaultPolicy, NodeRepo } from "@piomio/node";
 import { fakeGh, freePort, type FakeGh } from "@piomio/testkit";
@@ -58,6 +58,18 @@ const PIPELINE: Workflow = {
     { id: "ship", nodes: [{ id: "ship", kind: "ship", ship: { pr: true, waitCi: true, merge: true, method: "squash" } }] },
   ],
 };
+
+/**
+ * A task's end. Work that changed code and was not merged waits for the person's check at the end (an end review):
+ * these tests are not about it, so it is accepted here.
+ */
+async function endOf(hub: Hub, id: string, timeoutMs = 60_000): Promise<Task> {
+  const t = await until(() => ["done", "failed", "cancelled", "waiting_input"].includes(hub.store.getTask(id)!.status) && hub.store.getTask(id)!, "the task to end", timeoutMs);
+  const rid = t.status === "waiting_input" ? t.flow?.endReview?.reviewId : undefined;
+  if (!rid) return t;
+  await hub.runner.flows.answerReview(rid, "accept", { by: "user" });
+  return hub.store.getTask(id)!;
+}
 
 describe("a project task through its workflow (integration)", () => {
   let hub: Hub;
@@ -244,7 +256,7 @@ describe("a project task through its workflow (integration)", () => {
     const before = git(site.dir, "worktree", "list").split("\n").length;
     const branches = git(site.dir, "branch", "--list", "piomio/*");
     const t = hub.runner.createTask({ agentId: "assistant", title: "Just look", goal: "Look around", background: true, createdBy: "user", projectId: project.id, flow: hub.runner.flows.runFor(project, "Look") as any });
-    const done = await until(() => ["done", "failed", "cancelled", "waiting_input"].includes(task(t.id).status) && task(t.id), "the task to end", 60_000);
+    const done = await endOf(hub, t.id);
     expect(done.status, JSON.stringify({ e: done.error, f: done.flow?.jobs })).toBe("done");
     expect(done.worktree).toBeUndefined();
     expect(done.branch).toBeUndefined();
@@ -264,7 +276,7 @@ describe("a project task through its workflow (integration)", () => {
   it("a reading stage cannot commit: it has no worktree", async () => {
     project = hub.projects.saveWorkflow(project.id, { name: "Look and commit", maxRounds: 3, stages: [{ id: "look", nodes: [{ id: "look", kind: "agent", workspace: "read", prompt: 'CALL project_commit {"message":"x"}' }] }] });
     const t = hub.runner.createTask({ agentId: "assistant", title: "Look, commit", goal: "Look", background: true, createdBy: "user", projectId: project.id, flow: hub.runner.flows.runFor(project, "Look and commit") as any });
-    const done = await until(() => ["done", "failed", "cancelled", "waiting_input"].includes(task(t.id).status) && task(t.id), "the task to end", 60_000);
+    const done = await endOf(hub, t.id);
     const child = hub.store.getTask(done.flow!.jobs.look.taskId!)!;
     const said = hub.store.listMessages(child.conversationId, { limit: 50 }).filter((m) => m.role === "assistant").map(textOf).join("\n");
     expect(said).toContain("This stage only reads");
@@ -286,14 +298,14 @@ describe("a project task through its workflow (integration)", () => {
     expect(existsSync(coding.worktree!)).toBe(true);
     expect(coding.branch).toBeTruthy();
     expect(coding.flow?.preparing).toBeFalsy();
-    const done = await until(() => ["done", "failed", "cancelled", "waiting_input"].includes(task(t.id).status) && task(t.id), "the task to end", 60_000);
+    const done = await endOf(hub, t.id);
     expect(done.status, JSON.stringify({ e: done.error, q: done.question, f: done.flow?.jobs })).toBe("done");
   }, 60_000);
 
   it("a review after stages that only read: nothing changed, it passes without a worktree", async () => {
     project = hub.projects.saveWorkflow(project.id, { name: "Look then review", maxRounds: 3, stages: [{ id: "look", nodes: [{ id: "look", kind: "agent", workspace: "read" }] }, { id: "check", nodes: [{ id: "check", kind: "review" }] }] });
     const t = hub.runner.createTask({ agentId: "assistant", title: "Look, review", goal: "Look", background: true, createdBy: "user", projectId: project.id, flow: hub.runner.flows.runFor(project, "Look then review") as any });
-    const done = await until(() => ["done", "failed", "cancelled", "waiting_input"].includes(task(t.id).status) && task(t.id), "the task to end", 60_000);
+    const done = await endOf(hub, t.id);
     expect(done.status, JSON.stringify({ e: done.error, q: done.question, f: done.flow?.jobs })).toBe("done");
     expect(done.flow?.jobs.check).toMatchObject({ status: "passed", summary: "Nothing changed to review" });
     expect(done.flow?.jobs.check?.taskId).toBeUndefined();
@@ -326,7 +338,7 @@ describe("a project task through its workflow (integration)", () => {
     hub.runner.flows.resume();
     const going = await until(() => task(t.id).worktree && !task(t.id).flow?.preparing && task(t.id), "the worktree");
     expect(existsSync(going.worktree!)).toBe(true);
-    const done = await until(() => ["done", "failed", "cancelled", "waiting_input"].includes(task(t.id).status) && task(t.id), "the task to end", 60_000);
+    const done = await endOf(hub, t.id);
     expect(done.status, JSON.stringify({ e: done.error, q: done.question, f: done.flow?.jobs })).toBe("done");
   }, 60_000);
 
@@ -353,7 +365,7 @@ describe("a project task through its workflow (integration)", () => {
     const t = hub.runner.createTask({ agentId: "assistant", title: "Words meanwhile", goal: "Fix it READS?", background: true, createdBy: "user", projectId: p.id, flow: hub.runner.flows.runFor(p, "Look then code") as any });
     await until(() => task(t.id).flow?.preparing, "the worktree being made");
     await hub.runner.userMessage(t.conversationId, "How is it going? READS?");
-    const done = await until(() => ["done", "failed", "cancelled", "waiting_input"].includes(task(t.id).status) && task(t.id), "the task to end", 60_000);
+    const done = await endOf(hub, t.id);
     expect(done.status, JSON.stringify({ e: done.error, q: done.question, f: done.flow?.jobs })).toBe("done");
     const said = hub.store.listMessages(t.conversationId, { limit: 200 });
     const answers = said.filter((m) => m.role === "assistant").map(textOf);
@@ -370,7 +382,7 @@ describe("a project task through its workflow (integration)", () => {
     const t = hub.runner.createTask({ agentId: "assistant", title: "Long word meanwhile", goal: "Fix it READS?", background: true, createdBy: "user", projectId: p.id, flow: hub.runner.flows.runFor(p, "Look then code") as any });
     await until(() => task(t.id).flow?.preparing, "the worktree being made");
     await hub.runner.userMessage(t.conversationId, "Tell me something long SLOW");
-    const done = await until(() => ["done", "failed", "cancelled", "waiting_input"].includes(task(t.id).status) && task(t.id), "the task to end", 60_000);
+    const done = await endOf(hub, t.id);
     expect(done.status, JSON.stringify({ e: done.error, q: done.question, f: done.flow?.jobs })).toBe("done");
     expect(done.flow?.jobs.code?.summary ?? "").toContain(`works in ${done.worktree} |`);
   }, 60_000);
@@ -386,7 +398,7 @@ describe("a project task through its workflow (integration)", () => {
     const old = hub.store.createSession({ conversationId: t.conversationId, taskId: t.id, agentId: "assistant", brainRef: "fake@local", background: true }).row.id;
     hub.store.updateSession(old, { resumeToken: "old-reading-token" });
     hub.runner.flows.resume();
-    const done = await until(() => ["done", "failed", "cancelled", "waiting_input"].includes(task(t.id).status) && task(t.id), "the task to end", 60_000);
+    const done = await endOf(hub, t.id);
     expect(done.status, JSON.stringify({ e: done.error, q: done.question, f: done.flow?.jobs })).toBe("done");
     const answers = hub.store.listMessages(t.conversationId, { limit: 50 }).filter((m) => m.role === "assistant").map(textOf).join("\n");
     expect(answers).toContain(`works in ${made.worktree} |`);
@@ -401,7 +413,7 @@ describe("a project task through its workflow (integration)", () => {
     const t = hub.store.createTask({ agentId: "assistant", title: "Made twice", goal: "Fix it", background: true, createdBy: "user", projectId: project.id, flow, status: "running" });
     const made = await hub.projects.prepareWorktree(task(t.id), project);
     hub.runner.flows.resume();
-    const done = await until(() => ["done", "failed", "cancelled", "waiting_input"].includes(task(t.id).status) && task(t.id), "the task to end", 60_000);
+    const done = await endOf(hub, t.id);
     expect(done.status, JSON.stringify({ e: done.error, q: done.question, f: done.flow?.jobs })).toBe("done");
     expect(done.worktree).toBe(made.worktree);
   }, 60_000);
@@ -415,7 +427,7 @@ describe("a project task through its workflow (integration)", () => {
     const t = hub.runner.createTask({ agentId: "assistant", title: "Skip it", goal: "Fix it", background: true, createdBy: "user", projectId: p.id, flow: hub.runner.flows.runFor(p, "Look, build, code") as any });
     await until(() => task(t.id).flow?.preparing && task(t.id).flow?.at === 1, "the build stage waiting for the worktree");
     await hub.runner.flows.act(t.id, "skip", { node: "build" });
-    const done = await until(() => ["done", "failed", "cancelled", "waiting_input"].includes(task(t.id).status) && task(t.id), "the task to end", 60_000);
+    const done = await endOf(hub, t.id);
     expect(done.status, JSON.stringify({ e: done.error, q: done.question, f: done.flow?.jobs })).toBe("done");
     expect(done.flow?.jobs.code?.status).toBe("passed");
     expect(existsSync(done.worktree!)).toBe(true);
@@ -567,7 +579,7 @@ describe("workflow nodes on another computer (integration)", () => {
   it("code here → run on box → review on box → ship here: box's commit reaches the branch, box's worktree goes", async () => {
     project = hub.projects.saveWorkflow(project.id, ACROSS);
     const t = hub.runner.createTask({ agentId: "assistant", title: "Build elsewhere", goal: "Make the build. VERDICTS pass", background: true, createdBy: "user", projectId: project.id, flow: hub.runner.flows.runFor(project, "Across computers") as any });
-    const done = await until(() => ["done", "failed", "cancelled", "waiting_input"].includes(task(t.id).status) && task(t.id), "the task to end", 60_000);
+    const done = await endOf(hub, t.id);
     expect(done.status, JSON.stringify(done.flow, null, 1)).toBe("done");
     const f = done.flow!;
     expect([f.jobs.code.status, f.jobs.build.status, f.jobs.review.status, f.jobs.ship.status]).toEqual(["passed", "passed", "passed", "passed"]);
@@ -605,7 +617,7 @@ describe("workflow nodes on another computer (integration)", () => {
       ],
     });
     const t = hub.runner.createTask({ agentId: "assistant", title: "Code there", goal: "Write it there.", background: true, createdBy: "user", projectId: project.id, flow: hub.runner.flows.runFor(project, "Code on box") as any });
-    const done = await until(() => ["done", "failed", "cancelled", "waiting_input"].includes(task(t.id).status) && task(t.id), "the task to end", 60_000);
+    const done = await endOf(hub, t.id);
     expect(done.status, JSON.stringify(done.flow, null, 1)).toBe("done");
     expect(done.machineId).toBe("mach_box");
     const sessions = hub.db.prepare("select brain_ref from sessions where task_id = ?").all(t.id) as Array<{ brain_ref: string }>;
@@ -670,7 +682,8 @@ describe("workflow nodes on another computer (integration)", () => {
     const waiting = await until(() => task(t.id).flow?.jobs.check?.status === "running" && /Waiting/.test(task(t.id).flow!.jobs.check.summary ?? "") && task(t.id), "the node to wait");
     expect(waiting.flow!.jobs.check.summary).toMatch(/Waiting for box/);
     connect();
-    const done = await until(() => task(t.id).status === "done" && task(t.id), "the task to end", 30_000);
+    const done = await endOf(hub, t.id, 30_000);
+    expect(done.status).toBe("done");
     expect(done.flow!.jobs.check.status).toBe("passed");
   }, 60_000);
 

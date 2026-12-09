@@ -195,6 +195,93 @@ describe("reviews in a project task's workflow", () => {
     expect(task(t.id).flow!.reviewAsk).toBeUndefined();
     await hub.runner.flows.act(t.id, "finish");
   }, 60_000);
+
+  // ----- the end-of-task review -----
+
+  /** A project task the assistant's dialog starts (its tool, called in that dialog's session). */
+  const fromDialog = async (title: string, goal: string, workflow = "Quick") => {
+    const main = hub.store.agentConversation("assistant");
+    const session = hub.store.createSession({ conversationId: main.id, agentId: "assistant", brainRef: "fake@local", background: false }).row.id;
+    const r = await hub.gateway.call(session, "project_task_create", { project: "Site", title, workflow, goal });
+    expect(r.isError, JSON.stringify(r)).toBeFalsy();
+    return until(() => hub.store.projectTasks(project.id).find((x) => x.title === title && x.kind !== "stage"), "the project task");
+  };
+  /** What the dialog that started task `id` heard about it. */
+  const heard = (id: string, what: string) =>
+    hub.store
+      .listMessages(hub.store.agentConversation("assistant").id, { limit: 500 })
+      .map(textOf)
+      .filter((x) => x.includes(id) && x.includes(what));
+  const endReviewOf = (id: string) => {
+    const rid = task(id).flow?.endReview?.reviewId;
+    return rid ? hub.reviews.get(rid) : undefined;
+  };
+
+  it("Quick that changed code waits for the person's check; the starter hears at once", async () => {
+    const t = await fromDialog("Quick change", "Change it. LINGER");
+    await until(() => task(t.id).worktree && task(t.id).flow?.jobs.code?.status === "running", "the coder");
+    commit(t, "q.txt", "q\n");
+    const r = await until(() => endReviewOf(t.id), "the end review");
+    expect(r.nodeId).toBeUndefined();
+    expect(r.status).toBe("open");
+    await until(() => task(t.id).status === "waiting_input", "waiting for the person");
+    await until(() => heard(t.id, "is checking it now").length === 1, "the starter hears");
+    await hub.runner.flows.answerReview(r.id, "accept", { by: "user" });
+    expect(task(t.id).status).toBe("done");
+    expect(hub.reviews.get(r.id)!.status).toBe("accepted");
+    await sleep(500);
+    expect(heard(t.id, "is finished")).toEqual([]);
+  }, 60_000);
+
+  it("a workflow that merges gets no end review", async () => {
+    project = hub.projects.saveWorkflow(project.id, { name: "Code and merge", maxRounds: 2, stages: [{ id: "code", nodes: [{ id: "code", kind: "code" }] }, { id: "ship", nodes: [{ id: "ship", kind: "ship", ship: { pr: false, waitCi: false, merge: true } }] }] });
+    const t = start("Merge it", "Code and merge", "Fix it. LINGER");
+    await until(() => task(t.id).worktree && task(t.id).flow?.jobs.code?.status === "running", "the coder");
+    commit(t, "m.txt", "m\n");
+    const done = await until(() => ["done", "failed", "waiting_input"].includes(task(t.id).status) && task(t.id), "the end");
+    expect(done.status, JSON.stringify(done.flow?.jobs)).toBe("done");
+    expect(hub.reviews.forTask(t.id)).toEqual([]);
+  }, 60_000);
+
+  it("a gate after the last writing stage is the review: no end review after it", async () => {
+    const t = start("Gate is enough", "Code then look", "Fix it. LINGER");
+    await until(() => task(t.id).worktree && task(t.id).flow?.jobs.code?.status === "running", "the coder");
+    commit(t, "g.txt", "g\n");
+    const r = await until(() => reviewOf(t.id), "the gate's review");
+    await hub.runner.flows.answerReview(r.id, "accept", { by: "user" });
+    await until(() => task(t.id).status === "done", "the end");
+    expect(hub.reviews.forTask(t.id).map((x) => x.nodeId)).toEqual(["you"]);
+  }, 60_000);
+
+  it("a read-only task with no files finishes without a review and without an extra turn", async () => {
+    project = hub.projects.saveWorkflow(project.id, { name: "Only look", maxRounds: 1, stages: [{ id: "look", nodes: [{ id: "look", kind: "agent", workspace: "read", prompt: "Look around." }] }] });
+    const t = start("Look only", "Only look");
+    await until(() => ["done", "failed", "waiting_input"].includes(task(t.id).status) && task(t.id), "the end");
+    expect(task(t.id).status).toBe("done");
+    await sleep(300);
+    const child = task(t.id).flow!.jobs.look.taskId!;
+    expect(hub.store.listMessages(task(child).conversationId, { limit: 50 }).filter((m) => m.role === "assistant")).toHaveLength(1);
+    expect(hub.reviews.forTask(t.id)).toEqual([]);
+  }, 60_000);
+
+  it("send back at the end reworks and reports again", async () => {
+    const t = await fromDialog("Quick again", "Change it. LINGER");
+    await until(() => task(t.id).worktree && task(t.id).flow?.jobs.code?.status === "running", "the coder");
+    commit(t, "s.txt", "s\n");
+    const r1 = await until(() => endReviewOf(t.id), "the end review");
+    hub.reviews.mark(r1.id, r1.items[0].id, { comment: "rename it" });
+    await hub.runner.flows.answerReview(r1.id, "send_back", { by: "user" });
+    expect(hub.reviews.get(r1.id)!.status).toBe("sent_back");
+    const r2 = await until(() => {
+      const r = endReviewOf(t.id);
+      return r && r.id !== r1.id && r;
+    }, "the second end review");
+    expect(r2.round).toBe(1);
+    expect(r2.items[0].prev).toEqual({ comment: "rename it" });
+    await until(() => heard(t.id, "is checking it now").length === 2, "the starter hears again");
+    await hub.runner.flows.act(t.id, "finish");
+    expect(task(t.id).status).toBe("done");
+  }, 60_000);
 });
 
 export type { Review };

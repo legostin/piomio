@@ -196,6 +196,7 @@ export default {
   "notify.report.emptyTitle": "«{title}» пришёл пустым",
   "notify.report.emptyBody": "Запуск закончился без ответа. Подробности — в задаче.",
   "notify.taskDone": "Готово: {title}",
+  "notify.taskChecking": "Готово к проверке: {title}",
   "notify.digest.morning": "Утренняя сводка · {date}",
   "notify.digest.day": "Дневная сводка · {date}",
   "notify.digest.evening": "Вечерняя сводка · {date}",
