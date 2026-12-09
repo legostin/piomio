@@ -53,6 +53,16 @@ Script commands run in the same sandbox as setup commands: they can write only i
 
 Rules: one node that changes files (code or agent) per stage; a ship node has a stage of its own and comes once; a pull request and CI need a remote; 1–12 stages; a workflow sends work back at most 1–10 times (3 by default).
 
+## Stages that only read
+
+An agent node can only read: research, an analysis, a plan, a test plan (the **Research** template's node is one). Such a stage gets no branch and no copy of the code. Its agent reads the project's folder as it is now, on whatever branch is checked out there, and cannot write in it, so it cannot run builds or installs either: it says what should be run.
+
+The task's branch and worktree, and the project's setup in it, come with the first stage that writes (code, a script, shipping, or an agent node that changes files). A task whose stages all only read ends without leaving a branch behind, and a review after stages that only read passes at once: there is nothing to review.
+
+## Stages for one task
+
+When none of the project's workflows fits a task (it only needs reading, or you want an extra check this once), the agent can give that task stages of its own. It shows them on a card in one line and starts the task on your yes; when you asked for exactly that in your own words, it starts at once. These stages are not saved. The task's page labels them **for this task only**, and **Save to project** keeps them as one of the project's workflows.
+
 ## When a stage fails
 
 A failed node sends the work back to the nearest code stage before it: the coder gets the reason and the end of the log (a failing test, the review's notes, the CI failure) in its chat, fixes it, and the stages from there run again. A node can name another stage to go back to, or to stop instead.

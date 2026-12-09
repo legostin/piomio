@@ -259,13 +259,15 @@ describe("projects of many repositories: a task's workspace", () => {
     const s = setup();
     const p = await s.projects.create({ machine: "local", path: manyRepos(s.root) });
     const t = task("t_many5", "Halfway", p.id);
-    const web = join(s.root, "many", "web");
-    git(web, "branch", branchFor(t));
+    // web's place in the workspace is taken by a folder that is not a worktree: adding it fails after api's was made.
+    const taken = join(s.root, "data", "worktrees", p.id, t.id, "web");
+    mkdirSync(taken, { recursive: true });
+    writeFileSync(join(taken, "stray.txt"), "in the way\n");
     await expect(s.projects.prepareWorktree(t, p)).rejects.toThrow();
     const api = join(s.root, "many", "api");
     expect(git(api, "branch", "--list", branchFor(t))).toBe("");
     expect(git(api, "worktree", "list", "--porcelain")).not.toContain("t_many5");
-    git(web, "branch", "-D", branchFor(t));
+    rmSync(taken, { recursive: true, force: true });
     const w = await s.projects.prepareWorktree(t, p);
     for (const n of ["api", "web"]) expect(git(join(w.worktree, n), "rev-parse", "--abbrev-ref", "HEAD")).toBe(w.branch);
   });
@@ -939,5 +941,15 @@ describe("a project's workflows, description, facts and agents", () => {
     // The forge's token is kept only as a vault reference.
     expect(s.projects.update(p.id, { meta: { forge: "bitbucket", forgeToken: " vault://bb_token#token " } }).meta).toEqual({ forge: "bitbucket", forgeToken: "vault://bb_token#token" });
     expect(() => s.projects.update(p.id, { meta: { forge: "bitbucket", forgeToken: "ATBBsecret123" } })).toThrow(expect.objectContaining({ key: "projects.forgeTokenRef" }));
+  });
+});
+
+describe("a workflow from outside keeps what a node says about its worktree", () => {
+  it("workspace read or write stays; anything else goes", async () => {
+    const { cleanWorkflow } = await import("../src/projects/index.ts");
+    const w = (workspace: unknown) => cleanWorkflow({ name: "W", maxRounds: 3, stages: [{ id: "a", nodes: [{ id: "a", kind: "agent", workspace }] }] }).stages[0].nodes[0].workspace;
+    expect(w("read")).toBe("read");
+    expect(w("write")).toBe("write");
+    expect(w("bogus")).toBeUndefined();
   });
 });

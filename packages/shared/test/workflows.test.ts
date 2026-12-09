@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { allRemote, forgeOf, QUICK_WORKFLOW, reposOf, reworkStage, validateWorkflow, workflowFor, type Workflow } from "../src/workflows.ts";
+import { allRemote, forgeOf, QUICK_WORKFLOW, reposOf, reworkStage, stageNeedsWorktree, validateWorkflow, workflowFor, type Workflow, type WorkflowNode, type WorkflowStage } from "../src/workflows.ts";
+import { workflowTemplate } from "../src/workflow-templates.ts";
 
 const wf = (stages: Workflow["stages"], more: Partial<Workflow> = {}): Workflow => ({ id: "w", name: "Flow", maxRounds: 3, stages, ...more });
 const keys = (w: Workflow, remote = true) => validateWorkflow(w, { remote }).map((p) => p.key);
@@ -127,5 +128,26 @@ describe("projects of many repositories", () => {
     const w: Workflow = { ...QUICK_WORKFLOW, stages: [{ id: "code", nodes: [{ id: "code", kind: "code", machine: "box" }] }] };
     expect(validateWorkflow(w, { remote: true, allRemote: false, machine: "here" }).map((x) => x.key)).toContain("machineNeedsRemote");
     expect(validateWorkflow(w, { remote: true, machine: "here" }).map((x) => x.key)).not.toContain("machineNeedsRemote");
+  });
+});
+
+describe("which stages need the task's worktree", () => {
+  const stage = (...nodes: WorkflowNode[]): WorkflowStage => ({ id: "s", nodes });
+  const no = () => false;
+  it("code, run and ship write; an agent writes unless it only reads; review and gate do not", () => {
+    expect(stageNeedsWorktree(stage({ id: "c", kind: "code" }), no)).toBe(true);
+    expect(stageNeedsWorktree(stage({ id: "r", kind: "run", commands: ["t"] }), no)).toBe(true);
+    expect(stageNeedsWorktree(stage({ id: "s", kind: "ship" }), no)).toBe(true);
+    expect(stageNeedsWorktree(stage({ id: "a", kind: "agent" }), no)).toBe(true);
+    expect(stageNeedsWorktree(stage({ id: "a", kind: "agent", workspace: "read" }), no)).toBe(false);
+    expect(stageNeedsWorktree(stage({ id: "v", kind: "review" }, { id: "g", kind: "gate" }), no)).toBe(false);
+  });
+  it("a reading node on another computer needs it (its code travels there)", () => {
+    expect(stageNeedsWorktree(stage({ id: "a", kind: "agent", workspace: "read", machine: "box" }), (n) => n.machine === "box")).toBe(true);
+    expect(stageNeedsWorktree(stage({ id: "g", kind: "gate", machine: "box" }), () => true)).toBe(false);
+  });
+  it("the research template only reads", () => {
+    const w = workflowTemplate("research", { brains: [], remote: true, run: {} });
+    expect(w.stages[0].nodes[0].workspace).toBe("read");
   });
 });

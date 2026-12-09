@@ -11,7 +11,7 @@
 // project on that computer, a worktree of it per task: `flow.away`); after it, what it made goes back the same way.
 
 import type { Approval, JobRun, JobStatus, Project, ProjectRepo, ShipOptions, ShipStep, ShipStepId, Task, ThinkingChoice, Workflow, WorkflowNode, WorkflowRun, WorkflowStage } from "@piomio/shared";
-import { allRemote, nowIso, QUICK_WORKFLOW, reworkStage, shipDefaults, startRun, workflowFor } from "@piomio/shared";
+import { allRemote, nowIso, ONCE_WORKFLOW_ID, QUICK_WORKFLOW, reworkStage, shipDefaults, stageNeedsWorktree, startRun, validateWorkflow, workflowFor } from "@piomio/shared";
 import { ghUnavailableReason, runIdsOf, type Check } from "@piomio/shared/repo-flow";
 import { checksUrl, forgeUnavailableReason, reviewLabel } from "@piomio/shared/forges";
 import { NOT_FAST_FORWARD } from "@piomio/shared/repo";
@@ -19,7 +19,7 @@ import type { Store } from "../store.ts";
 import type { ApprovalService } from "../approvals.ts";
 import type { AuditLog } from "../audit.ts";
 import { LocalizedError, t } from "../i18n.ts";
-import type { Projects } from "./index.ts";
+import { cleanWorkflow, problemsText, type Projects } from "./index.ts";
 
 /** How often a ship node looks at the PR's checks. */
 export const CI_POLL_MS = 30_000;
@@ -53,6 +53,11 @@ export interface FlowHost {
   /** A review/agent node's child task in the task's worktree (or, on another computer, that one and its worktree there), reporting to the engine. */
   stageTask(parent: Task, o: { agentId: string; title: string; goal: string; thinking?: ThinkingChoice; machineId?: string; worktree?: string }): Task;
   cancelTask(id: string): void;
+  /**
+   * The task's branch and worktree, made now (its first stage that writes): the task holding them. Its setup's note goes
+   * into its conversation. Throws when they cannot be made, or the task ended meanwhile (then nothing is left behind).
+   */
+  prepareWorkspace(task: Task): Promise<{ task: Task; setupNote?: string }>;
   /** The task ended done: its starter hears, as of any task. */
   reportDone(task: Task): Promise<void>;
   /** The task stopped on a failure (or waits at a gate): the person hears. */
@@ -199,6 +204,24 @@ export class WorkflowEngine {
     return startRun(w);
   }
 
+  /**
+   * A workflow for one task alone (an agent's own stages, when no saved workflow fits): checked by the same rules as a
+   * saved one, never saved. Problems come back in words for the agent to fix.
+   */
+  runInline(p: Project, w: { name?: unknown; maxRounds?: unknown; stages?: unknown }): WorkflowRun | { error: string } {
+    let wf: Workflow;
+    try {
+      wf = cleanWorkflow({ name: typeof w.name === "string" && w.name.trim() ? w.name : "For this task", maxRounds: typeof w.maxRounds === "number" ? w.maxRounds : 3, stages: w.stages });
+    } catch (e) {
+      return { error: `Not started: ${(e as Error).message}` };
+    }
+    wf = { ...wf, id: ONCE_WORKFLOW_ID, name: wf.name || "For this task" };
+    delete wf.isDefault;
+    const problems = validateWorkflow(wf, { remote: p.remote, allRemote: allRemote(p), machine: p.machine });
+    if (problems.length) return { error: `Not started — fix these and call again: ${problemsText(problems)}` };
+    return startRun(wf);
+  }
+
   private get(id: string): Task | undefined {
     return this.h.store.getTask(id);
   }
@@ -215,7 +238,7 @@ export class WorkflowEngine {
   owns(task: Task): boolean {
     const f = task.flow;
     if (!f || task.kind === "stage" || f.at >= f.stages.length) return false;
-    if (f.moving) return true;
+    if (f.moving || f.preparing) return true;
     const code = f.stages[f.at].nodes.find((n) => n.kind === "code");
     return !code || f.jobs[code.id]?.status !== "running";
   }
@@ -236,11 +259,11 @@ export class WorkflowEngine {
       const code = stage.nodes.find((n) => n.kind === "code");
       if (fresh) {
         const now = this.startStage(task, { ownTurn: true });
-        // Its code goes to another computer first: the engine runs the turn once it is there.
-        if (now.flow?.moving) return { turn: false };
+        // Its code goes to another computer first (or its worktree is made first): the engine runs the turn after.
+        if (now.flow?.moving || now.flow?.preparing) return { turn: false };
         return code ? { turn: true, extra: this.codeBrief(now, code, { first: true }) } : { turn: false };
       }
-      if (f.moving) return { turn: false };
+      if (f.moving || f.preparing) return { turn: false };
       if (code && ["running", "failed"].includes(f.jobs[code.id]?.status ?? "")) {
         if (f.jobs[code.id].status === "failed") {
           f.jobs[code.id] = { ...f.jobs[code.id], status: "running", attempts: f.jobs[code.id].attempts + 1, startedAt: nowIso() };
@@ -270,8 +293,9 @@ export class WorkflowEngine {
         this.save(task, f);
         return;
       }
-      if (!code || job?.status !== "running") {
-        // A turn in between (the person or the starter wrote to it): the flow stands where it was.
+      if (!code || job?.status !== "running" || f.preparing || f.moving) {
+        // A turn in between (the person or the starter wrote to it, maybe while the code node's worktree was made or its
+        // code was on its way): the flow stands where it was.
         this.save(task, f, { ...this.settled(f), ...(f.at >= f.stages.length ? {} : { result: said || task.result }) });
         return;
       }
@@ -298,7 +322,7 @@ export class WorkflowEngine {
       const f = task?.flow;
       if (!task || !f || f.at >= f.stages.length) return;
       const code = f.stages[f.at].nodes.find((n) => n.kind === "code");
-      if (!code || f.jobs[code.id]?.status !== "running") return;
+      if (!code || f.jobs[code.id]?.status !== "running" || f.preparing || f.moving) return;
       const cost = addCost(f.jobs[code.id].cost, this.h.spent?.(task.conversationId, f.jobs[code.id].startedAt));
       f.jobs[code.id] = { ...f.jobs[code.id], status: "failed", endedAt: nowIso(), summary: firstLine(error), ...(cost ? { cost } : {}) };
       this.save(task, f);
@@ -372,8 +396,9 @@ export class WorkflowEngine {
   /** The current stage's nodes start (each one not passed yet). `ownTurn`: the runner runs the code node's turn itself. */
   private startStage(task: Task, o: { ownTurn?: boolean; codeText?: string } = {}): Task {
     const f = task.flow!;
-    // An earlier stage's move that never ended (the work went back meanwhile) is not this stage's.
+    // An earlier stage's move (or worktree) that never ended (the work went back meanwhile) is not this stage's.
     delete f.moving;
+    delete f.preparing;
     const stage = f.stages[f.at];
     const start: WorkflowNode[] = [];
     for (const n of stage.nodes) {
@@ -389,16 +414,83 @@ export class WorkflowEngine {
     let now = this.save(task, f, patch);
     if (gate) void this.h.notifyStopped(now, t("workflow.gate", { stage: stageLabel(stage) }));
     const p = this.project(now);
+    // The first stage that writes: the task's worktree is made first (stages before it only read the project's folder).
+    if (p && !now.worktree && stageNeedsWorktree({ ...stage, nodes: start }, (n) => this.machineOf(p, n) !== p.machine)) {
+      f.preparing = true;
+      for (const n of start) if (n.kind !== "gate") f.jobs[n.id] = { ...f.jobs[n.id], summary: t("workflow.preparing") };
+      now = this.save(now, f);
+      void this.prepare(now.id, start, { ...(o.codeText ? { codeText: o.codeText } : {}) });
+      return now;
+    }
+    return this.goOn(now, start, o);
+  }
+
+  /** The stage's nodes go on: its code to the computers they run on first (they start once it is there), else they start. */
+  private goOn(task: Task, start: WorkflowNode[], o: { ownTurn?: boolean; codeText?: string }): Task {
+    const f = task.flow!;
+    const p = this.project(task);
     if (p && this.mustMove(f, p, start)) {
-      // Its code goes to the computers its nodes run on first; they start once it is there.
       f.moving = true;
       const words = this.movingWords(p, start);
       for (const n of start) if (n.kind !== "gate") f.jobs[n.id] = { ...f.jobs[n.id], summary: words };
-      now = this.save(now, f);
+      const now = this.save(task, f);
       void this.move(now.id, start, { ...(o.codeText ? { codeText: o.codeText } : {}) });
       return now;
     }
-    return this.launch(now, start, o);
+    return this.launch(task, start, o);
+  }
+
+  /**
+   * The task's worktree is made (the host's prepareWorkspace), then the stage goes on as it would have. When it cannot
+   * be made, the stage's nodes are red with why and the task stops for the person (retry makes it again).
+   */
+  private async prepare(taskId: string, nodes: WorkflowNode[], o: { codeText?: string }): Promise<void> {
+    const first = this.get(taskId);
+    if (!first?.flow) return;
+    const at = first.flow.at;
+    const attempts = new Map(nodes.map((n) => [n.id, first.flow!.jobs[n.id]?.attempts ?? 0]));
+    let error: Error | undefined;
+    let setupNote: string | undefined;
+    try {
+      // Kept already by an earlier try the hub's stop cut off: the host makes nothing, it only moves the sessions over.
+      setupNote = (await this.h.prepareWorkspace(first)).setupNote;
+    } catch (e) {
+      error = e as Error;
+    }
+    await this.locked(taskId, () => {
+      const now = this.get(taskId);
+      const f = now?.flow;
+      // The hub stops: the flag stays for resume() to make it (again).
+      if (!now || !f || this.stopped) return;
+      const live = now.status === "cancelled" || f.at !== at ? [] : nodes.filter((n) => f.jobs[n.id]?.attempts === attempts.get(n.id) && ["running", "waiting"].includes(f.jobs[n.id]?.status));
+      if (!live.length) {
+        // Its stage is over (skipped, sent back): a flag a later stage set is that stage's.
+        if (f.preparing && f.at === at) {
+          delete f.preparing;
+          this.save(now, f);
+        }
+        return;
+      }
+      delete f.preparing;
+      if (error) {
+        const summary = firstLine(error.message) || t("workflow.cancelledNode");
+        for (const n of live) if (n.kind !== "gate") f.jobs[n.id] = { ...f.jobs[n.id], status: "failed", endedAt: nowIso(), summary, log: head(error.message, FAILURE_LOG) };
+        const question = t("workflow.stopped", { stage: stageLabel(f.stages[at]), summary });
+        f.stopped = question;
+        const stopped = this.save(now, f, { status: "waiting_input", question });
+        this.h.audit.append("core", "workflow.stop", now.id, { stage: f.stages[at].id, error: error.message });
+        void this.h.notifyStopped(stopped, question);
+        return;
+      }
+      for (const n of live) if (n.kind !== "gate" && f.jobs[n.id]) delete f.jobs[n.id].summary;
+      const saved = this.save(now, f);
+      // The setup's note goes to whoever works in the worktree first: the coder's turn, else the task's chat.
+      const code = live.find((n) => n.kind === "code");
+      const note = setupNote ? `[Setup in the new worktree] ${setupNote}` : undefined;
+      if (note && !code) this.h.store.addMessage({ conversationId: saved.conversationId, role: "system", parts: [{ type: "text", text: note }], status: "complete", taskId: saved.id });
+      const codeText = note && code ? `${note}\n\n${o.codeText ?? this.codeBrief(saved, code, { first: !this.codeRan(saved) })}` : o.codeText;
+      this.goOn(saved, live, { ...(codeText ? { codeText } : {}) });
+    });
   }
 
   /** The stage's nodes start where they run. */
@@ -413,6 +505,9 @@ export class WorkflowEngine {
         const m = p ? this.machineOf(p, n) : undefined;
         if (m && now.machineId !== m) now = this.h.store.updateTask(now.id, { machineId: m }) ?? now;
         if (!o.ownTurn) this.h.codeTurn(now, o.codeText ?? this.codeBrief(now, n, { first: !this.codeRan(now) }));
+      } else if (n.kind === "review" && !now.worktree) {
+        // Every stage so far only read: there is no change to review.
+        void this.done(now.id, n.id, attempt, { status: "passed", summary: t("workflow.nothingToReview") });
       } else if (n.kind === "review" || n.kind === "agent") now = this.startChild(now, n);
       else if (n.kind === "run") void this.runNode(now.id, n, attempt);
       else if (n.kind === "ship") void this.shipNode(now.id, n, attempt);
@@ -715,7 +810,7 @@ export class WorkflowEngine {
     const m = p ? this.machineOf(p, n) : undefined;
     const away = p && m && m !== p.machine ? { machineId: m, worktree: f.away?.[m] } : undefined;
     const worktree = away?.worktree ?? task.worktree;
-    const where = worktree ? `the task's git worktree ${worktree}${away ? ` on ${this.h.computerName(m!)}` : ""} (branch ${task.branch}, from ${p?.baseBranch ?? "the base"})` : "the task's worktree";
+    const where = worktree ? `the task's git worktree ${worktree}${away ? ` on ${this.h.computerName(m!)}` : ""} (branch ${task.branch}, from ${p?.baseBranch ?? "the base"})` : p ? `the project's folder ${p.path} (read only: this stage has no worktree)` : "the task's worktree";
     const head = `This is one node of the workflow “${f.name}” of the project task “${task.title}”${p ? ` (project ${p.name})` : ""}: stage ${f.at + 1} of ${f.stages.length}, “${stageLabel(f.stages[f.at])}”${f.round ? `, rework round ${f.round}` : ""}.`;
     const goal =
       n.kind === "review"
@@ -1322,6 +1417,11 @@ export class WorkflowEngine {
         const task = this.get(r.id);
         const f = task?.flow;
         if (!task || !f || f.at >= f.stages.length || f.stopped) return;
+        // Its worktree was being made: it is made (again), then the stage's nodes start.
+        if (f.preparing) {
+          void this.prepare(task.id, f.stages[f.at].nodes.filter((n) => ["running", "waiting"].includes(f.jobs[n.id]?.status ?? "")), {});
+          return;
+        }
         // Its code was on its way to another computer: it goes again, then the stage's nodes start.
         if (f.moving) {
           void this.move(task.id, f.stages[f.at].nodes.filter((n) => n.kind !== "gate" && f.jobs[n.id]?.status === "running"), {});
