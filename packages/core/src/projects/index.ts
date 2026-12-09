@@ -185,6 +185,7 @@ export function cleanWorkflow(v: unknown): Workflow {
       ...(x.allowFailure === true ? { allowFailure: true } : {}),
       ...(str(x.onFail, 40) ? { onFail: str(x.onFail, 40) } : {}),
       ...(str(x.machine, 80) ? { machine: str(x.machine, 80) } : {}),
+      ...(x.workspace === "read" || x.workspace === "write" ? { workspace: x.workspace } : {}),
       ...(kind === "ship" && x.ship && typeof x.ship === "object" ? { ship: cleanShip(x.ship as Record<string, unknown>) } : {}),
     };
   };

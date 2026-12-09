@@ -5,10 +5,10 @@
 // fake plugin's): the code goes there through the remote and comes back, and a branch that went apart stops the flow.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { execFile, execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Message, Project, RpcPeer, Workflow } from "@piomio/shared";
+import type { Message, Project, RpcPeer, Workflow, WorkflowRun } from "@piomio/shared";
 import type { SandboxRunSpec } from "@piomio/shared/sandbox-run";
 import { defaultPolicy, NodeRepo } from "@piomio/node";
 import { fakeGh, freePort, type FakeGh } from "@piomio/testkit";
@@ -234,6 +234,188 @@ describe("a project task through its workflow (integration)", () => {
     // The gate opened only after the rework's own turn: its answer is the last one.
     expect(Date.parse(said.at(-1)!.createdAt), JSON.stringify({ said: said.map((m) => [m.createdAt, m.parts]), code: gate.flow!.jobs.code, seen: [...new Set(seen)] })).toBeLessThanOrEqual(Date.parse(gate.flow!.jobs.code.endedAt!));
     await hub.runner.flows.act(t.id, "finish");
+  }, 60_000);
+
+  it("a workflow that only reads: no branch, no worktree; its node reads the project folder, read-only", async () => {
+    project = hub.projects.saveWorkflow(project.id, { name: "Look", maxRounds: 3, stages: [{ id: "look", nodes: [{ id: "look", kind: "agent", workspace: "read", prompt: "READS?" }] }] });
+    const before = git(site.dir, "worktree", "list").split("\n").length;
+    const branches = git(site.dir, "branch", "--list", "piomio/*");
+    const t = hub.runner.createTask({ agentId: "assistant", title: "Just look", goal: "Look around", background: true, createdBy: "user", projectId: project.id, flow: hub.runner.flows.runFor(project, "Look") as any });
+    const done = await until(() => ["done", "failed", "cancelled", "waiting_input"].includes(task(t.id).status) && task(t.id), "the task to end", 60_000);
+    expect(done.status, JSON.stringify({ e: done.error, f: done.flow?.jobs })).toBe("done");
+    expect(done.worktree).toBeUndefined();
+    expect(done.branch).toBeUndefined();
+    expect(git(site.dir, "worktree", "list").split("\n").length).toBe(before);
+    expect(git(site.dir, "branch", "--list", "piomio/*")).toBe(branches);
+    const child = hub.store.getTask(done.flow!.jobs.look.taskId!)!;
+    expect(child.worktree).toBeUndefined();
+    const said = hub.store.listMessages(child.conversationId, { limit: 50 }).filter((m) => m.role === "assistant").map(textOf).join("\n");
+    expect(said).toContain("told read-only: true");
+    const reads = JSON.parse(/reads (\[.*?\]) \|/.exec(said)![1]) as string[];
+    const writes = JSON.parse(/writes (\[.*?\]) \|/.exec(said)![1]) as string[];
+    // The brain's sandbox (macOS): the project's folder is in what it reads, not in what it writes.
+    if (hub.config.sandboxBrains) expect(reads).toContain(site.dir);
+    expect(writes).not.toContain(site.dir);
+  }, 60_000);
+
+  it("a reading stage cannot commit: it has no worktree", async () => {
+    project = hub.projects.saveWorkflow(project.id, { name: "Look and commit", maxRounds: 3, stages: [{ id: "look", nodes: [{ id: "look", kind: "agent", workspace: "read", prompt: 'CALL project_commit {"message":"x"}' }] }] });
+    const t = hub.runner.createTask({ agentId: "assistant", title: "Look, commit", goal: "Look", background: true, createdBy: "user", projectId: project.id, flow: hub.runner.flows.runFor(project, "Look and commit") as any });
+    const done = await until(() => ["done", "failed", "cancelled", "waiting_input"].includes(task(t.id).status) && task(t.id), "the task to end", 60_000);
+    const child = hub.store.getTask(done.flow!.jobs.look.taskId!)!;
+    const said = hub.store.listMessages(child.conversationId, { limit: 50 }).filter((m) => m.role === "assistant").map(textOf).join("\n");
+    expect(said).toContain("This stage only reads");
+  }, 60_000);
+
+  it("Quick still makes the worktree before the first turn", async () => {
+    const t = hub.runner.createTask({ agentId: "assistant", title: "Quick one", goal: "hello", background: true, createdBy: "user", projectId: project.id, flow: hub.runner.flows.runFor(project, "Quick") as any });
+    const first = await until(() => task(t.id).worktree && task(t.id), "the worktree", 30_000);
+    expect(first.branch).toBeTruthy();
+    await until(() => ["done", "failed", "cancelled", "waiting_input"].includes(task(t.id).status), "the task to end", 60_000);
+  }, 60_000);
+
+  it("the worktree comes with the first stage that writes", async () => {
+    project = hub.projects.saveWorkflow(project.id, { name: "Look then code", maxRounds: 3, stages: [{ id: "look", nodes: [{ id: "look", kind: "agent", workspace: "read", prompt: "LINGER" }] }, { id: "code", nodes: [{ id: "code", kind: "code" }] }] });
+    const t = hub.runner.createTask({ agentId: "assistant", title: "Look then code", goal: "Fix it LINGER", background: true, createdBy: "user", projectId: project.id, flow: hub.runner.flows.runFor(project, "Look then code") as any });
+    const looking = await until(() => task(t.id).flow?.jobs.look?.status === "running" && task(t.id), "the look stage");
+    expect(looking.worktree).toBeUndefined();
+    const coding = await until(() => ["running", "passed"].includes(task(t.id).flow?.jobs.code?.status ?? "") && task(t.id).worktree && task(t.id), "the code stage with a worktree");
+    expect(existsSync(coding.worktree!)).toBe(true);
+    expect(coding.branch).toBeTruthy();
+    expect(coding.flow?.preparing).toBeFalsy();
+    const done = await until(() => ["done", "failed", "cancelled", "waiting_input"].includes(task(t.id).status) && task(t.id), "the task to end", 60_000);
+    expect(done.status, JSON.stringify({ e: done.error, q: done.question, f: done.flow?.jobs })).toBe("done");
+  }, 60_000);
+
+  it("a review after stages that only read: nothing changed, it passes without a worktree", async () => {
+    project = hub.projects.saveWorkflow(project.id, { name: "Look then review", maxRounds: 3, stages: [{ id: "look", nodes: [{ id: "look", kind: "agent", workspace: "read" }] }, { id: "check", nodes: [{ id: "check", kind: "review" }] }] });
+    const t = hub.runner.createTask({ agentId: "assistant", title: "Look, review", goal: "Look", background: true, createdBy: "user", projectId: project.id, flow: hub.runner.flows.runFor(project, "Look then review") as any });
+    const done = await until(() => ["done", "failed", "cancelled", "waiting_input"].includes(task(t.id).status) && task(t.id), "the task to end", 60_000);
+    expect(done.status, JSON.stringify({ e: done.error, q: done.question, f: done.flow?.jobs })).toBe("done");
+    expect(done.flow?.jobs.check).toMatchObject({ status: "passed", summary: "Nothing changed to review" });
+    expect(done.flow?.jobs.check?.taskId).toBeUndefined();
+    expect(done.worktree).toBeUndefined();
+  }, 60_000);
+
+  it("a worktree that cannot be made turns the writing stage red and stops the task", async () => {
+    const other = repo();
+    let p2 = await hub.projects.create({ name: "Gone", machine: "local", path: other.dir, agents: ["assistant"] });
+    p2 = hub.projects.saveWorkflow(p2.id, { name: "Look then code", maxRounds: 3, stages: [{ id: "look", nodes: [{ id: "look", kind: "agent", workspace: "read", prompt: "LINGER" }] }, { id: "code", nodes: [{ id: "code", kind: "code" }] }] });
+    const t = hub.runner.createTask({ agentId: "assistant", title: "Doomed", goal: "Fix it", background: true, createdBy: "user", projectId: p2.id, flow: hub.runner.flows.runFor(p2, "Look then code") as any });
+    await until(() => task(t.id).flow?.jobs.look?.status === "running", "the look stage");
+    renameSync(other.dir, `${other.dir}-moved`);
+    const stopped = await until(() => task(t.id).flow?.stopped && task(t.id), "the task to stop", 60_000);
+    expect(stopped.flow?.jobs.code?.status).toBe("failed");
+    expect(stopped.flow?.jobs.code?.summary).toBeTruthy();
+    expect(stopped.flow?.preparing).toBeFalsy();
+    expect(stopped.status).toBe("waiting_input");
+    expect(stopped.worktree).toBeUndefined();
+    await hub.runner.cancelTask(t.id);
+  }, 60_000);
+
+  it("a restart while the worktree was being made: the hub makes it and the stage goes on", async () => {
+    project = hub.projects.saveWorkflow(project.id, { name: "Look then code", maxRounds: 3, stages: [{ id: "look", nodes: [{ id: "look", kind: "agent", workspace: "read" }] }, { id: "code", nodes: [{ id: "code", kind: "code" }] }] });
+    const run = hub.runner.flows.runFor(project, "Look then code") as WorkflowRun;
+    const at = new Date().toISOString();
+    const flow: WorkflowRun = { ...run, at: 1, preparing: true, jobs: { look: { status: "passed", attempts: 1, startedAt: at, endedAt: at, summary: "looked" }, code: { status: "running", attempts: 1, startedAt: at, summary: "Preparing the task's worktree" } } };
+    const t = hub.store.createTask({ agentId: "assistant", title: "Restarted", goal: "Fix it", background: true, createdBy: "user", projectId: project.id, flow, status: "running" });
+    expect(hub.runner.flows.owns(task(t.id))).toBe(true);
+    hub.runner.flows.resume();
+    const going = await until(() => task(t.id).worktree && !task(t.id).flow?.preparing && task(t.id), "the worktree");
+    expect(existsSync(going.worktree!)).toBe(true);
+    const done = await until(() => ["done", "failed", "cancelled", "waiting_input"].includes(task(t.id).status) && task(t.id), "the task to end", 60_000);
+    expect(done.status, JSON.stringify({ e: done.error, q: done.question, f: done.flow?.jobs })).toBe("done");
+  }, 60_000);
+
+  it("a reading task ends cleanly without a worktree: cancelled, or finished by the person", async () => {
+    project = hub.projects.saveWorkflow(project.id, { name: "Long look", maxRounds: 3, stages: [{ id: "look", nodes: [{ id: "look", kind: "agent", workspace: "read", prompt: "LINGER" }] }] });
+    const a = hub.runner.createTask({ agentId: "assistant", title: "Look A", goal: "Look", background: true, createdBy: "user", projectId: project.id, flow: hub.runner.flows.runFor(project, "Long look") as any });
+    await until(() => task(a.id).flow?.jobs.look?.status === "running", "A's look stage");
+    await hub.runner.cancelTask(a.id);
+    expect(task(a.id)).toMatchObject({ status: "cancelled" });
+    expect(task(a.id).error).toBeUndefined();
+    const b = hub.runner.createTask({ agentId: "assistant", title: "Look B", goal: "Look", background: true, createdBy: "user", projectId: project.id, flow: hub.runner.flows.runFor(project, "Long look") as any });
+    await until(() => task(b.id).flow?.jobs.look?.status === "running", "B's look stage");
+    await hub.runner.flows.act(b.id, "finish");
+    const done = await until(() => task(b.id).status === "done" && task(b.id), "B to be done");
+    expect(done.worktree).toBeUndefined();
+  }, 60_000);
+
+  it("a word from the person while the worktree is made: it does not pass the code node, and the coder works in the worktree, told of the setup", async () => {
+    const other = repo();
+    let p = await hub.projects.create({ name: "Words", machine: "local", path: other.dir, agents: ["assistant"] });
+    p = hub.projects.update(p.id, { setup: ["sleep 2 && echo setup-ran-here"] });
+    p = hub.projects.approveSetup(p.id);
+    p = hub.projects.saveWorkflow(p.id, { name: "Look then code", maxRounds: 3, stages: [{ id: "look", nodes: [{ id: "look", kind: "agent", workspace: "read" }] }, { id: "code", nodes: [{ id: "code", kind: "code" }] }] });
+    const t = hub.runner.createTask({ agentId: "assistant", title: "Words meanwhile", goal: "Fix it READS?", background: true, createdBy: "user", projectId: p.id, flow: hub.runner.flows.runFor(p, "Look then code") as any });
+    await until(() => task(t.id).flow?.preparing, "the worktree being made");
+    await hub.runner.userMessage(t.conversationId, "How is it going? READS?");
+    const done = await until(() => ["done", "failed", "cancelled", "waiting_input"].includes(task(t.id).status) && task(t.id), "the task to end", 60_000);
+    expect(done.status, JSON.stringify({ e: done.error, q: done.question, f: done.flow?.jobs })).toBe("done");
+    const said = hub.store.listMessages(t.conversationId, { limit: 200 });
+    const answers = said.filter((m) => m.role === "assistant").map(textOf);
+    expect(answers.some((a) => a.includes(`works in ${done.worktree} |`) && a.includes("told read-only: false")), JSON.stringify(answers)).toBe(true);
+    expect(said.some((m) => m.role === "system" && textOf(m).includes("setup-ran-here") && textOf(m).includes("stage 2 of 2")), JSON.stringify(said.filter((m) => m.role === "system").map((m) => textOf(m).slice(0, 300)))).toBe(true);
+  }, 60_000);
+
+  it("a word still being answered when the worktree is ready: its end does not pass the code node", async () => {
+    const other = repo();
+    let p = await hub.projects.create({ name: "Long word", machine: "local", path: other.dir, agents: ["assistant"] });
+    p = hub.projects.update(p.id, { setup: ["sleep 1"] });
+    p = hub.projects.approveSetup(p.id);
+    p = hub.projects.saveWorkflow(p.id, { name: "Look then code", maxRounds: 3, stages: [{ id: "look", nodes: [{ id: "look", kind: "agent", workspace: "read" }] }, { id: "code", nodes: [{ id: "code", kind: "code" }] }] });
+    const t = hub.runner.createTask({ agentId: "assistant", title: "Long word meanwhile", goal: "Fix it READS?", background: true, createdBy: "user", projectId: p.id, flow: hub.runner.flows.runFor(p, "Look then code") as any });
+    await until(() => task(t.id).flow?.preparing, "the worktree being made");
+    await hub.runner.userMessage(t.conversationId, "Tell me something long SLOW");
+    const done = await until(() => ["done", "failed", "cancelled", "waiting_input"].includes(task(t.id).status) && task(t.id), "the task to end", 60_000);
+    expect(done.status, JSON.stringify({ e: done.error, q: done.question, f: done.flow?.jobs })).toBe("done");
+    expect(done.flow?.jobs.code?.summary ?? "").toContain(`works in ${done.worktree} |`);
+  }, 60_000);
+
+  it("a restart after the worktree was kept but before the task's reading sessions ended: the coder does not resume one", async () => {
+    project = hub.projects.saveWorkflow(project.id, { name: "Look then code", maxRounds: 3, stages: [{ id: "look", nodes: [{ id: "look", kind: "agent", workspace: "read" }] }, { id: "code", nodes: [{ id: "code", kind: "code" }] }] });
+    const run = hub.runner.flows.runFor(project, "Look then code") as WorkflowRun;
+    const at = new Date().toISOString();
+    const flow: WorkflowRun = { ...run, at: 1, preparing: true, jobs: { look: { status: "passed", attempts: 1, startedAt: at, endedAt: at }, code: { status: "running", attempts: 1, startedAt: at } } };
+    const t = hub.store.createTask({ agentId: "assistant", title: "Kept, not moved", goal: "Fix it READS?", background: true, createdBy: "user", projectId: project.id, flow, status: "running" });
+    const made = await hub.projects.prepareWorktree(task(t.id), project);
+    hub.store.updateTask(t.id, { worktree: made.worktree, branch: made.branch });
+    const old = hub.store.createSession({ conversationId: t.conversationId, taskId: t.id, agentId: "assistant", brainRef: "fake@local", background: true }).row.id;
+    hub.store.updateSession(old, { resumeToken: "old-reading-token" });
+    hub.runner.flows.resume();
+    const done = await until(() => ["done", "failed", "cancelled", "waiting_input"].includes(task(t.id).status) && task(t.id), "the task to end", 60_000);
+    expect(done.status, JSON.stringify({ e: done.error, q: done.question, f: done.flow?.jobs })).toBe("done");
+    const answers = hub.store.listMessages(t.conversationId, { limit: 50 }).filter((m) => m.role === "assistant").map(textOf).join("\n");
+    expect(answers).toContain(`works in ${made.worktree} |`);
+    expect(answers).not.toContain("resumed: old-reading-token");
+  }, 60_000);
+
+  it("a restart after the worktree was made but before the task kept it: the same worktree is taken, the stage goes on", async () => {
+    project = hub.projects.saveWorkflow(project.id, { name: "Look then code", maxRounds: 3, stages: [{ id: "look", nodes: [{ id: "look", kind: "agent", workspace: "read" }] }, { id: "code", nodes: [{ id: "code", kind: "code" }] }] });
+    const run = hub.runner.flows.runFor(project, "Look then code") as WorkflowRun;
+    const at = new Date().toISOString();
+    const flow: WorkflowRun = { ...run, at: 1, preparing: true, jobs: { look: { status: "passed", attempts: 1, startedAt: at, endedAt: at }, code: { status: "running", attempts: 1, startedAt: at } } };
+    const t = hub.store.createTask({ agentId: "assistant", title: "Made twice", goal: "Fix it", background: true, createdBy: "user", projectId: project.id, flow, status: "running" });
+    const made = await hub.projects.prepareWorktree(task(t.id), project);
+    hub.runner.flows.resume();
+    const done = await until(() => ["done", "failed", "cancelled", "waiting_input"].includes(task(t.id).status) && task(t.id), "the task to end", 60_000);
+    expect(done.status, JSON.stringify({ e: done.error, q: done.question, f: done.flow?.jobs })).toBe("done");
+    expect(done.worktree).toBe(made.worktree);
+  }, 60_000);
+
+  it("a node skipped while the worktree is made: the next stage that writes still gets it", async () => {
+    const other = repo();
+    let p = await hub.projects.create({ name: "Skips", machine: "local", path: other.dir, agents: ["assistant"] });
+    p = hub.projects.update(p.id, { setup: ["sleep 2"] });
+    p = hub.projects.approveSetup(p.id);
+    p = hub.projects.saveWorkflow(p.id, { name: "Look, build, code", maxRounds: 3, stages: [{ id: "look", nodes: [{ id: "look", kind: "agent", workspace: "read" }] }, { id: "build", nodes: [{ id: "build", kind: "run", commands: ["echo hi"] }] }, { id: "code", nodes: [{ id: "code", kind: "code" }] }] });
+    const t = hub.runner.createTask({ agentId: "assistant", title: "Skip it", goal: "Fix it", background: true, createdBy: "user", projectId: p.id, flow: hub.runner.flows.runFor(p, "Look, build, code") as any });
+    await until(() => task(t.id).flow?.preparing && task(t.id).flow?.at === 1, "the build stage waiting for the worktree");
+    await hub.runner.flows.act(t.id, "skip", { node: "build" });
+    const done = await until(() => ["done", "failed", "cancelled", "waiting_input"].includes(task(t.id).status) && task(t.id), "the task to end", 60_000);
+    expect(done.status, JSON.stringify({ e: done.error, q: done.question, f: done.flow?.jobs })).toBe("done");
+    expect(done.flow?.jobs.code?.status).toBe("passed");
+    expect(existsSync(done.worktree!)).toBe(true);
   }, 60_000);
 
   it("a task without a workflow takes no flow actions and no verdicts", async () => {

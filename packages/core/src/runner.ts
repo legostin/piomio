@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { isAbsolute, join, relative, sep } from "node:path";
 import type { AgentDef, Approval, BrainEvent, BrainSessionOptions, ImageItem, BrainTurn, Conversation, Machine, Message, MessagePart, Project, OutboundMedia, OutboundMessage, SecretRequest, Task, TaskStatus, ThinkingChoice, ToolResult, WorkKind, WorkRule } from "@piomio/shared";
-import { replyText, replyContext, bound, brainSpeed, brainsFor, expandBrains, formatBrainRef, goalLimit, GOAL_ROUNDS, newId, nowIso, onMachine, onMachines, parseBrainRef, resolveThinking, RpcCodes, RpcError, sameBrain, taskThinking, thinkingFor, truncate, UNRESTRICTED_PROFILE, workKind } from "@piomio/shared";
+import { replyText, replyContext, bound, brainSpeed, brainsFor, expandBrains, formatBrainRef, goalLimit, GOAL_ROUNDS, newId, nowIso, onMachine, onMachines, parseBrainRef, resolveThinking, RpcCodes, RpcError, sameBrain, stageNeedsWorktree, taskThinking, thinkingFor, truncate, UNRESTRICTED_PROFILE, workKind } from "@piomio/shared";
 import { cardBrief, cardCaption } from "./cards.ts";
 import { MAX_SYNC_FILE_BYTES } from "@piomio/replica";
 import { confinement } from "./native-permissions.ts";
@@ -421,6 +421,7 @@ export class SessionRunner {
           ...(parent.tainted ? { tainted: true } : {}),
         }),
       cancelTask: (id) => void this.cancelTask(id),
+      prepareWorkspace: (task) => this.prepareFlowWorkspace(task),
       reportDone: (task) => this.reportTaskDone(task),
       notifyStopped: async (task, question) =>
         void await this.d.notifier.notify({ level: "notify", title: t("workflow.stoppedTitle", { title: task.title }), body: question, agentId: task.agentId, taskId: task.id }),
@@ -1277,6 +1278,60 @@ export class SessionRunner {
     return here ? p : undefined;
   }
 
+  /**
+   * A project task's branch and worktree on the project's computer, then its setup (its output for the agent). Throws
+   * when they cannot be made.
+   */
+  private async makeWorkspace(task: Task): Promise<{ made: Pick<Task, "branch" | "worktree" | "repos">; setupNote?: string }> {
+    const projects = this.d.projects?.();
+    const project = task.projectId ? projects?.get(task.projectId) : undefined;
+    if (!projects || !project) throw new LocalizedError("projects.notFound");
+    projects.assertActive(project);
+    // A project of many repositories as its folder is now: a repository added since joins this task.
+    const w = await projects.prepareWorktree(task, await projects.refreshRepos(project));
+    // A project of many repositories: the ones the task has a worktree of (its later steps go by these).
+    const made = { branch: w.branch, worktree: w.worktree, ...(w.repos ? { repos: w.repos } : {}) };
+    this.d.store.updateTask(task.id, made);
+    // The project's computer cannot run the setup at all: the person reads why, and what to change there.
+    if (w.setupProblem) this.d.store.addMessage({ conversationId: task.conversationId, role: "system", parts: [{ type: "error", message: w.setupProblem }], status: "complete", taskId: task.id });
+    return { made, ...(w.setupOutput ? { setupNote: w.setupOutput } : {}) };
+  }
+
+  /**
+   * A workflow's first stage that writes: the task's worktree now (kept already when the hub stopped halfway), and its
+   * setup's note for whoever works in it first. The task's sessions so far worked in its own folder with the project's
+   * read only: they end, after a turn of theirs still going (whose end is then not the coder's), so its next turn opens
+   * afresh in the worktree, with the recap when it talked already.
+   */
+  private async prepareFlowWorkspace(task: Task): Promise<{ task: Task; setupNote?: string }> {
+    const kept = this.d.store.getTask(task.id)?.worktree;
+    const w = kept ? undefined : await this.makeWorkspace(task);
+    const now = this.d.store.getTask(task.id);
+    // Ended while it was made: that worktree goes too.
+    if (!now || !["running", "waiting_input", "waiting_approval", "queued", "paused"].includes(now.status)) {
+      if (w) void this.dropWorktree({ ...task, ...w.made });
+      throw new Error("the task ended while its worktree was made");
+    }
+    await this.enqueue(task.conversationId, async () => {
+      const rows = this.d.store.db.prepare("select id from sessions where conversation_id = ? and status != 'closed'").all(task.conversationId) as Array<{ id: string }>;
+      for (const row of rows) {
+        this.d.store.updateSession(row.id, { resumeToken: null });
+        await this.closeLive(row.id);
+      }
+    });
+    return { task: this.d.store.getTask(task.id) ?? now, ...(w?.setupNote ? { setupNote: w.setupNote } : {}) };
+  }
+
+  /** A project task (or a node of one) with no worktree, when the project's own folder is where the session's brain runs. */
+  private readingProjectOf(task: Task | undefined, brainMachine: string) {
+    if (!task?.projectId || task.worktree) return undefined;
+    const projects = this.d.projects?.();
+    const p = projects?.get(task.projectId);
+    if (!projects || !p) return undefined;
+    const here = brainMachine === "local" ? projects.isLocal({ machine: p.machine }) : (this.d.canonicalMachine?.(brainMachine) ?? brainMachine) === p.machine;
+    return here ? p : undefined;
+  }
+
   /** A project task's worktree on a paired computer as the node knows it: under its workspaces root. */
   private nodeWorkspace(task: Task, p: Project): string {
     const at = this.placeOf(task, p);
@@ -1518,29 +1573,31 @@ export class SessionRunner {
     for (const ref of taskBrains(pool, agent, fresh, this.here(), this.d.canonicalMachine)) this.d.brains.invalidate(ref);
     this.d.store.updateTask(fresh.id, { status: "running", resumeAt: undefined, error: undefined, ...(this.waitingSlot.delete(fresh.id) ? { progress: undefined } : {}) });
     // A project's task: its branch and worktree on the project's computer before its first turn, then the setup.
+    // A workflow whose first stage only reads starts without them: the worktree comes with the first stage that writes.
+    // A workflow's node task never makes its own: it works in its task's.
     let setupNote: string | undefined;
-    if (fresh.projectId && !fresh.worktree) {
+    if (fresh.projectId && !fresh.worktree && fresh.kind !== "stage") {
       const projects = this.d.projects?.();
       const project = projects?.get(fresh.projectId);
       try {
         if (!projects || !project) throw new LocalizedError("projects.notFound");
         projects.assertActive(project);
-        // A project of many repositories as its folder is now: a repository added since joins this task.
-        const w = await projects.prepareWorktree(fresh, await projects.refreshRepos(project));
-        // A project of many repositories: the ones the task has a worktree of (its later steps go by these).
-        const made = { branch: w.branch, worktree: w.worktree, ...(w.repos ? { repos: w.repos } : {}) };
-        Object.assign(fresh, made);
-        this.d.store.updateTask(fresh.id, made);
-        setupNote = w.setupOutput;
-        // The project's computer cannot run the setup at all: the person reads why, and what to change there.
-        if (w.setupProblem) this.d.store.addMessage({ conversationId: fresh.conversationId, role: "system", parts: [{ type: "error", message: w.setupProblem }], status: "complete", taskId: fresh.id });
+      } catch (e) {
+        this.d.store.updateTask(fresh.id, { status: "failed", error: (e as Error).message });
+        return;
+      }
+      const stage = fresh.flow?.stages[fresh.flow.at];
+      if (!stage || stageNeedsWorktree(stage, (n) => projects.nodeMachine(project, n.machine) !== project.machine)) try {
+        const w = await this.makeWorkspace(fresh);
+        Object.assign(fresh, w.made);
+        setupNote = w.setupNote;
       } catch (e) {
         this.d.store.updateTask(fresh.id, { status: "failed", error: (e as Error).message });
         return;
       }
       // Cancelled while its worktree was made: that worktree goes too.
       if (this.d.store.getTask(fresh.id)?.status !== "running") {
-        void this.dropWorktree({ ...fresh });
+        if (fresh.worktree) void this.dropWorktree({ ...fresh });
         return;
       }
     }
@@ -2818,6 +2875,8 @@ export class SessionRunner {
     // A project's task works in its worktree on the project's computer (the node's key for it there); the rest in
     // their own folders.
     const project = this.projectOf(task, ref.machineId);
+    // A project task (or a node of one) at a stage that only reads: no worktree, the project's folder as it is, read only.
+    const reading = project ? undefined : this.readingProjectOf(task, ref.machineId);
     const workspace = project
       ? local ? this.placeOf(task!, project).worktree : this.nodeWorkspace(task!, project)
       : local ? this.workspacePath(row) : `${agent.id}/${this.workspaceKey(row)}`;
@@ -2831,7 +2890,8 @@ export class SessionRunner {
     if (skillsDir) this.d.skills.materialize(skillsDir, skills);
 
     // The agent's project folders on this computer open in its sandbox; the prompt names them and the ones elsewhere.
-    const folders = foldersOn(agent.folders, ref.machineId, this.here());
+    const projectFolder = reading ? [{ name: reading.name, path: reading.path, machine: reading.machine, access: "read" as const, note: "the project's folder as it is now: read only" }] : [];
+    const folders = foldersOn([...projectFolder, ...(agent.folders ?? [])], ref.machineId, this.here());
     const folderPaths = local ? localFolders(folders, { dataDir: this.d.config.dataDir }) : { read: [], write: [] };
     // In a worktree the agent still reads its own folder (attachments, downloads, earlier work).
     if (local && project) folderPaths.read.push(this.workspacePath(row));
@@ -2866,7 +2926,7 @@ export class SessionRunner {
       group: conv.kind === "group" ? { title: conv.title, members: this.groupMembers(conv) } : undefined,
       dispatch,
       ...(dispatch ? { projects: this.projectList() } : {}),
-      ...(project ? { project: this.projectPrompt(project, task!) } : {}),
+      ...(project ? { project: this.projectPrompt(project, task!) } : reading ? { project: { ...this.projectPrompt(reading, task!), worktree: reading.path, reading: true as const } } : {}),
       thread: task?.kind === "message" ? this.threadSender(task) : undefined,
       making: conv.kind === "setup" && conv.purpose ? { purpose: conv.purpose, ...(conv.entity ? { entity: conv.entity } : {}) } : undefined,
       thinking: { brain: this.d.brains.list().find((b) => b.ref === formatBrainRef(ref))?.label ?? formatBrainRef(ref), kind, ...thinking },

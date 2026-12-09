@@ -10,6 +10,7 @@ import type { AgentDef, Message, Task } from "@piomio/shared";
 import { Hub, loadConfig } from "../src/index.ts";
 import { createCoreCall } from "../src/core-call.ts";
 import { buildSystemPrompt } from "../src/prompt.ts";
+import { WORKFLOW_GUIDE } from "../src/projects/draft.ts";
 import { taskResult } from "../src/runner.ts";
 
 const fixtures = join(import.meta.dirname, "fixtures");
@@ -375,5 +376,25 @@ describe("agents as entry points (integration)", () => {
     expect(buildSystemPrompt({ ...base, nativeSkills: true, task })).toMatch(/in a task, in the task's own folder\. Never put it on the Desktop/);
     // A brain without files of its own (the API) has nothing to place.
     expect(buildSystemPrompt({ ...base, nativeSkills: false, task })).not.toContain("on the Desktop");
+  });
+
+  it("work that only reads goes through stages that only read: no branch, no worktree", () => {
+    expect(WORKFLOW_GUIDE).toContain('workspace: "read"');
+    expect(WORKFLOW_GUIDE).toContain("gets no worktree");
+    const agent = { id: "assistant", name: "Owl", description: "", brains: [], initiative: 1, tools: ["*"], skills: [], policyProfile: "default", budget: { backgroundRunsPerDay: 5 }, prompt: "", source: "builtin" } as AgentDef;
+    const dialog = buildSystemPrompt({
+      agent,
+      timezone: "UTC",
+      language: "en",
+      consoleUrl: "http://x",
+      background: false,
+      skills: [],
+      nativeSkills: false,
+      appended: [],
+      dispatch: { team: [{ id: "assistant", name: "Owl", description: "Helps", where: ["MacBook"] }], computers: [{ id: "local", name: "MacBook", online: true }] },
+      projects: [{ name: "Site", computer: "MacBook", base: "main" }],
+    });
+    expect(dialog).toContain("A task that only reads (research, a question about the code, a plan) goes through a workflow whose stages only read");
+    expect(dialog).toContain("it then gets no branch or worktree");
   });
 });

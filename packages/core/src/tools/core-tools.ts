@@ -398,7 +398,7 @@ export function registerCoreTools(d: CoreToolDeps): void {
           model: { type: "string", description: "Only when the user named an exact model for this task (\"do it on Opus\"): its id or name. The hub finds the brain that has it; it wins over depth." },
           effort: { type: "string", enum: EFFORT_SCALE, description: "Only when the user said how long to think on this task (\"high effort\"); it wins over depth's effort." },
           project: { type: "string", description: "A project's name or id (see project_list): the task works on its own branch in its own git worktree of that repository, in parallel with the project's other tasks, and goes through the project's workflow." },
-          workflow: { type: "string", description: "With project: the workflow's name or id (see project_list); default: the project's default." },
+          workflow: { type: "string", description: "With project: the workflow's name or id (see project_list); default: the project's default. Stages of the task's own (when no saved workflow fits): project_task_create's `stages`." },
           quick: {
             type: "boolean",
             description:

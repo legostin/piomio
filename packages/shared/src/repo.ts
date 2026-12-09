@@ -132,8 +132,11 @@ export async function repoScan(path: string, o: { depth?: number; max?: number }
 export async function worktreeAdd(o: { repo: string; path: string; branch: string; base: string }): Promise<void> {
   safeRef(o.branch);
   safeRef(o.base);
+  // Made already by a try the hub's stop cut off (the task never kept it): this task's own worktree and branch, taken.
+  if (existsSync(join(o.path, ".git"))) return;
   mkdirSync(dirname(o.path), { recursive: true });
-  await git(o.repo, ["worktree", "add", "--quiet", "-b", o.branch, o.path, o.base]);
+  const has = (await git(o.repo, ["rev-parse", "--verify", "--quiet", `refs/heads/${o.branch}`], { ok: [1] })).code === 0;
+  await git(o.repo, has ? ["worktree", "add", "--quiet", o.path, o.branch] : ["worktree", "add", "--quiet", "-b", o.branch, o.path, o.base]);
 }
 
 /**

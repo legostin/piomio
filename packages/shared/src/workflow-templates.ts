@@ -63,6 +63,7 @@ export function workflowTemplate(id: WorkflowTemplateId, c: TemplateContext): Wo
           {
             id: "research",
             kind: "agent",
+            workspace: "read",
             ...(coder ? { thinking: coder } : {}),
             prompt: "Investigate and report: read the code, run what helps, and end with findings and a recommendation. Change no files.",
           },
