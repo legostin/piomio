@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { ReviewItem } from "@piomio/shared";
-import { evidenceChip, nextItem, reviewKey } from "./review";
+import type { Review, ReviewItem } from "@piomio/shared";
+import { answeredLine, evidenceChip, nextItem, reviewKey } from "./review";
 
 const items: ReviewItem[] = ["i1", "i2", "i3"].map((id) => ({ id, title: id, evidence: [] }));
 const key = (k: string, o: { meta?: boolean; ctrl?: boolean; target?: unknown } = {}) => ({ key: k, metaKey: !!o.meta, ctrlKey: !!o.ctrl, target: o.target ?? null }) as unknown as KeyboardEvent;
@@ -44,5 +44,15 @@ describe("evidence chips", () => {
     expect(evidenceChip({ kind: "link", url: "https://example.com/x", label: "Spec" }).label).toBe("Spec");
     expect(evidenceChip({ kind: "link", url: "https://example.com/x" }).label).toBe("example.com");
     for (const e of [{ kind: "commits" }, { kind: "ci" }, { kind: "pr" }, { kind: "note", text: "n" }, { kind: "attachment", id: "a/b.md" }, { kind: "file", path: "f.ts" }] as const) expect(evidenceChip(e).icon).toBeTruthy();
+  });
+});
+
+describe("how an answered review says it was answered", () => {
+  const r = (status: Review["status"], by?: string) => ({ status, ...(by ? { by } : {}) }) as Review;
+  it("names who answered it", () => {
+    expect(answeredLine(r("accepted", "user"))).toBe("Accepted by you");
+    expect(answeredLine(r("sent_back", "agent:assistant"), () => "Ada")).toBe("Sent back by Ada");
+    expect(answeredLine(r("replaced"))).toBe("Replaced by the agent's own review");
+    expect(answeredLine(r("open"))).toBeUndefined();
   });
 });

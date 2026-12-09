@@ -1,6 +1,6 @@
 // The review page's pure helpers: moving between items, its keys, and what an evidence chip says.
 
-import type { EvidenceRef, ReviewItem } from "@piomio/shared";
+import type { EvidenceRef, Review, ReviewItem } from "@piomio/shared";
 import { t } from "../i18n";
 
 /** The item after (1) or before (-1) `current`, stopping at the ends; the first one when none is current. */
@@ -58,4 +58,13 @@ export function evidenceChip(e: EvidenceRef): { icon: string; label: string } {
     case "note":
       return { icon: "sticky-note", label: t("review.ev.note") };
   }
+  return { icon: "file", label: "" };
+}
+
+/** How an answered review was answered and by whom ("Accepted by you"); nothing while it is open. */
+export function answeredLine(r: Pick<Review, "status" | "by">, agentName: (id: string) => string = (id) => id): string | undefined {
+  if (r.status === "open") return undefined;
+  if (r.status === "replaced") return t("review.answered.replaced");
+  const who = !r.by || r.by === "user" ? t("review.who.you") : r.by.startsWith("agent:") ? agentName(r.by.slice(6)) : r.by;
+  return t(r.status === "accepted" ? "review.answered.accepted" : "review.answered.sent_back", { who });
 }

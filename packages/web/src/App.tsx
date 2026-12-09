@@ -170,6 +170,7 @@ function Routes() {
       <Route path="/tasks/:id">{(params) => <TaskDetailPage id={params.id} />}</Route>
       <Route path="/projects">{() => <ProjectsHome />}</Route>
       <Route path="/projects/:id">{(params) => <ProjectPage key={params.id} id={params.id} />}</Route>
+      <Route path="/projects/:id/:taskId/review/:reviewId?">{(params) => <ProjectTaskPage projectId={params.id} taskId={params.taskId} review={params.reviewId ?? true} />}</Route>
       <Route path="/projects/:id/:taskId">{(params) => <ProjectTaskPage projectId={params.id} taskId={params.taskId} />}</Route>
       <Route path="/channels/:id">{(params) => <ChannelPage key={params.id} id={params.id} />}</Route>
       <Route>

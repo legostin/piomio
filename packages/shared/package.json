@@ -28,6 +28,7 @@
     "./forges": "./src/forges/index.ts",
     "./workflows": "./src/workflows.ts",
     "./reviews": "./src/reviews.ts",
+    "./reviews": "./src/reviews.ts",
     "./workflow-templates": "./src/workflow-templates.ts",
     "./folders": "./src/folders.ts",
     "./keep-awake": "./src/keep-awake.ts"

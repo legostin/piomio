@@ -1,8 +1,8 @@
 // A project task: its title, branch and state, its way through the project's workflow (a strip of live dots, each
 // node opening its panel) and, as the main way to talk to it, its chat. Finish and Cancel are in the header's menu.
 
-import { useEffect, useState } from "react";
-import { Link } from "wouter";
+import { useEffect, useMemo, useState } from "react";
+import { Link, useLocation } from "wouter";
 import { ArrowLeft, CircleStop, Flag, GitBranch } from "lucide-react";
 import { useStore } from "../../lib/store";
 import { errorText } from "../../lib/api";
@@ -11,6 +11,7 @@ import type { MenuAnchor } from "../../lib/menu";
 import { reconnected } from "../../state/app";
 import { loadProject, projectView } from "../../state/projects";
 import { cancelTask, flowAction } from "../../state/workflows";
+import { loadReviews, reviewHref, reviewsByTask } from "../../state/reviews";
 import { toast } from "../../state/toast";
 import { Badge, Button, EmptyState, ErrorNote, Loading, Modal } from "../../components/ui";
 import { ContextMenu, type MenuItem } from "../../components/ContextMenu";
@@ -18,10 +19,21 @@ import { TopBar } from "../../components/Layout";
 import { ChatView } from "../chat/ChatView";
 import { MoreButton } from "../chat/AgentMenu";
 import { FlowStrip, NodePanel, useFlowSelection } from "./workflows/FlowPanel";
+import { stageLabel } from "./workflows/kinds";
+import { ReviewPage } from "./review/ReviewPage";
+import { findNode } from "@piomio/shared/workflows";
+import type { Review } from "@piomio/shared";
 import { t } from "../../i18n";
 
-export function ProjectTaskPage({ projectId, taskId }: { projectId: string; taskId: string }) {
+export function ProjectTaskPage({ projectId, taskId, review }: { projectId: string; taskId: string; review?: string | true }) {
   const view = useStore(projectView);
+  const allReviews = useStore(reviewsByTask);
+  const [, navigate] = useLocation();
+  useEffect(() => {
+    void loadReviews(taskId).catch(() => {});
+    const off = reconnected.on(() => void loadReviews(taskId).catch(() => {}));
+    return off;
+  }, [taskId]);
   const [error, setError] = useState<string>();
   const [menu, setMenu] = useState<MenuAnchor>();
   const [confirmCancel, setConfirmCancel] = useState(false);
@@ -39,6 +51,13 @@ export function ProjectTaskPage({ projectId, taskId }: { projectId: string; task
   const current = view?.project.id === projectId ? view : undefined;
   const task = current?.tasks.find((x) => x.id === taskId);
   const [selected, select] = useFlowSelection(task);
+  // A facts page the agent's own review took the place of is not a round of its own.
+  const reviews = useMemo(() => (allReviews[taskId] ?? []).filter((r) => r.status !== "replaced").sort((a, b) => a.createdAt.localeCompare(b.createdAt)), [allReviews, taskId]);
+  const open = [...reviews].reverse().find((r) => r.status === "open");
+  // The tab: the address says Review, else the person's pick, else Review while one waits for them.
+  const [picked, pick] = useState<"work" | "review">();
+  const tab = review ? "review" : (picked ?? (open ? "review" : "work"));
+  const shown: Review | undefined = typeof review === "string" ? reviews.find((r) => r.id === review) : (open ?? reviews.at(-1));
   if (error && !current) return <ErrorNote onRetry={() => void loadProject(projectId).catch((e) => setError(errorText(e)))}>{error}</ErrorNote>;
   if (!current) return <Loading />;
   if (!task) return <EmptyState icon="list-todo" title={t("task.notFound")} />;
@@ -89,7 +108,46 @@ export function ProjectTaskPage({ projectId, taskId }: { projectId: string; task
           </span>
         )}
       </TopBar>
-      {task.flow ? (
+      {reviews.length > 0 && (
+        <div role="tablist" className="flex shrink-0 items-center gap-1 border-b border-hairline px-4 py-1.5">
+          {(["work", "review"] as const).map((k) => (
+            <button
+              key={k}
+              type="button"
+              role="tab"
+              aria-selected={tab === k}
+              onClick={() => {
+                pick(k);
+                if (k === "work" && review) navigate(`/projects/${encodeURIComponent(p.id)}/${encodeURIComponent(task.id)}`);
+                if (k === "review" && !review) navigate(reviewHref(p.id, task.id));
+              }}
+              className={`press rounded-lg px-2.5 py-1 text-[13px] font-medium ${tab === k ? "bg-row-active text-fg" : "text-muted hover:bg-row-hover hover:text-fg"}`}
+            >
+              {t(`review.tab.${k}`)}
+              {k === "review" && open && <span className="ml-1.5 inline-block size-1.5 rounded-full bg-warning align-middle" />}
+            </button>
+          ))}
+          {tab === "review" && reviews.length > 1 && (
+            <span className="ml-auto flex items-center gap-1 text-[12px] text-muted">
+              {t("review.rounds")}
+              {reviews.map((r, i) => (
+                <button
+                  key={r.id}
+                  type="button"
+                  aria-pressed={r.id === shown?.id}
+                  onClick={() => navigate(reviewHref(p.id, task.id, r.id))}
+                  className={`press min-w-6 rounded-md px-1.5 py-0.5 tabular-nums ${r.id === shown?.id ? "bg-row-active text-fg" : "hover:bg-row-hover"}`}
+                >
+                  {i + 1}
+                </button>
+              ))}
+            </span>
+          )}
+        </div>
+      )}
+      {tab === "review" && shown ? (
+        <ReviewPage key={shown.id} review={shown} task={task} where={reviewWhere(task, shown)} />
+      ) : task.flow ? (
         <>
           <FlowStrip project={p} task={task} selected={selected} onSelect={select} />
           {selected ? <NodePanel key={selected} project={p} task={task} nodeId={selected} onSelect={select} /> : null}
@@ -117,4 +175,10 @@ export function ProjectTaskPage({ projectId, taskId }: { projectId: string; task
       </Modal>
     </div>
   );
+}
+
+/** The stage a gate's review belongs to, or the task's end. */
+function reviewWhere(task: { flow?: import("@piomio/shared/workflows").WorkflowRun }, r: Review): string {
+  const found = r.nodeId && task.flow ? findNode(task.flow.stages, r.nodeId) : undefined;
+  return found ? stageLabel(task.flow!.stages[found.stage]) : t("review.end");
 }

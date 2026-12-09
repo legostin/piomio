@@ -51,3 +51,30 @@ export function evidence(reviewId: string, itemId: string, n: number): Promise<E
 export function onReviewEvent(r: Review): void {
   put(r);
 }
+
+export async function getReview(id: string): Promise<Review> {
+  const r = await api.get<Review>(`/api/reviews/${encodeURIComponent(id)}`);
+  put(r);
+  return r;
+}
+
+/** A review as the store has it now (kept current by review.updated). */
+export function findReview(all: Record<string, Review[]>, id: string): Review | undefined {
+  for (const list of Object.values(all)) {
+    const r = list.find((x) => x.id === id);
+    if (r) return r;
+  }
+  return undefined;
+}
+
+/** Accept all: ticks every item not yet accepted, then accepts the review. */
+export async function acceptAll(reviewId: string, note?: string): Promise<Task> {
+  const r = findReview(reviewsByTask.get(), reviewId) ?? (await getReview(reviewId));
+  for (const it of r.items) if (!it.ok) await markItem(r.id, it.id, { ok: true });
+  return acceptReview(r.id, note);
+}
+
+/** Where a review opens: the task's page on its Review tab. */
+export function reviewHref(projectId: string, taskId: string, reviewId?: string): string {
+  return `/projects/${encodeURIComponent(projectId)}/${encodeURIComponent(taskId)}/review${reviewId ? `/${encodeURIComponent(reviewId)}` : ""}`;
+}
