@@ -4,7 +4,16 @@
 
 import type { EvidenceRef, JobStatus, LibraryItem, Review, ReviewInput, Task } from "@piomio/shared";
 import type { Check } from "@piomio/shared/repo-flow";
-import type { Hub } from "../app.ts";
+import type { Store } from "../store.ts";
+import type { LibraryQuery } from "../library.ts";
+import type { Projects } from "./index.ts";
+
+/** What a review's evidence reads: the task, its project's git and forge, the agents' libraries (the Hub has all). */
+export interface EvidenceHub {
+  store: Store;
+  projects: Projects;
+  library(q?: LibraryQuery): { items: LibraryItem[] };
+}
 import { t } from "../i18n.ts";
 import { nodeLabel } from "./workflow.ts";
 
@@ -28,7 +37,7 @@ export type EvidenceContent =
 const LIBRARY_MAX = 500;
 
 /** An item of the agent's library by its id, if it is still there. */
-function libraryItem(hub: Hub, agentId: string, id: string): LibraryItem | undefined {
+function libraryItem(hub: EvidenceHub, agentId: string, id: string): LibraryItem | undefined {
   return hub.library({ agentId, limit: LIBRARY_MAX }).items.find((it) => it.id === id);
 }
 
@@ -39,7 +48,7 @@ const relative = (path: string) => !!path && !path.startsWith("/") && !/^[a-zA-Z
  * flow, an item of the writer's library, a web link. The rest is dropped, each with a line saying why (English: the
  * agent reads it in the tool's result).
  */
-export function checkRefs(hub: Hub, task: Task, writerAgentId: string, items: ReviewInput["items"]): { items: ReviewInput["items"]; dropped: string[] } {
+export function checkRefs(hub: EvidenceHub, task: Task, writerAgentId: string, items: ReviewInput["items"]): { items: ReviewInput["items"]; dropped: string[] } {
   const dropped: string[] = [];
   const p = task.projectId ? hub.projects.get(task.projectId) : undefined;
   const repos = p && task.worktree ? hub.projects.reviewRepos(task, p) : [];
@@ -79,7 +88,7 @@ export function checkRefs(hub: Hub, task: Task, writerAgentId: string, items: Re
 }
 
 /** What one evidence reference of a review shows now, from where it comes. */
-export async function evidenceContent(hub: Hub, review: Review, itemId: string, n: number): Promise<EvidenceContent> {
+export async function evidenceContent(hub: EvidenceHub, review: Review, itemId: string, n: number): Promise<EvidenceContent> {
   const item = review.items.find((i) => i.id === itemId);
   const e = item?.evidence[n];
   if (!e) return { kind: "gone", why: "no such evidence" };
@@ -128,7 +137,7 @@ export async function evidenceContent(hub: Hub, review: Review, itemId: string, 
 }
 
 /** A library item by id in any agent's library (a review made by a stage child of another agent). */
-function findInAny(hub: Hub, id: string): LibraryItem | undefined {
+function findInAny(hub: EvidenceHub, id: string): LibraryItem | undefined {
   return hub.library({ limit: LIBRARY_MAX }).items.find((it) => it.id === id);
 }
 
@@ -136,7 +145,7 @@ function findInAny(hub: Hub, id: string): LibraryItem | undefined {
  * The review the hub builds when no agent sent one: the changes of each repository (diff and commits), each run node of
  * this round, the pull request with its checks; a task with no worktree, its result.
  */
-export async function factsItems(hub: Hub, task: Task): Promise<ReviewInput["items"]> {
+export async function factsItems(hub: EvidenceHub, task: Task): Promise<ReviewInput["items"]> {
   const items: ReviewInput["items"] = [];
   const f = task.flow;
   const p = task.projectId ? hub.projects.get(task.projectId) : undefined;

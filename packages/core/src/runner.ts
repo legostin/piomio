@@ -5,7 +5,8 @@ import { taskBrains, taskPlacement } from "./task-routing.ts";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { isAbsolute, join, relative, sep } from "node:path";
-import type { AgentDef, Approval, BrainEvent, BrainSessionOptions, ImageItem, BrainTurn, Conversation, Machine, Message, MessagePart, Project, OutboundMedia, OutboundMessage, SecretRequest, Task, TaskStatus, ThinkingChoice, ToolResult, WorkKind, WorkRule } from "@piomio/shared";
+import type { LibraryQuery } from "./library.ts";
+import type { AgentDef, Approval, BrainEvent, BrainSessionOptions, ImageItem, BrainTurn, Conversation, LibraryItem, Machine, Message, MessagePart, Project, OutboundMedia, OutboundMessage, SecretRequest, Task, TaskStatus, ThinkingChoice, ToolResult, WorkKind, WorkRule } from "@piomio/shared";
 import { replyText, replyContext, bound, brainSpeed, brainsFor, expandBrains, formatBrainRef, goalLimit, GOAL_ROUNDS, newId, nowIso, onMachine, onMachines, parseBrainRef, resolveThinking, RpcCodes, RpcError, sameBrain, stageNeedsWorktree, taskThinking, thinkingFor, truncate, UNRESTRICTED_PROFILE, workKind } from "@piomio/shared";
 import { cardBrief, cardCaption } from "./cards.ts";
 import { MAX_SYNC_FILE_BYTES } from "@piomio/replica";
@@ -98,6 +99,8 @@ export interface RunnerDeps {
   here?: () => string;
   /** Projects (projects/): a project task works on its own branch in its own worktree on the project's computer. */
   projects?: () => Projects | undefined;
+  /** The agents' libraries (library.ts): what a review's attachments point at. */
+  library?: (q?: LibraryQuery) => { items: LibraryItem[] };
   /** The quick model that says which of the team's work rules a task falls under, before its first run (work-rules.ts). */
   quick?: QuickModel;
   /** The journal of the person's requests (habits/index.ts): told when a dialog's turn is over and when a script ran with no model. */
@@ -420,6 +423,14 @@ export class SessionRunner {
         }),
       cancelTask: (id) => void this.cancelTask(id),
       prepareWorkspace: (task) => this.prepareFlowWorkspace(task),
+      reviews: this.reviews,
+      // The worker's turn that prepares a gate's review: written into its conversation, run after what runs there now.
+      // The gate's question waits until the page is there: the turn's end is the engine's, not a question to the person.
+      reviewTurn: (writer, text) => this.flowTurn(writer.flow ? (this.d.store.updateTask(writer.id, { question: undefined }) ?? writer) : writer, text),
+      evidence: () => {
+        const projects = deps.projects?.();
+        return projects ? { store: deps.store, projects, library: (q) => deps.library?.(q) ?? { items: [] } } : undefined;
+      },
       reportDone: (task) => this.reportTaskDone(task),
       notifyStopped: async (task, question) =>
         void await this.d.notifier.notify({ level: "notify", title: t("workflow.stoppedTitle", { title: task.title }), body: question, agentId: task.agentId, taskId: task.id }),

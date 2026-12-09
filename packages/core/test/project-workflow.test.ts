@@ -229,7 +229,10 @@ describe("a project task through its workflow (integration)", () => {
       seen.push(`${f.jobs.code.status}/${f.jobs.you?.status}`);
       return f.jobs.you?.status === "waiting" && task(t.id);
     }, "the gate", 30_000);
-    const said = hub.store.listMessages(gate.conversationId, { limit: 100 }).filter((m) => m.role === "assistant");
+    // The coder's answers before the gate asked it for the review (that turn comes after the gate opened).
+    const all = hub.store.listMessages(gate.conversationId, { limit: 100 });
+    const asked = all.findIndex((m) => m.role === "system" && m.parts.some((p) => p.type === "text" && p.text.startsWith("[Review]")));
+    const said = (asked < 0 ? all : all.slice(0, asked)).filter((m) => m.role === "assistant");
     expect(said.length).toBeGreaterThanOrEqual(2);
     // The gate opened only after the rework's own turn: its answer is the last one.
     expect(Date.parse(said.at(-1)!.createdAt), JSON.stringify({ said: said.map((m) => [m.createdAt, m.parts]), code: gate.flow!.jobs.code, seen: [...new Set(seen)] })).toBeLessThanOrEqual(Date.parse(gate.flow!.jobs.code.endedAt!));

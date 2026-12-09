@@ -2,7 +2,7 @@
 // setup list asks on a card too), its tasks from any chat, and committing a task's work on its own branch.
 
 import type { FolderCheck, Project, Task, ToolCallContext, ToolDescriptor, ToolResult } from "@piomio/shared";
-import { stageNeedsWorktree } from "@piomio/shared";
+import { cleanReviewInput, stageNeedsWorktree } from "@piomio/shared";
 import type { Hub } from "../app.ts";
 import { hubLocale, tFor } from "../i18n.ts";
 import { LocalizedError } from "../i18n.ts";
@@ -704,6 +704,22 @@ export function registerProjectTools(hub: Hub): void {
       if (!ctx.taskId) return text("workflow_verdict works only inside a node of a project task's workflow.", true);
       if (!["pass", "changes", "fail"].includes(i.verdict)) return text("verdict is pass, changes or fail.", true);
       const r = await hub.runner.flows.verdict(ctx.taskId, i.verdict, typeof i.notes === "string" ? i.notes : "");
+      return text(r.text, !r.ok);
+    },
+  );
+
+  reg(
+    {
+      name: "review_submit",
+      effect: "read",
+      description: "At a gate of a project task's workflow: the page the person checks (summary, doubts, items with evidence).",
+      inputSchema: { type: "object", properties: { summary: { type: "string" }, doubts: { type: "string" }, items: { type: "array" }, answers: { type: "array" } }, required: ["summary", "items"] },
+    },
+    async (i, ctx) => {
+      if (!ctx.taskId) return text("No review is asked of you now.", true);
+      const input = cleanReviewInput(i);
+      if ("error" in input) return text(input.error, true);
+      const r = await hub.runner.flows.submitReview(ctx.taskId, input);
       return text(r.text, !r.ok);
     },
   );
