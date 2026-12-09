@@ -1614,8 +1614,9 @@ export class WorkflowEngine {
       const hub = this.h.evidence();
       const checked = hub ? checkRefs(hub, task, caller.agentId, input.items) : { items: input.items, dropped: [] };
       const review = this.keepReview(task, f, gate?.id, { ...input, items: checked.items }, replaces ? { replaces } : {});
-      const dropped = checked.dropped.length ? `\nDropped evidence (fix and send again only if it matters):\n${checked.dropped.map((d) => `- ${d}`).join("\n")}` : "";
-      return { ok: true, text: `Review kept: ${review.items.length} item(s) for the person to check.${dropped}\nEnd your turn now.` };
+      const n = review.items.length;
+      const dropped = checked.dropped.length ? ` Dropped: ${checked.dropped.join("; ")}.` : "";
+      return { ok: true, text: `Review kept: ${n} ${n === 1 ? "item" : "items"}.${dropped} End your turn now.` };
     });
   }
 

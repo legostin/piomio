@@ -14,7 +14,7 @@ export const WORKFLOW_GUIDE =
   "\"review\": an agent reads the change and calls workflow_verdict pass / changes (back to the coder with notes) / fail — no verdict fails it; " +
   "\"agent\": any agent of the team does any job in words with all its tools (\"deploy to staging and check the form in the browser\", \"tell the team in Telegram what shipped, with the PR link\") — it may call workflow_verdict to fail or send back; " +
   "\"run\": a script — commands in the task's worktree, names from the project's run commands or literal ones (passes when each exits 0); " +
-  "\"gate\": the person approves or sends it back; " +
+  "\"gate\": the person approves or sends it back (a gate opens a review page the worker fills: review_submit); " +
   "\"ship\": delivery — commit what's left, push, open or reuse the PR, wait for CI, merge, as its `ship` options say ({pr, waitCi, merge, method: squash|merge|rebase}; default the whole way with a remote, a local merge without one). " +
   "An agent node that only reads (research, analysis, a plan, a test plan) gets workspace: \"read\": it reads the project's folder and gets no worktree; one that writes (docs, a migration) leaves it out. " +
   "code/review/agent nodes take `agent` (any agent id of the team; default the task's), `thinking` ({brain, model, effort}, e.g. {\"brain\":\"claude-code\",\"model\":\"opus\",\"effort\":\"high\"} or {\"brain\":\"codex\"}) and `prompt` (the job in the person's words); each agent node gets what earlier nodes did. " +
