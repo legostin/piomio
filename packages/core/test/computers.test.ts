@@ -102,6 +102,28 @@ describe("computer use from the hub", () => {
     await expect(core("computer", "computer.call", { machine: "local", method: "exec.run" })).rejects.toThrow(/no method exec\.run/);
   });
 
+  it("keeps the person's switches, secrets, requests and sent lines to the hub's own computer plugin", async () => {
+    // Another plugin, whatever permission its install card gave it.
+    for (const [method, params] of [
+      ["limits.set", { open: ["terminals"] }],
+      ["secret.type", { app: "com.apple.TextEdit", text: "x", field: "password" }],
+      ["ask.begin", { what: "type your password", who: "Helper" }],
+      ["ask.poll", {}],
+      ["ask.end", { how: "done" }],
+      ["ask.take", {}],
+      ["send", { app: "com.apple.TextEdit", text: "ls" }],
+    ] as const) {
+      await expect(core("helper", "computer.call", { machine: "local", method, params }), method).rejects.toThrow(`computer.call: ${method} is the hub's own computer plugin's alone.`);
+    }
+    // Nor does it pass a key off as the person's own.
+    await expect(core("helper", "computer.call", { machine: "local", method: "act", params: { app: "com.apple.TextEdit", kind: "key", keys: "enter", person: true } })).rejects.toThrow(
+      "computer.call: person is the hub's own computer plugin's to say.",
+    );
+    expect(own.calls.filter((m) => ["limits.set", "secret.type", "ask.begin", "ask.end", "send", "act"].includes(m))).toEqual([]);
+    // What any plugin with the permission may do is as before.
+    await expect(core("helper", "computer.call", { machine: "local", method: "apps.list" })).resolves.toMatchObject({ apps: expect.any(Array) });
+  });
+
   it("keeps an agent bound to computers on them", async () => {
     const studio = hub.machines.find("studio")!.id;
     hub.saveAgent(agent("clerk", [studio]), "test");

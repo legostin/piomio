@@ -210,6 +210,7 @@ export const CORE_METHODS = [
   "quick.ask", // { prompt, system? } → { text }: one bare question to the hub's quick model (a signed-in brain's cheapest; no tools, no memory)
   "computer.list", // the computers whose desktop app lets agents work in their apps: [{ id, name, online, computerUse }], the hub's own first
   "computer.call", // { machine, method, params?, agentId?, timeoutMs? }: one of COMPUTER_METHODS on that computer's desktop app
+  "tasks.waitForPerson", // { taskId, question }: the task waits for the person (as after task_ask, with no message to whoever started it); conversations.tell with its taskId wakes it
 ] as const;
 export type CoreMethod = (typeof CORE_METHODS)[number];
 

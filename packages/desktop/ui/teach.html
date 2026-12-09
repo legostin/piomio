@@ -1,7 +1,9 @@
 <!doctype html>
 <!-- The bar of a demonstration (src-tauri/src/computer/teach.rs): above every window while the person shows an agent
      a task in an app, never in a picture. First it asks (Start, Cancel); then the goal, the steps so far, the
-     microphone, Highlight, Done, Cancel. The app puts the texts in, in the person's language (window.piomioTeach). -->
+     microphone, Highlight, Done, Cancel. Its second mode (#root.ask) is an agent's request for the person's hands:
+     who asks what, what of their doing is told, Done, Can't.
+     The app puts the texts in, in the person's language (window.piomioTeach). -->
 <html lang="en">
   <head>
     <meta charset="utf-8" />
@@ -26,6 +28,11 @@
       button.mic svg { width: 14px; height: 14px; }
       /* Listening: the ring grows with the voice (--level, 0…1). */
       button.mic.on { background: #e5484d; box-shadow: 0 0 0 calc(var(--level, 0) * 4px) rgba(229, 72, 77, 0.45); }
+      /* A request for the person's hands: the request on up to two lines, what is told under it. */
+      #root.ask { gap: 8px; padding-left: 14px; }
+      .words { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+      .what { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+      .note { font-weight: 400; font-size: 10.5px; color: rgba(255, 255, 255, 0.62); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     </style>
   </head>
   <body>

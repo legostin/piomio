@@ -52,7 +52,15 @@ export const templateHint = (tpl: VaultTemplate): string => t(`vault.tpl.${tpl.i
 export const IDENTITY_SUGGESTIONS: readonly string[] = ["full_name", "email", "phone", "birth_date", "address", "passport", "tax_id"];
 export const identityLabel = (key: string): string => t(`vault.identity.${key}` as MessageKey);
 
-export const DEFAULT_SCOPE: VaultScope = { domains: [], plugins: [], agents: [], tools: [], mode: "auto", revealToModel: false };
+export const DEFAULT_SCOPE: VaultScope = { domains: [], apps: [], plugins: [], agents: [], tools: [], mode: "auto", revealToModel: false };
+
+/**
+ * The apps of a login that stay after the person took some away in the form. An app is let in only in the chat, on a
+ * card that names it (the Mac says which app it is): the form removes, it never adds.
+ */
+export function keptApps(draft: string[], stored: string[]): string[] {
+  return stored.filter((a) => draft.includes(a));
+}
 
 export interface VaultDraft {
   type: VaultItemType;
@@ -99,8 +107,10 @@ export type BuildResult = { ok: true; payload: VaultUpsert } | { ok: false; erro
 /**
  * Turn the form into a PUT /console-api/vault/items body.
  * When editing, empty secret fields are sent as "" — the server keeps the stored value for them.
+ * The scope names `apps` only when the person removed one (`storedApps`: the item's apps when the form opened): a
+ * save that does not name them keeps what the vault has, also an app let in while the form was open.
  */
-export function buildPayload(d: VaultDraft, opts: { editing: boolean; existingIds: string[] }): BuildResult {
+export function buildPayload(d: VaultDraft, opts: { editing: boolean; existingIds: string[]; storedApps?: string[] }): BuildResult {
   const name = d.name.trim();
   if (!name) return { ok: false, error: t("vault.err.nameRequired") };
   const id = d.id.trim();
@@ -148,7 +158,7 @@ export function buildPayload(d: VaultDraft, opts: { editing: boolean; existingId
     }
   }
 
-  const scope: VaultScope = {
+  const scope: Partial<VaultScope> = {
     domains: d.scope.domains,
     plugins: d.scope.plugins,
     agents: d.scope.agents,
@@ -156,6 +166,10 @@ export function buildPayload(d: VaultDraft, opts: { editing: boolean; existingId
     mode: d.scope.mode,
     revealToModel: d.scope.revealToModel,
   };
+  if (opts.editing && opts.storedApps) {
+    const kept = keptApps(d.scope.apps, opts.storedApps);
+    if (kept.length !== opts.storedApps.length) scope.apps = kept;
+  }
   const payload: VaultUpsert = { type: d.type, name, fields, scope };
   if (id) payload.id = id;
   return { ok: true, payload };

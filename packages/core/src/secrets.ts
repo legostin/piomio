@@ -33,6 +33,11 @@ const KNOWN: Array<{ vault: string; pattern: RegExp }> = [
 ];
 
 const MAX_SECRET = 16_384;
+/** A Mac app's bundle id (com.spotify.client), as its Mac gives it. */
+const APP_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/;
+/** The plugins that type a login: the browser into a site's pages, computer use into a Mac's app. */
+const BROWSER_PLUGIN = "browser";
+const COMPUTER_PLUGIN = "computer";
 /** Characters people wrap a pasted token in. */
 const WRAP = /^[`'"«“<(\[]+|[`'"»”>)\].,;:!?]+$/g;
 
@@ -92,7 +97,10 @@ export class SecretIntake {
 
   // ---------- requests ----------
 
-  /** A card in the chat asking the user for one secret, or for a site's login (`login`). */
+  /**
+   * A card in the chat asking the user for one secret, or for a login (`login`): a site's (`domain`) or an app's of a
+   * Mac (`app`: its bundle id and name, as that Mac gave them). Exactly one of the two.
+   */
   create(input: {
     vaultId: string;
     title: string;
@@ -100,12 +108,11 @@ export class SecretIntake {
     link?: string;
     pluginId?: string;
     setting?: string;
-    login?: { domain: string; username?: string };
+    login?: { domain?: string; app?: { id: string; name: string }; username?: string };
     conversationId?: string;
   }): SecretRequest {
     if (!VAULT_ID.test(input.vaultId)) throw new LocalizedError("vault.badId", { id: input.vaultId.slice(0, 80) }, 400);
-    const login = input.login ? { domain: siteDomain(input.login.domain), ...(input.login.username?.trim() ? { username: input.login.username.trim().slice(0, 200) } : {}) } : undefined;
-    if (login && !login.domain) throw new LocalizedError("secrets.badDomain", undefined, 400);
+    const login = input.login ? loginTarget(input.login) : undefined;
     if (input.pluginId && !login) this.checkPluginTarget(input.pluginId, input.vaultId, input.setting);
     const id = newId("sr_");
     this.d.db
@@ -146,23 +153,47 @@ export class SecretIntake {
     if (req.status !== "pending") throw new LocalizedError("secrets.requestClosed", undefined, 409);
     if (req.login) {
       const v = typeof value === "string" ? { password: value } : value;
-      this.storeLogin({ vaultId: req.vaultId, title: req.title, domain: req.login.domain, username: String(v.username ?? req.login.username ?? ""), password: String(v.password ?? ""), actor });
+      this.storeLogin({
+        vaultId: req.vaultId,
+        title: req.title,
+        ...(req.login.app ? { app: req.login.app.id } : { domain: req.login.domain ?? "" }),
+        username: String(v.username ?? req.login.username ?? ""),
+        password: String(v.password ?? ""),
+        actor,
+      });
     } else this.store({ vaultId: req.vaultId, title: req.title, value: typeof value === "string" ? value : String(value.password ?? ""), pluginId: req.pluginId, setting: req.setting, actor });
     return this.resolve(req.id, "saved");
   }
 
-  /** A site's login typed in the chat: a login item for that domain, which only the browser may type into its pages. */
-  storeLogin(input: { vaultId: string; title: string; domain: string; username: string; password: string; actor: string }): void {
+  /**
+   * A login typed in the chat: a login item for that site (`domain`), which only the browser may type into its pages,
+   * or for that app of a Mac (`app`, its bundle id), which only computer use may type into that app. Saving it again
+   * for the other kind adds to where it may be typed; nothing is taken away here.
+   */
+  storeLogin(input: { vaultId: string; title: string; domain?: string; app?: string; username: string; password: string; actor: string }): void {
     const password = input.password;
     const username = input.username.trim();
+    const app = String(input.app ?? "").trim();
+    const domain = app ? "" : siteDomain(input.domain ?? "");
     if (!password.trim() || password.length > MAX_SECRET || username.length > 200) throw new LocalizedError("secrets.badValue", undefined, 400);
     if (!VAULT_ID.test(input.vaultId)) throw new LocalizedError("vault.badId", { id: input.vaultId.slice(0, 80) }, 400);
+    if (!app && !domain) throw new LocalizedError("secrets.badDomain", undefined, 400);
+    if (app && !APP_ID.test(app)) throw new LocalizedError("secrets.badApp", undefined, 400);
     if (this.d.vault.state() !== "unlocked") throw new LocalizedError("secrets.vaultLocked", undefined, 409);
     const prev = this.d.vault.getMeta(input.vaultId);
     if (prev && prev.type !== "login") throw new LocalizedError("secrets.notALogin", { id: input.vaultId }, 409);
-    const domains = [...new Set([input.domain, ...(prev?.scope.domains ?? [])])];
-    this.d.vault.upsert({ id: input.vaultId, type: "login", name: prev?.name ?? input.title, fields: { ...(username ? { username } : {}), password }, scope: { ...(prev?.scope ?? {}), domains } });
-    this.d.audit.append(input.actor, "vault.upsert", input.vaultId, { via: "chat", login: input.domain, replaced: !!prev });
+    // Who may read it: the browser for a site, computer use for an app; an item kept for both has both.
+    const reader = app ? COMPUTER_PLUGIN : BROWSER_PLUGIN;
+    // An item that gains its first site or a new app gains that reader; otherwise the readers stay as the person left them.
+    const gains = app ? !(prev?.scope.apps ?? []).some((a) => a.toLowerCase() === app.toLowerCase()) : !!prev && prev.scope.domains.length === 0 && prev.scope.apps.length > 0;
+    const plugins = !prev ? (app ? [reader] : undefined) : gains && !prev.scope.plugins.includes(reader) && !prev.scope.plugins.includes("*") ? [...prev.scope.plugins, reader] : prev.scope.plugins;
+    const scope = {
+      ...(prev?.scope ?? {}),
+      ...(plugins ? { plugins } : {}),
+      ...(app ? { apps: withApp(prev?.scope.apps ?? [], app) } : { domains: [...new Set([domain, ...(prev?.scope.domains ?? [])])] }),
+    };
+    this.d.vault.upsert({ id: input.vaultId, type: "login", name: prev?.name ?? input.title, fields: { ...(username ? { username } : {}), password }, scope });
+    this.d.audit.append(input.actor, "vault.upsert", input.vaultId, { via: "chat", ...(app ? { app } : { login: domain }), replaced: !!prev });
   }
 
   cancel(id: string, actor: string): SecretRequest {
@@ -371,7 +402,26 @@ export class SecretIntake {
   }
 }
 
-/** Same rule as the plugin host's vault.get: manifest permissions plus console grants. */
+/** What a login request is for, checked: a site's domain or an app's bundle id and name, never both and never neither. */
+function loginTarget(l: { domain?: string; app?: { id: string; name: string }; username?: string }): NonNullable<SecretRequest["login"]> {
+  const username = l.username?.trim() ? { username: l.username.trim().slice(0, 200) } : {};
+  const named = l.domain !== undefined && String(l.domain).trim() !== "";
+  if (l.app && named) throw new LocalizedError("secrets.badLogin", undefined, 400);
+  if (l.app) {
+    const id = String(l.app.id ?? "").trim();
+    if (!APP_ID.test(id)) throw new LocalizedError("secrets.badApp", undefined, 400);
+    return { app: { id, name: String(l.app.name ?? "").trim().slice(0, 120) || id }, ...username };
+  }
+  const domain = siteDomain(l.domain ?? "");
+  if (!domain) throw new LocalizedError("secrets.badDomain", undefined, 400);
+  return { domain, ...username };
+}
+
+/** The apps a login is kept for, with one more: bundle ids are compared without case, the first spelling stays. */
+export function withApp(apps: string[], app: string): string[] {
+  return apps.some((a) => a.toLowerCase() === app.toLowerCase()) ? apps : [...apps, app];
+}
+
 /** "https://www.x.com/login" or "X.com" → "x.com": the host a login is kept for; "" when it is not one. */
 export function siteDomain(input: string): string {
   const s = String(input ?? "").trim().toLowerCase();
@@ -385,6 +435,7 @@ export function siteDomain(input: string): string {
   return /^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(host) ? host : "";
 }
 
+/** Same rule as the plugin host's vault.get: manifest permissions plus console grants. */
 export function pluginMayRead(rec: PluginRecord | undefined, vaultId: string): boolean {
   if (!rec) return false;
   return [...rec.granted.vault, ...rec.extraVault].some((g) => g === vaultId || g === "*" || g === "secret:*");

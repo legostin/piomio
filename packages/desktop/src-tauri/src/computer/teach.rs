@@ -4,6 +4,9 @@
 //! (window "computer-highlight": ui/highlight.html); the framed place becomes a step with its words, its controls
 //! and a picture. What the person does in an app an agent works in is kept here too, per app, until the hub takes it.
 //! The hub drives all of it by polling (`teach.*`, `record.take`); the two windows have five commands of their own.
+//! The same bar in a second mode is an agent's request for the person's hands (`ask.*`): who asks what, Done and
+//! Can't, and what of their doing is told. No Start, no Highlight, no microphone; it stays until it is answered. One
+//! demonstration or request at a time.
 
 use std::collections::HashMap;
 use std::sync::{Condvar, Mutex};
@@ -11,15 +14,17 @@ use std::time::{Duration, Instant};
 
 use tauri::AppHandle;
 
-use super::guard;
+use super::guard::{self, Keeps, Open};
 use super::person::WORKING;
-use super::record::{AppRef, Lesson, Poll, Recorder, Recording, Step, TeachState, TAKEOVER_STEPS};
+use super::record::{AppRef, Ask, AskApp, AskPoll, AskResult, AskState, Lesson, Poll, Recorder, Recording, Step, TeachState, TAKEOVER_STEPS};
 use super::tree::{Bounds, Element};
 use crate::pio::Rect;
 
 pub const BAR: &str = "computer-teach";
 pub const HIGHLIGHT: &str = "computer-highlight";
 pub const BAR_SIZE: (f64, f64) = (460.0, 44.0);
+/// The bar as a request for the person's hands: the request may take two lines, with what is told under it.
+pub const ASK_SIZE: (f64, f64) = (560.0, 64.0);
 /// The bar's gap from the top of the screen's usable part.
 const BAR_TOP: f64 = 8.0;
 /// A framed place's picture: its longest side.
@@ -50,10 +55,10 @@ pub fn screen_of(window: Option<Rect>, screens: &[Rect], main: Rect) -> Rect {
   best.1
 }
 
-/// The bar's corner: the top middle of the screen the app's window is on.
-pub fn place(window: Option<Rect>, screens: &[Rect], main: Rect) -> (f64, f64) {
+/// The corner of a bar `width` wide: the top middle of the screen the app's window is on.
+pub fn place(width: f64, window: Option<Rect>, screens: &[Rect], main: Rect) -> (f64, f64) {
   let s = screen_of(window, screens, main);
-  (s.x + ((s.w - BAR_SIZE.0) / 2.0).max(0.0), s.y + BAR_TOP)
+  (s.x + ((s.w - width) / 2.0).max(0.0), s.y + BAR_TOP)
 }
 
 /// What a frame the person drew holds.
@@ -135,16 +140,17 @@ pub struct Found {
   pub running: bool,
 }
 
-/// May a demonstration begin in `app`? Its refusals are the socket's: `closed` and `read-only` by the app's lists,
-/// `refused` while another goes on, then the Mac's own state and the app's.
-pub fn may_begin(app: &str, own: &str, going: bool, locked: bool, trusted: bool, lookup: impl Fn(&str) -> Option<Found>) -> Result<Found, String> {
+/// May a demonstration begin in `app`? Its refusals are the socket's: `closed` and `read-only` by the app's lists
+/// (`open`: the kinds the person opened; an app of the five kinds is not shown in even then: a terminal would give
+/// a password away as plain typing), `refused` while another goes on, then the Mac's own state and the app's.
+pub fn may_begin(app: &str, own: &str, open: &Open, going: bool, locked: bool, trusted: bool, lookup: impl Fn(&str) -> Option<Found>) -> Result<Found, String> {
   if app.is_empty() {
     return Err("refused: the call names no app".into());
   }
   let found = lookup(app);
   let name = found.as_ref().map(|f| f.name.clone()).unwrap_or_else(|| app.to_string());
   // As for an agent's act: a look-only app is not shown in either.
-  guard::check(app, &name, own, true)?;
+  guard::check_plain(app, &name, own, open, "a demonstration is not recorded in")?;
   if going {
     return Err("refused: a demonstration is already going on".into());
   }
@@ -186,11 +192,26 @@ struct Takeover {
   last: Instant,
 }
 
+/// What the bar shows of a request for the person's hands.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AskView {
+  pub id: String,
+  pub what: String,
+  pub who: Option<String>,
+  pub app: Option<AskApp>,
+  /// What of the person's doing in the app is told, as it stood when the bar went up.
+  pub keeps: Keeps,
+  pub state: AskState,
+}
+
 #[derive(Default)]
 struct Inner {
   /// The number the last demonstration ended on.
   seq: u64,
   lesson: Option<Lesson>,
+  /// The number the last request for the person ended on.
+  ask_seq: u64,
+  ask: Option<Ask>,
   /// Bundle id (lowercase) → what the person did there.
   takeovers: HashMap<String, Takeover>,
 }
@@ -200,11 +221,28 @@ impl Inner {
     self.lesson.as_ref().map_or(self.seq, Lesson::seq)
   }
 
-  /// A demonstration that was taken, or whose cancelling was said, is none.
+  fn ask_seq(&self) -> u64 {
+    self.ask.as_ref().map_or(self.ask_seq, Ask::seq)
+  }
+
+  /// A demonstration that was taken, or whose cancelling was said, is none; so is a request that was taken or
+  /// withdrawn.
   fn settle(&mut self) {
     if self.lesson.as_ref().is_some_and(|l| l.state() == TeachState::Off) {
       self.seq = self.seq();
       self.lesson = None;
+    }
+    if self.ask.as_ref().is_some_and(|a| a.state() == AskState::Off) {
+      self.ask_seq = self.ask_seq();
+      self.ask = None;
+    }
+  }
+
+  /// A request whose answer no hub came for gives way to what begins now.
+  fn drop_stale_ask(&mut self, now: Instant) {
+    if self.ask.as_ref().is_some_and(|a| !a.holds(now)) {
+      self.ask_seq = self.ask_seq() + 1;
+      self.ask = None;
     }
   }
 }
@@ -220,9 +258,9 @@ pub struct Teaching {
 impl Teaching {
   fn with<R>(&self, f: impl FnOnce(&mut Inner) -> R) -> R {
     let mut g = self.inner.lock().unwrap();
-    let before = g.seq();
+    let before = (g.seq(), g.ask_seq());
     let out = f(&mut g);
-    if g.seq() != before {
+    if (g.seq(), g.ask_seq()) != before {
       self.news.notify_all();
     }
     out
@@ -232,13 +270,17 @@ impl Teaching {
     self.with(|g| g.lesson.as_mut().map(f))
   }
 
-  /// The bar goes up. Refused while another demonstration goes on or waits to be taken; one that was cancelled and
-  /// that no hub asked about since gives way.
+  /// The bar goes up. Refused while another demonstration goes on or waits to be taken, and while a request waits
+  /// for the person; one that was cancelled and that no hub asked about since gives way.
   pub fn begin(&self, id: String, app: AppRef, goal: String, who: Option<String>, speech: bool, now: Instant) -> Result<(), String> {
     self.with(|g| {
       if g.lesson.as_ref().is_some_and(Lesson::going) {
         return Err("refused: a demonstration is already going on".to_string());
       }
+      if g.ask.as_ref().is_some_and(|a| a.holds(now)) {
+        return Err("refused: busy: a request waits for the person on this Mac".to_string());
+      }
+      g.drop_stale_ask(now);
       g.seq = g.seq();
       g.lesson = Some(Lesson::new(id, app, goal, who, speech, g.seq, now));
       Ok(())
@@ -345,12 +387,91 @@ impl Teaching {
     })
   }
 
+  /// A request for the person's hands: the bar goes up in its second mode. `refused: busy` while a demonstration or
+  /// another request is up; an answer no hub came for gives way. `at`: Unix ms.
+  #[allow(clippy::too_many_arguments)]
+  pub fn ask_begin(&self, id: String, what: String, who: Option<String>, app: Option<AskApp>, keeps: Keeps, at: u64, now: Instant) -> Result<(), String> {
+    self.with(|g| {
+      if g.lesson.as_ref().is_some_and(Lesson::going) {
+        return Err("refused: busy: a demonstration is going on on this Mac".to_string());
+      }
+      if g.ask.as_ref().is_some_and(|a| a.holds(now)) {
+        return Err("refused: busy: another request waits for the person on this Mac".to_string());
+      }
+      g.drop_stale_ask(now);
+      g.ask_seq = g.ask_seq();
+      g.ask = Some(Ask::new(id, what, who, app, keeps, g.ask_seq, at, now));
+      Ok(())
+    })
+  }
+
+  pub fn ask_state(&self) -> AskState {
+    self.with(|g| g.ask.as_ref().map_or(AskState::Off, Ask::state))
+  }
+
+  pub fn ask_view(&self) -> Option<AskView> {
+    self.with(|g| g.ask.as_ref().map(|a| AskView { id: a.id.clone(), what: a.what.clone(), who: a.who.clone(), app: a.app.clone(), keeps: a.keeps(), state: a.state() }))
+  }
+
+  /// The app whose steps a request records right now: the one it names, while its bar is up.
+  pub fn asked_app(&self) -> Option<String> {
+    self.with(|g| g.ask.as_ref().filter(|a| a.waiting() && a.keeps() != Keeps::Nothing).and_then(|a| a.app.as_ref().map(|app| app.id.clone())))
+  }
+
+  /// Done (`done`) or Can't, pressed on the bar or said by the hub. False unless the bar was up.
+  pub fn ask_answer(&self, done: bool, at: u64, now: Instant) -> bool {
+    self.with(|g| g.ask.as_mut().is_some_and(|a| a.answer(done, at, now)))
+  }
+
+  /// The request is withdrawn, answered or not: its steps go. False when there was none.
+  pub fn ask_cancel(&self) -> bool {
+    self.with(|g| {
+      let cancelled = g.ask.as_mut().is_some_and(Ask::cancel);
+      g.settle();
+      cancelled
+    })
+  }
+
+  /// A step of the person's in the app a request names, while its bar is up. `keeps`: what may be kept of that app
+  /// now.
+  pub fn ask_record(&self, keeps: Keeps, f: impl FnOnce(&mut Recorder)) {
+    self.with(|g| {
+      if let Some(a) = g.ask.as_mut() {
+        a.record(keeps, f);
+      }
+    })
+  }
+
+  /// `ask.poll`: what there is to say after `since`, waiting up to `wait` for it.
+  pub fn ask_poll(&self, since: u64, wait: Duration) -> AskPoll {
+    let mut g = self.inner.lock().unwrap();
+    if g.ask_seq() <= since {
+      g = self.news.wait_timeout_while(g, wait, |g| g.ask_seq() <= since).unwrap().0;
+    }
+    match g.ask.as_mut() {
+      Some(a) => {
+        a.asked(Instant::now());
+        a.poll()
+      }
+      None => AskPoll { seq: g.ask_seq, state: AskState::Off, steps: 0 },
+    }
+  }
+
+  /// `ask.take`: the answered request, once.
+  pub fn ask_take(&self) -> Option<AskResult> {
+    self.with(|g| {
+      let taken = g.ask.as_mut().and_then(Ask::take);
+      g.settle();
+      taken
+    })
+  }
+
   /// A step of the person's in an app an agent works in. What they did there more than ten minutes ago, in any
-  /// app, is dropped first.
-  pub fn took_over(&self, app: &str, now: Instant, f: impl FnOnce(&mut Recorder)) {
+  /// app, is dropped first. `clicks_only`: an app of the five kinds, where nothing typed is kept.
+  pub fn took_over(&self, app: &str, now: Instant, clicks_only: bool, f: impl FnOnce(&mut Recorder)) {
     let mut g = self.inner.lock().unwrap();
     g.takeovers.retain(|_, t| now.duration_since(t.last) < WORKING);
-    let t = g.takeovers.entry(app.to_lowercase()).or_insert_with(|| Takeover { recorder: Recorder::new(TAKEOVER_STEPS), last: now });
+    let t = g.takeovers.entry(app.to_lowercase()).or_insert_with(|| Takeover { recorder: if clicks_only { Recorder::clicks(TAKEOVER_STEPS) } else { Recorder::new(TAKEOVER_STEPS) }, last: now });
     f(&mut t.recorder);
     t.last = now;
   }
@@ -373,12 +494,12 @@ pub fn computer_teach_start(app: AppHandle) {
   let _ = app;
 }
 
-/// The bar's Done ("done") and Cancel ("cancel").
+/// The bar's Done ("done") and Cancel ("cancel"); as a request for the person's hands, its Done and Can't ("cannot").
 #[tauri::command]
 pub fn computer_teach_end(app: AppHandle, how: String) {
   #[cfg(target_os = "macos")]
   std::thread::spawn(move || {
-    let _ = native::end(&app, &how);
+    let _ = native::bar_end(&app, &how);
   });
   #[cfg(not(target_os = "macos"))]
   let _ = (app, how);
@@ -412,7 +533,7 @@ pub fn computer_teach_speech(app: AppHandle, data: String, mime_type: String, du
 }
 
 #[cfg(target_os = "macos")]
-pub use native::{begin, end, poll, record_take, say, steps, take};
+pub use native::{ask_begin, ask_end, ask_poll, ask_take, begin, end, poll, record_take, say, steps, take};
 
 #[cfg(target_os = "macos")]
 mod native {
@@ -439,12 +560,13 @@ mod native {
     Some((r.pid, El::app(r.pid).and_then(|el| apps::window(&el, None))))
   }
 
-  /// The screen the app's window is on, and the bar's corner there.
-  fn stage(app: &AppHandle, of: &str) -> (Rect, (f64, f64)) {
-    let window = window_of(of).and_then(|(_, w)| w).and_then(|(_, w)| w.frame()).map(rect);
+  /// The screen the app's window is on (the main one when no app is named, or it shows none), and the corner of a
+  /// bar `width` wide there.
+  fn stage(app: &AppHandle, of: Option<&str>, width: f64) -> (Rect, (f64, f64)) {
+    let window = of.filter(|id| !id.is_empty()).and_then(window_of).and_then(|(_, w)| w).and_then(|(_, w)| w.frame()).map(rect);
     let screens: Vec<Rect> = app.available_monitors().unwrap_or_default().iter().map(work_area).collect();
     let main = app.primary_monitor().ok().flatten().map(|m| work_area(&m)).or(screens.first().copied()).unwrap_or(Rect { x: 0.0, y: 0.0, w: 1280.0, h: 800.0 });
-    (screen_of(window, &screens, main), place(window, &screens, main))
+    (screen_of(window, &screens, main), place(width, window, &screens, main))
   }
 
   /// Brings the app the person shows in to the front: pressing the bar took the keyboard from it.
@@ -524,13 +646,45 @@ mod native {
     format!("window.piomioTeach = {data};")
   }
 
+  /// What the bar's page starts with as a request for the person's hands: who asks what, and what of their doing
+  /// in the app is told (nothing said when nothing is).
+  fn hello_ask(view: &AskView) -> String {
+    let t = texts();
+    let ask = match &view.who {
+      Some(who) => t.f("computer.ask.asks", &[("who", who), ("what", &view.what)]),
+      None => t.f("computer.ask.plain", &[("what", &view.what)]),
+    };
+    let name = view.app.as_ref().map(|a| a.name.as_str()).unwrap_or("");
+    let note = match (view.keeps, &view.who) {
+      (Keeps::Nothing, _) => None,
+      (Keeps::All, Some(who)) => Some(t.f("computer.ask.told", &[("who", who), ("app", name)])),
+      (Keeps::All, None) => Some(t.f("computer.ask.toldPlain", &[("app", name)])),
+      (Keeps::Clicks, Some(who)) => Some(t.f("computer.ask.clicks", &[("who", who), ("app", name)])),
+      (Keeps::Clicks, None) => Some(t.f("computer.ask.clicksPlain", &[("app", name)])),
+    };
+    let data = json!({
+      "page": "bar",
+      "mode": "ask",
+      "lang": t.lang(),
+      "state": view.state,
+      "ask": ask,
+      "note": note,
+      "texts": { "done": t.t("computer.ask.done"), "cannot": t.t("computer.ask.cannot") },
+    });
+    format!("window.piomioTeach = {data};")
+  }
+
   /// The bar: above every window and on every desktop, never in a picture, and its buttons take the first click.
   fn open_bar(app: &AppHandle, view: &View) -> tauri::Result<()> {
+    open_bar_of(app, Some(&view.app.id), hello("bar", view), BAR_SIZE)
+  }
+
+  fn open_bar_of(app: &AppHandle, of: Option<&str>, script: String, size: (f64, f64)) -> tauri::Result<()> {
     clear(app, BAR);
-    let (_, (x, y)) = stage(app, &view.app.id);
+    let (_, (x, y)) = stage(app, of, size.0);
     WebviewWindowBuilder::new(app, BAR, WebviewUrl::App("teach.html".into()))
       .title("Piomio")
-      .initialization_script(hello("bar", view))
+      .initialization_script(script)
       .transparent(true)
       .decorations(false)
       .shadow(false)
@@ -541,7 +695,7 @@ mod native {
       .focused(false)
       .accept_first_mouse(true)
       .content_protected(true)
-      .inner_size(BAR_SIZE.0, BAR_SIZE.1)
+      .inner_size(size.0, size.1)
       .position(x, y)
       .on_navigation(crate::window::is_local)
       .build()?;
@@ -553,8 +707,9 @@ mod native {
     let st = app.state::<Computer>();
     let text = |name: &str| p.get(name).and_then(Value::as_str).map(tidy).filter(|s| !s.is_empty());
     let id = p.get("app").and_then(Value::as_str).unwrap_or("");
-    let lookup = |id: &str| apps::one(id, &st.own).map(|a| Found { id: a.id, name: a.name, version: a.version, running: a.running });
-    let found = may_begin(id, &st.own, st.teach.going(), live::locked(), ax::trusted(), lookup)?;
+    let open = st.limits.get();
+    let lookup = |id: &str| apps::one(id, &st.own, &open).map(|a| Found { id: a.id, name: a.name, version: a.version, running: a.running });
+    let found = may_begin(id, &st.own, &open, st.teach.going(), live::locked(), ax::trusted(), lookup)?;
     // The tap that sees the person's input: without it there is nothing to record.
     if !watch::start(app) {
       return Err("permission:accessibility: Piomio cannot see the mouse and keyboard on this Mac yet".into());
@@ -610,6 +765,16 @@ mod native {
     }
   }
 
+  /// A button of the bar that ends what it is up for: a demonstration's Done and Cancel, or, as a request for the
+  /// person's hands, its Done and Can't. Only the bar's own press answers a request this way: the hub's `teach.end`
+  /// never does.
+  pub fn bar_end(app: &AppHandle, how: &str) -> Result<(), String> {
+    if app.state::<Computer>().teach.ask_state() == AskState::Waiting {
+      return if matches!(how, "done" | "cannot") { ask_end(app, how) } else { Err("refused: how is done or cannot".into()) };
+    }
+    end(app, how)
+  }
+
   /// `teach.end` and the bar's Done and Cancel. Done before Start has nothing to hand over: it cancels.
   pub fn end(app: &AppHandle, how: &str) -> Result<(), String> {
     if how != "done" && how != "cancel" {
@@ -649,7 +814,7 @@ mod native {
       return;
     }
     clear(app, HIGHLIGHT);
-    let (screen, _) = stage(app, &view.app.id);
+    let (screen, _) = stage(app, Some(&view.app.id), BAR_SIZE.0);
     let built = WebviewWindowBuilder::new(app, HIGHLIGHT, WebviewUrl::App("highlight.html".into()))
       .title("Piomio")
       .initialization_script(hello("highlight", &view))
@@ -743,10 +908,75 @@ mod native {
   pub fn record_take(app: &AppHandle, p: &Value) -> Result<Value, String> {
     let st = app.state::<Computer>();
     let id = p.get("app").and_then(Value::as_str).filter(|s| !s.is_empty()).ok_or("refused: the call names no app")?;
-    guard::check(id, &apps::name_of(id), &st.own, false)?;
+    guard::check(id, &apps::name_of(id), &st.own, false, &st.limits.get())?;
     // What the tap saw until now, and what the last field typed into holds.
     watch::flush();
     Ok(json!({ "steps": st.teach.take_over(id, Instant::now()) }))
+  }
+
+  /// `ask.begin`: the bar goes up as a request for the person's hands, and stays until it is answered. The app it
+  /// names may be closed to agents, or not run, or there may be none: what the person does is recorded only in a
+  /// named app agents may at least look at (in one of the five kinds: clicks, never typing).
+  pub fn ask_begin(app: &AppHandle, p: &Value) -> Result<Value, String> {
+    let st = app.state::<Computer>();
+    let text = |name: &str| p.get(name).and_then(Value::as_str).map(tidy).filter(|s| !s.is_empty());
+    let what = text("what").ok_or("refused: ask.begin takes what: the request, in one line")?;
+    let of = text("app").map(|id| match apps::find(&id) {
+      Some(r) => AskApp { id: r.id, name: r.name },
+      None => AskApp { name: apps::name_of(&id), id },
+    });
+    let keeps = guard::keeps(of.as_ref().map(|a| a.id.as_str()), &st.own, &st.limits.get());
+    let mut bytes = [0u8; 8];
+    getrandom::fill(&mut bytes).map_err(|e| format!("refused: {e}"))?;
+    let id: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    st.teach.ask_begin(id.clone(), what, text("who"), of, keeps, unix_ms(), Instant::now())?;
+    let view = st.teach.ask_view().ok_or("refused: the request did not begin")?;
+    if let Err(e) = open_bar_of(app, view.app.as_ref().map(|a| a.id.as_str()), hello_ask(&view), ASK_SIZE) {
+      st.teach.ask_cancel();
+      return Err(format!("refused: the bar did not open: {e}"));
+    }
+    // The tap that sees the person's input, only where something of it is kept: without it (no Accessibility yet)
+    // the request still stands, and its answer comes with no steps.
+    if keeps != Keeps::Nothing {
+      watch::start(app);
+      watch::ask(true);
+    }
+    Ok(json!({ "id": id }))
+  }
+
+  /// `ask.poll`.
+  pub fn ask_poll(app: &AppHandle, p: &Value) -> Result<Value, String> {
+    let since = p.get("since").and_then(Value::as_u64).unwrap_or(0);
+    serde_json::to_value(app.state::<Computer>().teach.ask_poll(since, Duration::from_secs(1))).map_err(|e| e.to_string())
+  }
+
+  /// `ask.end`, and the bar's Done and Can't: "done" / "cannot" answer the request as the person's press does
+  /// (the hub says so when they answered in the chat), "cancel" withdraws it with what was recorded. With no
+  /// request up, nothing happens.
+  pub fn ask_end(app: &AppHandle, how: &str) -> Result<(), String> {
+    if !matches!(how, "done" | "cannot" | "cancel") {
+      return Err("refused: how is done, cannot or cancel".into());
+    }
+    let st = app.state::<Computer>();
+    let up = st.teach.ask_state() == AskState::Waiting;
+    if how == "cancel" {
+      st.teach.ask_cancel();
+    } else if up {
+      // What the tap saw until now, and what the last field typed into holds.
+      watch::flush();
+      st.teach.ask_answer(how == "done", unix_ms(), Instant::now());
+    }
+    if up {
+      watch::ask(false);
+      close(app, BAR);
+    }
+    Ok(())
+  }
+
+  /// `ask.take`.
+  pub fn ask_take(app: &AppHandle) -> Result<Value, String> {
+    let taken = app.state::<Computer>().teach.ask_take().ok_or("refused: nothing to take: the person has not answered")?;
+    serde_json::to_value(taken).map_err(|e| e.to_string())
   }
 }
 
@@ -760,6 +990,7 @@ mod tests {
   #[test]
   fn the_bar_sits_at_the_top_middle_of_the_apps_screen() {
     let both = [MAIN, SECOND];
+    let place = |window: Option<Rect>, screens: &[Rect], main: Rect| place(BAR_SIZE.0, window, screens, main);
     assert_eq!(place(Some(Rect { x: 200.0, y: 100.0, w: 800.0, h: 600.0 }), &both, MAIN), (490.0, 33.0));
     // A window on the second screen.
     assert_eq!(place(Some(Rect { x: 1600.0, y: 100.0, w: 800.0, h: 600.0 }), &both, MAIN), (2170.0, 8.0));
@@ -857,7 +1088,7 @@ mod tests {
 
   #[test]
   fn a_demonstration_begins_only_where_agents_may_work() {
-    let begin = |app: &str, going: bool, locked: bool, trusted: bool| may_begin(app, OWN, going, locked, trusted, lookup);
+    let begin = |app: &str, going: bool, locked: bool, trusted: bool| may_begin(app, OWN, &Open::default(), going, locked, trusted, lookup);
     assert_eq!(begin("com.apple.TextEdit", false, false, true).map(|f| f.name), Ok("TextEdit".to_string()));
     // Closed apps are never recorded; look-only apps are not taught in.
     assert_eq!(begin("com.apple.Terminal", false, false, true), Err("closed: Terminal is closed to agents (terminal)".into()));
@@ -870,6 +1101,12 @@ mod tests {
     assert_eq!(begin("com.apple.mail", false, false, true), Err("not-running: Mail is not running".into()));
     assert_eq!(begin("com.example.none", false, false, true), Err("not-running: com.example.none is not running".into()));
     assert_eq!(begin("", false, false, true), Err("refused: the call names no app".into()));
+    // An app of the five kinds the person opened is still not shown in: its typing may be a password's.
+    let opened = |app: &str| may_begin(app, OWN, &Open::all(), false, false, true, lookup);
+    assert_eq!(opened("com.apple.Terminal"), Err("refused: a demonstration is not recorded in Terminal (terminals)".into()));
+    assert_eq!(opened("com.apple.Safari"), Err("refused: a demonstration is not recorded in Safari (browsers)".into()));
+    assert_eq!(opened(OWN), Err(format!("closed: {OWN} is closed to agents (self)")));
+    assert_eq!(opened("com.apple.TextEdit").map(|f| f.name), Ok("TextEdit".to_string()));
   }
 
   fn textedit() -> AppRef {
@@ -943,14 +1180,148 @@ mod tests {
   fn what_the_person_did_in_an_agents_app_is_kept_per_app_for_ten_minutes() {
     let t = Teaching::default();
     let t0 = Instant::now();
-    t.took_over("com.apple.Mail", t0, |r| r.scroll(1));
-    t.took_over("com.apple.mail", t0 + Duration::from_secs(60), |r| r.click(crate::computer::record::Target::new("button", "Reply"), false, 2));
-    t.took_over("com.apple.Notes", t0 + Duration::from_secs(60), |r| r.scroll(3));
+    t.took_over("com.apple.Mail", t0, false, |r| r.scroll(1));
+    t.took_over("com.apple.mail", t0 + Duration::from_secs(60), false, |r| r.click(crate::computer::record::Target::new("button", "Reply"), false, 2));
+    t.took_over("com.apple.Notes", t0 + Duration::from_secs(60), false, |r| r.scroll(3));
     assert_eq!(t.take_over("com.apple.MAIL", t0 + Duration::from_secs(61)).len(), 2);
     assert_eq!(t.take_over("com.apple.mail", t0 + Duration::from_secs(62)), vec![]);
     // Ten minutes after the last of it, it is gone.
     assert_eq!(t.take_over("com.apple.notes", t0 + Duration::from_secs(60) + WORKING), vec![]);
     // No demonstration is touched by any of this.
     assert_eq!(t.state(), TeachState::Off);
+  }
+
+  fn mail() -> Option<AskApp> {
+    Some(AskApp { id: "com.apple.mail".into(), name: "Mail".into() })
+  }
+
+  fn ask(t: &Teaching, id: &str, now: Instant) -> Result<(), String> {
+    t.ask_begin(id.into(), "enter the code".into(), Some("Ada".into()), mail(), Keeps::All, 1_000, now)
+  }
+
+  #[test]
+  fn one_request_or_demonstration_at_a_time() {
+    let t = Teaching::default();
+    let now = Instant::now();
+    assert_eq!(t.ask_state(), AskState::Off);
+    assert_eq!(t.ask_poll(0, Duration::from_millis(5)), AskPoll { seq: 0, state: AskState::Off, steps: 0 });
+    assert_eq!(t.ask_take(), None);
+    assert!(!t.ask_cancel());
+    ask(&t, "a", now).unwrap();
+    // Busy with a request: no second one, and no demonstration.
+    assert_eq!(ask(&t, "b", now), Err("refused: busy: another request waits for the person on this Mac".into()));
+    assert_eq!(t.begin("l".into(), textedit(), "show".into(), None, false, now), Err("refused: busy: a request waits for the person on this Mac".into()));
+    assert_eq!(t.ask_view().map(|v| (v.id, v.state, v.keeps)), Some(("a".to_string(), AskState::Waiting, Keeps::All)));
+    assert_eq!(t.asked_app().as_deref(), Some("com.apple.mail"));
+    // Hours later it still holds the Mac: the bar has no time limit.
+    assert!(ask(&t, "b", now + Duration::from_secs(5 * 3600)).is_err());
+    // Answered and not yet taken: still busy, and nothing more is recorded.
+    assert!(t.ask_answer(true, 2_000, now));
+    assert!(!t.ask_answer(false, 2_100, now));
+    assert_eq!(t.asked_app(), None);
+    assert!(ask(&t, "b", now + Duration::from_secs(60)).is_err());
+    assert!(t.begin("l".into(), textedit(), "show".into(), None, false, now + Duration::from_secs(60)).is_err());
+    let taken = t.ask_take().unwrap();
+    assert_eq!((taken.id.as_str(), taken.state), ("a", AskState::Done));
+    assert_eq!(t.ask_take(), None);
+    assert_eq!(t.ask_state(), AskState::Off);
+    // Busy with a demonstration: no request, from the bar's going up until the recording is taken.
+    t.begin("l".into(), textedit(), "show".into(), None, false, now).unwrap();
+    assert_eq!(ask(&t, "b", now), Err("refused: busy: a demonstration is going on on this Mac".into()));
+    t.start(1);
+    t.finish(2);
+    assert!(ask(&t, "b", now).is_err());
+    t.take().unwrap();
+    ask(&t, "b", now).unwrap();
+    // The next request's numbers go on from the last one's.
+    let p = t.ask_poll(0, Duration::from_millis(5));
+    assert_eq!(p.state, AskState::Waiting);
+    assert!(p.seq > 2);
+    // Withdrawn: off at once, and the Mac is free.
+    assert!(t.ask_cancel());
+    assert_eq!(t.ask_poll(p.seq, Duration::from_millis(5)).state, AskState::Off);
+    t.begin("m".into(), textedit(), "show".into(), None, false, now).unwrap();
+  }
+
+  #[test]
+  fn an_answer_no_hub_comes_for_gives_way() {
+    let t = Teaching::default();
+    let now = Instant::now();
+    ask(&t, "a", now).unwrap();
+    t.ask_record(Keeps::All, |r| r.scroll(1_500));
+    t.ask_answer(false, 2_000, now);
+    let seq = t.ask_poll(0, Duration::from_millis(5)).seq;
+    // Two minutes after the last time a hub asked: the next request takes its place, and its numbers go on.
+    let later = Instant::now() + Duration::from_secs(121);
+    ask(&t, "b", later).unwrap();
+    let p = t.ask_poll(seq, Duration::from_millis(5));
+    assert_eq!((p.state, p.steps), (AskState::Waiting, 0));
+    assert!(p.seq > seq);
+    assert_eq!(t.ask_view().map(|v| v.id), Some("b".to_string()));
+    // A demonstration takes a stale answer's place the same way.
+    t.ask_answer(true, 3_000, later);
+    t.begin("l".into(), textedit(), "show".into(), None, false, later + Duration::from_secs(121)).unwrap();
+    assert_eq!(t.ask_state(), AskState::Off);
+    assert_eq!(t.ask_take(), None);
+  }
+
+  #[test]
+  fn an_ask_poll_waits_for_the_persons_answer() {
+    let t = std::sync::Arc::new(Teaching::default());
+    ask(&t, "a", Instant::now()).unwrap();
+    let seq = t.ask_poll(0, Duration::from_millis(5)).seq;
+    let began = Instant::now();
+    assert_eq!(t.ask_poll(seq, Duration::from_millis(60)).seq, seq);
+    assert!(began.elapsed() >= Duration::from_millis(50));
+    // A step of the person's is news, and so is their answer.
+    t.ask_record(Keeps::All, |r| r.click(crate::computer::record::Target::new("button", "Continue"), false, 1_500));
+    let p = t.ask_poll(seq, Duration::from_millis(5));
+    assert_eq!((p.state, p.steps), (AskState::Waiting, 1));
+    let t2 = t.clone();
+    let waiting = std::thread::spawn(move || t2.ask_poll(p.seq, Duration::from_secs(5)));
+    std::thread::sleep(Duration::from_millis(50));
+    t.ask_answer(true, 2_000, Instant::now());
+    let answered = waiting.join().unwrap();
+    assert_eq!(answered.state, AskState::Done);
+    assert!(answered.seq > p.seq);
+    // A demonstration's poll hears nothing of it.
+    assert_eq!(t.poll(0, Duration::from_millis(5)).state, TeachState::Off);
+  }
+
+  #[test]
+  fn nothing_is_recorded_for_a_request_with_no_app_or_a_closed_one() {
+    let t = Teaching::default();
+    let now = Instant::now();
+    t.ask_begin("a".into(), "allow the prompt".into(), None, None, Keeps::All, 1_000, now).unwrap();
+    assert_eq!(t.asked_app(), None);
+    t.ask_record(Keeps::All, |r| r.scroll(1_500));
+    t.ask_answer(true, 2_000, now);
+    assert_eq!(t.ask_take().map(|r| (r.app, r.steps)), Some((None, vec![])));
+    let keychain = Some(AskApp { id: "com.apple.keychainaccess".into(), name: "Keychain Access".into() });
+    t.ask_begin("b".into(), "unlock the keychain".into(), None, keychain.clone(), guard::keeps(Some("com.apple.keychainaccess"), OWN, &Open::all()), 1_000, now).unwrap();
+    // Not looked at by the watcher at all.
+    assert_eq!(t.asked_app(), None);
+    t.ask_record(Keeps::All, |r| r.scroll(1_500));
+    t.ask_answer(true, 2_000, now);
+    assert_eq!(t.ask_take().map(|r| (r.app, r.steps)), Some((keychain, vec![])));
+  }
+
+  #[test]
+  fn a_takeover_in_an_app_of_the_five_kinds_keeps_clicks_only() {
+    let t = Teaching::default();
+    let t0 = Instant::now();
+    let line = crate::computer::record::Target::new("text area", "shell");
+    t.took_over("com.apple.Terminal", t0, true, |r| r.click(line.clone(), false, 1));
+    t.took_over("com.apple.Terminal", t0, true, |r| r.text("hunter2", &line, false, 2));
+    t.took_over("com.apple.Terminal", t0, true, |r| r.key("enter", Some(&line), 3));
+    let steps = t.take_over("com.apple.terminal", t0);
+    assert_eq!(steps.len(), 1);
+    assert!(!serde_json::to_string(&steps).unwrap().contains("hunter2"));
+  }
+
+  #[test]
+  fn the_ask_bar_is_centred_by_its_own_width() {
+    assert_eq!(place(ASK_SIZE.0, None, &[MAIN, SECOND], MAIN), (440.0, 33.0));
+    assert_eq!(place(ASK_SIZE.0, Some(Rect { x: 1600.0, y: 100.0, w: 800.0, h: 600.0 }), &[MAIN, SECOND], MAIN), (2120.0, 8.0));
   }
 }

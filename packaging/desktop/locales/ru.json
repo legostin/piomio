@@ -78,5 +78,13 @@
   "computer.teach.done": "Готово",
   "computer.teach.cancel": "Отмена",
   "computer.teach.mic": "Микрофон",
-  "computer.teach.frame": "Обведите место рамкой — Esc, чтобы выйти"
+  "computer.teach.frame": "Обведите место рамкой — Esc, чтобы выйти",
+  "computer.ask.asks": "«{who}» просит: {what}",
+  "computer.ask.plain": "Агент просит: {what}",
+  "computer.ask.told": "«{who}» узнает, что вы делаете в {app}. Пароли — никогда.",
+  "computer.ask.toldPlain": "Агент узнает, что вы делаете в {app}. Пароли — никогда.",
+  "computer.ask.clicks": "«{who}» узнает, куда вы нажимаете в {app}. То, что вы печатаете, — нет.",
+  "computer.ask.clicksPlain": "Агент узнает, куда вы нажимаете в {app}. То, что вы печатаете, — нет.",
+  "computer.ask.done": "Готово",
+  "computer.ask.cannot": "Не могу"
 }

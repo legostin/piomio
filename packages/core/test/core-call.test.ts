@@ -1,5 +1,6 @@
 // Core methods plugins call (core-call.ts) against a fake hub: a note that wakes an agent (conversations.tell), the
-// words of an audio clip (speech.transcribe) and a task that follows a skill (tasks.create).
+// words of an audio clip (speech.transcribe), a task that follows a skill (tasks.create) and one that waits for the
+// person (tasks.waitForPerson).
 import { describe, expect, it } from "vitest";
 import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -18,10 +19,12 @@ interface Fake {
   created: any[];
   notified: any[];
   asked: Array<{ prompt: string; system?: string; bounded: boolean }>;
+  /** The runner's calls about a task's wait for the person, in order. */
+  waits: string[];
 }
 
 function fakeHub(opts: { tasks?: Task[]; engine?: boolean; transcribe?: (file: string) => Promise<string>; wake?: "steered" | "started" | "cancelled"; noBudget?: boolean; noQuick?: boolean } = {}): Fake {
-  const f: Fake = { told: [], woken: [], messages: [], heard: [], created: [], notified: [], asked: [], hub: undefined as unknown as Hub };
+  const f: Fake = { told: [], woken: [], messages: [], heard: [], created: [], notified: [], asked: [], waits: [], hub: undefined as unknown as Hub };
   const convs = new Map<string, Conversation>([
     ["c_dialog", { id: "c_dialog", kind: "agent", agentId: "assistant" } as Conversation],
     ["c_other", { id: "c_other", kind: "agent", agentId: "coder" } as Conversation],
@@ -51,7 +54,17 @@ function fakeHub(opts: { tasks?: Task[]; engine?: boolean; transcribe?: (file: s
       tellAgent: (conversationId: string, note: string, o?: { taint?: boolean }) => void f.told.push({ conversationId, note, opts: o }),
       wakeTask: async (task: Task, text: string, o?: { taint?: boolean }) => {
         f.woken.push({ taskId: task.id, text, opts: o });
+        f.waits.push(`wake ${task.id}`);
         return opts.wake ?? "started";
+      },
+      personAnswered: (taskId: string) => {
+        f.waits.push(`answered ${taskId}`);
+        return true;
+      },
+      waitForPerson: (taskId: string, question: string) => {
+        if (!tasks.has(taskId)) throw new Error(`No task ${taskId}.`);
+        f.waits.push(`wait ${taskId}: ${question}`);
+        return tasks.get(taskId);
       },
       createTask: (t: any) => {
         f.created.push(t);
@@ -93,6 +106,30 @@ describe("core methods for plugins", () => {
     expect(f.messages).toEqual([{ conversationId: "c_task", role: "system", text: "[System] The person showed: 1) clicked «Каталог»", taskId: "t_1" }]);
     expect(f.woken).toEqual([{ taskId: "t_1", text: "[System] The person showed: 1) clicked «Каталог»", opts: { taint: true } }]);
     expect(f.told).toEqual([]);
+    // A task that waited for the person waits no more, before it is woken: its turn may then be its last.
+    expect(f.waits).toEqual(["answered t_1", "wake t_1"]);
+  });
+
+  it("tasks.waitForPerson puts the task to wait with the question, tells nobody and wakes nothing", async () => {
+    const f = fakeHub({ tasks: [task()] });
+    const call = createCoreCall(f.hub);
+    expect(await call("computer", "tasks.waitForPerson", { taskId: "t_1", question: "Type the code from your phone in Spotify" })).toEqual({});
+    expect(f.waits).toEqual(["wait t_1: Type the code from your phone in Spotify"]);
+    expect(f.messages).toEqual([]);
+    expect(f.told).toEqual([]);
+    expect(f.woken).toEqual([]);
+    expect(f.notified).toEqual([]);
+    await expect(call("computer", "tasks.waitForPerson", { question: "x" })).rejects.toThrow(/taskId is required/);
+    await expect(call("computer", "tasks.waitForPerson", { taskId: 5, question: "x" })).rejects.toThrow(/taskId is required/);
+    await expect(call("computer", "tasks.waitForPerson", { taskId: "t_missing", question: "x" })).rejects.toThrow(/No task t_missing/);
+    // A question that is not text is no question: the runner says so.
+    await call("computer", "tasks.waitForPerson", { taskId: "t_1", question: { text: "x" } });
+    expect(f.waits.at(-1)).toBe("wait t_1: ");
+    // over: the plugin took its request back, so the wait it began ends with no note and no wake.
+    expect(await call("computer", "tasks.waitForPerson", { taskId: "t_1", over: true })).toEqual({});
+    expect(f.waits.at(-1)).toBe("answered t_1");
+    expect(f.woken).toEqual([]);
+    expect(f.messages).toEqual([]);
   });
 
   it("conversations.tell goes to the dialog: the one named, else the default agent's; a cancelled task's note reaches its starter", async () => {

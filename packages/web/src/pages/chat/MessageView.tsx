@@ -160,7 +160,7 @@ function ApprovalCard({ part }: { part: Extract<MessagePart, { type: "approval" 
           <span className={open ? "block" : "line-clamp-3"}>{detail}</span>
         </button>
       )}
-      {stopped ? <AllowStopped approvalId={part.approvalId} /> : pending && <ApprovalActions approvalId={part.approvalId} />}
+      {stopped ? <AllowStopped approvalId={part.approvalId} /> : pending && <ApprovalActions approvalId={part.approvalId} always={!part.once} />}
     </div>
   );
 }

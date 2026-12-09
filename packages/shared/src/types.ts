@@ -34,7 +34,8 @@ export interface ToolSpec {
   source?: boolean;
   /**
    * Template for approval cards, e.g. "Send an email to {to}: {subject}" or a "%key%" from the plugin's locales.
-   * "{url|host}" shows only the host of a URL field.
+   * "{url|host}" shows only the host of a URL field. A "%key%" may hold "{field}" too ("%approval.access.{open}.{on}%"):
+   * it is filled from the input (short words, booleans, numbers) before the catalog is asked, for a sentence per choice.
    */
   approvalSummary?: string;
   /**
@@ -231,8 +232,11 @@ export interface SecretRequest {
   /** Plugin that uses the secret; its `setting` receives "vault://<vaultId>". */
   pluginId?: string;
   setting?: string;
-  /** A site's login instead of one value: the card asks for a username and a password, kept for this domain only. */
-  login?: { domain: string; username?: string };
+  /**
+   * A login instead of one value: the card asks for a username and a password, kept for this site (`domain`) or for
+   * this app of a Mac (`app`, its bundle id and name) only. Exactly one of the two.
+   */
+  login?: { domain?: string; app?: { id: string; name: string }; username?: string };
   conversationId?: string;
   status: SecretRequestStatus;
   /** Whether the vault already holds an item with this id (saving replaces it). */
@@ -287,9 +291,10 @@ export type MessagePart =
   | { type: "tool_result"; id: string; output: string; isError?: boolean }
   /**
    * `asked`: the person asked for it in their own words (ToolSpec.asked): a quiet line, not a card. `auto`: auto mode
-   * stopped it: a quiet line with its reason and "Allow", not a card.
+   * stopped it: a quiet line with its reason and "Allow", not a card. `once`: its yes is for this one call (a switch
+   * for what is closed to agents, a line sent from a terminal, a skill's card): there is no "always" to offer.
    */
-  | { type: "approval"; approvalId: string; summary: string; status: ApprovalStatus; ask?: ApprovalAsk; asked?: boolean; auto?: AutoBlock }
+  | { type: "approval"; approvalId: string; summary: string; status: ApprovalStatus; ask?: ApprovalAsk; asked?: boolean; auto?: AutoBlock; once?: true }
   /**
    * Something an agent or the hub tells the person. `kind` says how it reads: a report or a digest is the agent
    * speaking (with `caption`, and `sources` under a digest), an alert or a question a card (`feedbackable`: a check's,
@@ -667,7 +672,7 @@ export interface Task {
   result?: string;
   error?: string;
   resumeAt?: ISODate;
-  /** A question the task asked whoever started it (task_ask), until it gets an answer. */
+  /** A question the task asked whoever started it (task_ask) or the person (core tasks.waitForPerson), until it gets an answer. */
   question?: string;
   /** What the task last told whoever started it (task_tell): the person sees it under the task's line. */
   progress?: { text: string; at: ISODate };
@@ -1761,6 +1766,8 @@ export type VaultItemType = "login" | "secret" | "identity" | "note";
 
 export interface VaultScope {
   domains: string[];
+  /** Bundle ids of the Mac apps a login may be typed into (computer_fill_secret). Empty: none. */
+  apps: string[];
   plugins: string[];
   agents: string[];
   tools: string[];

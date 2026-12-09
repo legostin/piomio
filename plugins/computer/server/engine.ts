@@ -1,8 +1,8 @@
 // Who works where: each agent session's app on a computer, the one-agent-per-app rule, and the waits (the person is
 // in the app, paused it, took it over, or stopped the work). Every call to a Mac's desktop app goes through here.
 
-import type { ClosedWhy, ComputerActivity, ComputerApp, ComputerElement, ComputerMethod, ComputerStatus, ComputerUse } from "@piomio/shared";
-import { computerErrorCode } from "@piomio/shared";
+import type { ClosedWhy, ComputerActivity, ComputerApp, ComputerElement, ComputerLimits, ComputerMethod, ComputerOpen, ComputerStatus, ComputerUse } from "@piomio/shared";
+import { COMPUTER_ACCESS_VERSION, COMPUTER_OPEN, computerErrorCode } from "@piomio/shared";
 
 /** What a tool tells the model instead of doing the thing. */
 export class ToolError extends Error {
@@ -50,8 +50,16 @@ export interface Session {
   app: string;
   appName: string;
   readOnly: boolean;
+  /**
+   * The switch the app belongs to (a browser, a code editor, System Settings, a terminal, another assistant's app):
+   * the person opened that kind on this Mac, or the app is look only. Return there goes through computer_send, and
+   * nothing from the vault is typed.
+   */
+  kind?: ComputerOpen;
   /** The person handed over the whole screen (the red frame is up). */
   screen: boolean;
+  /** With the whole screen: the kind of the app the agent last clicked in, when it has one. */
+  screenKind?: { kind: ComputerOpen; app: string };
   /** Why whole-screen control last ended, until the agent has been told. */
   screenEnded?: string;
   /** The tool running now. */
@@ -77,6 +85,25 @@ export const STOP_MS = 10 * 60_000;
 /** The person's input in an app keeps agents out of it this long. */
 export const PERSON_MS = 3_000;
 
+/** The kinds of apps the person may open on a Mac, as the model reads them. */
+export const KINDS: Record<ComputerOpen, string> = {
+  browsers: "the person's own browsers",
+  editors: "code editors",
+  settings: "System Settings",
+  terminals: "terminals",
+  assistants: "other assistants' apps",
+};
+
+/** An agent's request for the person's hands that is up on a Mac (asking.ts), as the engine needs to know it. */
+export interface Asked {
+  /** The session that asked, when one did. */
+  sessionId?: string;
+  /** The app was that session's own when it asked: it stays so while the person is at it. */
+  held: boolean;
+  agentName: string;
+  what: string;
+}
+
 const lockKey = (machine: string, app: string) => `${machine}|${app.toLowerCase()}`;
 
 export class Engine {
@@ -90,6 +117,10 @@ export class Engine {
   onChange: () => void = () => {};
   /** Is the person showing a task in this app on this computer (teaching.ts)? Agents stand back meanwhile. */
   showing: (machine: string, app: string) => boolean = () => false;
+  /** Has an agent asked the person to do something in this app on this computer, and waits (asking.ts)? */
+  asked: (machine: string, app: string) => Asked | undefined = () => undefined;
+  /** One-time codes typed from the vault lately, by session: cut from what its tools return while they may still work. */
+  private hidden = new Map<string, Array<{ value: string; until: number }>>();
   private locks = new Map<string, string>();
   private pollers = new Set<string>();
   private names = new Map<string, string>();
@@ -103,6 +134,7 @@ export class Engine {
     this.disposed = true;
     this.sessions.clear();
     this.locks.clear();
+    this.hidden.clear();
   }
 
   /** The computers that can do this, the hub's own first. */
@@ -151,7 +183,14 @@ export class Engine {
     const part = apps.filter((a) => a.name.toLowerCase().includes(key));
     const found = apps.find((a) => a.id.toLowerCase() === key) ?? apps.find((a) => a.name.toLowerCase() === key) ?? (part.length === 1 ? part[0] : undefined);
     if (!found) throw new ToolError(`No app "${want}" on ${c.name}. Running: ${apps.filter((a) => a.running).map((a) => a.name).join(", ") || "none"}. computer_apps {machine, installed: true} lists all.`);
-    if (found.closed) throw new ToolError(`${found.name} is closed to agents (${CLOSED[found.closed] ?? "the system's own"}). If the person needs something done there, they do it.`, "closed");
+    if (found.closed) {
+      // A kind the person can open on that Mac: the way there is theirs, on a card.
+      const way =
+        found.kind && c.computerUse.version >= COMPUTER_ACCESS_VERSION
+          ? `The person can open ${KINDS[found.kind]} to agents on ${c.name}: computer_access {machine: "${c.id}", open: "${found.kind}", on: true} asks them on a card.`
+          : "If the person needs something done there, they do it.";
+      throw new ToolError(`${found.name} is closed to agents (${CLOSED[found.closed] ?? "the system's own"}). ${way}`, "closed");
+    }
     return found;
   }
 
@@ -178,11 +217,21 @@ export class Engine {
   holder(machine: string, app: string, sessionId: string): Session | undefined {
     const id = this.locks.get(lockKey(machine, app));
     const s = id && id !== sessionId ? this.sessions.get(id) : undefined;
-    return s && this.now() - s.lastUsed < IDLE_MS && s.app.toLowerCase() === app.toLowerCase() ? s : undefined;
+    return s && (this.now() - s.lastUsed < IDLE_MS || this.waits(s)) && s.app.toLowerCase() === app.toLowerCase() ? s : undefined;
+  }
+
+  /** The session asked the person to do something in its app and waits for them: the app stays its own meanwhile. */
+  waits(s: Session): boolean {
+    const ask = this.asked(s.machine, s.app);
+    return !!ask?.held && ask.sessionId === s.id;
   }
 
   /** The session starts working in an app (leaving the one it had). */
-  begin(o: { sessionId: string; agentId: string; agentName: string; machine: ComputerRef; app: string; appName: string; readOnly: boolean }): Session {
+  begin(o: { sessionId: string; agentId: string; agentName: string; machine: ComputerRef; app: string; appName: string; readOnly: boolean; kind?: ComputerOpen }): Session {
+    // The person is doing there what another agent asked of them.
+    const ask = this.asked(o.machine.id, o.app);
+    if (ask && ask.sessionId !== o.sessionId) throw new ToolError(`${ask.agentName} asked the person to do something in ${o.appName} on ${o.machine.name} and waits for them there. One agent at a time works in an app: wait, or ask the person.`);
+    if (ask && !ask.held) throw new ToolError(`You asked the person to do this in ${o.appName} on ${o.machine.name}: «${ask.what}». Wait for their answer before you work there; it comes to the chat as a message from the hub.`);
     const other = this.holder(o.machine.id, o.app, o.sessionId);
     if (other) throw new ToolError(`${other.agentName} is working in ${o.appName} on ${o.machine.name} now. One agent at a time works in an app: wait, or ask the person.`);
     const old = this.sessions.get(o.sessionId);
@@ -201,6 +250,7 @@ export class Engine {
       app: o.app,
       appName: o.appName,
       readOnly: o.readOnly,
+      ...(o.kind ? { kind: o.kind } : {}),
       // Whole-screen control is the computer's, not the app's: it stays while the agent changes apps there.
       screen: !!old?.screen && old.machine === o.machine.id,
       paused: same && old!.paused,
@@ -225,13 +275,74 @@ export class Engine {
   /** Sessions nobody used for a while give their apps back. */
   sweep(): void {
     for (const s of [...this.sessions.values()]) {
-      if (this.now() - s.lastUsed >= IDLE_MS && !s.busy) {
+      // A session that waits for the person keeps its app, however long they take.
+      if (this.now() - s.lastUsed >= IDLE_MS && !s.busy && !this.waits(s)) {
         this.release(s);
         this.sessions.delete(s.id);
         if (s.screen) void this.call(s.machine, "control.end").catch(() => {});
         this.onChange();
       }
     }
+  }
+
+  /** A Mac's switches change one at a time: by its id, the change that is under way. */
+  private flips = new Map<string, Promise<unknown>>();
+
+  /**
+   * Flips one switch on a Mac and gives back what is open there now. The Mac takes the whole set, so it is read and
+   * written here with no other change of this hub's in between: a card answered while the person flips another
+   * switch in settings (or the other way round) does not put back what was just changed.
+   */
+  flip(machine: string, kind: ComputerOpen, on: boolean, call?: { agentId?: string; sessionId?: string }): Promise<ComputerOpen[]> {
+    const run = async () => {
+      const now = await this.call<ComputerLimits>(machine, "limits.get", {}, call, 10_000);
+      const next = COMPUTER_OPEN.filter((k) => (k === kind ? on : !!now?.open?.includes(k)));
+      const set = await this.call<ComputerLimits>(machine, "limits.set", { open: next }, call, 10_000);
+      const open = COMPUTER_OPEN.filter((k) => !!set?.open?.includes(k));
+      this.limits(machine, open);
+      return open;
+    };
+    const p = (this.flips.get(machine) ?? Promise.resolve()).then(run, run);
+    this.flips.set(machine, p.catch(() => {}));
+    return p;
+  }
+
+  /**
+   * The person changed which kinds of apps are open on a computer: a session in an app of a kind that is open may act
+   * there, one whose kind is look only again only looks, and one in an app that is closed again is over.
+   */
+  limits(machine: string, open: readonly ComputerOpen[]): void {
+    for (const s of [...this.sessions.values()]) {
+      if (s.machine !== machine || !s.kind) continue;
+      if (open.includes(s.kind)) s.readOnly = false;
+      else if (s.kind === "terminals" || s.kind === "assistants") {
+        this.release(s);
+        this.sessions.delete(s.id);
+      } else s.readOnly = true;
+    }
+    this.onChange();
+  }
+
+  // ---------- what a session's tools may not repeat ----------
+
+  /** A one-time code typed into a plain field: cut from what the session's tools return for `ms`. */
+  hide(sessionId: string, value: string, ms: number): void {
+    if (!value) return;
+    const list = (this.hidden.get(sessionId) ?? []).filter((h) => h.until > this.now() && h.value !== value);
+    list.push({ value, until: this.now() + ms });
+    this.hidden.set(sessionId, list);
+  }
+
+  /** A tool's text for a session, without the codes hidden there now. */
+  shown(sessionId: string | undefined, text: string): string {
+    const list = sessionId ? this.hidden.get(sessionId) : undefined;
+    if (!list) return text;
+    const live = list.filter((h) => h.until > this.now());
+    if (live.length) this.hidden.set(sessionId!, live);
+    else this.hidden.delete(sessionId!);
+    let out = text;
+    for (const h of live) out = out.split(h.value).join("••••••");
+    return out;
   }
 
   // ---------- the person's switches (the live view) ----------

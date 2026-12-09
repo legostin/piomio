@@ -3,7 +3,8 @@ import en from "../.piomio-plugin/locales/en.json" with { type: "json" };
 import ru from "../.piomio-plugin/locales/ru.json" with { type: "json" };
 import { callLabel } from "../ui/src/call.tsx";
 import { keyOf } from "../ui/src/screen.tsx";
-import { errorText, lessonFor, lessonLine, setHost, shownIn, statusOf, type TeachView } from "../ui/src/host.ts";
+import { renderTemplate } from "@piomio/shared";
+import { askFor, askLine, errorText, KINDS, lessonFor, lessonLine, setHost, shownIn, statusOf, toLiveActivity, type AskView, type TeachView } from "../ui/src/host.ts";
 
 /** A host whose translator shows which string was asked for and with what. */
 const asked: string[] = [];
@@ -104,6 +105,101 @@ describe("a demonstration in the live view", () => {
     for (const key of asked) {
       expect(en, key).toHaveProperty([key]);
       expect(ru, key).toHaveProperty([key]);
+    }
+  });
+});
+
+describe("an agent's request for the person's hands, in the live view", () => {
+  const ask: AskView = { id: "ask-1", what: "enter the code from the SMS", machine: "local", machineName: "MacBook", app: "com.apple.mail", appName: "Mail", agentId: "clerk", agentName: "Clerk", session: "s1", steps: 0 };
+  const s = { stopped: false, paused: false, control: false, person: false, screen: false, readOnly: false };
+
+  it("is one line: who asks, what, and where", () => {
+    echo();
+    asked.length = 0;
+    expect(askLine(ask)).toBe('ui.ask.line {"agent":"Clerk","what":"enter the code from the SMS"} — ui.ask.whereApp {"app":"Mail","machine":"MacBook"}');
+    expect(askLine({ ...ask, app: undefined, appName: undefined })).toBe('ui.ask.line {"agent":"Clerk","what":"enter the code from the SMS"} — ui.ask.where {"machine":"MacBook"}');
+    // The session that asked says it waits, unless something else holds it first.
+    expect(statusOf({ ...s, asking: true, busy: "click" }, "status")).toBe("ui.status.ask");
+    expect(statusOf({ ...s, asking: true, control: true }, "status")).toBe("ui.status.user");
+    expect(statusOf({ ...s, asking: true }, "activity")).toBeUndefined();
+    // The window's title bar, with or without an agent at work in an app.
+    expect(toLiveActivity({ running: false, attention: true, ask: { agent: "Clerk", machine: "MacBook" } })).toEqual({ active: false, attention: true, userControl: false, agentId: undefined, status: 'ui.activity.ask {"agent":"Clerk","machine":"MacBook"}' });
+    expect(toLiveActivity({ running: true, busy: "click", app: "Mail", machine: "MacBook", attention: false }).status).toBe("Mail — MacBook");
+    // A request is worth the person's eye, and is not the whole screen in an agent's hands.
+    expect(toLiveActivity({ running: true, app: "Mail", machine: "MacBook", attention: true, ask: { agent: "Clerk", machine: "MacBook" } }).status).toBe('ui.activity.ask {"agent":"Clerk","machine":"MacBook"}');
+    expect(toLiveActivity({ running: true, app: "Mail", machine: "MacBook", attention: true, screen: true }).status).toBe("ui.activity.screen");
+    expect(callLabel("ask_person", { what: "enter the code from the SMS" })).toBe('ui.call.ask {"what":"enter the code from the SMS"}');
+    expect(callLabel("ask_person", { answered: "done" })).toBe("ui.call.askAnswered");
+    for (const key of [...asked, "ui.ask.done", "ui.ask.cannot", "ui.ask.failed"]) {
+      expect(en, key).toHaveProperty([key]);
+      expect(ru, key).toHaveProperty([key]);
+    }
+  });
+
+  it("is the shown session's own, else one on its Mac, else any", () => {
+    const other = { ...ask, id: "ask-2", session: "s9" };
+    const studio = { ...ask, id: "ask-3", machine: "mach_1", machineName: "Studio", session: undefined };
+    expect(askFor([studio, other, ask], { id: "s1", machine: "local" })?.id).toBe("ask-1");
+    expect(askFor([studio, other], { id: "s1", machine: "local" })?.id).toBe("ask-2");
+    expect(askFor([studio], { id: "s1", machine: "local" })?.id).toBe("ask-3");
+    expect(askFor([studio])?.id).toBe("ask-3");
+    expect(askFor(undefined, { id: "s1", machine: "local" })).toBeUndefined();
+  });
+});
+
+describe("signing in and sending, as the chat and the live view say them", () => {
+  it("never show the value or the item, only what kind of thing was typed", () => {
+    echo();
+    asked.length = 0;
+    expect(callLabel("fill_secret", { vaultRef: "vault://login-mail", ref: "e5" })).toBe("ui.call.fillPassword");
+    expect(callLabel("fill_secret", { vaultRef: "vault://login-mail", field: "username" })).toBe("ui.call.fillUsername");
+    expect(callLabel("fill_secret", { vaultRef: "vault://login-mail", field: "totp" })).toBe("ui.call.fillCode");
+    expect(callLabel("send", { text: "ls -la", app: "Terminal" })).toBe('ui.call.send {"text":"ls -la"}');
+    expect(callLabel("access", { machine: "local", open: "terminals", on: true })).toBe('ui.call.access {"kind":"ui.limits.terminals"}');
+    expect(callLabel("access", { machine: "local", open: "browsers", on: false })).toBe('ui.call.accessOff {"kind":"ui.limits.browsers"}');
+    expect(callLabel("access", { machine: "local", open: "passwords", on: true })).toBe('ui.call.access {"kind":"passwords"}');
+    expect(statusOf({ stopped: false, paused: false, control: false, person: false, screen: false, readOnly: false, busy: "fill_secret" }, "status")).toBe('ui.status.busy {"tool":"ui.tool.fill_secret"}');
+    expect(statusOf({ stopped: false, paused: false, control: false, person: false, screen: false, readOnly: false, busy: "send" }, "status")).toBe('ui.status.busy {"tool":"ui.tool.send"}');
+    expect(errorText({ id: "s1", text: "x", code: "teach.kind", machine: "MacBook", app: "Terminal" })).toBe('ui.error.teach.kind {"machine":"MacBook","app":"Terminal"}');
+    for (const key of asked) {
+      expect(en, key).toHaveProperty([key]);
+      expect(ru, key).toHaveProperty([key]);
+    }
+  });
+});
+
+describe("the switches in settings", () => {
+  it("have a name and a line for each kind and words for every state, in both catalogs", () => {
+    const keys = [
+      ...KINDS.flatMap((k) => [`ui.limits.${k}`, `ui.limits.${k}.hint`]),
+      ...["offline", "old", "error"].map((s) => `ui.limits.state.${s}`),
+      ...["title", "intro", "none", "never", "loadFailed", "failed", "switch"].map((k) => `ui.limits.${k}`),
+    ];
+    for (const key of keys) {
+      expect(en, key).toHaveProperty([key]);
+      expect(ru, key).toHaveProperty([key]);
+    }
+  });
+});
+
+describe("the cards for a switch and for Return", () => {
+  it("fit the card whole, as the hub fills them from the call's own input", () => {
+    for (const catalog of [en, ru] as Array<Record<string, string>>) {
+      // The hub shows a card's first 300 characters, and a value's first 200.
+      // A sentence per kind and per on / off: the hub picks it by the call's `open` and `on`.
+      for (const kind of ["browsers", "editors", "settings", "terminals", "assistants"]) {
+        for (const on of [true, false]) {
+          const access = renderTemplate(catalog[`approval.access.${kind}.${on}`], { machine: "MacBook Pro (studio)", open: kind, on });
+          expect(access.length, `${kind} ${on}`).toBeLessThanOrEqual(300);
+          expect(access).toContain("MacBook Pro (studio)");
+          expect(access).not.toMatch(/[{}]/);
+        }
+      }
+      // The line Return sends comes first, so that a long description never pushes it off the card.
+      const line = "x".repeat(200);
+      const send = renderTemplate(catalog["approval.send"], { text: line, app: "Terminal", description: "y".repeat(500) }).slice(0, 300);
+      expect(send).toContain(line);
+      expect(send).toContain("Terminal");
     }
   });
 });
