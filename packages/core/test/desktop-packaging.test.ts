@@ -48,10 +48,7 @@ describe("desktop launcher", () => {
     // Binaries per architecture, no Go sources.
     expect(wanted(join(ROOT, "packages", "tailnet", "main.go"))).toBe(false);
     expect(wanted(join(ROOT, "packages", "tailnet", "bin", "darwin-arm64", "piomio-tailnet"))).toBe(false);
-    // One Mac architecture per app: a Mac app carries only its own Tailscale node.
-    expect(goBinaries("darwin-arm64")).toEqual(["packages/tailnet/bin/darwin-arm64"]);
-    expect(goBinaries("darwin-x64")).toEqual(["packages/tailnet/bin/darwin-x64"]);
-    for (const target of ["win-x64", "darwin-arm64", "darwin-x64", "linux-x64", "linux-arm64"]) {
+    for (const target of ["win-x64", "darwin", "linux-x64", "linux-arm64"]) {
       const bins: string[] = goBinaries(target);
       expect(bins).toEqual((TAILNET_TARGETS[target] as string[]).map((t) => `packages/tailnet/bin/${t}`));
     }
@@ -193,23 +190,20 @@ describe("installer text", () => {
 describe("desktop updates", () => {
   it("lists the signed update files of a release in latest.json", () => {
     const dir = tmp();
-    for (const arch of ["arm64", "x64"]) {
-      writeFileSync(join(dir, `piomio-0.2.0-mac-${arch}.app.tar.gz`), "app");
-      writeFileSync(join(dir, `piomio-0.2.0-mac-${arch}.app.tar.gz.sig`), `mac-${arch}-signature\n`);
-    }
+    writeFileSync(join(dir, "piomio-0.2.0-mac.app.tar.gz"), "app");
+    writeFileSync(join(dir, "piomio-0.2.0-mac.app.tar.gz.sig"), "mac-signature\n");
     writeFileSync(join(dir, "piomio-setup-0.2.0-x64.exe"), "exe");
     writeFileSync(join(dir, "piomio-setup-0.2.0-x64.exe.sig"), "win-signature\n");
-    const mac = (arch: string) => ({ signature: `mac-${arch}-signature`, url: `https://github.com/legostin/piomio/releases/download/v0.2.0/piomio-0.2.0-mac-${arch}.app.tar.gz` });
+    const mac = { signature: "mac-signature", url: "https://github.com/legostin/piomio/releases/download/v0.2.0/piomio-0.2.0-mac.app.tar.gz" };
     expect(latestJson(dir, "0.2.0", "legostin/piomio", new Date("2026-10-30T12:00:00Z"))).toEqual({
       version: "0.2.0",
       pub_date: "2026-10-30T12:00:00.000Z",
       platforms: {
-        "darwin-aarch64": mac("arm64"),
-        "darwin-x86_64": mac("x64"),
+        "darwin-aarch64": mac,
         "windows-x86_64": { signature: "win-signature", url: "https://github.com/legostin/piomio/releases/download/v0.2.0/piomio-setup-0.2.0-x64.exe" },
       },
     });
-    expect(() => latestJson(dir, "0.3.0", "legostin/piomio")).toThrow(/missing piomio-0.3.0-mac-arm64.app.tar.gz/);
+    expect(() => latestJson(dir, "0.3.0", "legostin/piomio")).toThrow(/missing piomio-0.3.0-mac.app.tar.gz/);
   });
 });
 

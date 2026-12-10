@@ -26,14 +26,14 @@ Already installed? Don't reinstall. Make sure it runs (open the app, or `systemc
 - **A new Piomio here** (most people): this machine becomes the person's Piomio. Chats, agents and memory live here.
 - **A computer of the Piomio they already have**: their Piomio stays where it is, and this machine joins it so agents can work here. They need an invite: in their Piomio's chat they say "connect a computer" and get a one-time link `https://<hub>/join/<code>` (it works for an hour). For a Linux server the card's **Linux server** button shows the whole command with the link in it, which they can paste to you. Their Piomio must be reachable from here: on a home computer that means "turn on access from anywhere" in its chat first.
 
-## 3a. macOS (13.5 or later, Apple silicon or Intel)
+## 3a. macOS (13.5 or later, Apple silicon)
+
+On an Intel Mac (`sysctl -n hw.optional.arm64` doesn't print `1`) the app doesn't run: tell the person, and offer to join it to a Piomio they already have as a computer instead (step 2, the invite page's `piomio-node` command).
 
 ```sh
 v=$(curl -fsSL https://github.com/legostin/piomio/releases/latest/download/latest.json | sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' | head -1)
 tmp=$(mktemp -d)
-arch=$([ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ] && echo arm64 || echo x64)   # Apple silicon or Intel, even from a Rosetta shell
-curl -fL -o "$tmp/piomio.dmg" "https://github.com/legostin/piomio/releases/latest/download/piomio-$v-$arch.dmg" \
-  || curl -fL -o "$tmp/piomio.dmg" "https://github.com/legostin/piomio/releases/latest/download/piomio-$v.dmg"   # an older release: one app for both
+curl -fL -o "$tmp/piomio.dmg" "https://github.com/legostin/piomio/releases/latest/download/piomio-$v.dmg"
 hdiutil attach -nobrowse -quiet -mountpoint "$tmp/mnt" "$tmp/piomio.dmg"
 ditto "$tmp/mnt/Piomio.app" /Applications/Piomio.app   # not writable for this user? ~/Applications/Piomio.app
 hdiutil detach -quiet "$tmp/mnt"; rm -rf "$tmp"

@@ -10,7 +10,7 @@ description: Приложение Piomio для macOS и Windows: какой ф�
 
 ## Что нужно
 
-- **macOS 13.5 или новее**, на Apple silicon или Intel (у каждого своя загрузка).
+- **macOS 13.5 или новее** на Apple silicon (M1 и новее). Mac с Intel больше не поддерживаются: приложение там остаётся на последнем релизе, который на них работал, и не обновляется. Mac с Intel всё ещё можно подключить к своему Piomio как компьютер через `piomio-node` и свой Node.js (команда есть на странице-приглашении).
 - **Windows 10 или 11**, 64-битная (x64).
 - Аккаунт хотя бы в одном из **Claude Code**, **Codex** или **Kimi Code**. Агенты думают через эти официальные CLI, в которые ты входишь со своей подпиской. Если CLI на компьютере ещё нет, Piomio поставит его сам (смотри [Claude Code, Codex и Kimi Code](#claude-code-codex-и-kimi-code)).
 
@@ -20,14 +20,11 @@ description: Приложение Piomio для macOS и Windows: какой ф�
 
 | Файл | Что это |
 |---|---|
-| `piomio-<version>-arm64.dmg` | macOS на Apple silicon (M1 и новее): образ диска. Почти всем владельцам Mac нужен именно он. |
-| `piomio-<version>-x64.dmg` | macOS на Mac с Intel: образ диска. |
-| `piomio-<version>-<arm64\|x64>.pkg` | macOS: пакет для тихой установки по SSH или через MDM. |
+| `piomio-<version>.dmg` | macOS: образ диска. Почти всем нужен именно он. |
+| `piomio-<version>.pkg` | macOS: пакет для тихой установки по SSH или через MDM. |
 | `piomio-setup-<version>-x64.exe` | Windows 10 и 11: установщик. |
 
-Остальные файлы релиза (`latest.json`, подписи `.sig`, `…-mac-<arch>.app.tar.gz`, архивы для Linux и `install.sh`) нужны для обновлений и серверов. Тебе они не понадобятся.
-
-Не знаешь, какой у тебя Mac? Меню Apple → **Об этом Mac**: «Чип … Apple M…» — это Apple silicon, «Процессор … Intel» — Intel. Копия для Intel работает и на Apple silicon, только медленнее.
+Остальные файлы релиза (`latest.json`, подписи `.sig`, `…-mac.app.tar.gz`, архивы для Linux и `install.sh`) нужны для обновлений и серверов. Тебе они не понадобятся.
 
 Если твой хаб уже работает где-то ещё, на его странице-приглашении (это ссылка, которую он даёт, когда просишь подключить компьютер) тоже есть кнопка **Скачать для …** под твою систему.
 
@@ -177,6 +174,6 @@ description: Приложение Piomio для macOS и Windows: какой ф�
 Для многих компьютеров, скриптов и MDM:
 
 - **Windows:** `piomio-setup-<version>-x64.exe /S` ставит без вопросов и запускает Piomio в фоне. Добавь `/NOSTART`, чтобы он остался выключенным.
-- **macOS:** `sudo installer -pkg piomio-<version>-arm64.pkg -target /` (`-x64.pkg` на Mac с Intel). Пакет сначала закрывает запущенный Piomio, заменяет приложение и открывает его тому, кто сейчас вошёл в систему за экраном.
+- **macOS:** `sudo installer -pkg piomio-<version>.pkg -target /`. Пакет сначала закрывает запущенный Piomio, заменяет приложение и открывает его тому, кто сейчас вошёл в систему за экраном.
 - **Выбор при первом запуске без окна:** запусти приложение с `--mode hub --background` (или `--mode node`). Файл приложения — `/Applications/Piomio.app/Contents/MacOS/Piomio` на Mac и `%LOCALAPPDATA%\Piomio\Piomio.exe` на Windows. Он же с `--quit` останавливает запущенный Piomio.
 - **Удалить пакет на Mac:** `sudo /Applications/Piomio.app/Contents/Resources/uninstall.sh <uid> <home>` убирает приложение и его автозапуск. С `--delete-data` удаляются и данные.

@@ -69,7 +69,7 @@ Piomio 是你自己运行的个人智能体平台。你有一支不大的智能�
 
 **在 Mac 或 Windows 上。** 大约两分钟，不用再装别的。
 
-1. 从[最新版本](https://github.com/legostin/piomio/releases/latest)下载 Piomio：macOS 13.5 或更高版本：Apple 芯片用 `piomio-<version>-arm64.dmg`，Intel 芯片用 `-x64.dmg`；Windows 10 和 11 用 `piomio-setup-<version>-x64.exe`。
+1. 从[最新版本](https://github.com/legostin/piomio/releases/latest)下载 Piomio：macOS 13.5 或更高版本（Apple 芯片）用 `piomio-<version>.dmg`，Windows 10 和 11 用 `piomio-setup-<version>-x64.exe`。
 2. 打开它，选择 **A new Piomio on this computer**，然后设一个密码。
 3. 在聊天里，对 Claude Code、Codex 或 Kimi Code（你的订阅）点 **Sign in**。
 
@@ -162,14 +162,14 @@ npm run typecheck
 
 ```bash
 npm run package:desktop   # 在 Windows 上：dist/desktop/piomio-setup-<version>-x64.exe
-                          # 在 macOS 上：dist/desktop/piomio-<version>-<arch>.dmg 和 .pkg（本机架构；--arch arm64|x64）
+                          # 在 macOS 上：dist/desktop/piomio-<version>.dmg 和 .pkg
 ```
 
 应用在 `packages/desktop`（Tauri 2：Rust 在 `src-tauri`，设置屏幕在 `ui`）。构建会编译界面，把中枢连同它的生产 `node_modules` 和官方 Node 24 构建放在一起（对照该版本的 SHA-256，`packaging/desktop/stage.mjs`；`NODE_VERSION` 可以换一个版本），再打进应用。需要 [rustup](https://rustup.rs) 的 Rust；在 macOS 上还要通用构建的 Intel 目标（`rustup target add x86_64-apple-darwin`）和 Xcode 命令行工具。应用和安装包文案在 `packaging/desktop/locales/{en,ru}.json`。
 
-静默安装：Windows 上 `piomio-setup-<version>-x64.exe /S`（加 `/NOSTART` 则装完不启动）；macOS 上 `sudo installer -pkg piomio-<version>-<arm64|x64>.pkg -target /`（通过 SSH 或 MDM），`sudo /Applications/Piomio.app/Contents/Resources/uninstall.sh <uid> <home> [--delete-data]` 再把它卸掉。`Piomio --mode hub --background` 在没有窗口的情况下做第一次运行的选择，`Piomio --quit` 停掉正在运行的应用。`.github/workflows/desktop.yml` 在干净的运行器上构建两者，并检查它们能安装、启动中枢、退出和卸载。
+静默安装：Windows 上 `piomio-setup-<version>-x64.exe /S`（加 `/NOSTART` 则装完不启动）；macOS 上 `sudo installer -pkg piomio-<version>.pkg -target /`（通过 SSH 或 MDM），`sudo /Applications/Piomio.app/Contents/Resources/uninstall.sh <uid> <home> [--delete-data]` 再把它卸掉。`Piomio --mode hub --background` 在没有窗口的情况下做第一次运行的选择，`Piomio --quit` 停掉正在运行的应用。`.github/workflows/desktop.yml` 在干净的运行器上构建两者，并检查它们能安装、启动中枢、退出和卸载。
 
-想在已安装的 Piomio 旁边试一个构建，加上 `-- --test`：会得到 **Piomio Test**（`piomio-test-<version>-<arch>.dmg`、`piomio-test-setup-<version>-x64.exe`），有自己的数据、机器配对、登录时启动项，以及紧挨应用端口的端口（41790，控制台 41791，出站代理 41799）。窗口标题、托盘菜单和设置屏幕会标明这是测试构建。
+想在已安装的 Piomio 旁边试一个构建，加上 `-- --test`：会得到 **Piomio Test**（`piomio-test-<version>.dmg`、`piomio-test-setup-<version>-x64.exe`），有自己的数据、机器配对、登录时启动项，以及紧挨应用端口的端口（41790，控制台 41791，出站代理 41799）。窗口标题、托盘菜单和设置屏幕会标明这是测试构建。
 
 想从源码跑应用、又不碰到已安装的 Piomio：先准备一次（`node packaging/desktop/stage.mjs --skip-build`），然后 `PIOMIO_APP_ROOT=$PWD/dist/desktop/stage-darwin/app PIOMIO_DATA_DIR=/tmp/owl-data npm run tauri -w @piomio/desktop -- dev`，并在 `/tmp/owl-data/desktop.json` 里放 `{"port":18080}`。设了 `PIOMIO_DATA_DIR` 时，应用不会写登录时启动项。
 

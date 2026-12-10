@@ -94,9 +94,7 @@ describe("one link to connect a device", () => {
     const r = await open("/download/desktop/windows");
     expect(r.status).toBe(302);
     expect(r.headers.get("location")).toBe(installerUrl(hub.config.releasesRepo, hub.config.version, "windows"));
-    expect(installerUrl("legostin/piomio", "0.4.1", "macos")).toBe("https://github.com/legostin/piomio/releases/download/v0.4.1/piomio-0.4.1-arm64.dmg");
-    expect(installerUrl("legostin/piomio", "0.4.1", "macos-intel")).toBe("https://github.com/legostin/piomio/releases/download/v0.4.1/piomio-0.4.1-x64.dmg");
-    expect((await open("/download/desktop/macos-intel")).headers.get("location")).toBe(installerUrl(hub.config.releasesRepo, hub.config.version, "macos-intel"));
+    expect(installerUrl("legostin/piomio", "0.2.0", "macos")).toBe("https://github.com/legostin/piomio/releases/download/v0.2.0/piomio-0.2.0.dmg");
     expect((await open("/download/desktop/linux")).status).toBe(404);
   });
 

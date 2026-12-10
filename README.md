@@ -69,7 +69,7 @@ They think through the official Claude Code, Codex and Kimi Code CLIs, signed in
 
 **On your Mac or Windows PC.** About two minutes, nothing else to install.
 
-1. Download Piomio from the [latest release](https://github.com/legostin/piomio/releases/latest): `piomio-<version>-arm64.dmg` for macOS 13.5 or later on Apple silicon (`-x64.dmg` on an Intel Mac), `piomio-setup-<version>-x64.exe` for Windows 10 and 11.
+1. Download Piomio from the [latest release](https://github.com/legostin/piomio/releases/latest): `piomio-<version>.dmg` for macOS 13.5 or later on Apple silicon, `piomio-setup-<version>-x64.exe` for Windows 10 and 11.
 2. Open it, choose **A new Piomio on this computer** and pick a password.
 3. In the chat, press **Sign in** on Claude Code, Codex or Kimi Code (your subscription).
 
@@ -162,14 +162,14 @@ You need Node.js 24.5+ (TypeScript runs without a build step). Without Google Ch
 
 ```bash
 npm run package:desktop   # on Windows: dist/desktop/piomio-setup-<version>-x64.exe
-                          # on macOS:   dist/desktop/piomio-<version>-<arch>.dmg and .pkg (this Mac's; --arch arm64|x64)
+                          # on macOS:   dist/desktop/piomio-<version>.dmg and .pkg
 ```
 
 The app lives in `packages/desktop` (Tauri 2: Rust in `src-tauri`, its setup screens in `ui`). The build compiles the UIs, stages the hub with its production `node_modules` and the official Node 24 build, checked against the release's SHA-256 (`packaging/desktop/stage.mjs`; `NODE_VERSION` picks another release), and bundles it into the app. It needs Rust from [rustup](https://rustup.rs); on macOS also the Intel target for the universal build (`rustup target add x86_64-apple-darwin`) and Xcode's command line tools. App and installer texts live in `packaging/desktop/locales/{en,ru}.json`.
 
-Silent installs: `piomio-setup-<version>-x64.exe /S` (add `/NOSTART` to leave it stopped) on Windows; `sudo installer -pkg piomio-<version>-<arm64|x64>.pkg -target /` on macOS (over SSH or MDM), and `sudo /Applications/Piomio.app/Contents/Resources/uninstall.sh <uid> <home> [--delete-data]` removes it again. `Piomio --mode hub --background` makes the first-run choice without a window, `Piomio --quit` stops the running app. `.github/workflows/desktop.yml` builds both on clean runners and checks that they install, start the hub, quit and uninstall.
+Silent installs: `piomio-setup-<version>-x64.exe /S` (add `/NOSTART` to leave it stopped) on Windows; `sudo installer -pkg piomio-<version>.pkg -target /` on macOS (over SSH or MDM), and `sudo /Applications/Piomio.app/Contents/Resources/uninstall.sh <uid> <home> [--delete-data]` removes it again. `Piomio --mode hub --background` makes the first-run choice without a window, `Piomio --quit` stops the running app. `.github/workflows/desktop.yml` builds both on clean runners and checks that they install, start the hub, quit and uninstall.
 
-To try a build next to an installed Piomio, add `-- --test`: it makes **Piomio Test** (`piomio-test-<version>-<arch>.dmg`, `piomio-test-setup-<version>-x64.exe`) with its own data, machine pairing, start-at-login entry and ports right after the app's (41790, console 41791, egress proxy 41799). Its window titles, tray menu and setup screens say it is a test build.
+To try a build next to an installed Piomio, add `-- --test`: it makes **Piomio Test** (`piomio-test-<version>.dmg`, `piomio-test-setup-<version>-x64.exe`) with its own data, machine pairing, start-at-login entry and ports right after the app's (41790, console 41791, egress proxy 41799). Its window titles, tray menu and setup screens say it is a test build.
 
 To run the app from source without touching an installed Piomio: stage once (`node packaging/desktop/stage.mjs --skip-build`), then `PIOMIO_APP_ROOT=$PWD/dist/desktop/stage-darwin/app PIOMIO_DATA_DIR=/tmp/owl-data npm run tauri -w @piomio/desktop -- dev` with `{"port":18080}` in `/tmp/owl-data/desktop.json`. With `PIOMIO_DATA_DIR` set the app writes no start-at-login entries.
 

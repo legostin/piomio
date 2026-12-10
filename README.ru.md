@@ -67,7 +67,7 @@ Piomio ставится на твой Mac, ПК или сервер, и у те�
 
 **На Mac или Windows.** Минуты две, и больше ничего ставить не придётся.
 
-1. Скачай Piomio из [последнего релиза](https://github.com/legostin/piomio/releases/latest): `piomio-<version>-arm64.dmg` для macOS 13.5 и новее на Apple silicon (`-x64.dmg` на Mac с Intel), `piomio-setup-<version>-x64.exe` для Windows 10 и 11.
+1. Скачай Piomio из [последнего релиза](https://github.com/legostin/piomio/releases/latest): `piomio-<version>.dmg` для macOS 13.5 и новее на Apple silicon, `piomio-setup-<version>-x64.exe` для Windows 10 и 11.
 2. Открой его, выбери **Новый Piomio на этом компьютере** и придумай пароль.
 3. В чате нажми **Войти** у Claude Code, Codex или Kimi Code (это твоя подписка).
 
@@ -160,14 +160,14 @@ npm run typecheck
 
 ```bash
 npm run package:desktop   # в Windows: dist/desktop/piomio-setup-<version>-x64.exe
-                          # в macOS:   dist/desktop/piomio-<version>-<arch>.dmg и .pkg (для этого Mac; --arch arm64|x64)
+                          # в macOS:   dist/desktop/piomio-<version>.dmg и .pkg
 ```
 
 Приложение лежит в `packages/desktop` (Tauri 2: Rust в `src-tauri`, его экраны настройки в `ui`). Сборка собирает интерфейсы, складывает хаб с production-зависимостями и официальной сборкой Node 24, сверенной с SHA-256 из релиза (`packaging/desktop/stage.mjs`; другой релиз задаёт `NODE_VERSION`), и упаковывает его в приложение. Нужен Rust из [rustup](https://rustup.rs); в macOS ещё цель Intel для универсальной сборки (`rustup target add x86_64-apple-darwin`) и инструменты командной строки Xcode. Тексты приложения и установщиков лежат в `packaging/desktop/locales/{en,ru}.json`.
 
-Тихая установка: `piomio-setup-<version>-x64.exe /S` (с `/NOSTART` приложение не запустится) в Windows; `sudo installer -pkg piomio-<version>-<arm64|x64>.pkg -target /` в macOS (по SSH или через MDM), а `sudo /Applications/Piomio.app/Contents/Resources/uninstall.sh <uid> <home> [--delete-data]` удаляет его. `Piomio --mode hub --background` делает выбор первого запуска без окна, `Piomio --quit` останавливает работающее приложение. `.github/workflows/desktop.yml` собирает обе версии на чистых машинах и проверяет, что они ставятся, запускают хаб, выходят и удаляются.
+Тихая установка: `piomio-setup-<version>-x64.exe /S` (с `/NOSTART` приложение не запустится) в Windows; `sudo installer -pkg piomio-<version>.pkg -target /` в macOS (по SSH или через MDM), а `sudo /Applications/Piomio.app/Contents/Resources/uninstall.sh <uid> <home> [--delete-data]` удаляет его. `Piomio --mode hub --background` делает выбор первого запуска без окна, `Piomio --quit` останавливает работающее приложение. `.github/workflows/desktop.yml` собирает обе версии на чистых машинах и проверяет, что они ставятся, запускают хаб, выходят и удаляются.
 
-Чтобы попробовать сборку рядом с установленным Piomio, добавь `-- --test`: получится **Piomio Test** (`piomio-test-<version>-<arch>.dmg`, `piomio-test-setup-<version>-x64.exe`) со своими данными, подключением машины, автозапуском и портами сразу за основными (41790, пульт — 41791, egress-прокси — 41799). В заголовке окна, меню в трее и на экранах настройки видно, что это тестовая сборка.
+Чтобы попробовать сборку рядом с установленным Piomio, добавь `-- --test`: получится **Piomio Test** (`piomio-test-<version>.dmg`, `piomio-test-setup-<version>-x64.exe`) со своими данными, подключением машины, автозапуском и портами сразу за основными (41790, пульт — 41791, egress-прокси — 41799). В заголовке окна, меню в трее и на экранах настройки видно, что это тестовая сборка.
 
 Чтобы запустить приложение из исходников, не трогая установленный Piomio: один раз подготовь сборку (`node packaging/desktop/stage.mjs --skip-build`), затем `PIOMIO_APP_ROOT=$PWD/dist/desktop/stage-darwin/app PIOMIO_DATA_DIR=/tmp/owl-data npm run tauri -w @piomio/desktop -- dev`, а в `/tmp/owl-data/desktop.json` положи `{"port":18080}`. С заданным `PIOMIO_DATA_DIR` приложение не прописывает себя в автозапуск.
 

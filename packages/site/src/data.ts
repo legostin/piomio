@@ -7,9 +7,8 @@ export interface SiteData {
   origin: string;
   release: {
     version?: string;
-    /** Direct links to the latest installers, when the build could ask GitHub: `mac` for Apple silicon, `macIntel`. */
+    /** Direct links to the latest installers, when the build could ask GitHub. */
     mac?: string;
-    macIntel?: string;
     win?: string;
     page: string;
   };
