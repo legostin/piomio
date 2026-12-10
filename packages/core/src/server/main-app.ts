@@ -141,15 +141,22 @@ export async function buildMainApp(hub: Hub, opts: MainAppOptions = {}): Promise
 
   // ---------- public: auth ----------
 
-  app.get("/api/auth/state", async (req) => ({
-    hasPassword: hub.auth.hasPassword(),
-    authenticated: !!hub.auth.session(req.cookies[COOKIE], "main"),
-    // Passkeys belong to the computer's address: through the link it is the password.
-    passkeys: remote ? 0 : hub.auth.listPasskeys().length,
-    version: cfg.version,
-    language: hubLocale(),
-    locales: LOCALES,
-  }));
+  /** PIOMIO_LANG pins the hub language: the first run does not choose it. */
+  const pinned = () => !!localeFromEnv({ PIOMIO_LANG: process.env.PIOMIO_LANG });
+  app.get("/api/auth/state", async (req) => {
+    const hasPassword = hub.auth.hasPassword();
+    return {
+      hasPassword,
+      authenticated: !!hub.auth.session(req.cookies[COOKIE], "main"),
+      // Passkeys belong to the computer's address: through the link it is the password.
+      passkeys: remote ? 0 : hub.auth.listPasskeys().length,
+      version: cfg.version,
+      // Before the first run the hub has no language of its own (only the default), so the page keeps its reader's:
+      // the setup below makes that one the hub's. The page follows this field, so the default would win otherwise.
+      language: hasPassword || pinned() ? hubLocale() : requestLocale(req),
+      locales: LOCALES,
+    };
+  });
 
   // Also through the link: a server's hub opens there first (install.sh prints it with the setup code, which only the
   // installer's terminal and the data folder have).
@@ -158,7 +165,7 @@ export async function buildMainApp(hub: Hub, opts: MainAppOptions = {}): Promise
     const b = req.body as { token?: string; password?: string };
     hub.auth.setup(String(b?.token ?? ""), String(b?.password ?? ""), clientIp(req), { remote: !!remote });
     // The first user's browser language becomes the hub language unless PIOMIO_LANG pins it.
-    if (!localeFromEnv({ PIOMIO_LANG: process.env.PIOMIO_LANG })) hub.settings.update({ language: requestLocale(req) });
+    if (!pinned()) hub.settings.update({ language: requestLocale(req) });
     const { token } = hub.auth.createSession("main");
     setCookie(reply, token);
     return { ok: true };
