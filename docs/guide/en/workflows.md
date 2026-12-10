@@ -168,6 +168,7 @@ A project can cap what each of its tasks may spend, and a task can carry a cap o
 
 - At 80% the task's chat gets a line.
 - At the cap the task stops at its next safe point: the turn that runs may end, and nothing new starts. It moves to **Waiting for you** with what it spent, and two buttons: **Continue for $5 more** (as much again as the budget was) and **Stop here**. The task page shows the same line.
+- A turn that finishes the task is let through: there is nothing left to hold back, so a short task can end a little over its cap.
 - **Stop here** keeps the work as it is. You can still continue later, finish the task or cancel it.
 - The stop survives a restart of the hub.
 
@@ -179,7 +180,7 @@ Tasks outside a project have no budget.
 
 ## Tasks that change the same files
 
-Every project task works on its own branch, so two tasks that edit the same file used to find out at merge time. The hub now compares what the project's open tasks really changed (their branches against their base, committed or not) and, when two of them share a file:
+Every project task works on its own branch, so two tasks that edit the same file would only find out at merge time. The hub compares what the project's open tasks really changed (their branches against their base, committed or not) and, when two of them share a file:
 
 - each task's agent is told once which task it is and which files, and asked to keep its change to them small;
 - the task page shows **2 other tasks change the same 3 files**, with the tasks and files on a click;
