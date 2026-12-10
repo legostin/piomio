@@ -47,6 +47,37 @@ describe("the demo hub's waiting list", () => {
     expect(said).toEqual([1, 0]);
   });
 
+  it("has a question a turn is held on until it is answered, and no other quick reply", async () => {
+    const { hub, get } = demo();
+    const chat = dialogOf("ada");
+    const post = async (path: string, body: unknown) => (await hub.handle("POST", new URL(path, "http://demo"), body)).body;
+    // A quick reply no turn is held on waits for nobody.
+    hub.addMessage(message(chat, "assistant", [{ type: "text", text: "Tea or coffee?" }, { type: "choices", options: ["Tea", "Coffee"] }]));
+    expect((await get<AttentionView>("/api/attention")).items).toEqual([]);
+
+    const asked = message(chat, "assistant", [{ type: "text", text: "Anna asks to start at **16:00**.\nWhat do I tell her?" }, { type: "choices", options: ["16:00 works", "Keep it at 15:00"] }]);
+    hub.addMessage(asked);
+    hub.holdQuestion(asked.id);
+    const { items } = await get<AttentionView>("/api/attention");
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({
+      id: `question:${asked.id}`,
+      kind: "question",
+      agentId: "ada",
+      conversationId: chat,
+      messageId: asked.id,
+      title: "Anna asks to start at 16:00.",
+      body: "What do I tell her?",
+      path: "/agent/ada",
+      options: ["16:00 works", "Keep it at 15:00"],
+      reply: true,
+    });
+
+    // The quick reply is the person's message in that chat: the question is answered.
+    expect(await post(`/api/messages/${asked.id}/choose`, { index: 0 })).toMatchObject({ role: "user", conversationId: chat });
+    expect((await get<AttentionView>("/api/attention")).items).toEqual([]);
+  });
+
   it("answers the Inbox with nothing in it", async () => {
     const { get } = demo();
     expect(await get("/api/inbox")).toEqual({ questions: [], entries: [], hasMore: false, behindCount: 0, unread: 0 });

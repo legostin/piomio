@@ -1,21 +1,24 @@
-// What sets Piomio apart: four blocks, words on one side and a diagram of how it works on the other, alternating sides
+// What sets Piomio apart: six blocks, words on one side and a diagram of how it works on the other, alternating sides
 // as the page goes down; then the rest of the day as small tiles. The app's own screens stay in the demo at the top:
 // every block names its chapters there, and a tap plays one in the live window.
 
 import type { ReactNode } from "react";
 import { useI18n, type MessageKey } from "../i18n";
 import { Check, Layout, Play, Plug, Rss, Sun } from "../components/icons";
-import { ApprovalDiagram, BrainsDiagram, SkillDiagram, TeachFlow, TeamDiagram } from "../components/Diagrams";
+import { ApprovalDiagram, BrainsDiagram, PipelineDiagram, SkillDiagram, TeachFlow, TeamDiagram, WaitingDiagram } from "../components/Diagrams";
 import type { ChapterId } from "../demo/protocol";
 import { watchInDemo } from "../demo/watch";
 
-type FeatureId = "teach" | "approvals" | "machines" | "team";
+type FeatureId = "teach" | "approvals" | "waiting" | "machines" | "team" | "pipeline";
 
-const BLOCKS: Array<{ id: FeatureId; demo: ChapterId[]; diagram: () => ReactNode; featured?: boolean }> = [
+/** A block's points: three, unless it says how many. */
+const BLOCKS: Array<{ id: FeatureId; demo: ChapterId[]; diagram: () => ReactNode; featured?: boolean; points?: number }> = [
   { id: "teach", demo: ["browser"], diagram: () => <SkillDiagram />, featured: true },
   { id: "approvals", demo: ["send", "security"], diagram: () => <ApprovalDiagram /> },
+  { id: "waiting", demo: ["waiting"], diagram: () => <WaitingDiagram /> },
   { id: "machines", demo: ["machines"], diagram: () => <BrainsDiagram /> },
   { id: "team", demo: ["team", "mail"], diagram: () => <TeamDiagram /> },
+  { id: "pipeline", demo: ["project"], diagram: () => <PipelineDiagram />, points: 4 },
 ];
 
 const TILES: Array<{ id: "morning" | "services" | "pages" | "channels"; icon: ReactNode }> = [
@@ -41,7 +44,7 @@ function DemoChip({ id }: { id: ChapterId }) {
   );
 }
 
-function Block({ id, demo, diagram, featured, flip }: (typeof BLOCKS)[number] & { flip: boolean }) {
+function Block({ id, demo, diagram, featured, points = 3, flip }: (typeof BLOCKS)[number] & { flip: boolean }) {
   const { t } = useI18n();
   const k = (s: string) => `feature.${id}.${s}` as MessageKey;
   const text = (
@@ -53,7 +56,7 @@ function Block({ id, demo, diagram, featured, flip }: (typeof BLOCKS)[number] & 
         <TeachFlow />
       ) : (
         <ul className="mt-6 flex flex-col gap-2.5">
-          {(["p1", "p2", "p3"] as const).map((p) => (
+          {Array.from({ length: points }, (_, i) => `p${i + 1}`).map((p) => (
             <li key={p} className="flex items-start gap-2.5 text-[15px] leading-snug">
               <Check size={15} className="mt-0.5 shrink-0 text-muted" />
               {t(k(p))}

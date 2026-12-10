@@ -174,6 +174,8 @@ export function registerRoutes(hub: DemoHub, notInDemo: string): void {
   // ----- tasks, machines, notifications -----
   r.route("GET", "/api/tasks", () => w().tasks.slice().sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1)));
   r.route("GET", "/api/tasks/:id", ({ params }) => w().tasks.find((t) => t.id === params.id) ?? w().projects.tasks.find((t) => t.id === params.id) ?? refuse());
+  // A project task's review pages: the demo's tasks have none, so their page shows the work alone.
+  r.route("GET", "/api/tasks/:id/reviews", () => []);
   r.route("GET", "/api/machines/activity", () => w().machines);
   r.route("GET", "/api/notifications", () => []);
   // What waits for the person (the Inbox's cards, the floating card, the counts), and the Inbox itself: nothing has
@@ -255,10 +257,15 @@ export function registerRoutes(hub: DemoHub, notInDemo: string): void {
     ["POST", "/api/projects/:id/workflows"],
     ["PUT", "/api/projects/:id/workflows/:wf"],
     ["DELETE", "/api/projects/:id/workflows/:wf"],
-    ["POST", "/api/tasks/:id/flow"],
     ["POST", "/api/tasks/:id/cancel"],
+    ["POST", "/api/tasks/:id/budget"],
   ] as const)
     r.route(method, path, refuse);
+  // The person's say on a task's run. The demo acts out the road of the task at its gate: its coder's choice kept as
+  // assumed, the gate approved, then the hub's own steps up to the merge (flows.ts). Another answer, rework, retry
+  // and skip would need a coder to go back to.
+  r.route("POST", "/api/tasks/:id/decisions/:decision", ({ params, body }) => hub.flows.answer(params.id, params.decision, typeof body?.answer === "string" ? body.answer : undefined) ?? refuse());
+  r.route("POST", "/api/tasks/:id/flow", ({ params, body }) => (body?.action === "approve" ? hub.flows.approve(params.id) : undefined) ?? refuse());
 
   // ----- hub settings: the Settings page and the Triggers section's Settings part (changes kept for the visit only) -----
   /** A change saved during the visit. */

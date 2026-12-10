@@ -214,3 +214,131 @@ export function TeamDiagram() {
     </Frame>
   );
 }
+
+/** What waits for you: a card in the corner of the chat you are in, and the same list in the Inbox. */
+export function WaitingDiagram() {
+  const { t } = useI18n();
+  return (
+    <Frame>
+      <Label>{t("diagram.waiting.here")}</Label>
+      <div className="mt-2.5 rounded-xl bg-surface p-3.5 edge">
+        <div className="flex items-center gap-3">
+          <Face name={t("diagram.waiting.leo")} />
+          <p className="min-w-0 text-[14.5px] leading-snug">
+            <b className="font-semibold">{t("diagram.waiting.leo")}</b> <span className="text-fg-2">{t("diagram.waiting.hereText")}</span>
+          </p>
+        </div>
+        {/* The card in the corner: asked in another chat, answered here. */}
+        <div className="mt-3.5 ml-auto max-w-[21rem] rounded-xl bg-surface p-3.5 shadow-[0_0_0_1px_var(--fg)]">
+          <div className="flex items-center gap-2.5">
+            <Face name={t("diagram.waiting.pio")} />
+            <p className="min-w-0 text-[13px] leading-tight">
+              <b className="font-semibold">{t("diagram.waiting.pio")}</b> <span className="text-muted">· {t("diagram.waiting.from")}</span>
+            </p>
+          </div>
+          <p className="mt-2.5 text-[14.5px] leading-snug font-semibold">{t("diagram.waiting.ask")}</p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <span className="inline-flex items-center rounded-lg bg-fg px-3.5 py-1.5 text-[13.5px] font-medium text-bg">{t("diagram.waiting.allow")}</span>
+            <span className="inline-flex items-center rounded-lg bg-surface px-3.5 py-1.5 text-[13.5px] font-medium edge">{t("diagram.waiting.deny")}</span>
+          </div>
+        </div>
+      </div>
+      <div className="mt-5">
+        <Label>{t("diagram.waiting.inbox")}</Label>
+      </div>
+      <ul className="mt-2.5 flex flex-col gap-2">
+        <li className="rounded-xl bg-surface px-3.5 py-3 edge">
+          <div className="flex items-center gap-3">
+            <Face name={t("diagram.waiting.ada")} />
+            <p className="min-w-0 text-[14.5px] leading-snug font-semibold">{t("diagram.waiting.q1")}</p>
+          </div>
+          <div className="mt-2.5 flex flex-wrap gap-2">
+            {(["diagram.waiting.q1a", "diagram.waiting.q1b"] as const).map((key) => (
+              <span key={key} className="inline-flex items-center rounded-md bg-surface-2 px-2.5 py-1.5 text-[13px] font-medium edge">
+                {t(key)}
+              </span>
+            ))}
+          </div>
+        </li>
+        <li className="flex items-center gap-3 rounded-xl bg-surface px-3.5 py-3 edge">
+          <Face name={t("diagram.waiting.leo")} />
+          <p className="min-w-0 text-[14.5px] leading-snug font-semibold">{t("diagram.waiting.q2")}</p>
+          <span className="ml-auto inline-flex shrink-0 items-center gap-1.5 rounded-md bg-surface-2 px-2.5 py-1.5 text-[13px] font-medium edge">
+            <Check size={13} />
+            {t("diagram.waiting.q2a")}
+          </span>
+        </li>
+      </ul>
+    </Frame>
+  );
+}
+
+/** A project task at your decision: its stages, the coder's choice with its pick, what done means, where the time went. */
+export function PipelineDiagram() {
+  const { t } = useI18n();
+  const stages: Array<[MessageKey, "done" | "live" | "ahead" | "next"]> = [
+    ["diagram.pipeline.s1", "done"],
+    ["diagram.pipeline.s2", "done"],
+    ["diagram.pipeline.s3", "live"],
+    ["diagram.pipeline.s4", "ahead"],
+    ["diagram.pipeline.s5", "next"],
+  ];
+  return (
+    <Frame>
+      <div className="rounded-xl bg-surface p-4 edge sm:p-5">
+        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+          <p className="text-[16px] leading-tight font-semibold tracking-[-0.015em]">{t("diagram.pipeline.task")}</p>
+          <span className="font-mono text-[11.5px] text-muted">piomio/catering-page</span>
+        </div>
+        <ol className="mt-4 flex flex-wrap gap-1.5">
+          {stages.map(([key, state]) => (
+            <li
+              key={key}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[13px] font-medium ${
+                state === "live" ? "bg-surface shadow-[0_0_0_1px_var(--fg)]" : state === "next" ? "bg-surface-2 text-muted edge" : "bg-surface-2 edge"
+              }`}
+            >
+              {state === "live" ? <span className="live-dot size-1.5 rounded-full" /> : state !== "next" ? <Check size={13} className="text-muted" /> : null}
+              {t(key)}
+              {state === "ahead" && <span className="font-mono text-[11px] font-normal text-muted">{t("diagram.pipeline.ahead")}</span>}
+            </li>
+          ))}
+        </ol>
+        <div className="mt-5">
+          <Label>{t("diagram.pipeline.choice")}</Label>
+          <p className="mt-2 text-[14.5px] leading-snug font-semibold">{t("diagram.pipeline.question")}</p>
+          <div className="mt-2.5 flex flex-wrap gap-2">
+            <span className="inline-flex items-center gap-2 rounded-lg bg-surface px-3 py-1.5 text-[13.5px] font-medium shadow-[0_0_0_1px_var(--fg)]">
+              {t("diagram.pipeline.optA")}
+              <span className="font-mono text-[11px] font-normal text-fg-2">{t("diagram.pipeline.going")}</span>
+            </span>
+            <span className="inline-flex items-center rounded-lg bg-surface px-3 py-1.5 text-[13.5px] font-medium text-fg-2 edge">{t("diagram.pipeline.optB")}</span>
+          </div>
+        </div>
+        <div className="mt-5">
+          <Label>{t("diagram.pipeline.done")}</Label>
+          <ul className="mt-2.5 flex flex-col gap-2">
+            {(
+              [
+                ["diagram.pipeline.c1", "diagram.pipeline.c1proof", "npm test -- catering"],
+                ["diagram.pipeline.c2", "diagram.pipeline.c2proof", undefined],
+              ] as const
+            ).map(([text, proof, command]) => (
+              <li key={text} className="flex items-start gap-2.5 text-[14.5px] leading-snug">
+                <Check size={14} className={`mt-0.5 shrink-0 ${command ? "text-fg" : "text-muted"}`} />
+                <span className="min-w-0">
+                  {t(text)}
+                  <span className="mt-0.5 block text-[12.5px] text-fg-2">
+                    {t(proof)}
+                    {command && <span className="ml-1.5 font-mono text-[11.5px] text-muted">{command}</span>}
+                  </span>
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+        <p className="mt-5 border-t border-hairline pt-4 font-mono text-[12px] text-muted">{t("diagram.pipeline.time")}</p>
+      </div>
+    </Frame>
+  );
+}

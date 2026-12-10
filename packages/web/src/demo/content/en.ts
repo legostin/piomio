@@ -76,6 +76,8 @@ export const en: Content = {
       screens: "Open the changed pages in Safari on this laptop at phone and desktop widths, take screenshots and attach them.",
     },
     docsName: "Docs",
+    screensName: "Screens",
+    checksName: "Checks",
     tasks: {
       signin: { title: "Sign in with Google", goal: "Let customers sign in with their Google account at checkout." },
       darkMode: { title: "Dark mode for checkout", goal: "Checkout follows the phone's dark mode." },
@@ -106,6 +108,31 @@ export const en: Content = {
     ],
     docsDone: "Updated the README: a short “Sign in with Google” section under Checkout, with the env variables it needs. Added a changelog entry under 2.4.0.",
     question: "Screens are attached: does the catering page look right?",
+    catering: {
+      chat: [
+        { role: "user", text: "A page for catering orders with the party trays and their prices. Done when the three trays are listed with their prices and the page looks right on a phone.", hoursAgo: 0.9 },
+        { role: "assistant", text: "On it. A /catering page with the three trays from the API, the order form under them and a test for the list.", hoursAgo: 0.88 },
+        {
+          role: "assistant",
+          text: "Done: the page lists the three trays with their prices from the API, VAT included, and the form sends the order to the shop’s inbox. Both parts of “done” are shown: the hub ran the list’s test itself, and I opened the page at phone width. 4 files changed, tests added. Handing over to the screens.",
+          hoursAgo: 0.3,
+        },
+      ],
+      decision: {
+        question: "Tray prices on the catering page: with VAT or without?",
+        options: ["With VAT", "Without VAT"],
+        why: "The menu shows prices with VAT, and most catering orders come from private customers.",
+        asked: "A choice for you: Tray prices on the catering page: with VAT or without? — going on with “With VAT” meanwhile.",
+        confirmed: "Tray prices on the catering page: with VAT or without? — “With VAT”, as assumed.",
+      },
+      criteria: [
+        { text: "The three trays are listed with their prices", how: "The list’s test passes" },
+        { text: "The page looks right on a phone", how: "opened it at 390 px in Safari, nothing scrolls sideways" },
+      ],
+      ahead: "lint clean · 221 tests passed · build ok",
+      approved: "Approved by you",
+      shipped: "Merged as #42",
+    },
     stopped: "Checks failed twice: it waits for you.",
     triggers: [
       { name: "Bug reports from the shop's inbox", when: "When a letter with “bug” arrives" },
@@ -252,6 +279,35 @@ export const en: Content = {
         { step: "command", detail: "gh pr create" },
       ],
       prDone: "Pull request **#214 · The upload test waits for the file** is open, with a line under *Fixed* in the changelog. CI is green.",
+    },
+    waiting: {
+      ticketAsk: "Book the 09:09 to Porto on Friday, window seat",
+      ticketOn: "On it. I’ll fill in the booking on cp.pt and ask you before I pay.",
+      ask: "Leo, where should I stay in Porto for two nights?",
+      searching: ["hotels near São Bento", "guesthouses in Cedofeita", "prices from Friday to Sunday"],
+      answer: [
+        "Two areas fit:",
+        "",
+        "- **Baixa**, near São Bento: the old town is on foot, and Campanhã, where your train arrives, is one stop away. From €95 a night.",
+        "- **Cedofeita**: quieter streets, galleries and cafés, 15 minutes’ walk to the river. From €70 a night.",
+        "",
+        "For two nights I’d take Baixa. Shall I shortlist three places?",
+      ].join("\n"),
+      ticketSite: "cp.pt",
+      paySummary: "Pay €31.85 on cp.pt: Alfa Pendular Lisbon → Porto, Friday 09:09, window seat",
+      paid: "Paid: **Friday 09:09, Lisbon → Porto**, coach 3, seat 42 by the window. The ticket is in your mail and the trip is in your calendar.",
+      letter: "Anna’s letter",
+      question: "Anna asks to start Thursday’s review at 16:00 instead of 15:00.\nYour calendar is free until 18:00. What do I tell her?",
+      choices: ["16:00 works", "Keep it at 15:00"],
+      answered: "Got it: 16:00. I’ll write that to Anna and show you the reply before it goes.",
+    },
+    project: {
+      ask: "How is the catering page going?",
+      status: [
+        "It stands at **You decide**, waiting for your look.",
+        "",
+        "Leo wrote the page and Bit took the screens on the MacBook. Leo left you one choice, tray prices with or without VAT, and went on with his own pick. The tests are running meanwhile, so you’ll decide with their result in front of you.",
+      ].join("\n"),
     },
     browser: {
       ask: "Watch how I order water",
