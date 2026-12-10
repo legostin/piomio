@@ -51,7 +51,9 @@ jobs:
         env:
           RELEASE_VERSION: ${{ inputs.release_version }}
         run: node scripts/release-version.mjs
-      - run: npx playwright install --with-deps chromium webkit
+      # The runner's package index is incomplete at times (apt: "Unable to locate package fonts-…"), and the
+      # browser's system packages then fail to install: read the index again and try once more.
+      - run: npx playwright install --with-deps chromium webkit || { sleep 20; sudo apt-get update; npx playwright install --with-deps chromium webkit; }
       - name: Capture panels before the change
         env:
           PR_BASE: ${{ github.event.pull_request.base.sha }}
@@ -84,7 +86,9 @@ jobs:
           RELEASE_VERSION: ${{ inputs.release_version }}
         run: node scripts/release-version.mjs
       # The browser plugin's tests drive Playwright's Chromium, with the system libraries it needs.
-      - run: npx playwright install --with-deps chromium
+      # The runner's package index is incomplete at times (apt: "Unable to locate package fonts-…"), and the
+      # browser's system packages then fail to install: read the index again and try once more.
+      - run: npx playwright install --with-deps chromium || { sleep 20; sudo apt-get update; npx playwright install --with-deps chromium; }
       # Project commands run under @anthropic-ai/sandbox-runtime: on Linux it needs bubblewrap, socat and ripgrep, and
       # Ubuntu 24.04 lets a program make the user namespaces bubblewrap needs only when that is allowed.
       - run: |
@@ -117,7 +121,9 @@ jobs:
         env:
           RELEASE_VERSION: ${{ inputs.release_version }}
         run: node scripts/release-version.mjs
-      - run: npx playwright install --with-deps chromium
+      # The runner's package index is incomplete at times (apt: "Unable to locate package fonts-…"), and the
+      # browser's system packages then fail to install: read the index again and try once more.
+      - run: npx playwright install --with-deps chromium || { sleep 20; sudo apt-get update; npx playwright install --with-deps chromium; }
       - run: npm run build:ui-plugins
       - run: npm run build:site
       - run: npm run check:site

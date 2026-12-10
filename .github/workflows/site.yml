@@ -53,7 +53,9 @@ jobs:
           cache: npm
       - run: npm ci
       # The Open Graph pictures (build) and the checks both drive Chromium.
-      - run: npx playwright install --with-deps chromium
+      # The runner's package index is incomplete at times (apt: "Unable to locate package fonts-…"), and the
+      # browser's system packages then fail to install: read the index again and try once more.
+      - run: npx playwright install --with-deps chromium || { sleep 20; sudo apt-get update; npx playwright install --with-deps chromium; }
       - run: npm run build:ui-plugins
       - run: npm run build:site
       - run: npm run check:site
