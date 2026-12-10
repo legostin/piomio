@@ -250,6 +250,10 @@ const MIGRATIONS: string[] = [
   // Projects of many repositories: a project's repositories in merge order (JSON), and the ones a task has (JSON).
   `alter table projects add column repos text;
   alter table tasks add column repos text;`,
+  // Reviews (projects/reviews.ts): what the person checks at a gate or a task's end; the rest of a review is JSON in data.
+  `create table reviews(id text primary key, task_id text not null, node_id text, round integer not null, status text not null,
+    data text not null, created_at text not null, answered_at text);
+  create index reviews_task on reviews(task_id);`,
 ];
 
 /**

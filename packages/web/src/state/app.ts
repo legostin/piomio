@@ -6,6 +6,7 @@ import type { AgentDef, Catalog, Conversation, GroupChat, Locale, MachineActivit
 import { api, ApiError, onUnauthorized, request, setCsrf } from "../lib/api";
 import { createStore, Emitter, type Store } from "../lib/store";
 import { onProjectEvent } from "./projects";
+import { onReviewEvent } from "./reviews";
 import { HubSocket, type ConnectionState } from "../lib/socket";
 import { applyDelta, askSince, joinLatest, mergeChanges, newestChange, prependOlder, removeMessage, upsertMessage } from "../lib/messages";
 import { desktopTicketFrom } from "../lib/desktop";
@@ -520,6 +521,9 @@ function handleEvent(e: UiEvent): void {
     case "project.updated":
     case "project.removed":
       onProjectEvent(e);
+      break;
+    case "review.updated":
+      onReviewEvent(e.data);
       break;
     case "machines.activity":
       machineActivity.set(e.data);

@@ -9,7 +9,7 @@ import { basename, isAbsolute, join } from "node:path";
 import type { FolderCheck, Locale, MachineInfo, Project, ProjectMeta, ProjectRepo, ShipOptions, Task, Workflow, WorkflowNode, WorkflowStage } from "@piomio/shared";
 import { allRemote, newId, reposOf, nowIso, parseThinkingChoice, RpcCodes, validateWorkflow, WORKFLOW_NODE_KINDS } from "@piomio/shared";
 import type { Check, MergeMethod, PullRequest, RepoInfo } from "@piomio/shared/repo-flow";
-import { deleteRemoteBranch, LOG_TAIL, repoDiff, repoHead, repoInfo, repoMerge, repoPush, tail } from "@piomio/shared/repo-flow";
+import { deleteRemoteBranch, LOG_TAIL, repoDiff, repoHead, repoInfo, repoLog, repoMerge, repoPush, repoReadFile, tail } from "@piomio/shared/repo-flow";
 import { folderPreview, listFolders, type FolderList } from "@piomio/shared/folders";
 import { awayRemove, awayWorktree, branchesState, initRepo, remoteUrl, repoCommit, repoDetect, repoScan, repoStatus, SCAN_MAX, worktreeAdd, worktreeCatchUp, worktreeRemove } from "@piomio/shared/repo";
 import type { SandboxRunResult, SandboxRunSpec } from "@piomio/shared/sandbox-run";
@@ -816,6 +816,21 @@ export class Projects {
     return out;
   }
 
+  /**
+   * The repositories the task's work really touched: commits ahead of the base or files not committed yet. Unlike
+   * changed(), a single-repository project is checked too (the end-of-task review waits only when there is work to see).
+   */
+  async touched(task: Pick<Task, "worktree" | "branch" | "repos">, p: Project): Promise<ProjectRepo[]> {
+    const out: ProjectRepo[] = [];
+    const away = p.machine !== this.store.get(p.id)?.machine;
+    for (const v of this.perRepo(task, p)) {
+      const o = { worktree: v.task.worktree!, base: v.r.baseBranch, ...(away ? { upstream: true } : {}) };
+      const st = await this.there(v.p, () => repoStatus(o.worktree, o.base, o.upstream ? { upstream: true } : undefined), "repo.status", o);
+      if (st.ahead > 0 || st.files.length > 0) out.push(v.r);
+    }
+    return out;
+  }
+
   /** Where the project's pull requests live (projects/forges.ts); one not supported yet is refused in the person's words. */
   private forge(p: Project) {
     return this.forges.of(p);
@@ -872,6 +887,43 @@ export class Projects {
   async diff(task: Pick<Task, "worktree">, p: Project): Promise<{ stat: string; diff: string; head: string }> {
     const o = { worktree: task.worktree!, base: p.baseBranch };
     return this.there(p, () => repoDiff(o), "repo.diff", o);
+  }
+
+  /** The worktree of one of the task's repositories (none: the project's only one), or undefined when it has none. */
+  private repoOf(task: Pick<Task, "worktree" | "repos">, p: Project, repo?: string): { worktree: string; base: string; p: Project } | undefined {
+    const views = this.perRepo({ ...task, branch: undefined }, p);
+    const v = repo ? views.find((x) => x.r.path === repo || x.r.path === `./${repo}`) : views.length === 1 ? views[0] : undefined;
+    return v?.task.worktree ? { worktree: v.task.worktree, base: v.r.baseBranch, p: v.p } : undefined;
+  }
+
+  /** The repositories of a task as a review names them ("." for a project of one). */
+  reviewRepos(task: Pick<Task, "worktree" | "repos">, p: Project): string[] {
+    return this.perRepo({ ...task, branch: undefined }, p).map((v) => v.r.path);
+  }
+
+  /** A review's diff: one repository (or the only one), one file or all of it, cut at `max`. */
+  async reviewDiff(task: Pick<Task, "worktree" | "repos">, p: Project, o: { repo?: string; path?: string; max: number }): Promise<{ diff: string; truncated: boolean }> {
+    const v = this.repoOf(task, p, o.repo);
+    if (!v) throw new Error(`no repository ${o.repo ?? ""} in this task`.trim());
+    const a = { worktree: v.worktree, base: v.base, ...(o.path ? { path: o.path } : {}), max: o.max };
+    const r = await this.there(v.p, () => repoDiff(a), "repo.diff", a);
+    return { diff: r.diff, truncated: r.truncated ?? r.diff.endsWith("\n…") };
+  }
+
+  /** A review's commits of one repository (or the only one). */
+  async commits(task: Pick<Task, "worktree" | "repos">, p: Project, o: { repo?: string }): Promise<Array<{ sha: string; subject: string; at: string }>> {
+    const v = this.repoOf(task, p, o.repo);
+    if (!v) throw new Error(`no repository ${o.repo ?? ""} in this task`.trim());
+    const a = { worktree: v.worktree, base: v.base };
+    return (await this.there(v.p, async () => ({ commits: await repoLog(a) }), "repo.log", a)).commits;
+  }
+
+  /** A review's file of one repository's worktree (or the only one's). */
+  async readFile(task: Pick<Task, "worktree" | "repos">, p: Project, o: { repo?: string; path: string; max: number }): Promise<Awaited<ReturnType<typeof repoReadFile>>> {
+    const v = this.repoOf(task, p, o.repo);
+    if (!v) throw new Error(`no repository ${o.repo ?? ""} in this task`.trim());
+    const a = { worktree: v.worktree, path: o.path, max: o.max };
+    return this.there(v.p, () => repoReadFile(a), "repo.read", a);
   }
 
   async head(task: Pick<Task, "worktree" | "repos">, p: Project): Promise<string> {

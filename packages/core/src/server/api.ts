@@ -9,7 +9,8 @@ import { join } from "node:path";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { WebSocket } from "ws";
 import type { AgentDef, JobStatus, LibraryKind, Project, ProjectSession, SpendPeriod, Task, TaskStatus } from "@piomio/shared";
-import { allRemote, validateWorkflow } from "@piomio/shared";
+import { allRemote, canSendBack, validateWorkflow } from "@piomio/shared";
+import { evidenceContent } from "../projects/evidence.ts";
 import { workflowTemplates } from "@piomio/shared/workflow-templates";
 import { cleanWorkflow } from "../projects/index.ts";
 import { draftWorkflow } from "../projects/draft.ts";
@@ -565,6 +566,49 @@ export async function registerApi(api: FastifyInstance, hub: Hub, opts: ApiOptio
     const action = FLOW_ACTIONS.find((a) => a === b.action);
     if (!action) throw new HttpError(400, "projects.bad", { field: "action" });
     return hub.runner.flows.act((req.params as { id: string }).id, action, { ...(typeof b.node === "string" ? { node: b.node } : {}), ...(typeof b.note === "string" ? { note: b.note } : {}) });
+  });
+  // ----- reviews: the page the person checks at a gate or at a task's end -----
+  api.get("/api/tasks/:id/reviews", async (req) => {
+    const id = (req.params as { id: string }).id;
+    if (!hub.store.getTask(id)) throw new HttpError(404, "task.notFound");
+    return hub.reviews.forTask(id);
+  });
+  const reviewOf = (id: string) => {
+    const r = hub.reviews.get(id);
+    if (!r) throw new HttpError(404, "review.notFound");
+    return r;
+  };
+  api.get("/api/reviews/:id", async (req) => reviewOf((req.params as { id: string }).id));
+  // A tick or a comment on one item (null clears it): every device sees it (review.updated).
+  api.patch("/api/reviews/:id/items/:itemId", async (req) => {
+    const { id, itemId } = req.params as { id: string; itemId: string };
+    const b = (req.body ?? {}) as { ok?: unknown; comment?: unknown };
+    const m: { ok?: boolean | null; comment?: string | null } = {};
+    if (b.ok === null || typeof b.ok === "boolean") m.ok = b.ok;
+    if (b.comment === null || typeof b.comment === "string") m.comment = b.comment;
+    reviewOf(id);
+    return hub.reviews.mark(id, itemId, m);
+  });
+  const noteOf = (body: unknown) => {
+    const n = (body as { note?: unknown } | undefined)?.note;
+    return typeof n === "string" && n.trim() ? { note: n } : {};
+  };
+  api.post("/api/reviews/:id/accept", async (req) => {
+    const id = (req.params as { id: string }).id;
+    reviewOf(id);
+    return hub.runner.flows.answerReview(id, "accept", { by: "user", ...noteOf(req.body) });
+  });
+  api.post("/api/reviews/:id/send-back", async (req) => {
+    const id = (req.params as { id: string }).id;
+    const r = reviewOf(id);
+    const note = noteOf(req.body);
+    // What goes back is read from the stored marks, not from what the page sent.
+    if (r.status === "open" && !canSendBack(r, note.note)) throw new HttpError(409, "review.nothingToSendBack");
+    return hub.runner.flows.answerReview(id, "send_back", { by: "user", ...note });
+  });
+  api.get("/api/reviews/:id/evidence/:itemId/:n", async (req) => {
+    const { id, itemId, n } = req.params as { id: string; itemId: string; n: string };
+    return evidenceContent(hub, reviewOf(id), itemId, Number(n));
   });
   api.post("/api/tasks/:id/cancel", async (req) => hub.runner.cancelTask((req.params as any).id) ?? { error: "not found" });
   api.post("/api/tasks/:id/retry", async (req) => hub.runner.retryTask((req.params as any).id) ?? { error: "not found" });

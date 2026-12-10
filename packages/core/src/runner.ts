@@ -5,7 +5,8 @@ import { taskBrains, taskPlacement } from "./task-routing.ts";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { isAbsolute, join, relative, sep } from "node:path";
-import type { AgentDef, Approval, BrainEvent, BrainSessionOptions, ImageItem, BrainTurn, Conversation, Machine, Message, MessagePart, Project, OutboundMedia, OutboundMessage, SecretRequest, Task, TaskStatus, ThinkingChoice, ToolResult, WorkKind, WorkRule } from "@piomio/shared";
+import type { LibraryQuery } from "./library.ts";
+import type { AgentDef, Approval, BrainEvent, BrainSessionOptions, ImageItem, BrainTurn, Conversation, LibraryItem, Machine, Message, MessagePart, Project, OutboundMedia, OutboundMessage, SecretRequest, Task, TaskStatus, ThinkingChoice, ToolResult, WorkKind, WorkRule } from "@piomio/shared";
 import { replyText, replyContext, bound, brainSpeed, brainsFor, expandBrains, formatBrainRef, goalLimit, GOAL_ROUNDS, newId, nowIso, onMachine, onMachines, parseBrainRef, resolveThinking, RpcCodes, RpcError, sameBrain, stageNeedsWorktree, taskThinking, thinkingFor, truncate, UNRESTRICTED_PROFILE, workKind } from "@piomio/shared";
 import { cardBrief, cardCaption } from "./cards.ts";
 import { MAX_SYNC_FILE_BYTES } from "@piomio/replica";
@@ -62,6 +63,7 @@ import { runSkillScript } from "./skill-scripts.ts";
 import type { Habits } from "./habits/index.ts";
 import type { Projects } from "./projects/index.ts";
 import { pipelineLine, SHIP_CARD, WorkflowEngine } from "./projects/workflow.ts";
+import { ReviewStore } from "./projects/reviews.ts";
 import { readSkillScript } from "./taught-skills.ts";
 import { SCRIPT_BRAIN, SCRIPT_RUN_MARK, scriptHandover, scriptMissing, scriptNoteIn, scriptStarted, scriptValue, scriptWaiting, scriptWords } from "./script-runs.ts";
 
@@ -97,6 +99,8 @@ export interface RunnerDeps {
   here?: () => string;
   /** Projects (projects/): a project task works on its own branch in its own worktree on the project's computer. */
   projects?: () => Projects | undefined;
+  /** The agents' libraries (library.ts): what a review's attachments point at. */
+  library?: (q?: LibraryQuery) => { items: LibraryItem[] };
   /** The quick model that says which of the team's work rules a task falls under, before its first run (work-rules.ts). */
   quick?: QuickModel;
   /** The journal of the person's requests (habits/index.ts): told when a dialog's turn is over and when a script ran with no model. */
@@ -391,9 +395,12 @@ export class SessionRunner {
 
   /** Project tasks' workflows (projects/workflow.ts): the stages after and around a task's own turns. */
   readonly flows: WorkflowEngine;
+  /** What the person checks on project tasks (projects/reviews.ts). */
+  readonly reviews: ReviewStore;
 
   constructor(deps: RunnerDeps) {
     this.d = deps;
+    this.reviews = new ReviewStore(deps.store.db, deps.bus);
     this.flows = new WorkflowEngine({
       store: deps.store,
       projects: () => deps.projects?.(),
@@ -422,7 +429,17 @@ export class SessionRunner {
         }),
       cancelTask: (id) => void this.cancelTask(id),
       prepareWorkspace: (task) => this.prepareFlowWorkspace(task),
+      reviews: this.reviews,
+      quick: () => this.d.quick,
+      // The worker's turn that prepares a gate's review: written into its conversation, run after what runs there now.
+      // The gate's question waits until the page is there: the turn's end is the engine's, not a question to the person.
+      reviewTurn: (writer, text) => this.flowTurn(writer.flow ? (this.d.store.updateTask(writer.id, { question: undefined }) ?? writer) : writer, text),
+      evidence: () => {
+        const projects = deps.projects?.();
+        return projects ? { store: deps.store, projects, library: (q) => deps.library?.(q) ?? { items: [] } } : undefined;
+      },
       reportDone: (task) => this.reportTaskDone(task),
+      reportReviewing: (task) => this.reportReviewing(task),
       notifyStopped: async (task, question) =>
         void await this.d.notifier.notify({ level: "notify", title: t("workflow.stoppedTitle", { title: task.title }), body: question, agentId: task.agentId, taskId: task.id }),
       spent: (conversationId, since) => conversationSpend(this.d.store.db, conversationId, since),
@@ -598,7 +615,8 @@ export class SessionRunner {
     // A turn is running here: the message joins it and the brain takes it at its next step (voice notes become words
     // first). A brain that cannot take it, or a turn that ended meanwhile, gets it as the next turn.
     // The person's own words in the thread answer what was asked of them: a goal's question, a wait for the person.
-    if (task?.question && (task.kind === "goal" || !this.starterAsked.has(task.id))) this.answered(task);
+    // A workflow's gate (or red stage) keeps its question: the engine reads those words and decides.
+    if (task?.question && (task.kind === "goal" || !this.starterAsked.has(task.id)) && !this.flows.takesWords(task)) this.answered(task);
     if (task || this.activeTurns.has(conversationId) || this.isRunning(conversationId) || this.inputs.has(conversationId)) {
       this.inputStatus(msg.id, "sending");
       const previous = this.inputs.get(conversationId) ?? Promise.resolve();
@@ -1791,6 +1809,8 @@ export class SessionRunner {
     }
     // A goal the person paused stays paused, also when the pause cut its turn off.
     if (cur.kind === "goal" && cur.status === "paused" && !cur.resumeAt) return;
+    // A project task's review turn that hit a limit: the review goes on without it (the facts page), the task waits for the person.
+    if (r.limited && cur.flow?.writing && cur.kind !== "stage") return this.flows.reviewTurnStopped(cur.id);
     if (r.limited) {
       this.d.store.updateTask(cur.id, {
         status: "paused",
@@ -1841,7 +1861,8 @@ export class SessionRunner {
       return;
     }
     if (cur.question) {
-      this.d.store.updateTask(cur.id, { status: "waiting_input", result: r.text || cur.result, error: undefined });
+      // A project task's result is its workflow's (the coder's answer, then the report): talk at a gate does not replace it.
+      this.d.store.updateTask(cur.id, { status: "waiting_input", result: cur.flow ? cur.result : r.text || cur.result, error: undefined });
       return;
     }
     if (cur.kind === "goal") {
@@ -1918,9 +1939,9 @@ export class SessionRunner {
     const cur = this.d.store.getTask(task.id) ?? task;
     const words = truncate((opts.quote ?? text).trim(), ADDED_CHARS);
     // The person writing to a task stopped on a red stage (or at a gate): back to rework with their words.
-    if (opts.fromUser && this.flows.takesWords(cur)) {
+    // At an open review only what decides goes to the flow; a question is an ordinary message to the task's agent.
+    if (opts.fromUser && this.flows.takesWords(cur) && (await this.flows.personWrote(cur.id, words)) === "handled") {
       for (const id of opts.inputMessageIds ?? []) this.inputStatus(id, "steered");
-      await this.flows.personWrote(cur.id, words);
       return "started";
     }
     if (cur.status === "cancelled") {
@@ -2525,6 +2546,20 @@ export class SessionRunner {
       await this.d.notifier.notify({ level: "notify", title: t("notify.taskDone", { title: task.title }), body: result, agentId: task.agentId, taskId: task.id });
     }
     // Trigger tasks report through the agent's own notify() call.
+  }
+
+  /**
+   * A project task's work is done and the person checks it now (its end review): its starter hears the result at once
+   * (an agent goes on with it; nothing waits on the check), the person who started it gets "ready to check".
+   */
+  private async reportReviewing(task: Task): Promise<void> {
+    if (task.owesReply) this.d.store.updateTask(task.id, { owesReply: false });
+    const result = taskResult(task);
+    if (task.createdBy === "agent" && task.parentConversationId) {
+      await this.tellStarter(task, `[System] Task ${task.id} “${task.title}” is done. The person is checking it now (a review); nothing waits on that for you.\nResult:\n${result}`);
+      return;
+    }
+    if (task.createdBy === "user") await this.d.notifier.notify({ level: "notify", title: t("notify.taskChecking", { title: task.title }), body: result, agentId: task.agentId, taskId: task.id });
   }
 
   // ---------- deferred approvals ----------

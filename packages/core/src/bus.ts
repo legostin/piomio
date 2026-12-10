@@ -1,6 +1,6 @@
 // In-process event bus. Web clients and plugin subscribers are attached by the server and plugin host.
 
-import type { Project } from "@piomio/shared";
+import type { Project, Review } from "@piomio/shared";
 import type { AgentDraft, BrainLoginState, DeviceNetwork, Feed, FeedPost, GroupChat, InviteUsed, MachineActivity, PageView, RemoteView, ReplicaState, SpeechStatus, Stream, TeamMember, UiEvent } from "@piomio/shared";
 
 /** A hub's launch or wake, as the leading hub tells its triggers. */
@@ -41,6 +41,8 @@ export type BusEvents = {
   "stream.points": { id: string; points: Array<[number, number]> };
   "stream.items": { id: string };
   "task.updated": any;
+  /** A review was made, marked or answered (projects/reviews.ts): the whole review. */
+  "review.updated": Review;
   /** A project was made or changed (projects/). */
   "project.updated": Project;
   /** A project was deleted for good (it was in the archive). */
@@ -159,6 +161,7 @@ export function toUiEvent(name: string, payload: any): UiEvent | null {
     case "stream.points":
     case "stream.items":
     case "task.updated":
+    case "review.updated":
     case "project.updated":
     case "project.removed":
     case "notification.created":

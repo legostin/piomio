@@ -10,8 +10,8 @@
 // stage the branch is pushed from where the newest work is (`flow.head`) and fetched there (the hub's own clone of the
 // project on that computer, a worktree of it per task: `flow.away`); after it, what it made goes back the same way.
 
-import type { Approval, JobRun, JobStatus, Project, ProjectRepo, ShipOptions, ShipStep, ShipStepId, Task, ThinkingChoice, Workflow, WorkflowNode, WorkflowRun, WorkflowStage } from "@piomio/shared";
-import { allRemote, nowIso, ONCE_WORKFLOW_ID, QUICK_WORKFLOW, reworkStage, shipDefaults, stageNeedsWorktree, startRun, validateWorkflow, workflowFor } from "@piomio/shared";
+import type { Approval, JobRun, JobStatus, Project, ProjectRepo, Review, ReviewInput, ShipOptions, ShipStep, ShipStepId, Task, ThinkingChoice, Workflow, WorkflowNode, WorkflowRun, WorkflowStage } from "@piomio/shared";
+import { allRemote, carryPrev, nowIso, sendBackText, ONCE_WORKFLOW_ID, QUICK_WORKFLOW, reworkStage, shipDefaults, stageNeedsWorktree, startRun, validateWorkflow, workflowFor } from "@piomio/shared";
 import { ghUnavailableReason, runIdsOf, type Check } from "@piomio/shared/repo-flow";
 import { checksUrl, forgeUnavailableReason, reviewLabel } from "@piomio/shared/forges";
 import { NOT_FAST_FORWARD } from "@piomio/shared/repo";
@@ -20,6 +20,10 @@ import type { ApprovalService } from "../approvals.ts";
 import type { AuditLog } from "../audit.ts";
 import { LocalizedError, t } from "../i18n.ts";
 import { cleanWorkflow, problemsText, type Projects } from "./index.ts";
+import type { ReviewStore } from "./reviews.ts";
+import { checkRefs, factsItems, type EvidenceHub } from "./evidence.ts";
+import { readWords } from "./review-words.ts";
+import type { QuickModel } from "../bare-ask.ts";
 
 /** How often a ship node looks at the PR's checks. */
 export const CI_POLL_MS = 30_000;
@@ -34,6 +38,8 @@ const SO_FAR = 6000;
 /** How often a node waiting for its computer looks whether it came online, and how long it waits. */
 export const MACHINE_POLL_MS = 15_000;
 export const MACHINE_WAIT_MS = 24 * 60 * 60_000;
+/** How long a gate waits for the worker's review before it shows the hub's facts page. */
+export const REVIEW_WAIT_MS = 10 * 60_000;
 /** The card a ship node of a tainted task asks on (not a tool: the engine answers it, runner.onDeferredApproved). */
 export const SHIP_CARD = "workflow_ship";
 
@@ -62,10 +68,20 @@ export interface FlowHost {
   reportDone(task: Task): Promise<void>;
   /** The task stopped on a failure (or waits at a gate): the person hears. */
   notifyStopped(task: Task, question: string): Promise<void>;
+  /** The task's work is done and the person checks it now (an end review): its starter hears the result at once. */
+  reportReviewing(task: Task): Promise<void>;
   /** What a conversation spent since then (spend rows): a node's cost. Unset: nodes carry no cost. */
   spent?(conversationId: string, since?: string): { usd?: number; tokens?: number };
   /** The task's work read outside content: the task, its session or one of its stage tasks. */
   tainted?(task: Task): boolean;
+  /** The reviews a person checks at gates (projects/reviews.ts). */
+  reviews: ReviewStore;
+  /** One more turn of `writer` (the task itself, or a stage child) with `text`: it prepares the review. */
+  reviewTurn(writer: Task, text: string): void;
+  /** What a review's evidence reads (projects/evidence.ts); unset without projects. */
+  evidence(): EvidenceHub | undefined;
+  /** The quick model that reads the person's words at an open review (unset: words send the work back). */
+  quick?(): QuickModel | undefined;
 }
 
 export interface FlowOptions {
@@ -74,6 +90,7 @@ export interface FlowOptions {
   noChecksMs?: number;
   machinePollMs?: number;
   machineWaitMs?: number;
+  reviewWaitMs?: number;
 }
 
 interface Outcome {
@@ -142,6 +159,7 @@ export class WorkflowEngine {
   private noChecksMs: number;
   private machinePollMs: number;
   private machineWaitMs: number;
+  private reviewWaitMs = REVIEW_WAIT_MS;
   private chain = new Map<string, Promise<unknown>>();
   private timers = new Set<NodeJS.Timeout>();
   private stopped = false;
@@ -162,6 +180,7 @@ export class WorkflowEngine {
     if (o.noChecksMs !== undefined) this.noChecksMs = o.noChecksMs;
     if (o.machinePollMs !== undefined) this.machinePollMs = o.machinePollMs;
     if (o.machineWaitMs !== undefined) this.machineWaitMs = o.machineWaitMs;
+    if (o.reviewWaitMs !== undefined) this.reviewWaitMs = o.reviewWaitMs;
   }
 
   /** Changes to one task's flow, one at a time. */
@@ -237,7 +256,9 @@ export class WorkflowEngine {
   /** The engine (not the runner) carries this task on now: a hub start leaves it to resume(). */
   owns(task: Task): boolean {
     const f = task.flow;
-    if (!f || task.kind === "stage" || f.at >= f.stages.length) return false;
+    if (!f || task.kind === "stage") return false;
+    // Its work is done and the end review is being made: the engine carries it to the person's check.
+    if (f.at >= f.stages.length) return !!f.endReview && !f.endReview.reviewId;
     if (f.moving || f.preparing) return true;
     const code = f.stages[f.at].nodes.find((n) => n.kind === "code");
     return !code || f.jobs[code.id]?.status !== "running";
@@ -283,6 +304,8 @@ export class WorkflowEngine {
       const f = task?.flow;
       if (!task || !f || task.status === "cancelled") return;
       const said = (r.answer || r.text || "").trim();
+      // The turn a review was asked in: its end is that turn's, never a code node's.
+      if (f.writing) return this.writerTurnOver(task);
       const stage = f.stages[f.at];
       const code = stage?.nodes.find((n) => n.kind === "code");
       const job = code ? f.jobs[code.id] : undefined;
@@ -294,6 +317,9 @@ export class WorkflowEngine {
         return;
       }
       if (!code || job?.status !== "running" || f.preparing || f.moving) {
+        // The turn a gate asked for its review: without one kept, the hub's facts page opens.
+        if (f.reviewAsk?.writer === task.id) return this.reviewTurnEnded(task);
+        if (f.endReview?.asking === task.id) return this.endReviewTurnEnded(task);
         // A turn in between (the person or the starter wrote to it, maybe while the code node's worktree was made or its
         // code was on its way): the flow stands where it was.
         this.save(task, f, { ...this.settled(f), ...(f.at >= f.stages.length ? {} : { result: said || task.result }) });
@@ -320,13 +346,35 @@ export class WorkflowEngine {
     return this.locked(taskId, () => {
       const task = this.get(taskId);
       const f = task?.flow;
-      if (!task || !f || f.at >= f.stages.length) return;
+      if (!task || !f) return;
+      // The review turn broke: the facts page now, the gate (or the end) still waits for the person.
+      if (f.writing) return this.writerTurnOver(task, { error: true });
+      if (f.at >= f.stages.length) return;
       const code = f.stages[f.at].nodes.find((n) => n.kind === "code");
       if (!code || f.jobs[code.id]?.status !== "running" || f.preparing || f.moving) return;
       const cost = addCost(f.jobs[code.id].cost, this.h.spent?.(task.conversationId, f.jobs[code.id].startedAt));
       f.jobs[code.id] = { ...f.jobs[code.id], status: "failed", endedAt: nowIso(), summary: firstLine(error), ...(cost ? { cost } : {}) };
       this.save(task, f);
     });
+  }
+
+  /** The task's own review turn will not end in the engine's hearing (its brain hit a limit): as if it ended now. */
+  reviewTurnStopped(taskId: string): Promise<void> {
+    return this.locked(taskId, () => {
+      const task = this.get(taskId);
+      if (task?.flow?.writing) return this.writerTurnOver(task, { error: true });
+    });
+  }
+
+  /** The end of the task's own review turn (or its break): the review it was for, if still wanted; else nothing moves. Inside the lock. */
+  private writerTurnOver(task: Task, o: { error?: boolean } = {}): Promise<void> {
+    const f = task.flow!;
+    delete f.writing;
+    // A broken or limited turn left the task failed or paused: it stands where the flow is.
+    const now = this.save(task, f, { ...this.settled(f), ...(o.error ? { error: undefined, resumeAt: undefined } : {}) });
+    if (f.reviewAsk?.writer === now.id) return this.reviewTurnEnded(now);
+    if (f.endReview?.asking === now.id) return this.endReviewTurnEnded(now);
+    return Promise.resolve();
   }
 
   // ----- child tasks (review and agent nodes) -----
@@ -340,7 +388,12 @@ export class WorkflowEngine {
       const f = task?.flow;
       if (!task || !f || task.status === "cancelled") return;
       const id = Object.keys(f.jobs).find((k) => f.jobs[k].taskId === childId && f.jobs[k].status === "running");
-      if (!id) return;
+      if (!id) {
+        // The child's turn a gate asked for its review.
+        if (f.reviewAsk?.writer === childId) await this.reviewTurnEnded(task);
+        else if (f.endReview?.asking === childId) await this.endReviewTurnEnded(task);
+        return;
+      }
       const node = f.stages[f.at]?.nodes.find((n) => n.id === id);
       if (!node) return;
       const job = f.jobs[id];
@@ -412,7 +465,8 @@ export class WorkflowEngine {
     const patch: Parameters<Store["updateTask"]>[1] = gate ? { status: "waiting_input", question: t("workflow.gate", { stage: stageLabel(stage) }) } : { status: "running", question: undefined };
     if (code?.thinking) patch.thinking = code.thinking;
     let now = this.save(task, f, patch);
-    if (gate) void this.h.notifyStopped(now, t("workflow.gate", { stage: stageLabel(stage) }));
+    // A gate: the worker prepares the page the person checks (the hub's facts without one); the person hears once it is there.
+    if (gate) now = this.askReview(now, gate);
     const p = this.project(now);
     // The first stage that writes: the task's worktree is made first (stages before it only read the project's folder).
     if (p && !now.worktree && stageNeedsWorktree({ ...stage, nodes: start }, (n) => this.machineOf(p, n) !== p.machine)) {
@@ -552,6 +606,15 @@ export class WorkflowEngine {
     const worktree = away?.[m];
     if (!worktree) throw new Error(`the task has no worktree on ${this.h.projects()!.computerOf(m)} yet`);
     return { task: { ...task, worktree }, p: this.h.projects()!.awayView(p, m) };
+  }
+
+  /** The newest work, on another computer, comes to the project's own worktree: committed and pushed there, caught up here. */
+  private async bringHome(task: Task, p: Project, head: string): Promise<void> {
+    const projects = this.h.projects()!;
+    const v = this.view(task, p, head);
+    await projects.commit(v.task, this.leftovers(task), undefined, v.p);
+    await projects.push(v.task, v.p);
+    if (task.worktree) await projects.catchUp(task, p);
   }
 
   /** What a node left uncommitted is committed with this message where it ran. */
@@ -718,6 +781,8 @@ export class WorkflowEngine {
    * one of them goes back to the remote first, and the project's own worktree catches up with it (both best effort).
    */
   async leave(taskId: string): Promise<void> {
+    // Nothing answers a review of a task that is over.
+    this.h.reviews.closeOpen(taskId, "user");
     const task = this.get(taskId);
     const f = task?.flow;
     const p = task && this.project(task);
@@ -728,10 +793,7 @@ export class WorkflowEngine {
     let unsafe = head !== p.machine && !!f.away[head] && !projects.online(head);
     if (head !== p.machine && f.away[head] && projects.online(head)) {
       try {
-        const v = this.view(task, p, head);
-        await projects.commit(v.task, this.leftovers(task), undefined, v.p);
-        await projects.push(v.task, v.p);
-        if (task.worktree) await projects.catchUp(task, p);
+        await this.bringHome(task, p, head);
       } catch (e) {
         this.h.audit.append("core", "workflow.away.handBack", task.id, { machine: head, error: (e as Error).message });
         unsafe = true;
@@ -830,6 +892,12 @@ export class WorkflowEngine {
             ...this.soFarLines(f),
             'When you are done, say what you did in a few lines. If the work must go back to the coder, call workflow_verdict with "changes" and notes; if this stage cannot pass, "fail" with why.',
           ];
+    // Sent back by the person to this stage: the child hears their words, with what this stage answered the last time.
+    const back = f.sentBack?.stage === f.stages[f.at].id ? f.sentBack : undefined;
+    if (back) {
+      goal.splice(1, 0, `Sent back by the person:\n${back.text}`, ...(back.prevResult ? [`Your previous result:\n${back.prevResult}`] : []));
+      delete f.sentBack;
+    }
     const child = this.h.stageTask(task, { agentId, title: `${task.title} · ${nodeLabel(n)}`.slice(0, 60), goal: goal.join("\n\n"), ...(n.thinking ? { thinking: n.thinking } : {}), ...(away?.worktree ? { machineId: away.machineId, worktree: away.worktree } : {}) });
     f.jobs[n.id] = { ...f.jobs[n.id], taskId: child.id };
     return this.save(task, f);
@@ -915,6 +983,9 @@ export class WorkflowEngine {
   /** Back to `target`: a round more, that stage and those after it from scratch, the coder told why. */
   private rework(task: Task, target: number, text: string, note: string): void {
     const f = task.flow!;
+    // The task's own review turn, if it still runs, is marked `writing`: its end is not the new attempt's.
+    delete f.reviewAsk;
+    delete f.endReview;
     for (let i = target; i < f.stages.length; i++) {
       for (const n of f.stages[i].nodes) {
         const j = f.jobs[n.id];
@@ -943,8 +1014,25 @@ export class WorkflowEngine {
     if (c && !["done", "failed", "cancelled"].includes(c.status)) this.h.cancelTask(id);
   }
 
-  /** The last stage passed: done, with the coder's answer and what shipped. */
+  /**
+   * The last stage passed: done, with the coder's answer and what shipped. Work that changed code and was neither merged
+   * nor checked at a gate after its last writing stage waits for the person's check first (an end review).
+   */
   private async finish(task: Task): Promise<void> {
+    const f = task.flow!;
+    f.at = f.stages.length;
+    delete f.stopped;
+    if (this.endReviewMayCome(task, f)) {
+      f.endReview = { required: false };
+      this.save(task, f, { status: "running", question: undefined });
+      void this.locked(task.id, () => this.startEndReview(task.id));
+      return;
+    }
+    await this.complete(task, { report: true });
+  }
+
+  /** The task is done: its result, what shipped, its worktrees on other computers gone; its starter hears (`report`). */
+  private async complete(task: Task, o: { report: boolean }): Promise<void> {
     const f = task.flow!;
     f.at = f.stages.length;
     delete f.stopped;
@@ -955,12 +1043,17 @@ export class WorkflowEngine {
     this.h.audit.append("core", "workflow.done", task.id, { workflow: f.workflowId, rounds: f.round });
     // Its worktrees on other computers go (after this change of the flow is through).
     void this.leave(task.id);
-    await this.h.reportDone(now);
+    if (o.report) await this.h.reportDone(now);
   }
 
   /** What the task's status is when nothing runs for the flow just now. */
   private settled(f: WorkflowRun): Parameters<Store["updateTask"]>[1] {
-    if (f.at >= f.stages.length) return { status: "done" };
+    if (f.at >= f.stages.length) {
+      const open = this.openEndReview(f);
+      if (open) return { status: "waiting_input", question: t("review.ready", { n: open.items.length }) };
+      if (f.endReview && !f.endReview.reviewId) return { status: "running" };
+      return { status: "done" };
+    }
     if (f.stopped) return { status: "waiting_input", question: f.stopped };
     const stage = f.stages[f.at];
     const gate = stage.nodes.find((n) => n.kind === "gate" && f.jobs[n.id]?.status === "waiting");
@@ -1300,23 +1393,322 @@ export class WorkflowEngine {
     });
   }
 
+  // ----- the review at a gate -----
+
+  /** Who did the work a gate checks: the task itself when a code node before it passed, else the last agent node's child. */
+  private writerOf(task: Task, f: WorkflowRun, upTo: number): Task | undefined {
+    for (let i = 0; i < upTo; i++) if (f.stages[i].nodes.some((n) => n.kind === "code" && f.jobs[n.id]?.status === "passed")) return task;
+    for (let i = upTo - 1; i >= 0; i--) {
+      const n = [...f.stages[i].nodes].reverse().find((x) => x.kind === "agent" && f.jobs[x.id]?.taskId && f.jobs[x.id].status === "passed");
+      const child = n ? this.get(f.jobs[n.id].taskId!) : undefined;
+      if (child) return child;
+    }
+    return undefined;
+  }
+
+  /** The review a gate of the stage shows now, while the person has not answered it. */
+  private openReviewAt(f: WorkflowRun, stage: WorkflowStage, gateId?: string): Review | undefined {
+    const gate = stage.nodes.find((n) => n.kind === "gate" && (!gateId || n.id === gateId) && f.jobs[n.id]?.status === "waiting" && f.jobs[n.id].reviewId);
+    const r = gate ? this.h.reviews.get(f.jobs[gate.id].reviewId!) : undefined;
+    return r?.status === "open" ? r : undefined;
+  }
+
+  /** The gate's previous round's review the person sent back: its comments are what the worker answers now. */
+  private sentBackBefore(task: Task, f: WorkflowRun, gateId: string | undefined): Review | undefined {
+    return this.h.reviews
+      .forTask(task.id)
+      .filter((r) => r.nodeId === gateId && r.round < f.round && r.status === "sent_back")
+      .at(-1);
+  }
+
+  /** What the worker hears at a gate (or at the end: no gate): how to make the page the person checks (English: model text). */
+  private reviewRequest(task: Task, f: WorkflowRun, gateId: string | undefined, o: { offered?: boolean } = {}): string {
+    const prev = this.sentBackBefore(task, f, gateId);
+    const how = "Call review_submit once with a short summary, your doubts, and the items the person should check, each pointing at its evidence (diff, file, run, ci, pr, attachment, link, note). Files you made go into the chat with send_files first, then as attachments. Then end your turn.";
+    const lines = gateId
+      ? [`[Review] The workflow of the task “${task.title}” reached “${stageLabel(f.stages[f.at])}”: the person checks the work now. Prepare the page they read.`, how]
+      : o.offered
+        ? [`[Review] The task “${task.title}” is done. If there is something for the person to check (files you made, a page), call review_submit with a short summary and items pointing at it (send files into the chat with send_files first, then attach them); otherwise just end your turn.`]
+        : [`[Review] The task “${task.title}” is done and changed code: the person checks the work before it counts as finished. Prepare the page they read.`, how];
+    const commented = prev?.items.filter((i) => i.comment?.trim() || !i.ok) ?? [];
+    if (prev && (commented.length || prev.note?.trim())) {
+      lines.push("", "The person's comments on the last review, to answer in review_submit answers (itemId + what you did):");
+      for (const i of commented) lines.push(`- ${i.id} “${i.title}”: ${i.comment?.trim() || "not accepted, no comment"}`);
+      if (prev.note?.trim()) lines.push(`On the whole: ${prev.note.trim()}`);
+    }
+    return lines.join("\n");
+  }
+
+  /** A gate starts: its worker is asked for the review (the facts page after REVIEW_WAIT_MS), or the facts page opens now. */
+  private askReview(task: Task, gate: WorkflowNode): Task {
+    const f = task.flow!;
+    f.jobs[gate.id] = { ...f.jobs[gate.id], summary: t("review.preparing") };
+    delete f.jobs[gate.id].reviewId;
+    delete f.reviewAsk;
+    const writer = this.writerOf(task, f, f.at);
+    if (!writer) {
+      const now = this.save(task, f);
+      void this.locked(task.id, () => this.keepFacts(task.id, gate.id, f.jobs[gate.id].attempts));
+      return now;
+    }
+    const at = nowIso();
+    f.reviewAsk = { writer: writer.id, node: gate.id, at };
+    if (writer.id === task.id) f.writing = { at };
+    const now = this.save(task, f);
+    this.h.reviewTurn(writer.id === task.id ? now : writer, this.reviewRequest(now, f, gate.id));
+    void this.sleep(this.reviewWaitMs).then(() =>
+      this.locked(task.id, () => {
+        const cur = this.get(task.id);
+        if (cur?.flow?.reviewAsk?.at === at) return this.reviewTurnEnded(cur);
+      }),
+    );
+    return now;
+  }
+
+  /** The worker's review turn ended (or never will: a stop, the wait ran out): the hub's facts page when it sent none. */
+  private async reviewTurnEnded(task: Task): Promise<void> {
+    const f = task.flow;
+    if (!f?.reviewAsk) return;
+    const gateId = f.reviewAsk.node;
+    delete f.reviewAsk;
+    const now = this.save(task, f, task.status === "running" ? this.settled(f) : {});
+    const j = gateId ? f.jobs[gateId] : undefined;
+    if (gateId && j?.status === "waiting" && !j.reviewId) await this.keepFacts(now.id, gateId, j.attempts);
+  }
+
+  /** The hub's own page at a gate (or at the end): the facts (changes, runs, PR) when the worker sent no review. Inside the task's lock. */
+  private async keepFacts(taskId: string, gateId: string | undefined, attempt: number): Promise<void> {
+    const task = this.get(taskId);
+    if (!task?.flow) return;
+    const hub = this.h.evidence();
+    const items = hub ? await factsItems(hub, task).catch(() => []) : [];
+    const now = this.get(taskId);
+    const f = now?.flow;
+    if (!now || !f || now.status === "cancelled" || now.status === "done") return;
+    if (gateId) {
+      const j = f.jobs[gateId];
+      if (j?.status !== "waiting" || j.attempts !== attempt || j.reviewId) return;
+    } else if (f.at < f.stages.length || !f.endReview || f.endReview.reviewId) return;
+    this.keepReview(now, f, gateId, { summary: t("review.facts"), items }, { facts: true });
+  }
+
+  /** The end review open now, if any. */
+  private openEndReview(f: WorkflowRun): Review | undefined {
+    const r = f.endReview?.reviewId ? this.h.reviews.get(f.endReview.reviewId) : undefined;
+    return r?.status === "open" ? r : undefined;
+  }
+
+  /** A node that changes the worktree. */
+  private writes(n: WorkflowNode): boolean {
+    return n.kind === "code" || (n.kind === "agent" && n.workspace !== "read");
+  }
+
+  /** Whether the end of the flow may want the person's check: not after a merge, nor after a gate past the last writing stage. */
+  private endReviewMayCome(task: Task, f: WorkflowRun): boolean {
+    if (task.kind === "stage") return false;
+    let lastWrite = -1;
+    f.stages.forEach((s, i) => {
+      if (s.nodes.some((n) => this.writes(n))) lastWrite = i;
+    });
+    for (let i = lastWrite + 1; i < f.stages.length; i++) if (f.stages[i].nodes.some((n) => n.kind === "gate" && f.jobs[n.id]?.status === "passed")) return false;
+    const p = this.project(task);
+    const merged = f.stages.flatMap((s) => s.nodes).some((n) => n.kind === "ship" && f.jobs[n.id]?.status === "passed" && (n.ship ?? shipDefaults(p?.remote ?? false)).merge);
+    return !merged;
+  }
+
+  /** Whether the agents of a task that wrote nothing in a worktree sent files into its chats (worth showing the person). */
+  private sentFiles(task: Task, f: WorkflowRun): boolean {
+    const hub = this.h.evidence();
+    if (!hub) return false;
+    const convs = new Set([task.conversationId, ...Object.values(f.jobs).flatMap((j) => (j.taskId ? [this.get(j.taskId)?.conversationId ?? ""] : []))]);
+    return hub.library({ limit: 500 }).items.some((i) => i.from === "agent" && !!i.conversationId && convs.has(i.conversationId));
+  }
+
+  /** The end review: required when the task changed code, offered when its agents sent files; else the task is done. */
+  private async startEndReview(taskId: string): Promise<void> {
+    const task = this.get(taskId);
+    const f = task?.flow;
+    if (!task || !f || f.at < f.stages.length || !f.endReview || f.endReview.reviewId || f.endReview.asking || task.status === "cancelled" || task.status === "done") return;
+    const p = this.project(task);
+    // The last work was done on another computer: it comes here first, so the check sees it and the page shows it.
+    if (p && task.worktree && f.head && f.head !== p.machine && f.away?.[f.head]) {
+      await this.bringHome(task, p, f.head).catch((e) => this.h.audit.append("core", "workflow.away.handBack", task.id, { machine: f.head, error: (e as Error).message }));
+    }
+    const required = !!(p && task.worktree && (await this.h.projects()?.touched(task, p).catch(() => []))?.length);
+    // What the coder left uncommitted is committed first: the page's diff shows it, and Accept leaves no loose work.
+    if (required && p) {
+      await this.h
+        .projects()!
+        .commit(task, `${task.title}\n\n${firstLine(task.result ?? "", 400)}`.trim(), undefined, p)
+        .catch((e) => this.h.audit.append("core", "workflow.endReview.commit", task.id, { error: (e as Error).message }));
+    }
+    const offered = !required && !task.worktree && this.sentFiles(task, f);
+    const now = this.get(taskId)!;
+    const g = now.flow!;
+    if (!required && !offered) {
+      delete g.endReview;
+      return this.complete(this.save(now, g), { report: true });
+    }
+    const writer = this.writerOf(now, g, g.stages.length);
+    if (!writer) {
+      if (!required) {
+        delete g.endReview;
+        return this.complete(this.save(now, g), { report: true });
+      }
+      g.endReview = { required: true };
+      const saved = this.save(now, g);
+      await this.h.reportReviewing(saved);
+      return this.keepFacts(taskId, undefined, 0);
+    }
+    const at = nowIso();
+    g.endReview = { required, asking: writer.id, at };
+    if (writer.id === now.id) g.writing = { at };
+    const saved = this.save(now, g, { status: "running", question: undefined });
+    if (required) await this.h.reportReviewing(saved);
+    this.h.reviewTurn(writer.id === saved.id ? saved : writer, this.reviewRequest(saved, g, undefined, { offered }));
+    void this.sleep(this.reviewWaitMs).then(() =>
+      this.locked(taskId, () => {
+        const cur = this.get(taskId);
+        if (cur?.flow?.endReview?.at === at && cur.flow.endReview.asking) return this.endReviewTurnEnded(cur);
+      }),
+    );
+  }
+
+  /** The worker's end-review turn ended (or the wait ran out): its page, the facts when it was required, else done. */
+  private async endReviewTurnEnded(task: Task): Promise<void> {
+    const f = task.flow;
+    const e = f?.endReview;
+    if (!f || !e?.asking) return;
+    f.endReview = { required: e.required, ...(e.reviewId ? { reviewId: e.reviewId } : {}) };
+    if (task.status === "done" || task.status === "cancelled") {
+      this.save(task, f);
+      return;
+    }
+    if (e.reviewId) {
+      this.save(task, f, this.settled(f));
+      return;
+    }
+    if (e.required) {
+      this.save(task, f);
+      return this.keepFacts(task.id, undefined, 0);
+    }
+    delete f.endReview;
+    return this.complete(this.save(task, f), { report: true });
+  }
+
+  /** A review kept at a gate: the page, the gate pointing at it, a card in the task's chat, the person told. */
+  private keepReview(task: Task, f: WorkflowRun, gateId: string | undefined, input: ReviewInput, o: { facts?: boolean; replaces?: string } = {}): Review {
+    const prev = this.sentBackBefore(task, f, gateId);
+    const next = {
+      taskId: task.id,
+      ...(gateId ? { nodeId: gateId } : {}),
+      round: f.round,
+      summary: input.summary,
+      ...(input.doubts ? { doubts: input.doubts } : {}),
+      items: carryPrev(input.items, prev, input.answers),
+      ...(input.answers?.length ? { answers: input.answers } : {}),
+      ...(o.facts ? { facts: true as const } : {}),
+      // The hub's own rule (the task, its sessions, its stages' children): the page warns the person.
+      ...(task.tainted || this.h.tainted?.(task) ? { tainted: true as const } : {}),
+    };
+    const review = o.replaces ? this.h.reviews.replace(o.replaces, next) : this.h.reviews.create(next);
+    const n = review.items.length;
+    if (gateId) {
+      f.jobs[gateId] = { ...f.jobs[gateId], reviewId: review.id, summary: t("review.ready", { n }) };
+      const now = this.save(task, f);
+      this.h.store.addMessage({ conversationId: now.conversationId, role: "system", parts: [{ type: "review", reviewId: review.id }], status: "complete", taskId: now.id });
+      void this.h.notifyStopped(now, t("review.ready", { n }));
+      return review;
+    }
+    // The end review: the task waits for the person (once its worker's turn is over); an offered one is news now.
+    const was = f.endReview!;
+    f.endReview = { ...was, reviewId: review.id };
+    const now = this.save(task, f, was.asking && task.status === "running" ? {} : { status: "waiting_input", question: t("review.ready", { n }) });
+    this.h.store.addMessage({ conversationId: now.conversationId, role: "system", parts: [{ type: "review", reviewId: review.id }], status: "complete", taskId: now.id });
+    if (!was.required && !o.replaces) void this.h.reportReviewing(now);
+    return review;
+  }
+
+  /** review_submit from the writer: checked, kept, the gate's page. */
+  submitReview(taskId: string, input: ReviewInput): Promise<{ ok: boolean; text: string }> {
+    const caller = this.get(taskId);
+    if (!caller) return Promise.resolve({ ok: false, text: "This task no longer exists." });
+    const owner = caller.kind === "stage" ? caller.parentTaskId : caller.flow ? caller.id : undefined;
+    const no = { ok: false, text: "No review is asked of you now." };
+    if (!owner) return Promise.resolve(no);
+    return this.locked(owner, () => {
+      const task = this.get(owner);
+      const f = task?.flow;
+      if (!task || !f || task.status === "cancelled" || task.status === "done") return no;
+      const end = f.at >= f.stages.length;
+      const gate = end ? undefined : f.stages[f.at].nodes.find((n) => n.kind === "gate" && f.jobs[n.id]?.status === "waiting");
+      if (!end && !gate) return no;
+      if (end && !f.endReview) return no;
+      const reviewId = gate ? f.jobs[gate.id].reviewId : f.endReview!.reviewId;
+      const asking = gate ? f.reviewAsk?.writer : f.endReview!.asking;
+      let replaces: string | undefined;
+      if (!reviewId) {
+        if (asking !== caller.id) return no;
+      } else {
+        // The hub's facts page goes when the worker's own review comes, while the person has not marked anything on it.
+        const open = this.h.reviews.get(reviewId);
+        const marked = open?.items.some((i) => i.ok !== undefined || i.comment);
+        if (!open || open.status !== "open" || !open.facts || marked || this.writerOf(task, f, Math.min(f.at, f.stages.length))?.id !== caller.id) return no;
+        replaces = open.id;
+      }
+      const hub = this.h.evidence();
+      const checked = hub ? checkRefs(hub, task, caller.agentId, input.items) : { items: input.items, dropped: [] };
+      const review = this.keepReview(task, f, gate?.id, { ...input, items: checked.items }, replaces ? { replaces } : {});
+      const n = review.items.length;
+      const dropped = checked.dropped.length ? ` Dropped: ${checked.dropped.join("; ")}.` : "";
+      return { ok: true, text: `Review kept: ${n} ${n === 1 ? "item" : "items"}.${dropped} End your turn now.` };
+    });
+  }
+
+  /** The person's answer on the page: accept (= approve / done) or send back (= rework with sendBackText). */
+  async answerReview(reviewId: string, action: "accept" | "send_back", o: { note?: string; by: string }): Promise<Task> {
+    const r = this.h.reviews.get(reviewId);
+    if (!r) throw new LocalizedError("review.notFound", undefined, 404);
+    if (r.status !== "open") throw new LocalizedError("review.closed", undefined, 409);
+    return this.act(r.taskId, action === "accept" ? "approve" : "rework", { ...(r.nodeId ? { node: r.nodeId } : {}), ...(o.note?.trim() ? { note: o.note } : {}), by: o.by, fromPage: true });
+  }
+
   // ----- the person's actions -----
 
   /** Words the person wrote into the task's chat: on a red stage or at a gate they send the work back to rework. */
   takesWords(task: Task): boolean {
     const f = task.flow;
-    if (!f || task.kind === "stage" || task.status === "cancelled" || f.at >= f.stages.length) return false;
+    if (!f || task.kind === "stage" || task.status === "cancelled") return false;
+    // The person's check at the end: their words send the work back.
+    if (f.at >= f.stages.length) return task.status !== "done" && !!this.openEndReview(f);
     // Part of a project of many is merged: words cannot send the work back (act refuses a rework then).
     if (f.merged?.length) return false;
     return !!f.stopped || f.stages[f.at].nodes.some((n) => n.kind === "gate" && f.jobs[n.id]?.status === "waiting");
   }
 
-  async personWrote(taskId: string, words: string): Promise<void> {
-    await this.act(taskId, "rework", { note: words, quiet: true }).catch((e) => this.h.audit.append("core", "workflow.words", taskId, { error: (e as Error).message }));
+  /**
+   * The person wrote into the task's chat where their say is wanted. At an open review the quick model reads whether
+   * they accept, send back or only ask ("message": an ordinary message to the task's agent, the review stays open);
+   * elsewhere (a red stage, a gate with no page yet) the words send the work back.
+   */
+  async personWrote(taskId: string, words: string): Promise<"handled" | "message"> {
+    const task = this.get(taskId);
+    const f = task?.flow;
+    const open = f ? (f.at >= f.stages.length ? this.openEndReview(f) : this.openReviewAt(f, f.stages[f.at])) : undefined;
+    const fail = (e: unknown) => void this.h.audit.append("core", "workflow.words", taskId, { error: (e as Error).message });
+    if (open) {
+      const meaning = await readWords(this.h.quick?.(), words, open);
+      this.h.audit.append("user", "review.words", taskId, { review: open.id, meaning });
+      if (meaning === "question") return "message";
+      await this.answerReview(open.id, meaning === "accept" ? "accept" : "send_back", { note: words, by: "user" }).catch(fail);
+      return "handled";
+    }
+    await this.act(taskId, "rework", { note: words, quiet: true }).catch(fail);
+    return "handled";
   }
 
   /** rework, retry, skip, approve (a gate, or a ship node's card), finish. Throws a LocalizedError when it cannot. */
-  act(taskId: string, action: FlowAction, o: { node?: string; note?: string; quiet?: boolean; by?: string; cards?: false } = {}): Promise<Task> {
+  act(taskId: string, action: FlowAction, o: { node?: string; note?: string; quiet?: boolean; by?: string; cards?: false; fromPage?: boolean } = {}): Promise<Task> {
     return this.locked(taskId, async () => {
       const { LocalizedError } = await import("../i18n.ts");
       const task = this.get(taskId);
@@ -1327,6 +1719,15 @@ export class WorkflowEngine {
       const finished = f.at >= f.stages.length;
       const note = o.note?.trim();
       this.h.audit.append(o.by ?? "user", `workflow.${action}`, task.id, { node: o.node ?? null });
+      // The person's check at the end: accept (or finish) closes it, the task is done without a second report.
+      const endOpen = finished ? this.openEndReview(f) : undefined;
+      if (finished && f.endReview && task.status !== "done" && (action === "approve" || action === "finish")) {
+        if (endOpen) this.h.reviews.answer(endOpen.id, "accepted", { by: o.by ?? "user", ...(note ? { note } : {}) });
+        else if (action === "approve") throw new LocalizedError("workflow.noGate", undefined, 409);
+        const reported = f.endReview.required || !!endOpen;
+        await this.complete(task, { report: !reported });
+        return this.get(taskId)!;
+      }
       if (action === "finish") {
         if (finished) return task;
         for (const s of f.stages)
@@ -1353,10 +1754,28 @@ export class WorkflowEngine {
         if (f.merged?.length && !finished) throw new LocalizedError("workflow.partlyMerged", { merged: f.merged.join(", ") }, 409);
         let target: number | undefined;
         for (let i = at; i >= 0; i--) if (f.stages[i].nodes.some((n) => n.kind === "code")) { target = i; break; }
-        if (target === undefined) throw new LocalizedError("workflow.noCodeStage", undefined, 409);
+        // No code stage: the last stage an agent worked in takes the work back.
+        let agentStage: number | undefined;
+        if (target === undefined) for (let i = at; i >= 0; i--) if (f.stages[i].nodes.some((n) => n.kind === "agent")) { agentStage = i; break; }
+        if (target === undefined && agentStage === undefined) throw new LocalizedError("workflow.noCodeStage", undefined, 409);
         const red = stage.nodes.find((n) => f.jobs[n.id]?.status === "failed");
         const why = red ? `${stageLabel(stage)} failed: ${f.jobs[red.id].summary ?? ""}\n${tailOf(f.jobs[red.id].log?.trim() ?? "", FAILURE_LOG)}`.trim() : "";
-        const text = [why, note ? `The person ${o.quiet ? "wrote" : "says"}: ${note}` : "The person sent the work back to rework.", "Fix it, commit with project_commit, and end your turn."].filter(Boolean).join("\n");
+        // The review the person had open at the gate is answered: sent back.
+        const review = finished ? endOpen : this.openReviewAt(f, stage);
+        const answered = review ? this.h.reviews.answer(review.id, "sent_back", { by: o.by ?? "user", ...(note ? { note } : {}) }) : undefined;
+        // From the page, or with marks on it (a send-back from the panel, a tool, the API): the items and comments go too.
+        const marked = !!answered?.items.some((i) => i.ok || i.comment?.trim());
+        const text =
+          answered && (o.fromPage || marked)
+            ? sendBackText(answered)
+            : [why, note ? `The person ${o.quiet ? "wrote" : "says"}: ${note}` : "The person sent the work back to rework.", target === undefined ? "Do it again with that, and end your turn." : "Fix it, commit with project_commit, and end your turn."].filter(Boolean).join("\n");
+        if (target === undefined) {
+          const s = f.stages[agentStage!];
+          const last = s.nodes.filter((n) => n.kind === "agent").map((n) => f.jobs[n.id]).find((j) => j?.log || j?.summary);
+          const prevResult = (last?.log || last?.summary)?.trim();
+          f.sentBack = { stage: s.id, text, ...(prevResult ? { prevResult } : {}) };
+          target = agentStage!;
+        }
         if (finished) {
           f.at = at;
           f.stages[at].nodes.forEach((n) => (f.jobs[n.id] = { ...f.jobs[n.id], status: "pending" }));
@@ -1367,6 +1786,8 @@ export class WorkflowEngine {
       if (action === "approve") {
         const gate = pick((n, j) => n.kind === "gate" && j?.status === "waiting");
         if (gate) {
+          const review = this.openReviewAt(f, stage, gate.id);
+          if (review) this.h.reviews.answer(review.id, "accepted", { by: o.by ?? "user", ...(note ? { note } : {}) });
           delete f.stopped;
           this.apply(task, f, gate.id, { status: "passed", summary: t("workflow.approvedByYou") });
           return this.get(taskId)!;
@@ -1389,6 +1810,9 @@ export class WorkflowEngine {
         if (n.kind === "code" && f.jobs[n.id].status === "running" && !f.moving) throw new LocalizedError("workflow.codeRunning", undefined, 409);
         const j = f.jobs[n.id];
         if (j.taskId && j.status === "running") this.cancelChild(j.taskId);
+        // A gate skipped: its page waits for no answer now.
+        const open = n.kind === "gate" ? this.openReviewAt(f, stage, n.id) : undefined;
+        if (open) this.h.reviews.answer(open.id, "closed", { by: o.by ?? "user" });
         delete f.stopped;
         f.jobs[n.id] = { ...j, status: "skipped", endedAt: nowIso(), summary: t("workflow.skipped") };
         const now = this.save(task, f, { status: "running", question: undefined });
@@ -1416,7 +1840,17 @@ export class WorkflowEngine {
       void this.locked(r.id, () => {
         const task = this.get(r.id);
         const f = task?.flow;
-        if (!task || !f || f.at >= f.stages.length || f.stopped) return;
+        if (!task || !f || f.stopped) return;
+        // The stop cut the task's own review turn off: no end of it will come.
+        if (f.writing) {
+          delete f.writing;
+          this.save(task, f);
+        }
+        if (f.at >= f.stages.length) {
+          // The end review was being made when the hub stopped: the facts page (or done, when none was due).
+          if (f.endReview && !f.endReview.reviewId && task.status !== "done") void Promise.resolve().then(() => this.locked(task.id, () => (f.endReview?.asking ? this.endReviewTurnEnded(this.get(task.id)!) : this.startEndReview(task.id))));
+          return;
+        }
         // Its worktree was being made: it is made (again), then the stage's nodes start.
         if (f.preparing) {
           void this.prepare(task.id, f.stages[f.at].nodes.filter((n) => ["running", "waiting"].includes(f.jobs[n.id]?.status ?? "")), {});
@@ -1427,6 +1861,8 @@ export class WorkflowEngine {
           void this.move(task.id, f.stages[f.at].nodes.filter((n) => n.kind !== "gate" && f.jobs[n.id]?.status === "running"), {});
           return;
         }
+        // A gate whose worker's review turn the stop cut off: the hub's facts page.
+        if (f.reviewAsk) void Promise.resolve().then(() => this.locked(task.id, () => this.reviewTurnEnded(this.get(task.id)!)));
         for (const n of f.stages[f.at].nodes) {
           const j = f.jobs[n.id];
           if (!j) continue;

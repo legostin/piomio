@@ -114,6 +114,7 @@ import { registerCodeTools } from "./tools/code-tools.ts";
 import { codeSandbox } from "./code-mode.ts";
 import { noModelProblem, readSkillScript } from "./taught-skills.ts";
 import { quickModel, type QuickModel } from "./bare-ask.ts";
+import type { ReviewStore } from "./projects/reviews.ts";
 import { recordSpend, spendReport } from "./spend.ts";
 import type { FastifyInstance } from "fastify";
 
@@ -195,6 +196,10 @@ export class Hub {
   invites: InviteRegistry;
   machines: MachineHub;
   projects: Projects;
+  /** What the person checks on project tasks (the runner's; projects/reviews.ts). */
+  get reviews(): ReviewStore {
+    return this.runner.reviews;
+  }
   private setupToken?: string;
   setups: MachineSetups;
   /** This hub's place among its replicas (cluster.ts); a hub of one always leads. */
@@ -512,6 +517,7 @@ export class Hub {
       machines: () => this.machines.list(),
       canonicalMachine: (id) => this.machines.canonical(id),
       projects: () => this.projects,
+      library: (q) => this.library(q),
       connections: (ref) => this.brainConnections.enabled(ref),
       groupArchived: (id) => this.groupsState.isArchived(id),
       here: () => this.here(),

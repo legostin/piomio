@@ -367,6 +367,8 @@ export type MessagePart =
   | { type: "agent_archive"; agentId: string }
   /** A page the agent made (page_create, page_show): its card, which opens the page full screen. */
   | { type: "page"; pageId: string }
+  /** A review the person checks (projects): the card with Open the review and Accept all. */
+  | { type: "review"; reviewId: string }
   /**
    * A plugin's own card (its tool called PluginContext.widgets.show): the plugin's UI module draws `data` with the
    * component it registered for `kind` (ui.widgets.add). Without that module the part shows nothing.
@@ -1921,6 +1923,7 @@ export type UiEvent =
   | { type: "feed.deleted"; data: { id: string } }
   | { type: "feed.post"; data: FeedPost }
   | { type: "page.updated"; data: PageView }
+  | { type: "review.updated"; data: import("./reviews.ts").Review }
   | { type: "page.deleted"; data: { id: string } }
   | { type: "stream.updated"; data: Stream }
   | { type: "stream.deleted"; data: { id: string } }
