@@ -99,6 +99,7 @@ On Windows the banner opens the chat and an approval has **Allow** and **Deny**;
 - **File** → **New Window** (⌘N) opens the page you are on in a window of its own; see [A chat in a window of its own](chat.md#a-chat-in-a-window-of-its-own).
 - **Go** → **Back** (⌘[) and **Forward** (⌘]) walk through the pages you opened.
 - **View** has zoom (⌘=, ⌘-, ⌘0) and **Reload**; the zoom level is remembered.
+- **View** → **Appearance** makes the app light or dark whatever the Mac shows; **Match System** follows the Mac again. The choice is remembered.
 - **Help** → **Keyboard Shortcuts** (⌘/) lists the keys.
 - The window opens where you left it, at the size you left it.
 

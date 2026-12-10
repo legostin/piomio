@@ -231,6 +231,44 @@ pub fn next_zoom(now: f64, step: i8) -> f64 {
   }
 }
 
+/// The look as the windowing system names it.
+#[cfg(any(target_os = "macos", test))]
+pub fn theme_of(look: settings::Appearance) -> tauri::Theme {
+  match look {
+    settings::Appearance::Light => tauri::Theme::Light,
+    settings::Appearance::Dark => tauri::Theme::Dark,
+  }
+}
+
+/// Gives the app its look: the person's choice, or the system's (none). On macOS the look is the whole app's, so its
+/// menus and every window take it, and the hub's pages follow it as their `prefers-color-scheme`.
+#[cfg(target_os = "macos")]
+pub fn apply_appearance(app: &AppHandle, look: Option<settings::Appearance>) {
+  app.set_theme(look.map(theme_of));
+  // The window's backing shows while a page loads: it changes with the look at once (back to the system's look, the
+  // window says which that is in its ThemeChanged, on_event below).
+  if let Some(theme) = look.map(theme_of) {
+    for w in hub_windows(app) {
+      let _ = w.set_background_color(Some(main_background(theme)));
+    }
+  }
+  crate::menu::show_appearance(look);
+}
+
+/// The View menu's Appearance: applied now and remembered for the next start.
+#[cfg(target_os = "macos")]
+pub fn set_appearance(app: &AppHandle, look: Option<settings::Appearance>) {
+  let st = app.state::<AppState>();
+  {
+    let mut s = st.settings.lock().unwrap();
+    s.appearance = look;
+    if s.mode.is_some() {
+      let _ = settings::save(&st.paths.config_dir, &s);
+    }
+  }
+  apply_appearance(app, look);
+}
+
 /// The View menu's zoom: every hub window's page, remembered for the windows to come and the next start.
 #[cfg(target_os = "macos")]
 pub fn zoom(app: &AppHandle, step: i8) {
@@ -548,6 +586,12 @@ mod tests {
   fn the_backing_is_the_pages_canvas() {
     assert_eq!(main_background(tauri::Theme::Light), tauri::window::Color(0xf4, 0xf4, 0xf5, 255));
     assert_eq!(main_background(tauri::Theme::Dark), tauri::window::Color(0x0b, 0x0b, 0x0c, 255));
+  }
+
+  #[test]
+  fn names_the_look_for_the_windows() {
+    assert_eq!(theme_of(settings::Appearance::Light), tauri::Theme::Light);
+    assert_eq!(theme_of(settings::Appearance::Dark), tauri::Theme::Dark);
   }
 
   #[test]
