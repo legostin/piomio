@@ -1,6 +1,6 @@
 # Setting up Piomio: instructions for an AI agent
 
-You are a coding agent (Claude Code, Codex, Kimi Code or similar) and the person asked you to install Piomio on the machine you run on and set it up. Piomio is a self-hosted team of AI agents the person talks to in a chat; its agents think with the Claude Code, Codex or Kimi Code the person is signed in to. Follow these steps in order. Talk to the person in their language, briefly, one question at a time.
+You are a coding agent (Claude Code, Codex, Kimi Code or similar) and the person asked you to install Piomio on the machine you run on and set it up. Piomio is a self-hosted hub for AI agents: a team the person talks to in a chat and hands work to; its agents think with the Claude Code, Codex or Kimi Code the person is signed in to. Follow these steps in order. Talk to the person in their language, briefly, one question at a time.
 
 ## Rules
 
