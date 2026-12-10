@@ -26,7 +26,9 @@ does not reach its end; `--only mail,send`, `--lang ru` and `--speed 4` narrow t
 - `src/sections/`: the page. `Stage.tsx` holds the first screen and the story with the one live window
   (`src/demo/DemoWindow.tsx`), which loads `demo/demo.html?lang=…&chapter=…&autoplay=1` and talks to it by
   `postMessage` (`src/demo/protocol.ts`, a copy of `packages/web/src/demo/protocol.ts`; a test keeps the chapter lists
-  equal).
+  equal). The page shows the chapters in its own order, the project work first (`src/demo/order.ts`). `Features.tsx`
+  is "What the hub holds for you", `Work.tsx` the computers, one task by the clock, the ways of working and the
+  chores, `Sections.tsx` the rest; the pictures in them are `src/components/Diagrams.tsx`.
 - `src/sections/ServerGuide.tsx`: the server guide at `/<lang>/server/` (`src/pages.ts` lists the pages; `prerender.mjs`
   writes each one per language and marks it on `<html data-page>`). The README's server section says the
   same in each language: change them together.
@@ -63,8 +65,8 @@ the link the badge says “Beta”.
 The script is async, on every language page (the landing page, the server guide, the docs). `/` only redirects, and does not load the tag, so a visit is counted once. That redirect keeps the query string, including UTM parameters. Download, TestFlight and GitHub links are normal outbound anchors with `data-ga="download"`, `data-ga="testflight"` or `data-ga="github"`; the snippet sends a gtag event with that name. GA4 enhanced measurement also records the outbound click.
 
 **A language.** The short code goes in `siteConfig.languages` and in `CATALOGS` (`src/i18n.ts`), with
-`src/locales/<lang>.json` (every key of `en.json`), a name in the language chooser (`scripts/prerender.mjs`) and Open
-Graph text in `scripts/og.mjs`. `html lang`, the path and `hreflang` use that code; `og:locale` is the regional tag
+`src/locales/<lang>.json` (every key of `en.json`; the Open Graph picture takes its words from there too) and a name in
+the language chooser (`scripts/prerender.mjs`). `html lang`, the path and `hreflang` use that code; `og:locale` is the regional tag
 (`zh` → `zh_CN`, in `src/entry-server.tsx`). The root redirect matches the first two letters of `navigator.language`,
 so `zh-CN` lands on `/zh/`.
 
