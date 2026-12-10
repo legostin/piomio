@@ -1327,8 +1327,11 @@ export class SessionRunner {
     await this.stopWork(t);
     try {
       await projects.removeWorktree(t, { deleteBranch: true });
+      // The hub stopped meanwhile: its database is closed, and the next start finds the task as it is.
+      if (this.stopped) return;
       this.d.store.updateTask(t.id, { worktree: undefined });
     } catch (e) {
+      if (this.stopped) return;
       this.d.audit.append("core", "project.worktree.keep", t.id, { error: (e as Error).message });
     }
   }
