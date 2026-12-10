@@ -1,8 +1,9 @@
 //! `piomio://pair?hub=<url>&code=<code>`: the link the hub's Machines page offers to connect this computer. The test
 //! build's scheme is `piomio-test` (flavor.rs). The hub window also uses `<scheme>://reset` and `<scheme>://quit` for
 //! its "This app" settings, `<scheme>://pio?show=1|0` for Pio's bubble, `<scheme>://window?path=<a page of the hub>`
-//! to show that page in a window of its own and `<scheme>://reauth` to be signed in again; those are only taken from
-//! that window, never from the system (`window_action`).
+//! to show that page in a window of its own, `<scheme>://reauth` to be signed in again and
+//! `<scheme>://notifications[?do=ask|settings]` to learn whether the system lets the app notify; those are only taken
+//! from that window, never from the system (`window_action`).
 
 use serde::Serialize;
 use tauri::Url;
@@ -53,6 +54,19 @@ pub enum WindowAction {
   Window(String),
   /// The page's session ended: the app signs its window in again with a fresh ticket.
   Reauth,
+  /// What the system says about the app's notifications, for the page's line (notify.rs `on_page`).
+  Notifications(NotifyAsk),
+}
+
+/// What the page wants about notifications.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NotifyAsk {
+  /// Only what the system says now.
+  State,
+  /// The system's own question, on the person's click.
+  Ask,
+  /// The system's settings for this app's notifications.
+  Settings,
 }
 
 /// One of the hub's own pages: a path on its origin and nothing else (no other host, no scheme, no query). What a
@@ -63,7 +77,7 @@ pub fn safe_path(path: &str) -> bool {
 
 /// `<scheme>://reset` or `<scheme>://quit` from the hub window's settings; `<scheme>://pio?show=1|0` from its page
 /// while the Pio plugin is on or goes off; `<scheme>://open` from the bubble's; `<scheme>://window?path=…` and
-/// `<scheme>://reauth` from any of the hub's pages.
+/// `<scheme>://reauth` from any of the hub's pages, as is `<scheme>://notifications[?do=ask|settings]`.
 pub fn window_action(link: &Url, scheme: &str) -> Option<WindowAction> {
   if link.scheme() != scheme {
     return None;
@@ -80,6 +94,12 @@ pub fn window_action(link: &Url, scheme: &str) -> Option<WindowAction> {
     "pio" => match link.query_pairs().find(|(k, _)| k == "show")?.1.as_ref() {
       "1" => Some(WindowAction::Pio(true)),
       "0" => Some(WindowAction::Pio(false)),
+      _ => None,
+    },
+    "notifications" => match link.query_pairs().find(|(k, _)| k == "do").map(|(_, v)| v.into_owned()).as_deref() {
+      None => Some(WindowAction::Notifications(NotifyAsk::State)),
+      Some("ask") => Some(WindowAction::Notifications(NotifyAsk::Ask)),
+      Some("settings") => Some(WindowAction::Notifications(NotifyAsk::Settings)),
       _ => None,
     },
     _ => None,
@@ -162,6 +182,17 @@ mod tests {
     assert_eq!(a("piomio://reauth"), Some(WindowAction::Reauth));
     assert_eq!(a("piomio:reauth"), Some(WindowAction::Reauth));
     assert_eq!(window_action(&Url::parse("piomio-test://reauth").unwrap(), "piomio"), None);
+  }
+
+  #[test]
+  fn reads_what_the_page_asks_about_notifications() {
+    let a = |s: &str| window_action(&Url::parse(s).unwrap(), "piomio");
+    assert_eq!(a("piomio://notifications"), Some(WindowAction::Notifications(NotifyAsk::State)));
+    assert_eq!(a("piomio://notifications?do=ask"), Some(WindowAction::Notifications(NotifyAsk::Ask)));
+    assert_eq!(a("piomio:notifications?do=settings"), Some(WindowAction::Notifications(NotifyAsk::Settings)));
+    assert_eq!(a("piomio://notifications?do=off"), None);
+    assert_eq!(window_action(&Url::parse("piomio-test://notifications").unwrap(), "piomio"), None);
+    assert_eq!(p("piomio://notifications?do=ask"), None);
   }
 
   #[test]

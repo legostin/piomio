@@ -1126,6 +1126,10 @@ export default {
   "attention.decision.assumed": "going with this",
   "attention.notify.offer": "This browser can tell you when something starts waiting while the tab is in the background.",
   "attention.notify.on": "Turn on",
+  "attention.notify.desktopOffer": "Piomio can show a banner when an agent needs you, with the answer right on it.",
+  "attention.notify.desktopOff": "Notifications are off for Piomio in macOS: no banners, and no number on the Dock icon.",
+  "attention.notify.settings": "Open settings",
+  "attention.notify.hide": "Hide",
 
   // agents
   "agents.subtitle": "An agent is a role: a personality, a set of brains, tools and an initiative level.",

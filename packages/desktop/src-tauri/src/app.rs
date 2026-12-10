@@ -507,6 +507,7 @@ pub fn on_window_link(app: &AppHandle, from: &str, url: &Url) {
     Some(WindowAction::Open) => open_ui(&app),
     Some(WindowAction::Window(path)) => open_window(&app, &from, &path),
     Some(WindowAction::Reauth) => reauth(&app, &from),
+    Some(WindowAction::Notifications(what)) => crate::notify::on_page(&app, &from, what),
     None => {
       on_link(&app, &url);
     }
