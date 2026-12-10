@@ -31,7 +31,9 @@ Already installed? Don't reinstall. Make sure it runs (open the app, or `systemc
 ```sh
 v=$(curl -fsSL https://github.com/legostin/piomio/releases/latest/download/latest.json | sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' | head -1)
 tmp=$(mktemp -d)
-curl -fL -o "$tmp/piomio.dmg" "https://github.com/legostin/piomio/releases/latest/download/piomio-$v.dmg"
+arch=$([ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ] && echo arm64 || echo x64)   # Apple silicon or Intel, even from a Rosetta shell
+curl -fL -o "$tmp/piomio.dmg" "https://github.com/legostin/piomio/releases/latest/download/piomio-$v-$arch.dmg" \
+  || curl -fL -o "$tmp/piomio.dmg" "https://github.com/legostin/piomio/releases/latest/download/piomio-$v.dmg"   # an older release: one app for both
 hdiutil attach -nobrowse -quiet -mountpoint "$tmp/mnt" "$tmp/piomio.dmg"
 ditto "$tmp/mnt/Piomio.app" /Applications/Piomio.app   # not writable for this user? ~/Applications/Piomio.app
 hdiutil detach -quiet "$tmp/mnt"; rm -rf "$tmp"

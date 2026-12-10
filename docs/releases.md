@@ -56,7 +56,7 @@ GitHub Actions (integration `15368`). Typecheck has its own job. Called workflow
 those nested names are not the contexts required on the PR. There are no path filters on these four PR checks.
 
 PRs touching packaging or release code automatically run `release-tags.yml` as a preview: resolve the next version,
-stamp it, run checks, build/install/test Windows, universal macOS, Linux x64 and arm64. The publish job is disabled
+stamp it, run checks, build/install/test Windows, macOS arm64 and x64 (each on a Mac of its kind), Linux x64 and arm64. The publish job is disabled
 for every PR. No tag or release is created. The artifacts are for CI validation, not distribution.
 
 Only a build that is published gets the keys that sign a release: the update key (`TAURI_SIGNING_PRIVATE_KEY`), the

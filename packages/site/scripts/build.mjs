@@ -46,7 +46,7 @@ async function releaseData() {
   try {
     const r = await github(`repos/${siteConfig.repo}/releases/latest`);
     const asset = (re) => r.assets?.find((a) => re.test(a.name))?.browser_download_url;
-    out.release = { version: String(r.tag_name ?? "").replace(/^v/, "") || undefined, mac: asset(/\.dmg$/i), win: asset(/setup.*\.exe$/i), page: r.html_url ?? `${page}/latest` };
+    out.release = { version: String(r.tag_name ?? "").replace(/^v/, "") || undefined, mac: asset(/-arm64\.dmg$/i) ?? asset(/\.dmg$/i), macIntel: asset(/-x64\.dmg$/i) ?? asset(/\.dmg$/i), win: asset(/setup.*\.exe$/i), page: r.html_url ?? `${page}/latest` };
   } catch (e) {
     console.warn(`[site] no release info: ${e.message}`);
   }

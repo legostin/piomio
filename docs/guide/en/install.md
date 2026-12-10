@@ -10,7 +10,7 @@ Want Piomio on a server that stays on instead? See [On a Linux server](server.md
 
 ## What you need
 
-- **macOS 13.5 or later**, on Apple silicon or Intel (one app for both).
+- **macOS 13.5 or later**, on Apple silicon or Intel (each has its own download).
 - **Windows 10 or 11**, 64-bit (x64).
 - An account with at least one of **Claude Code**, **Codex** or **Kimi Code**. Agents think with these official CLIs, signed in with your own plan. If the CLI isn't on the computer yet, Piomio can install it for you (see [Claude Code, Codex and Kimi Code](#claude-code-codex-and-kimi-code)).
 
@@ -20,11 +20,14 @@ Get the file for your system from the [latest release on GitHub](https://github.
 
 | File | What it is |
 |---|---|
-| `piomio-<version>.dmg` | macOS: a disk image. This is the one most people want. |
-| `piomio-<version>.pkg` | macOS: a package for silent installs over SSH or MDM. |
+| `piomio-<version>-arm64.dmg` | macOS on Apple silicon (M1 and later): a disk image. This is the one most Mac owners want. |
+| `piomio-<version>-x64.dmg` | macOS on an Intel Mac: a disk image. |
+| `piomio-<version>-<arm64\|x64>.pkg` | macOS: a package for silent installs over SSH or MDM. |
 | `piomio-setup-<version>-x64.exe` | Windows 10 and 11: the installer. |
 
-The other files in a release (`latest.json`, `.sig` signatures, `…-mac.app.tar.gz`, the Linux archives and `install.sh`) are for updates and servers. You don't need them.
+The other files in a release (`latest.json`, `.sig` signatures, `…-mac-<arch>.app.tar.gz`, the Linux archives and `install.sh`) are for updates and servers. You don't need them.
+
+Not sure which Mac you have? Apple menu → **About This Mac**: "Chip … Apple M…" is Apple silicon, "Processor … Intel" is Intel. An Intel copy also runs on Apple silicon, only slower.
 
 If your hub already runs somewhere else, its invite page (the link you get when you ask it to connect a computer) also has a **Download for …** button for your system.
 
@@ -174,6 +177,6 @@ It works out what the computer is, downloads the right file from the release, in
 For many computers, scripts or MDM:
 
 - **Windows:** `piomio-setup-<version>-x64.exe /S` installs without questions and starts Piomio in the background. Add `/NOSTART` to leave it stopped.
-- **macOS:** `sudo installer -pkg piomio-<version>.pkg -target /`. It quits a running Piomio first, replaces the app, and opens it for whoever is signed in at the screen.
+- **macOS:** `sudo installer -pkg piomio-<version>-arm64.pkg -target /` (`-x64.pkg` on an Intel Mac). It quits a running Piomio first, replaces the app, and opens it for whoever is signed in at the screen.
 - **The first-run choice without a window:** run the app with `--mode hub --background` (or `--mode node`). The app's file is `/Applications/Piomio.app/Contents/MacOS/Piomio` on a Mac and `%LOCALAPPDATA%\Piomio\Piomio.exe` on Windows. The same file with `--quit` stops a running Piomio.
 - **Removing a package install on a Mac:** `sudo /Applications/Piomio.app/Contents/Resources/uninstall.sh <uid> <home>` removes the app and its start-at-login entry. Add `--delete-data` to delete the data too.

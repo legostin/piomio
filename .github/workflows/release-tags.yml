@@ -100,8 +100,7 @@ jobs:
         run: |
           v="$RELEASE_VERSION"
           test -f "dist/piomio-setup-$v-x64.exe"
-          test -f "dist/piomio-$v.dmg"
-          test -f "dist/piomio-$v.pkg"
+          for a in arm64 x64; do test -f "dist/piomio-$v-$a.dmg"; test -f "dist/piomio-$v-$a.pkg"; done
           for a in x64 arm64; do for f in "" .sha256 .sig; do test -f "dist/piomio-$v-linux-$a.tar.gz$f"; done; done
           cp packaging/linux/install.sh dist/install.sh
           node packaging/desktop/latest-json.mjs dist "$v" "$GITHUB_REPOSITORY"

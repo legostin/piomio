@@ -49,8 +49,20 @@ jobs:
       - run: cargo test --manifest-path packages/desktop/src-tauri/Cargo.toml
       - run: npm run tauri -w @piomio/desktop -- build --no-bundle
 
+  # desktop.yml builds each Mac architecture on a Mac of its kind; each keeps a cache of its own.
   macos:
-    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-latest
+            rust: aarch64-apple-darwin
+          - arch: x64
+            runner: macos-15-intel
+            rust: x86_64-apple-darwin
+    name: macos (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -61,13 +73,13 @@ jobs:
       # The same pinned commits as desktop.yml: the toolchain is part of the cache key.
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable, 2026-11-15
         with:
-          targets: aarch64-apple-darwin,x86_64-apple-darwin
+          targets: ${{ matrix.rust }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: packages/desktop/src-tauri
-          shared-key: desktop-macos
+          shared-key: desktop-macos-${{ matrix.arch }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: npm ci
       - run: npm run build:ui -w @piomio/desktop
       - run: cargo test --manifest-path packages/desktop/src-tauri/Cargo.toml
-      - run: npm run tauri -w @piomio/desktop -- build --no-bundle --target universal-apple-darwin
+      - run: npm run tauri -w @piomio/desktop -- build --no-bundle --target ${{ matrix.rust }}

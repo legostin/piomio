@@ -1,24 +1,26 @@
 // Builds the Piomio desktop app (packages/desktop, Tauri) and its installers on this OS:
-//   npm run package:desktop [-- --skip-build] [-- --skip-stage] [-- --test]
-// macOS:   dist/desktop/piomio-<version>.dmg (drag to Applications) and piomio-<version>.pkg (silent installs).
-//          Universal: needs the aarch64-apple-darwin and x86_64-apple-darwin Rust targets.
+//   npm run package:desktop [-- --skip-build] [-- --skip-stage] [-- --test] [-- --arch arm64|x64]
+// macOS:   dist/desktop/piomio-<version>-<arch>.dmg (drag to Applications) and piomio-<version>-<arch>.pkg (silent
+//          installs), for one Mac architecture: this Mac's own, or --arch (arm64 is Apple silicon, x64 Intel; the other
+//          one needs its Rust target, aarch64-apple-darwin or x86_64-apple-darwin). A universal app carried two Node
+//          runtimes and two Tailscale nodes, a Mac runs one of each.
 // Windows: dist/desktop/piomio-setup-<version>-x64.exe (NSIS, per user; /S silent, /NOSTART).
 // Updates (the app installs them from the latest GitHub release, src-tauri/src/update.rs): with the project's signing
-// key (TAURI_SIGNING_PRIVATE_KEY, or ~/.tauri/piomio.key on a release machine) also piomio-<version>-mac.app.tar.gz
-// and the Windows installer, each with a .sig; release.yml lists them in latest.json. Without the key, none.
+// key (TAURI_SIGNING_PRIVATE_KEY, or ~/.tauri/piomio.key on a release machine) also piomio-<version>-mac-<arch>.app.tar.gz
+// and the Windows installer, each with a .sig; latest-json.mjs lists them in latest.json. Without the key, none.
 // --test builds "Piomio Test" (ai.piomio.test, piomio-test://) instead: it installs next to the app with its own data,
 // node pairing, start-at-login entry and ports (41790...), and says so in its windows and tray. Disk image or Windows
-// installer only (piomio-test-<version>.dmg, piomio-test-setup-<version>-x64.exe), no .pkg.
+// installer only (piomio-test-<version>-<arch>.dmg, piomio-test-setup-<version>-x64.exe), no .pkg.
 // Developer ID (packaging/macos/sign.mjs): with APPLE_SIGNING_IDENTITY the Mac app, its binaries and the disk image
 // are signed for Gatekeeper, and with the notary sign-in (APPLE_ID…) notarized and stapled; APPLE_INSTALLER_IDENTITY
 // signs the .pkg too. Without them the app is signed ad hoc and macOS asks before opening it.
 // The staged hub (stage.mjs) is the app's resource "app".
 
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { ROOT, VERSION, npm, run, stage } from "./stage.mjs";
+import { MAC_TARGET, ROOT, VERSION, npm, run, stage } from "./stage.mjs";
 import { loadCatalogs } from "./locales.mjs";
 import { buildPkg } from "../macos/pkg.mjs";
 import { canNotarize, installerIdentity, notarize, signNested, signingIdentity, tauriEnv } from "../macos/sign.mjs";
@@ -28,9 +30,11 @@ const mac = process.platform === "darwin";
 if (!mac && process.platform !== "win32") throw new Error("package:desktop runs on macOS or Windows");
 const OUT = join(ROOT, "dist", "desktop");
 const TAURI = join(ROOT, "packages", "desktop", "src-tauri");
-const target = mac ? "darwin" : "win-x64";
 
-const { values } = parseArgs({ options: { "skip-build": { type: "boolean" }, "skip-stage": { type: "boolean" }, test: { type: "boolean" } } });
+const { values } = parseArgs({ options: { "skip-build": { type: "boolean" }, "skip-stage": { type: "boolean" }, test: { type: "boolean" }, arch: { type: "string" } } });
+const arch = values.arch ?? MAC_TARGET.slice("darwin-".length);
+if (mac && arch !== "arm64" && arch !== "x64") throw new Error(`--arch is arm64 or x64, not ${arch}`);
+const target = mac ? `darwin-${arch}` : "win-x64";
 const test = !!values.test;
 const product = test ? "Piomio Test" : "Piomio";
 const file = test ? "piomio-test" : "piomio";
@@ -38,7 +42,7 @@ const app = values["skip-stage"] ? join(OUT, `stage-${target}`, "app") : await s
 if (!existsSync(join(app, "packaging", "desktop", "launch.mjs"))) throw new Error(`no staged app in ${app}`);
 npm(["run", "build:ui", "-w", "@piomio/desktop"], { cwd: ROOT });
 
-const build = join(OUT, mac ? "build-mac" : "build-win");
+const build = join(OUT, mac ? `build-mac-${arch}` : "build-win");
 rmSync(build, { recursive: true, force: true });
 mkdirSync(build, { recursive: true });
 // A mapped folder keeps its layout under the target (tauri-utils walks it).
@@ -74,25 +78,28 @@ if (!test && !signingKey) console.log("no update signing key: building without u
 const configFile = join(build, "tauri.build.json");
 writeFileSync(configFile, JSON.stringify(config, null, 2));
 
-const triple = mac ? "universal-apple-darwin" : undefined;
+const triple = mac ? (arch === "arm64" ? "aarch64-apple-darwin" : "x86_64-apple-darwin") : undefined;
 npm(["run", "tauri", "-w", "@piomio/desktop", "--", "build", "--config", configFile, "--bundles", mac ? "app,dmg" : "nsis", ...(triple ? ["--target", triple] : [])], { cwd: ROOT, env });
 
 const bundle = join(TAURI, "target", ...(triple ? [triple] : []), "release", "bundle");
 if (mac) {
-  const dmg = join(OUT, `${file}-${VERSION}.dmg`);
-  copyFileSync(join(bundle, "dmg", `${product}_${VERSION}_universal.dmg`), dmg);
+  const dmg = join(OUT, `${file}-${VERSION}-${arch}.dmg`);
+  // Tauri names it by its own word for the architecture (Piomio_<version>_aarch64.dmg, _x64.dmg).
+  const made = readdirSync(join(bundle, "dmg")).filter((f) => f.startsWith(`${product}_${VERSION}_`) && f.endsWith(".dmg"));
+  if (made.length !== 1) throw new Error(`expected one disk image in ${join(bundle, "dmg")}, found ${made.join(", ") || "none"}`);
+  copyFileSync(join(bundle, "dmg", made[0]), dmg);
   if (identity) {
     run("codesign", ["--force", "--timestamp", "--sign", identity, dmg]);
     notarize(dmg);
   }
   console.log(`disk image: ${dmg}`);
   if (!test) {
-    const pkg = buildPkg({ appBundle: join(bundle, "macos", "Piomio.app"), build, out: join(OUT, `piomio-${VERSION}.pkg`), sign: identity && installerIdentity() });
+    const pkg = buildPkg({ appBundle: join(bundle, "macos", "Piomio.app"), build, out: join(OUT, `piomio-${VERSION}-${arch}.pkg`), sign: identity && installerIdentity() });
     if (identity && installerIdentity()) notarize(pkg);
     console.log(`package:    ${pkg}`);
   }
   if (signingKey) {
-    const update = join(OUT, `${file}-${VERSION}-mac.app.tar.gz`);
+    const update = join(OUT, `${file}-${VERSION}-mac-${arch}.app.tar.gz`);
     copyFileSync(join(bundle, "macos", `${product}.app.tar.gz`), update);
     copyFileSync(join(bundle, "macos", `${product}.app.tar.gz.sig`), `${update}.sig`);
     console.log(`update:     ${update}`);

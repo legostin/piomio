@@ -6,7 +6,7 @@ import { siteConfig } from "../../site.config";
 import { data } from "../data";
 import { useI18n, type MessageKey } from "../i18n";
 import { CopyBlock } from "../components/CopyBlock";
-import { downloadHref } from "../components/Download";
+import { downloadHref, useIntelMac } from "../components/Download";
 import { AgentFace, Apple, ArrowRight, Bell, Box, Brain, Chain, Check, ChevronDown, FACE_COLORS, FaceId, Filter, GitHub, Globe, Home, Laptop, Lock, Mic, OwlMark, Server, ThumbUp, Windows } from "../components/icons";
 import { LOGOS } from "../logos";
 
@@ -330,6 +330,7 @@ export const FAQ = [1, 2, 3, 4, 5, 6, 7] as const;
 export function Install() {
   const { lang, t } = useI18n();
   const [tab, setTab] = useState<"mac" | "win" | "server" | "agent">("mac");
+  const intel = useIntelMac();
   const tabs: Array<["mac" | "win" | "server" | "agent", ReactNode, MessageKey]> = [
     ["mac", <Apple size={16} />, "install.tab.mac"],
     ["win", <Windows size={15} />, "install.tab.win"],
@@ -392,11 +393,16 @@ export function Install() {
               <div className="flex flex-col gap-6">
                 {steps(tab)}
                 <div className="flex flex-wrap items-center gap-3">
-                  <a href={downloadHref(tab)} data-ga="download" className="candy inline-flex h-10 items-center gap-2 rounded-lg px-4 text-[14.5px] font-medium">
+                  <a href={downloadHref(tab, intel)} data-ga="download" className="candy inline-flex h-10 items-center gap-2 rounded-lg px-4 text-[14.5px] font-medium">
                     {tab === "mac" ? <Apple size={17} /> : <Windows size={16} />}
                     {t("install.download")}
                     {data.release.version && <span className="font-mono text-[12.5px] font-normal opacity-65">{t("install.version", { version: data.release.version })}</span>}
                   </a>
+                  {tab === "mac" && (
+                    <a href={downloadHref("mac", !intel)} data-ga="download" className="link text-[14px]">
+                      {t(intel ? "install.mac.forArm" : "install.mac.forIntel")}
+                    </a>
+                  )}
                   <a href={data.release.page} data-ga="download" className="link text-[14px]">
                     {t("install.allReleases")}
                   </a>

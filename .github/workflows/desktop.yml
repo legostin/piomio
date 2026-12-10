@@ -190,8 +190,20 @@ jobs:
             dist/linux/piomio-*-linux-*.tar.gz.sig
           if-no-files-found: ignore
 
+  # One app per Mac architecture, each built and checked on a Mac of its own kind, side by side.
   macos:
-    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-latest
+            rust: aarch64-apple-darwin
+          - arch: x64
+            runner: macos-15-intel
+            rust: x86_64-apple-darwin
+    name: macos (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     env:
       # The project's Developer ID (a .p12 in base64 and its password) signs the app for Gatekeeper, and the Apple ID
@@ -199,6 +211,7 @@ jobs:
       # is signed ad hoc.
       SIGNED: ${{ inputs.sign && secrets.APPLE_CERTIFICATE != '' }}
       NOTARIZED: ${{ inputs.sign && secrets.APPLE_CERTIFICATE != '' && secrets.APPLE_ID != '' && secrets.APPLE_PASSWORD != '' }}
+      ARCH: ${{ matrix.arch }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -213,13 +226,13 @@ jobs:
       # Pinned to a commit of its `stable` branch: a moved branch or tag would run in the job that signs.
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable, 2026-11-15
         with:
-          targets: aarch64-apple-darwin,x86_64-apple-darwin
+          targets: ${{ matrix.rust }}
       # Restored from main's cache, which rust-cache.yml keeps: a tag or a PR reads only its own ref's caches and
       # main's, and a release tag never has one of its own, so this saves none.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: packages/desktop/src-tauri
-          shared-key: desktop-macos
+          shared-key: desktop-macos-${{ matrix.arch }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: npm ci
       - name: Stamp the version before compiling or staging the hub
@@ -264,7 +277,7 @@ jobs:
           if [ -n "$installer" ]; then echo "APPLE_INSTALLER_IDENTITY=$installer" >> "$GITHUB_ENV"; fi
           echo "signing as $id${installer:+, packages as $installer}"
       # The update files are signed with the project's key; a build that is not published leaves them out.
-      - run: npm run package:desktop
+      - run: npm run package:desktop -- --arch ${{ matrix.arch }}
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ inputs.sign && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ inputs.sign && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
@@ -280,16 +293,14 @@ jobs:
           codesign --verify --strict --deep "$app"
           codesign -dv "$app" 2>&1 | grep -q "TeamIdentifier=$APPLE_TEAM_ID"
           codesign -dv "$app" 2>&1 | grep -Eq 'flags=0x[0-9a-f]+\([^)]*runtime'
-          for arch in arm64 x64; do
-            codesign -dv "$app/Contents/Resources/app/packages/tailnet/bin/darwin-$arch/piomio-tailnet" 2>&1 | grep -q "TeamIdentifier=$APPLE_TEAM_ID"
-          done
+          codesign -dv "$app/Contents/Resources/app/packages/tailnet/bin/darwin-$ARCH/piomio-tailnet" 2>&1 | grep -q "TeamIdentifier=$APPLE_TEAM_ID"
           codesign -dv "$dmg" 2>&1 | grep -q "TeamIdentifier=$APPLE_TEAM_ID"
           if [ "$NOTARIZED" = true ]; then
             xcrun stapler validate "$dmg"
             xcrun stapler validate "$app"
             spctl --assess --type execute -vv "$app"
             spctl --assess --type open --context context:primary-signature -vv "$dmg"
-            for update in dist/desktop/piomio-*-mac.app.tar.gz; do
+            for update in dist/desktop/piomio-*-mac-*.app.tar.gz; do
               [ -f "$update" ] || continue
               mkdir -p "$RUNNER_TEMP/update" && tar -xzf "$update" -C "$RUNNER_TEMP/update"
               xcrun stapler validate "$RUNNER_TEMP/update/Piomio.app"
@@ -314,8 +325,11 @@ jobs:
           hdiutil attach -nobrowse -readonly -mountpoint /tmp/owl-image "$dmg"
           test "$(readlink /tmp/owl-image/Applications)" = /Applications
           codesign --verify --strict /tmp/owl-image/Piomio.app
-          codesign -dv /tmp/owl-image/Piomio.app/Contents/Resources/app/runtime/arm64/bin/node 2>&1 | grep -q "TeamIdentifier=HX7739G8FX"
-          lipo -archs /tmp/owl-image/Piomio.app/Contents/MacOS/Piomio | grep -q x86_64
+          codesign -dv "/tmp/owl-image/Piomio.app/Contents/Resources/app/runtime/$ARCH/bin/node" 2>&1 | grep -q "TeamIdentifier=HX7739G8FX"
+          # Only this Mac's architecture: no second Node runtime or Tailscale node, a one-architecture app binary.
+          test "$(ls /tmp/owl-image/Piomio.app/Contents/Resources/app/runtime)" = "$ARCH"
+          test "$(ls /tmp/owl-image/Piomio.app/Contents/Resources/app/packages/tailnet/bin)" = "darwin-$ARCH"
+          test "$(lipo -archs /tmp/owl-image/Piomio.app/Contents/MacOS/Piomio)" = "$([ "$ARCH" = arm64 ] && echo arm64 || echo x86_64)"
           ditto /tmp/owl-image/Piomio.app /Applications/Piomio.app
           hdiutil detach /tmp/owl-image
 
@@ -360,10 +374,10 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: macos-installers
+          name: macos-${{ matrix.arch }}-installers
           path: |
             dist/desktop/piomio-*.dmg
             dist/desktop/piomio-*.pkg
-            dist/desktop/piomio-*-mac.app.tar.gz
-            dist/desktop/piomio-*-mac.app.tar.gz.sig
+            dist/desktop/piomio-*-mac-*.app.tar.gz
+            dist/desktop/piomio-*-mac-*.app.tar.gz.sig
           if-no-files-found: ignore

@@ -10,6 +10,9 @@ import { desktopPairLink, serverJoinCommand } from "../pairing.ts";
 import { HttpError, type FailureBudget } from "./http.ts";
 
 type Platform = "windows" | "macos" | "ios" | "android" | "other";
+/** The desktop downloads: one Mac app per architecture (a browser doesn't say which a Mac has, so the page offers both). */
+type Desktop = "windows" | "macos" | "macos-intel";
+const DESKTOPS: readonly Desktop[] = ["windows", "macos", "macos-intel"];
 
 export function platformOf(userAgent: string): Platform {
   if (/iPhone|iPad|iPod/i.test(userAgent)) return "ios";
@@ -20,8 +23,8 @@ export function platformOf(userAgent: string): Platform {
 }
 
 /** The release assets packaging/desktop/build.mjs makes, by the hub's own version. */
-export function installerUrl(repo: string, version: string, os: "windows" | "macos"): string {
-  const asset = os === "windows" ? `piomio-setup-${version}-x64.exe` : `piomio-${version}.dmg`;
+export function installerUrl(repo: string, version: string, os: Desktop): string {
+  const asset = os === "windows" ? `piomio-setup-${version}-x64.exe` : `piomio-${version}-${os === "macos" ? "arm64" : "x64"}.dmg`;
   return `https://github.com/${repo}/releases/download/v${version}/${asset}`;
 }
 
@@ -60,7 +63,7 @@ export function registerJoinPage(app: FastifyInstance, hub: Hub, o: { remote: bo
     // The address this browser reached the hub at is one the desktop app on this computer can reach too.
     const origin = `${o.remote ? "https:" : new URL(cfg.publicUrl).protocol}//${req.headers.host}`;
     const platform = platformOf(String(req.headers["user-agent"] ?? ""));
-    const desktop = desktopSection(t, desktopPairLink(origin, code), platform === "macos" ? ["macos", "windows"] : ["windows", "macos"]);
+    const desktop = desktopSection(t, desktopPairLink(origin, code), platform === "macos" ? ["macos", "macos-intel", "windows"] : ["windows", "macos", "macos-intel"]);
     const phoneLink = hub.phoneLink(code);
     const phone = phoneSection(t, phoneLink);
     const server = serverSection(t, origin, `${origin}/join/${code}`);
@@ -72,14 +75,14 @@ export function registerJoinPage(app: FastifyInstance, hub: Hub, o: { remote: bo
 
   // The hub hands out the desktop app of its own version, from the project's GitHub releases.
   app.get("/download/desktop/:os", async (req, reply) => {
-    const os = (req.params as { os: string }).os;
-    if (os !== "windows" && os !== "macos") throw new HttpError(404, "not found");
+    const os = (req.params as { os: string }).os as Desktop;
+    if (!DESKTOPS.includes(os)) throw new HttpError(404, "not found");
     return reply.header("referrer-policy", "no-referrer").redirect(installerUrl(cfg.releasesRepo, cfg.version, os), 302);
   });
 }
 
-function desktopSection(t: (k: string, p?: Record<string, string | number>) => string, appLink: string, oses: ("windows" | "macos")[]): string {
-  const name = { windows: "Windows", macos: "macOS" };
+function desktopSection(t: (k: string, p?: Record<string, string | number>) => string, appLink: string, oses: Desktop[]): string {
+  const name = { windows: "Windows", macos: "macOS (Apple silicon)", "macos-intel": "macOS (Intel)" };
   const downloads = oses.map((os) => `<a class="secondary" href="/download/desktop/${os}" rel="noreferrer">${esc(t("join.desktop.download", { os: name[os] }))}</a>`).join("");
   return (
     `<section><h2>${esc(t("join.desktop.title"))}</h2><a class="button" href="${esc(appLink)}">${esc(t("join.desktop.open"))}</a>` +
