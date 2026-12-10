@@ -9,6 +9,8 @@ Every agent on your team has one long dialog with you. You write as you would to
 
 Choose **Reply** on your message or an agent’s message: on a computer it shows when the pointer is over the message, on a phone it is always there. The composer shows the author and a quote; the cross cancels the selection. Send text or an attachment: the quote stays in the chat and reaches the agent as context. Click the quote to open the original, loading older history when needed.
 
+**Copy**, beside it on an agent’s message, puts what the agent wrote on the clipboard as text, without its cards and steps.
+
 In a group, the quoted agent answers if they are still a member, unless you explicitly `@mention` someone else. Replying to your own message goes to the group lead.
 
 ## The sidebar
