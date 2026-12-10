@@ -207,7 +207,7 @@ export function TaskDetailPage({ id }: { id: string }) {
         )}
       </TopBar>
       <div className="min-h-0 flex-1">
-        <ChatView conversationId={current.conversationId} header={false} top={thread ? hint : summary} emptyHint={t("task.notStarted")} placeholder={over ? t("task.writeToContinue") : undefined} />
+        <ChatView key={current.conversationId} conversationId={current.conversationId} header={false} top={thread ? hint : summary} emptyHint={t("task.notStarted")} placeholder={over ? t("task.writeToContinue") : undefined} />
       </div>
     </div>
   );

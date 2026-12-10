@@ -4,7 +4,7 @@
 // decide at a gate. A red or stopped node says why and offers Back to rework (with a note), Retry and Skip.
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ExternalLink, RotateCcw, SkipForward, Undo2, Check, ClipboardCheck } from "lucide-react";
+import { Clock, ExternalLink, RotateCcw, SkipForward, Undo2, Check, ClipboardCheck } from "lucide-react";
 import { Link } from "wouter";
 import { acceptAll, reviewHref } from "../../../state/reviews";
 import type { Project, Task } from "@piomio/shared";
@@ -41,6 +41,7 @@ export function FlowStrip({ project, task, selected, onSelect }: { project: Proj
         {run.round > 0 && <span>· {t("flow.round", { n: run.round, max: run.maxRounds })}</span>}
         {pos.finished && <span className="text-success">· {t("flow.finished")}</span>}
         <span className="flex-1" />
+        <Ledger run={run} />
         {cost && (
           <span className="font-mono tabular-nums" title={t("flow.cost")}>
             {cost}
@@ -51,6 +52,27 @@ export function FlowStrip({ project, task, selected, onSelect }: { project: Proj
         <PipelineStrip stages={run.stages} jobs={run.jobs} at={run.at} size="full" selected={selected} onSelect={onSelect} remote={project.remote} forge={forgeOf(project)} />
       </div>
     </div>
+  );
+}
+
+/** Where the task's time went: at work, and waiting for the person; in the hint, the work done while a choice of theirs was open. */
+function Ledger({ run }: { run: WorkflowRun }) {
+  const l = run.ledger;
+  const live = !!l?.state && !!l.since;
+  const now = useNow(live);
+  if (!l) return null;
+  const extra = live ? Math.max(0, now - Date.parse(l.since!)) : 0;
+  const work = Math.round((l.workMs + (l.state === "work" ? extra : 0)) / 1000);
+  const person = Math.round((l.personMs + (l.state === "person" ? extra : 0)) / 1000);
+  const ahead = Math.round((l.aheadMs + (l.state === "work" && l.open ? extra : 0)) / 1000);
+  if (work < 60 && person < 60) return null;
+  const hint = [t("flow.ledger.work", { time: shortDuration(work) }), t("flow.ledger.person", { time: shortDuration(person) }), ...(ahead >= 60 ? [t("flow.ledger.ahead", { time: shortDuration(ahead) })] : [])].join("\n");
+  return (
+    <span className="flex items-center gap-1.5 font-mono tabular-nums max-sm:hidden" title={hint}>
+      <Clock className="size-3" />
+      {shortDuration(work)}
+      {person >= 60 && <span className="text-warning">+ {shortDuration(person)}</span>}
+    </span>
   );
 }
 
@@ -127,6 +149,7 @@ export function NodePanel({ project, task, nodeId, onSelect }: { project: Projec
         ) : node.kind === "gate" ? (
           <Scroll>
             {status === "pending" ? <p className="text-[13.5px] leading-relaxed text-muted">{t("flow.pendingHint")}</p> : <WorkSoFar run={run} upTo={stage} onSelect={onSelect} />}
+            {status === "waiting" && <WorkSoFar run={run} from={stage + 1} ahead onSelect={onSelect} />}
             {status === "passed" && <p className="text-[13px] text-muted">{t("flow.gate.approved")}</p>}
           </Scroll>
         ) : (
@@ -140,11 +163,13 @@ export function NodePanel({ project, task, nodeId, onSelect }: { project: Projec
 }
 
 /** At a gate: what the steps before it did, each a click away from its own panel. */
-function WorkSoFar({ run, upTo, onSelect }: { run: WorkflowRun; upTo: number; onSelect?: (id: string) => void }) {
-  const nodes = run.stages.slice(0, upTo).flatMap((st) => st.nodes);
+function WorkSoFar({ run, upTo, from, ahead, onSelect }: { run: WorkflowRun; upTo?: number; from?: number; ahead?: boolean; onSelect?: (id: string) => void }) {
+  // With `ahead`: the steps after the gate that already run or ran, so the person decides with their results in hand.
+  const nodes = run.stages.slice(from ?? 0, upTo).flatMap((st) => st.nodes).filter((n) => !ahead || run.jobs[n.id]?.ahead);
+  if (!nodes.length) return null;
   return (
     <section>
-      <h3 className="mb-1.5 text-[12px] font-semibold tracking-wide text-muted uppercase">{t("flow.gate.sofar")}</h3>
+      <h3 className="mb-1.5 text-[12px] font-semibold tracking-wide text-muted uppercase">{t(ahead ? "flow.gate.ahead" : "flow.gate.sofar")}</h3>
       <ul className="overflow-hidden rounded-xl border border-hairline bg-surface">
         {nodes.map((n) => {
           const job = run.jobs[n.id];

@@ -12,6 +12,7 @@ import type { Db } from "./db.ts";
 import type { EventBus } from "./bus.ts";
 import type { Store } from "./store.ts";
 import { LocalizedError } from "./i18n.ts";
+import type { AttentionAsk } from "./attention.ts";
 
 const TIMEOUT_MS = 10_000;
 /** What the phone's banner shows of a long body; the chat has the rest. */
@@ -34,6 +35,8 @@ export interface PushNote {
   conversationId?: string;
   /** Where the hub's UI shows it: "/agent/<id>", "/chat/<id>" or "/tasks/<id>". */
   path: string;
+  /** Something that waits for an answer (attention.ts): the desktop's banner offers it in place. */
+  ask?: AttentionAsk;
 }
 
 /** The chats whose agents' messages reach the person's devices: dialogs, group chats, setup chats (not task threads). */
@@ -190,5 +193,17 @@ export class DevicePushes {
 /** The line the desktop app turns into a notification on this computer (src-tauri/src/notify.rs). Its `agent` is the
  * banner's second line: left out when the title already names the agent. */
 export function desktopNotifyLine(note: PushNote, silent: boolean): string {
-  return `${DESKTOP_NOTIFY_PREFIX}${JSON.stringify({ id: note.id, title: note.title, body: note.body, agent: note.agentName, path: note.path, silent })}\n`;
+  return `${DESKTOP_NOTIFY_PREFIX}${JSON.stringify({ id: note.id, title: note.title, body: note.body, agent: note.agentName, path: note.path, silent, ...(note.ask ? { ask: note.ask } : {}) })}\n`;
+}
+
+/** Banners that have nothing to say any more (answered, read on another device): the app takes them down. */
+export const DESKTOP_CLEAR_PREFIX = "\u001epiomio-clear ";
+export function desktopClearLine(ids: string[]): string {
+  return `${DESKTOP_CLEAR_PREFIX}${JSON.stringify({ ids })}\n`;
+}
+
+/** How many things wait for the person: the app's Dock badge and tray. */
+export const DESKTOP_BADGE_PREFIX = "\u001epiomio-badge ";
+export function desktopBadgeLine(count: number): string {
+  return `${DESKTOP_BADGE_PREFIX}${JSON.stringify({ count })}\n`;
 }

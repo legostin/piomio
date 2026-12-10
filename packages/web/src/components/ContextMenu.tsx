@@ -49,7 +49,11 @@ export function ContextMenu({ anchor, items, label, onClose }: { anchor: MenuAnc
     };
     const close = () => closeRef.current();
     // Escape also when the focus did not come in (Safari does not focus a clicked button).
-    const escape = (e: globalThis.KeyboardEvent) => e.key === "Escape" && close();
+    const escape = (e: globalThis.KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      close();
+    };
     document.addEventListener("pointerdown", outside);
     document.addEventListener("keydown", escape);
     window.addEventListener("scroll", outside, true);

@@ -22,6 +22,7 @@ import { LocalizedError, t, tFor } from "../i18n.ts";
 import { ProjectStore } from "./store.ts";
 import { cleanForgeToken, ProjectForges } from "./forges.ts";
 import { branchFor, cacheDir, cacheEnv, mirrorPath, setupHash, worktreePath } from "./worktrees.ts";
+import { Overlaps } from "./overlap.ts";
 
 export { branchFor, setupHash, worktreePath } from "./worktrees.ts";
 
@@ -141,6 +142,10 @@ export function cleanMeta(v: unknown): ProjectMeta {
   if (o.forge === "github" || o.forge === "gitlab" || o.forge === "bitbucket") out.forge = o.forge;
   const forgeToken = cleanForgeToken(o.forgeToken);
   if (forgeToken) out.forgeToken = forgeToken;
+  if (o.ahead === "off" || o.ahead === "checks" || o.ahead === "all") out.ahead = o.ahead;
+  // What one task may spend, in dollars; 0 or null: no budget.
+  const taskUsd = Math.round(Number((o.budget as { taskUsd?: unknown } | null | undefined)?.taskUsd) * 100) / 100;
+  if (Number.isFinite(taskUsd) && taskUsd > 0) out.budget = { taskUsd: Math.min(taskUsd, 1_000_000) };
   if (Array.isArray(o.stack)) out.stack = o.stack.flatMap((x) => (str(x, 40) ? [str(x, 40)!] : [])).slice(0, 20);
   if (Array.isArray(o.links)) {
     out.links = o.links.slice(0, 20).flatMap((l) => {
@@ -315,6 +320,8 @@ export class Projects {
   private readonly store: ProjectStore;
   /** Where each project's pull requests go (projects/forges.ts). */
   readonly forges: ProjectForges;
+  /** Which open tasks change the same files (projects/overlap.ts). */
+  readonly overlap: Overlaps = new Overlaps(this);
   /** The loose files each project of many repositories last showed at its folder (not kept across restarts). */
   private readonly looseFiles = new Map<string, string[]>();
 

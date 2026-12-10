@@ -23,7 +23,7 @@ import { ProjectInfoPanel } from "./ProjectInfoPanel";
 import { typeInChat } from "./type-in-chat";
 import { stageLabel, statusName } from "./workflows/kinds";
 import { PipelineStrip, StatusDot } from "./workflows/Pipeline";
-import { RunsSection, SectionTitle, TaskComposer, WorkflowsSection } from "./workflows/ProjectSections";
+import { HistorySection, RunsSection, SectionTitle, TaskComposer, WorkflowsSection } from "./workflows/ProjectSections";
 import { TemplateGallery } from "./workflows/TemplateGallery";
 import { WorkflowBuilder } from "./workflows/WorkflowBuilder";
 import { t } from "../../i18n";
@@ -121,6 +121,7 @@ export function ProjectPage({ id }: { id: string }) {
                 </section>
               ))
             )}
+            <HistorySection project={p} ended={current.tasks.filter((x) => x.status === "done" || x.status === "failed" || x.status === "cancelled").length} />
             <WorkflowsSection project={p} onOpen={setEditing} onNew={() => setGallery(true)} />
             <RunsSection project={p} />
           </div>

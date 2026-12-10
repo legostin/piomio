@@ -9,11 +9,12 @@ import { join } from "node:path";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { WebSocket } from "ws";
 import type { AgentDef, JobStatus, LibraryKind, Project, ProjectSession, SpendPeriod, Task, TaskStatus } from "@piomio/shared";
-import { allRemote, canSendBack, validateWorkflow } from "@piomio/shared";
+import { allRemote, canSendBack, cleanCriteria, validateWorkflow } from "@piomio/shared";
 import { evidenceContent } from "../projects/evidence.ts";
 import { workflowTemplates } from "@piomio/shared/workflow-templates";
 import { cleanWorkflow } from "../projects/index.ts";
 import { draftWorkflow } from "../projects/draft.ts";
+import { projectStats, statsDays } from "../projects/stats.ts";
 import { FLOW_ACTIONS, stageLabel } from "../projects/workflow.ts";
 import { view as triggerView } from "../signals/http.ts";
 import { exactStarters, formatBrainRef, GROUP_MAX_MEMBERS, GROUP_MIN_MEMBERS, isWorkKind, LOCALES, parseBrainRef, SPEND_PERIODS, STARTER_MAX_LENGTH, STARTERS_MAX, type Locale, type ThinkingPatch } from "@piomio/shared";
@@ -81,12 +82,25 @@ export async function registerApi(api: FastifyInstance, hub: Hub, opts: ApiOptio
       // A new hub: the app shows only the setup card until a brain works, then the assistant opens the intro.
       firstRun: hub.setup.firstRun(),
       pendingApprovals: hub.approvals.pendingCount(),
+      // What waits for the person (approvals among them): the "Waiting for you" count.
+      attention: hub.attention.count(),
       inboxUnread: hub.notifier.unreadCount(),
       uiPlugins: hub.plugins.uiPlugins(requestLocale(req)),
       // Built-in plugins waiting to be turned on (Pio): a line under the default agent invites the person.
       waitingPlugins: hub.plugins.waiting(requestLocale(req)),
       channels: hub.channels.list(),
     };
+  });
+
+  // ----- search (search.ts): messages by their words, across every chat or in one -----
+  // What is not a query (no words, a letter) finds nothing: the palette asks as the person types.
+  api.get("/api/search", async (req) => {
+    const q = req.query as { q?: unknown; limit?: unknown; conversation?: unknown };
+    return hub.search.search(typeof q.q === "string" ? q.q : "", {
+      limit: typeof q.limit === "string" ? Number(q.limit) : undefined,
+      conversationId: typeof q.conversation === "string" && q.conversation ? q.conversation : undefined,
+      locale: requestLocale(req),
+    });
   });
 
   // ----- conversations -----
@@ -446,6 +460,17 @@ export async function registerApi(api: FastifyInstance, hub: Hub, opts: ApiOptio
     const n = (want: TaskStatus[]) => tasks.filter((t) => want.includes(t.status)).length;
     return { project: p, detected, ...many, stats: { working: n(["queued", "running"]), needsYou: n(["waiting_input", "waiting_approval", "paused", "interrupted"]), done: n(["done"]), failed: n(["failed"]) } };
   });
+  // How its work went over the last ?days= (default 30): its finished tasks in numbers and by who ran what (projects/stats.ts).
+  api.get("/api/projects/:id/stats", async (req) => projectStats(hub, mustProject(req).id, { days: statsDays((req.query as { days?: string }).days) }));
+  // Which of the project's open tasks change the same files (projects/overlap.ts): by file, by task, and who ships first.
+  api.get("/api/projects/:id/overlap", async (req) => {
+    const p = mustProject(req);
+    const o = hub.projects.overlap;
+    await o.refresh(p.id);
+    const files = o.overlaps(p.id);
+    const ids = [...new Set(files.flatMap((f) => f.tasks))];
+    return { files, tasks: Object.fromEntries(ids.map((id) => [id, o.overlapFor(id)])), shipOrder: o.shipOrder(p.id) };
+  });
   // What the project's folder holds now (repositories, loose files): nothing changes until the person says so.
   api.post("/api/projects/:id/rescan", async (req) => hub.projects.scan(mustProject(req)));
   // The person's own order of the repositories; `switch`: a project of one repository becomes one of all its folder holds.
@@ -500,12 +525,17 @@ export async function registerApi(api: FastifyInstance, hub: Hub, opts: ApiOptio
   api.post("/api/projects/:id/tasks", async (req) => {
     const p = mustProject(req);
     if (p.archivedAt) throw new HttpError(409, "projects.archived", { name: p.name });
-    const b = (req.body ?? {}) as { goal?: unknown; title?: unknown; workflow?: unknown; agent?: unknown };
+    const b = (req.body ?? {}) as { goal?: unknown; title?: unknown; workflow?: unknown; agent?: unknown; criteria?: unknown; budgetUsd?: unknown };
     const goal = typeof b.goal === "string" ? b.goal.trim() : "";
     if (!goal) throw new HttpError(400, "task.goalRequired");
     const flow = hub.runner.flows.runFor(p, typeof b.workflow === "string" ? b.workflow : undefined);
     if ("error" in flow) throw new HttpError(404, "workflow.notFound");
     const code = flow.stages.flatMap((s) => s.nodes).find((n) => n.kind === "code");
+    // What done means (lines of text): the coder shows each, the hub checks before delivery.
+    const criteria = code ? cleanCriteria(b.criteria) : [];
+    if (criteria.length) flow.criteria = criteria;
+    // A cap of its own, in dollars (else the project's budget).
+    if (typeof b.budgetUsd === "number" && Number.isFinite(b.budgetUsd) && b.budgetUsd > 0) flow.budget = { usd: b.budgetUsd };
     const named = typeof b.agent === "string" && hub.agents.get(b.agent) ? b.agent : undefined;
     const agentId = named ?? (code?.agent && hub.agents.get(code.agent) ? code.agent : hub.settings.get().defaultAgent);
     const title = typeof b.title === "string" && b.title.trim() ? b.title.trim() : goal;
@@ -566,6 +596,28 @@ export async function registerApi(api: FastifyInstance, hub: Hub, opts: ApiOptio
     const action = FLOW_ACTIONS.find((a) => a === b.action);
     if (!action) throw new HttpError(400, "projects.bad", { field: "action" });
     return hub.runner.flows.act((req.params as { id: string }).id, action, { ...(typeof b.node === "string" ? { node: b.node } : {}), ...(typeof b.note === "string" ? { note: b.note } : {}) });
+  });
+  // A project task's budget (projects/budget.ts): what it spent of it; and the person's word when it stopped there:
+  // "extend" (it goes on with `usd` more, default the budget's own size) or "stop" (it stays stopped).
+  api.get("/api/tasks/:id/budget", async (req) => {
+    const task = hub.store.getTask((req.params as { id: string }).id);
+    if (!task) throw new HttpError(404, "task.notFound");
+    return hub.runner.budget.state(task) ?? {};
+  });
+  api.post("/api/tasks/:id/budget", async (req) => {
+    const b = (req.body ?? {}) as { action?: unknown; usd?: unknown };
+    const id = (req.params as { id: string }).id;
+    if (b.action === "stop") return hub.runner.budget.stop(id);
+    if (b.action !== "extend") throw new HttpError(400, "projects.bad", { field: "action" });
+    if (b.usd !== undefined && !(typeof b.usd === "number" && Number.isFinite(b.usd) && b.usd > 0)) throw new HttpError(400, "projects.bad", { field: "usd" });
+    return hub.runner.budget.extend(id, typeof b.usd === "number" ? b.usd : undefined);
+  });
+  // The person's word on a choice a task's coder left to them and went on (workflow decisions): `answer` (their own
+  // words or an option), or none for "as assumed"; `:decision` "all" confirms every open one.
+  api.post("/api/tasks/:id/decisions/:decision", async (req) => {
+    const { id, decision } = req.params as { id: string; decision: string };
+    const b = (req.body ?? {}) as { answer?: unknown };
+    return hub.runner.flows.answer(id, decision, typeof b.answer === "string" ? b.answer : undefined);
   });
   // ----- reviews: the page the person checks at a gate or at a task's end -----
   api.get("/api/tasks/:id/reviews", async (req) => {
@@ -1180,6 +1232,8 @@ export async function registerApi(api: FastifyInstance, hub: Hub, opts: ApiOptio
     return { ok: true, unread: hub.notifier.unreadCount() };
   });
   api.get("/api/approvals/pending-count", async () => ({ count: hub.approvals.pendingCount() }));
+  // Everything that waits for the person, the oldest first: every client shows it and answers in place.
+  api.get("/api/attention", async () => ({ items: hub.attention.list() }));
 
   // ----- workspace files (artifacts) -----
   api.get("/api/files", async (req, reply) => {
@@ -1338,7 +1392,10 @@ export async function registerApi(api: FastifyInstance, hub: Hub, opts: ApiOptio
       const ev = toUiEvent(name, payload);
       if (ev) send(ev);
     });
-    socket.on("close", () => unsub());
+    socket.on("close", () => {
+      unsub();
+      hub.presence.drop(socket);
+    });
     socket.on("message", (raw) => {
       // The page's heartbeat (lib/socket.ts): it cannot see pings.
       if (isPing(raw)) {
@@ -1349,6 +1406,8 @@ export async function registerApi(api: FastifyInstance, hub: Hub, opts: ApiOptio
       try {
         const m = JSON.parse(String(raw));
         if (m?.type === "plugin.message" && typeof m.pluginId === "string") hub.plugins.uiMessage(m.pluginId, m.payload);
+        // The chats the client shows in a focused window: what comes there needs no banner and no push.
+        else if (m?.type === "presence") hub.presence.set(socket, m.conversations, m.focused);
       } catch {
         /* ignore */
       }

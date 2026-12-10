@@ -6,6 +6,8 @@
 /* The desktop app's window on macOS, whose buttons sit over the top-left corner: <html class="owl-titlebar">, set by
    lib/desktop.ts. `titlebar:` utilities make room for them. */
 @custom-variant titlebar (&:where(.owl-titlebar, .owl-titlebar *));
+/* A page shown alone in its own window (a chat beside the main window): no sidebar. */
+@custom-variant solo (&:where(.owl-solo, .owl-solo *));
 
 /* window.rs centres the traffic lights 27.5pt down. Reserve their full height plus clearance.
    Panels cover this strip themselves; moving a fixed overlay's top would expose the chat behind it.
@@ -934,6 +936,10 @@ html.owl-titlebar #root {
     }
     .press:active {
       transform: none;
+    }
+    /* The message a quote or a search hit points to is still shown, without the fade: lit, then not. */
+    .reply-flash {
+      animation-timing-function: steps(1, end);
     }
     .owl-gaze {
       transform: none !important;

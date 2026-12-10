@@ -3,7 +3,7 @@
 // same way the hub's events do (state/projects.ts onProjectEvent).
 
 import type { Project, Task } from "@piomio/shared";
-import type { ProjectMeta, Workflow } from "@piomio/shared/workflows";
+import type { ProjectMeta, ProjectStats, Workflow } from "@piomio/shared/workflows";
 import { api } from "../lib/api";
 import { createStore } from "../lib/store";
 import { onProjectEvent } from "./projects";
@@ -89,6 +89,16 @@ export async function flowAction(taskId: string, action: FlowAction, opts: { nod
   return taskUpdated(await api.post<Task>(`/api/tasks/${enc(taskId)}/flow`, { action, ...opts }));
 }
 
+/** The person's word to a task stopped at its budget: go on with `usd` more (the budget's own step when none), or stay stopped. */
+export async function answerBudget(taskId: string, action: "extend" | "stop", usd?: number): Promise<Task> {
+  return taskUpdated(await api.post<Task>(`/api/tasks/${enc(taskId)}/budget`, { action, ...(usd !== undefined ? { usd } : {}) }));
+}
+
+/** The person's word on a choice the coder left to them: `answer` (an option or their own words), none for "as assumed"; `decision` "all" confirms every open one. */
+export async function answerDecision(taskId: string, decision: string, answer?: string): Promise<Task> {
+  return taskUpdated(await api.post<Task>(`/api/tasks/${enc(taskId)}/decisions/${enc(decision)}`, answer ? { answer } : {}));
+}
+
 export async function cancelTask(taskId: string): Promise<void> {
   const t = await api.post<Task | { error: string }>(`/api/tasks/${enc(taskId)}/cancel`, {});
   if (t && "id" in t) taskUpdated(t);
@@ -100,6 +110,11 @@ export function getTask(id: string): Promise<Task> {
 
 export function projectInfo(id: string): Promise<ProjectInfo> {
   return api.get<ProjectInfo>(`/api/projects/${enc(id)}/info`);
+}
+
+/** How the project's work went over the last `days` (30 when left out): its finished tasks in numbers, and by who ran what. */
+export function projectStats(id: string, days?: number): Promise<ProjectStats> {
+  return api.get<ProjectStats>(`/api/projects/${enc(id)}/stats${days ? `?days=${days}` : ""}`);
 }
 
 export type ProjectPatch = Partial<Pick<Project, "name" | "description" | "instructions" | "meta" | "agents" | "baseBranch">>;

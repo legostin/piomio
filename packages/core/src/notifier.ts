@@ -428,12 +428,16 @@ export class Notifier {
   }
 
   /** The Inbox: unread questions ("Waiting for you"), then everything that reached the person, newest first. A digest still being written is not in it. */
+  /** Questions that reached the person and are not read yet ("Waiting for you"), the newest first. */
+  waitingQuestions(): InboxEntry[] {
+    const cols = `n.*, m.conversation_id as msg_conv, m.parts as msg_parts, c.agent_id as conv_agent, (${UNREAD}) as unread`;
+    return (this.db.prepare(`select ${cols} ${INBOX_FROM} where ${WAITING} order by n.created_at desc, n.id desc limit ${WAITING_SHOWN}`).all() as any[]).map((r) => this.entry(r));
+  }
+
   inbox(opts: { before?: string; limit?: number } = {}): InboxView {
     const limit = pageSize(opts.limit);
     const cols = `n.*, m.conversation_id as msg_conv, m.parts as msg_parts, c.agent_id as conv_agent, (${UNREAD}) as unread`;
-    const questions = opts.before
-      ? []
-      : (this.db.prepare(`select ${cols} ${INBOX_FROM} where ${WAITING} order by n.created_at desc, n.id desc limit ${WAITING_SHOWN}`).all() as any[]).map((r) => this.entry(r));
+    const questions = opts.before ? [] : this.waitingQuestions();
     // A question that stands in "Waiting for you" is never listed again by its time, on any page; the list leaves it out in the query,
     // so a page is full whenever there is more.
     const { rows, hasMore } = this.page(cols, INBOX_FROM, `n.kind in ${INBOX_KINDS} and n.delivered_at is not null and n.id not in (${WAITING_TOP})`, opts.before || "9999", limit);

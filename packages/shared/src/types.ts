@@ -1266,6 +1266,91 @@ export interface BehindEntry {
   supersededBy?: string;
 }
 
+// ---------- Attention: what waits for the person ----------
+
+/**
+ * What an item waits for: a yes or no (an approval card), an answer to a question a turn is held on ("question": the
+ * brain's own question with quick replies), an answer a task waits for ("task": task_ask to the person, a plugin's
+ * "need your hands", a workflow's gate), a secret to type into its card, a question a notification asked ("notice"),
+ * or a choice a project task's coder left to the person and went on with its own pick ("decision").
+ */
+export type AttentionKind = "approval" | "question" | "task" | "secret" | "notice" | "decision";
+
+/**
+ * One thing that waits for the person, wherever it was asked: the hub lists them all (GET /api/attention), every
+ * client shows the same list and answers in place with the routes that already answer each kind. Derived from what
+ * is open right now (pending approvals, held questions, waiting tasks), not stored: an item is gone once answered,
+ * from any device.
+ */
+export interface AttentionItem {
+  /** "<kind>:<id of what waits>": the same for as long as it waits. */
+  id: string;
+  kind: AttentionKind;
+  agentId: string;
+  /** The chat that shows its card or question: where a typed answer goes, and what "Open" opens. */
+  conversationId: string;
+  taskId?: string;
+  /** The message that carries it (quick replies are chosen by it: POST /api/messages/:id/choose). */
+  messageId?: string;
+  /** What is asked, short: the approval's summary, the question's first line, the task's title. */
+  title: string;
+  /** The rest of the question, as plain text. */
+  body?: string;
+  createdAt: ISODate;
+  /** Where the hub's UI shows it: "/agent/<id>", "/chat/<id>", "/tasks/<id>" or "/projects/<id>/<taskId>". */
+  path: string;
+  /** An approval: answered with POST /api/approvals/:id. `once`: there is no "always" to offer. */
+  approval?: { id: string; ask?: ApprovalAsk; once?: boolean; tainted?: boolean };
+  /** Quick replies to tap (a "question"). */
+  options?: string[];
+  /** A typed answer is taken: it goes to `conversationId` as the person's message. */
+  reply?: boolean;
+  /** A workflow's gate (a "task"): passed with POST /api/tasks/:id/flow {action: "approve"}; words typed instead send the work back. */
+  gate?: boolean;
+  /**
+   * A "decision": answered with POST /api/tasks/:taskId/decisions/:id {answer} (no answer: as assumed). The work goes
+   * on with `assumed` meanwhile; the same answer confirms it, another one sends the work back.
+   */
+  decision?: { id: string; assumed: string; why?: string };
+  /** The work is done up to delivery and holds for the task's open decisions (a "task"): "Confirm all" is POST /api/tasks/:taskId/decisions/all. */
+  held?: boolean;
+  /** The task stopped at its budget (a "task"): POST /api/tasks/:taskId/budget {action: "extend"} lets it go on with `step` more, {action: "stop"} keeps it stopped. */
+  budget?: { spent: number; cap: number; step: number; declined?: boolean };
+  /** What already ran ahead of a gate, a line each: the evidence to decide on. */
+  evidence?: Array<{ label: string; status: "pending" | "running" | "passed" | "failed" | "skipped" | "waiting"; summary?: string }>;
+}
+
+export interface AttentionView {
+  /** The oldest first: what has waited longest is on top. */
+  items: AttentionItem[];
+}
+
+// ---------- Search ----------
+
+/** A message found by its words (GET /api/search?q=). */
+export interface SearchHit {
+  messageId: string;
+  conversationId: string;
+  role: MessageRole;
+  /** Who wrote it (an agent's message), or whose chat it is. */
+  agentId?: string;
+  taskId?: string;
+  /** The words around the match, as plain text; `marks` are the matched ranges in it ([start, end) pairs). */
+  snippet: string;
+  marks: Array<[number, number]>;
+  createdAt: ISODate;
+  /** The chat it is in: its kind and title (a task's title, a group's name; an agent's dialog has the agent's name). */
+  chat: { kind: Conversation["kind"]; title: string };
+  /** Where the hub's UI shows the chat: "/agent/<id>", "/chat/<id>", "/tasks/<id>" or "/projects/<id>/<taskId>". */
+  path: string;
+}
+
+export interface SearchView {
+  hits: SearchHit[];
+  /** More than `hits` matched. */
+  more: boolean;
+}
+
 // ---------- Channels ----------
 
 export interface OutboundMessage {
@@ -1937,6 +2022,8 @@ export type UiEvent =
   | { type: "notification.created"; data: Notification }
   | { type: "inbox.changed"; data: { unread: number } }
   | { type: "approval.pending"; data: { count: number } }
+  /** What waits for the person changed (an item came, was answered, or went): `count` of them now; the list is GET /api/attention. */
+  | { type: "attention.changed"; data: { count: number } }
   | { type: "brains.updated"; data: Record<string, never> }
   | { type: "plugins.updated"; data: Record<string, never> }
   | { type: "agents.updated"; data: Record<string, never> }

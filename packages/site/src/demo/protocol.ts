@@ -2,7 +2,7 @@
 // ?lang=…&chapter=…&autoplay=1 and answers with postMessage. Kept as a copy so the site builds on its own;
 // locales.test.ts checks the chapter list against the demo's.
 
-export const CHAPTERS = ["morning", "mail", "send", "security", "services", "team", "machines", "browser", "pages", "channels"] as const;
+export const CHAPTERS = ["morning", "mail", "send", "security", "services", "team", "waiting", "machines", "project", "browser", "pages", "channels"] as const;
 export type ChapterId = (typeof CHAPTERS)[number];
 
 export type ToDemo = { source: "piomio-site"; type: "play" | "pause" | "resume" };

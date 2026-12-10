@@ -51,6 +51,10 @@ export type BusEvents = {
   "notification.feedback": any;
   /** The Inbox's unread count changed (something came in, or the person read it). */
   "inbox.changed": { unread: number };
+  /** Something that waits for the person may have come or gone without another event saying so (a held question). */
+  "attention.touched": Record<string, never>;
+  /** The list of what waits for the person changed (attention.ts). */
+  "attention.changed": { count: number };
   "approval.created": any;
   /** An action the person asked for in their own words ran without a card (ToolSpec.asked). */
   "approval.asked": any;
@@ -166,6 +170,7 @@ export function toUiEvent(name: string, payload: any): UiEvent | null {
     case "project.removed":
     case "notification.created":
     case "inbox.changed":
+    case "attention.changed":
     case "plugins.updated":
     case "brains.updated":
     case "agents.updated":

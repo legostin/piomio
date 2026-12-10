@@ -1,14 +1,19 @@
 // The demo's project (Projects mode): a shop's website with two workflows and tasks in every state a run can be in —
-// one in review, one stopped on failed checks, one at the person's gate, one shipping with CI running, one done and
-// one queued — plus the triggers that start tasks there. Kept apart from the chapters' tasks and conversations, so
-// the chapters' lists stay as they are.
+// one in review, one stopped on failed checks, one at the person's gate (with a choice its coder left to the person,
+// what done means and the checks that ran ahead of the decision), one shipping with CI running, one done and one
+// queued — plus the triggers that start tasks there. Kept apart from the chapters' tasks and conversations, so the
+// chapters' lists stay as they are.
 
 import type { Conversation, Message, Project, ProjectSession, Task } from "@piomio/shared";
-import type { JobRun, Workflow, WorkflowRun } from "@piomio/shared/workflows";
+import type { JobRun, ProjectStats, Workflow, WorkflowRun } from "@piomio/shared/workflows";
 import type { Content, Line } from "./content/types";
 import { HOUR, iso, message, MIN } from "./world";
 
 export const PROJECT_ID = "prj_shop";
+/** The task at the person's gate: the "project" chapter plays on it. */
+export const GATE_TASK_ID = "task_catering";
+/** The command that shows the first line of what done means for that task: the hub runs it itself. */
+const CATERING_CHECK = "npm test -- catering";
 
 export interface ProjectTrigger {
   id: string;
@@ -46,6 +51,9 @@ const FAILED_LOG = [
   "      Tests  2 failed | 212 passed (214)",
 ].join("\n");
 
+/** What the checks behind the gate printed. */
+export const AHEAD_LOG = ["> npm run lint", "✔ no problems", "> npm test", " Test Files  25 passed (25)", "      Tests  221 passed (221)", "> npm run build", "✓ built in 4.31s"].join("\n");
+
 const CI_LOG = ["Run npm test", " Test Files  24 passed (24)", "      Tests  214 passed (214)", "Run npm run build", "vite v7.1.0 building for production...", "transforming (412) src/menu/MenuPage.tsx"].join("\n");
 
 function workflows(c: Content["project"]): Workflow[] {
@@ -78,14 +86,10 @@ function workflows(c: Content["project"]): Workflow[] {
       maxRounds: 3,
       stages: [
         { id: "code", nodes: [{ id: "code", kind: "code", agent: "leo", thinking: { brain: "claude-code", model: "opus", effort: "high" } }] },
-        {
-          id: "checks",
-          nodes: [
-            { id: "checks", kind: "run", commands: ["lint", "test", "build"] },
-            { id: "screens", kind: "agent", agent: "bit", prompt: c.prompts.screens, machine: "macbook", thinking: { brain: "claude-code", model: "sonnet", effort: "low" } },
-          ],
-        },
+        { id: "screens", nodes: [{ id: "screens", kind: "agent", agent: "bit", title: c.screensName, prompt: c.prompts.screens, machine: "macbook", thinking: { brain: "claude-code", model: "sonnet", effort: "low" } }] },
         { id: "you", nodes: [{ id: "you", kind: "gate" }] },
+        // Behind the gate: these only read, so they run while it waits for the person.
+        { id: "checks", nodes: [{ id: "checks", kind: "run", title: c.checksName, commands: ["lint", "test", "build"] }] },
         { id: "ship", nodes: [{ id: "ship", kind: "ship", ship: { pr: true, waitCi: false, merge: true, method: "squash" } }] },
       ],
     },
@@ -192,9 +196,11 @@ export function makeProjects(content: Content): DemoProjects {
     115,
   );
 
-  // At the person's gate: screens from the laptop are attached.
-  task(
-    "task_catering",
+  // At the person's gate: screens from the laptop are attached, the coder left a choice with its own pick and went
+  // on, both lines of what done means have their proof, and the checks behind the gate already ran.
+  const k = c.catering;
+  const gate = task(
+    GATE_TASK_ID,
     {
       agentId: "leo",
       title: c.tasks.pricing.title,
@@ -202,15 +208,31 @@ export function makeProjects(content: Content): DemoProjects {
       status: "waiting_input",
       question: c.question,
       branch: "piomio/catering-page",
-      flow: run(decide, 2, {
-        code: ran("passed", 200, 170, { summary: s.codeOther, cost: { usd: 1.12 } }),
-        checks: ran("passed", 170, 164, { summary: s.checks }),
-        screens: ran("passed", 170, 158, { summary: s.screens, cost: { tokens: 21_500 } }),
-        you: ran("waiting", 158, undefined),
-      }),
+      flow: run(
+        decide,
+        2,
+        {
+          code: ran("passed", 54, 18, { summary: s.codeOther, cost: { usd: 1.12 } }),
+          screens: ran("passed", 18, 9, { summary: s.screens, cost: { tokens: 21_500 } }),
+          you: ran("waiting", 9, undefined),
+          checks: ran("passed", 9, 5, { summary: k.ahead, log: AHEAD_LOG, ahead: true }),
+        },
+        {
+          decisions: [{ id: "d1", question: k.decision.question, options: [...k.decision.options], assume: k.decision.options[0], why: k.decision.why, stage: "code", askedAt: iso(40 * MIN), checkpoint: "8c1e4a7" }],
+          criteria: [
+            { id: "c1", text: k.criteria[0].text, proof: { kind: "checked", how: k.criteria[0].how, command: CATERING_CHECK, code: 0, at: iso(20 * MIN) } },
+            { id: "c2", text: k.criteria[1].text, proof: { kind: "claimed", how: k.criteria[1].how, at: iso(19 * MIN) } },
+          ],
+          // 36 minutes of code and 9 of screens; 31 of them after the choice was left to the person.
+          ledger: { workMs: 45 * MIN, personMs: 4 * MIN, aheadMs: 31 * MIN, state: "person", since: iso(5 * MIN) },
+        },
+      ),
     },
-    158,
+    9,
+    k.chat,
   );
+  // The hub's note in the task's chat when the choice was left, between the coder's start and its report.
+  messages[gate.conversationId].splice(2, 0, message(gate.conversationId, "system", [{ type: "note", text: k.decision.asked }], { taskId: gate.id, brainRef: undefined, createdAt: iso(40 * MIN) }));
 
   // Shipping: pushed, the PR is open, CI is running.
   const pr = { number: 41, url: "https://github.com/corner-bakery/shop/pull/41" };
@@ -290,6 +312,22 @@ export function makeProjects(content: Content): DemoProjects {
   };
 }
 
+/**
+ * The gate task a minute after it stopped at its gate: the checks behind the gate are still running. The "project"
+ * chapter starts here; they finish while the person looks (hub/flows.ts).
+ */
+export function gateJustReached(p: DemoProjects): void {
+  const task = p.tasks.find((t) => t.id === GATE_TASK_ID);
+  const f = task?.flow;
+  if (!task || !f) return;
+  Object.assign(f.jobs.code, { startedAt: iso(46 * MIN), endedAt: iso(10 * MIN) });
+  Object.assign(f.jobs.screens, { startedAt: iso(10 * MIN), endedAt: iso(MIN) });
+  f.jobs.you = ran("waiting", 1, undefined);
+  f.jobs.checks = ran("running", 1, undefined, { ahead: true });
+  f.ledger = { workMs: 45 * MIN, personMs: 0, aheadMs: 31 * MIN, state: "person", since: iso(MIN) };
+  task.updatedAt = iso(MIN);
+}
+
 /** The side column's line per open task, as GET /api/projects/sessions answers it. */
 export function sessionsOf(p: DemoProjects): ProjectSession[] {
   return p.tasks
@@ -301,4 +339,33 @@ export function sessionsOf(p: DemoProjects): ProjectSession[] {
       const title = t.flow?.stages[t.flow.at]?.id;
       return { id: t.id, projectId: t.projectId!, title: t.title, status: t.status, brain: "claude-code", ...(title && status ? { stage: { title, status } } : {}) };
     });
+}
+
+/**
+ * How the shop's work went this month, as GET /api/projects/:id/stats answers it: the month behind the tasks on the
+ * page (most of its finished tasks are not in the demo's list). `agentName`: the team's names in the visitor's language.
+ */
+export function statsOf(p: DemoProjects, agentName: (id: string) => string): ProjectStats {
+  const open = p.tasks.filter((t) => t.kind !== "stage" && !["done", "failed", "cancelled"].includes(t.status)).length;
+  return {
+    projectId: p.project.id,
+    days: 30,
+    since: iso(30 * 24 * HOUR),
+    tasks: { done: 17, failed: 1, cancelled: 1, atWork: open },
+    finished: 18,
+    enough: true,
+    medianMs: 38 * MIN,
+    avgRounds: 0.35,
+    noRework: 0.7059,
+    cost: { totalUsd: 19.4, medianUsd: 1.1, tasks: 17 },
+    time: { workMs: 11 * HOUR + 40 * MIN, personMs: 3 * HOUR + 20 * MIN, aheadMs: 50 * MIN, tasks: 18 },
+    decisions: { confirmed: 6, changed: 1 },
+    rows: [
+      { kind: "code", agentId: "leo", agentName: agentName("leo"), brain: "claude-code", model: "opus", runs: 18, firstPass: 13, share: 0.7222, avgUsd: 0.84, avgAttemptMs: 14 * MIN },
+      { kind: "review", agentId: "ada", agentName: agentName("ada"), brain: "codex", runs: 17, firstPass: 12, share: 0.7059, avgUsd: 0.27, avgAttemptMs: 4 * MIN },
+      { kind: "agent", agentId: "pio", agentName: agentName("pio"), brain: "claude-code", model: "sonnet", runs: 16, firstPass: 16, share: 1, avgUsd: 0.05, avgAttemptMs: 3 * MIN },
+    ],
+    // For agents (project_info, project_stats): nobody reads it in the demo.
+    advice: "",
+  };
 }

@@ -26,6 +26,15 @@ impl Mode {
   }
 }
 
+/// A window's place on the desktop, in points: its top-left corner and the size of what it shows.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Frame {
+  pub x: f64,
+  pub y: f64,
+  pub w: f64,
+  pub h: f64,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Settings {
   #[serde(default)]
@@ -40,6 +49,12 @@ pub struct Settings {
   /// Where the bubble was left: its top-left corner in screen points.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub pio_pos: Option<(f64, f64)>,
+  /// Where the hub window was left (window.rs checks it against the screens there are now).
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub main_frame: Option<Frame>,
+  /// The hub windows' page zoom, when it is not the actual size (the View menu).
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub zoom: Option<f64>,
 }
 
 fn on() -> bool {
@@ -48,7 +63,7 @@ fn on() -> bool {
 
 impl Default for Settings {
   fn default() -> Self {
-    Settings { mode: None, autostart: true, pio: false, pio_pos: None }
+    Settings { mode: None, autostart: true, pio: false, pio_pos: None, main_frame: None, zoom: None }
   }
 }
 
@@ -94,26 +109,34 @@ mod tests {
 
   #[test]
   fn first_run_has_no_mode_and_autostart_on() {
-    assert_eq!(load(&dir("none")), Settings { mode: None, autostart: true, pio: false, pio_pos: None });
+    assert_eq!(load(&dir("none")), Settings { mode: None, autostart: true, pio: false, pio_pos: None, main_frame: None, zoom: None });
   }
 
   #[test]
   fn saves_and_loads() {
     let d = dir("roundtrip");
-    let s = Settings { mode: Some(Mode::Node), autostart: false, pio: true, pio_pos: Some((1200.5, -40.0)) };
+    let s = Settings {
+      mode: Some(Mode::Node),
+      autostart: false,
+      pio: true,
+      pio_pos: Some((1200.5, -40.0)),
+      main_frame: Some(Frame { x: -1400.0, y: 60.5, w: 1100.0, h: 760.0 }),
+      zoom: Some(1.25),
+    };
     save(&d, &s).unwrap();
     assert_eq!(load(&d), s);
     assert!(fs::read_to_string(file(&d)).unwrap().contains("\"node\""));
   }
 
   #[test]
-  fn an_older_file_loads_without_pio() {
+  fn an_older_file_loads_without_what_came_later() {
     let d = dir("old");
     fs::create_dir_all(&d).unwrap();
     fs::write(file(&d), r#"{"mode":"hub","autostart":false}"#).unwrap();
-    assert_eq!(load(&d), Settings { mode: Some(Mode::Hub), autostart: false, pio: false, pio_pos: None });
+    assert_eq!(load(&d), Settings { mode: Some(Mode::Hub), autostart: false, ..Settings::default() });
     save(&d, &load(&d)).unwrap();
-    assert!(!fs::read_to_string(file(&d)).unwrap().contains("pio_pos"));
+    let text = fs::read_to_string(file(&d)).unwrap();
+    assert!(!text.contains("pio_pos") && !text.contains("main_frame") && !text.contains("zoom"), "{text}");
     let _ = fs::remove_dir_all(&d);
   }
 

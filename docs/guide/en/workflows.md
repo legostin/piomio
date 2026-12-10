@@ -106,6 +106,88 @@ After **Send back** the next page, in the next round, shows under each item what
 
 A task that changed code and did not go through a **You decide** stage or a merge after its last change waits for your check at the end, the same way: its status is **awaiting reply** with **Ready to check · N items**, and the chat where you started it hears that the work is done and you are checking it. What the agent left uncommitted is committed first, so the page shows all of it. **Accept all** (or **Finish**) makes it **Done**; **Send back** returns it to the agent. A task that changed nothing waits for no check; one that changed no code but sent you files waits only if its agent makes a page for them.
 
+## Done with proof
+
+A task can carry what done means: a few checkable lines, like "the footer shows the year" or "the tests pass". Say them when you ask for the task ("…done when the footer shows the year and the tests pass"), and the agent that starts the task writes them down. A task without them works as before.
+
+The coder then has to show each line before its work goes on:
+
+- **Checked by the hub.** The coder names a command (a test, a build, a search in the files) and Piomio runs it itself in the task's worktree, sandboxed like the project's scripts. Its exit code is the proof, not the coder's report of it.
+- **The coder's word.** For what no command can show ("opened the page and saw the year"), the coder says what it did. It is shown as its word and kept apart from what was checked.
+
+Before the work is delivered (and before the task ends, when the workflow has no delivery stage), Piomio runs every such command again on the work as it stands, so a proof from an hour and five commits ago does not count for more than it is worth.
+
+- A check that fails then sends the work back to the coder with the output, as a failed stage does.
+- A line nobody showed stops the task before delivery. It moves to **Needs you** with the lines that have no proof. **Deliver anyway** lets them go; writing in the task's chat sends the work back with your words.
+- When the workflow has no delivery stage, there is no extra stop: the lines without proof are shown above the page you check at the end of the task (see [At the end of a task](#at-the-end-of-a-task)), and accepting the page lets them go.
+- A coder that ends its turn with lines unshown is reminded once, before any review starts.
+
+A **You decide** stage shows the same list next to the work, so you approve knowing which lines were checked, which are the coder's word and which nobody showed. Approving there, once no stage that writes code is left, lets go of the lines nobody showed.
+
+In the chat: "add a year to the footer of the site; done when the footer shows 2026 and npm test passes", "what is unproven in the footer task?", "deliver the footer task anyway".
+
+## Questions that do not stop the work
+
+A coder that needs your choice (which colour, which of two behaviours, keep the old field or drop it) used to guess, or stop and wait. Now it asks and goes on: it names the options and its own pick, and continues with the pick while you decide. You see the question as a **decision** with the pick marked.
+
+- The same answer as its pick costs nothing: the work is already done that way.
+- Another answer sends the work back to the coder with the question, both answers and the commit it asked at, so it changes what depended on the pick and keeps the rest. This does not count as a rework round.
+- Nothing is delivered on a choice you have not seen. With decisions still open, the task stops before its delivery stage, with everything else finished, and waits for you: confirm them all at once, or change any of them. It moves to **Needs you** and you get a notification then, not at every question. When the workflow has no delivery stage, the open decisions are shown above the page you check at the end of the task.
+- Approving a **You decide** stage after the last change, or accepting the page at the end, confirms what is still open as the coder assumed. Changing an answer while a page waits closes that page: the work goes back and a new page comes with the next pass.
+- A coder can have at most 8 decisions open. Past that it decides itself and says so, or waits.
+
+In the chat: "confirm the decisions of the footer task", "in the footer task: green, not blue".
+
+This is for project tasks, where the coder works on its own branch and there is a commit to go back to. Other tasks ask as before.
+
+## Ahead of your decision
+
+While a **You decide** stage waits for you, the stages after it that only read do not idle: scripts (tests, build, lint) start at once, stage by stage, up to the first stage that writes code, delivers, or asks you again. What they found is shown with the decision, so you approve with the test results in front of you. When you approve, the task goes straight through what already passed. When you send the work back, those results are dropped and the stages run again after the next round.
+
+Delivery never runs ahead: push, pull request and merge wait for your approval.
+
+### How far tasks go without you
+
+Each project has one setting for both, changed in the chat ("for the site project, run reviews ahead too", "for the site project, stop at every question"):
+
+| Setting | Questions | Behind a waiting decision stage |
+|---|---|---|
+| off | every question stops the task | nothing starts |
+| checks (default) | the coder asks with its pick and goes on | scripts run |
+| all | the same | scripts, reviews and read-only agents run |
+
+Scripts cost no tokens. Reviews and agents do, and that spend is wasted when you send the work back, which is why they are not ahead by default.
+
+## Where the time went
+
+Every project task keeps a ledger: how long it worked, how long it waited for you, and how long it worked while something waited for you (an open decision). The last number is the wait the task did not have.
+
+## A budget for a task
+
+A project can cap what each of its tasks may spend, and a task can carry a cap of its own. The hub keeps the cap, not the agent: it counts what the task's own turns and its stages' agents (reviews, read-only agents) spent, in dollars at API prices, also when the brain runs on a subscription. Scripts cost nothing.
+
+- At 80% the task's chat gets a line.
+- At the cap the task stops at its next safe point: the turn that runs may end, and nothing new starts. It moves to **Waiting for you** with what it spent, and two buttons: **Continue for $5 more** (as much again as the budget was) and **Stop here**. The task page shows the same line.
+- A turn that finishes the task is let through: there is nothing left to hold back, so a short task can end a little over its cap.
+- **Stop here** keeps the work as it is. You can still continue later, finish the task or cancel it.
+- The stop survives a restart of the hub.
+
+Setting or lowering a project's budget takes effect at once. When an agent raises it or takes it away, you get a card first: the limit is yours.
+
+In the chat: "let each task of the site project spend up to $5", "add a year to the footer, spend at most $2 on it", "how much of its budget did the footer task spend?", "let the footer task go on".
+
+Tasks outside a project have no budget.
+
+## Tasks that change the same files
+
+Every project task works on its own branch, so two tasks that edit the same file would only find out at merge time. The hub compares what the project's open tasks really changed (their branches against their base, committed or not) and, when two of them share a file:
+
+- each task's agent is told once which task it is and which files, and asked to keep its change to them small;
+- the task page shows **2 other tasks change the same 3 files**, with the tasks and files on a click;
+- an agent you ask about the project sees it too ("which tasks of the site project touch the same files?").
+
+The hub only tells: it does not hold a task back or reorder delivery because of an overlap.
+
 ## Shipping
 
 The ship node opens the pull request on the service your repository lives on: GitHub through `gh` and GitLab through `glab` on the project's computer, signed in with your own account there; Bitbucket from the hub with a token in the vault (see [Projects](projects.md#gitlab-and-bitbucket)). If something is missing, the node fails and says what to do.

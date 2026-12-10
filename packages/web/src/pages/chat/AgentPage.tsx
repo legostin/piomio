@@ -15,15 +15,32 @@ import { ChatView } from "./ChatView";
 import { SetupGate } from "../../components/BrainSetupCard";
 import { ArchivedBar } from "./AgentMenu";
 import { LibraryButton } from "../../components/LibrarySheet";
+import { mobileMode } from "../../lib/mobile";
+
+/**
+ * Somebody is looking at the page: it is shown, and its window is the one in front. A window behind another app shows
+ * its chat to nobody, so what comes there stays unread (and reaches the person as a notification). The phone app's
+ * page and a page inside another (the site's demo) cannot tell the window's focus: shown is enough there.
+ */
+function pageWatched(): boolean {
+  if (document.visibilityState !== "visible") return false;
+  return mobileMode || window.parent !== window || document.hasFocus();
+}
 
 /** While the dialog is on screen, tell the hub the user has seen it up to the newest finished message. */
 export function useReadMarker(conversationId: string | undefined, unread: number): void {
   const conv = useConversationMessages(conversationId);
-  const [visible, setVisible] = useState(() => document.visibilityState === "visible");
+  const [visible, setVisible] = useState(pageWatched);
   useEffect(() => {
-    const onChange = () => setVisible(document.visibilityState === "visible");
+    const onChange = () => setVisible(pageWatched());
     document.addEventListener("visibilitychange", onChange);
-    return () => document.removeEventListener("visibilitychange", onChange);
+    window.addEventListener("focus", onChange);
+    window.addEventListener("blur", onChange);
+    return () => {
+      document.removeEventListener("visibilitychange", onChange);
+      window.removeEventListener("focus", onChange);
+      window.removeEventListener("blur", onChange);
+    };
   }, []);
   const newest = useMemo(() => {
     for (let i = conv.messages.length - 1; i >= 0; i--) if (conv.messages[i].status !== "streaming") return conv.messages[i].createdAt;

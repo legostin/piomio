@@ -19,6 +19,7 @@ import { TopBar } from "../../components/Layout";
 import { ChatView } from "../chat/ChatView";
 import { MoreButton } from "../chat/AgentMenu";
 import { FlowStrip, NodePanel, useFlowSelection } from "./workflows/FlowPanel";
+import { BudgetBar, CriteriaBar, DecisionsBar, OverlapBar } from "./workflows/Decisions";
 import { stageLabel } from "./workflows/kinds";
 import { ReviewPage } from "./review/ReviewPage";
 import { findNode } from "@piomio/shared/workflows";
@@ -146,15 +147,24 @@ export function ProjectTaskPage({ projectId, taskId, review }: { projectId: stri
         </div>
       )}
       {tab === "review" && shown ? (
-        <ReviewPage key={shown.id} review={shown} task={task} where={reviewWhere(task, shown)} />
+        <>
+          {/* What accepting an open page also settles: the coder's open choices, and lines of "done" nobody showed. */}
+          {shown.status === "open" && <DecisionsBar task={task} />}
+          {shown.status === "open" && <CriteriaBar task={task} />}
+          <ReviewPage key={shown.id} review={shown} task={task} where={reviewWhere(task, shown)} />
+        </>
       ) : task.flow ? (
         <>
           <FlowStrip project={p} task={task} selected={selected} onSelect={select} />
+          <BudgetBar project={p} task={task} />
+          <DecisionsBar task={task} />
+          <CriteriaBar task={task} />
+          <OverlapBar project={p} task={task} />
           {selected ? <NodePanel key={selected} project={p} task={task} nodeId={selected} onSelect={select} /> : null}
         </>
       ) : (
         <div className="relative min-h-0 flex-1">
-          <ChatView conversationId={task.conversationId} header={false} emptyHint={t("task.notStarted")} />
+          <ChatView key={task.conversationId} conversationId={task.conversationId} header={false} emptyHint={t("task.notStarted")} />
         </div>
       )}
       {menu && <ContextMenu anchor={menu} items={items} label={task.title} onClose={() => setMenu(undefined)} />}

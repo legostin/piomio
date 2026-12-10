@@ -1,9 +1,12 @@
 // Header badges, shown only while they need the person: the realtime connection when it is not there, the vault when
-// it is not open, approvals waiting (both link to the security console). All quiet when all is well.
+// it is not open (it links to the security console), what waits for the person (it opens the Inbox). All quiet when
+// all is well.
 
-import { LockKeyhole, ShieldAlert, ShieldQuestion } from "lucide-react";
+import { Hourglass, LockKeyhole, ShieldQuestion } from "lucide-react";
 import { useStore } from "../lib/store";
 import { connection, session } from "../state/app";
+import { useWaiting } from "../state/attention";
+import { openPanel, panel } from "../state/panel";
 import { t } from "../i18n";
 import { cx } from "./ui";
 
@@ -44,20 +47,17 @@ export function VaultBadge() {
   );
 }
 
-export function ApprovalsBadge() {
-  const s = useStore(session);
-  if (!s || !s.pendingApprovals) return null;
+/** What waits for the person, as one count: a click opens the Inbox, where each item is answered in place. */
+export function WaitingBadge() {
+  const n = useWaiting();
+  const p = useStore(panel);
+  // The Inbox is open: the list itself is on screen.
+  if (!n || (p.open && p.section === "notifications")) return null;
   return (
-    <a
-      href={`${s.consoleUrl}/#/approvals`}
-      target="_blank"
-      rel="noopener noreferrer"
-      title={t("status.approvals.title")}
-      className="candy press animate-pop inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs font-semibold"
-    >
-      <ShieldAlert className="size-3.5" />
-      {s.pendingApprovals}
-      <span className="hidden @xl/top:inline">{t("status.approvals.waiting")}</span>
-    </a>
+    <button type="button" onClick={() => openPanel("notifications")} title={t("status.waiting.title")} className="candy press animate-pop inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs font-semibold">
+      <Hourglass className="size-3.5" />
+      {n > 99 ? "99+" : n}
+      <span className="hidden @xl/top:inline">{t("status.waiting.label")}</span>
+    </button>
   );
 }

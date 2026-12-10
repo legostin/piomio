@@ -16,6 +16,7 @@ import { errorText, LocalizedError, requestLocale, tFor } from "../i18n.ts";
 import type { Hub } from "../app.ts";
 import { agentName } from "../agents.ts";
 import { messageNote, pushNote } from "../push.ts";
+import { attentionNote } from "../attention.ts";
 import type { DeviceTls } from "../devices-tls.ts";
 import { DEVICE_COOKIE } from "../devices.ts";
 import { registerApi } from "./api.ts";
@@ -187,6 +188,9 @@ export async function buildDeviceApp(hub: Hub, tls: DeviceTls, opts: { remote?: 
         const note = messageNote(m, c, name, tFor(locale)("push.file"));
         if (note) return note;
       }
+      // Something that waits for the person (an approval card, a held question): attention.ts.
+      const waiting = hub.attention.get(id) ?? hub.attention.list().find((i) => i.id === id);
+      if (waiting) return attentionNote(waiting, name);
       const n = hub.notifier.get(id);
       if (!n?.deliveredAt) throw new HttpError(404, "push.notFound");
       return pushNote(n, hub.settings.get().defaultAgent, name);

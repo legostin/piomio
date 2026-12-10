@@ -1,16 +1,22 @@
 // Inbox: what waits for you, then what came in by day (reports, digests, alerts), each a row that opens in place;
-// the rest behind "Behind the scenes". The same view as the phone's Inbox tab.
+// the rest behind "Behind the scenes". The same view as the phone's Inbox tab. What waits is the hub's one list
+// (state/attention.ts), each item answered right here; under it, the questions of notifications that are not on that
+// list any more (reading a question takes it off, and showing it here reads it).
 
 import { Fragment, useCallback, useEffect, useReducer, useRef, useState, type ReactNode } from "react";
 import { Link } from "wouter";
-import { ChevronDown, ChevronRight, Sparkles } from "lucide-react";
-import type { BehindEntry, InboxEntry, InboxView } from "@piomio/shared";
+import { ChevronDown, Sparkles } from "lucide-react";
+import type { AttentionItem, BehindEntry, InboxEntry, InboxView } from "@piomio/shared";
+import { noticeOf } from "../lib/attention";
 import { api, errorText } from "../lib/api";
 import { appendPage, behindMayHaveMore, behindWhy, dayLabel, groupByDay, idsToMarkRead, INBOX_PAGE, mergeBehind, pinWaiting, reloadLimit, splitWaiting } from "../lib/notifications";
 import { formatTime } from "../lib/format";
 import { useStore } from "../lib/store";
 import { agents, ensureAgents, hubEvents, reconnected, session } from "../state/app";
 import { toast } from "../state/toast";
+import { useAttention } from "../state/attention";
+import { askToNotify, notifyPermission } from "../state/attention-notify";
+import { AttentionCard } from "../components/AttentionCard";
 import { locale, t, tRich } from "../i18n";
 import { Markdown } from "../components/markdown";
 import { AgentAvatar } from "../components/AgentAvatar";
@@ -134,6 +140,12 @@ export function InboxPage() {
   // their time, or on no page at all when newer rows push them off the first). Going to answer one in the chat lets it go.
   const pinned = useRef(new Map<string, InboxEntry>());
   const [, redraw] = useReducer((n: number) => n + 1, 0);
+  // What waits for the person. A notification's question leaves the hub's list once it is read, and this page reads what it shows: the
+  // cards that stood here stay for the visit (`held`), until the person answers one or goes to its chat (`gone`).
+  const items = useAttention();
+  const permission = useStore(notifyPermission);
+  const held = useRef(new Map<string, AttentionItem>());
+  const gone = useRef(new Set<string>());
   // What load() reads to know how far the person has paged, and the number of the latest request (an older answer never replaces a newer one).
   const shown = useRef<InboxView | null>(null);
   const latest = useRef(0);
@@ -155,6 +167,10 @@ export function InboxPage() {
       if (mine === latest.current) setError(errorText(e));
     }
   }, []);
+
+  useEffect(() => {
+    for (const i of items ?? []) if (i.kind === "notice") held.current.set(i.id, i);
+  }, [items]);
 
   useEffect(() => {
     void load();
@@ -250,8 +266,28 @@ export function InboxPage() {
   );
   const tz = s?.timezone;
   const now = new Date();
-  const { waiting, byDay } = view ? splitWaiting(view, pinned.current) : { waiting: [], byDay: [] };
-  const empty = view && !waiting.length && !byDay.length && !s?.pendingApprovals;
+  const listed = new Set((items ?? []).map((i) => i.id));
+  const cards = [...(items ?? []), ...[...held.current.values()].filter((i) => !listed.has(i.id) && !gone.current.has(i.id))].sort((a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0));
+  // A question that stands above as a card is not listed again as a row.
+  const asCards = new Set(cards.map(noticeOf));
+  const split = view ? splitWaiting(view, pinned.current) : { waiting: [], byDay: [] };
+  const waiting = split.waiting.filter((e) => !asCards.has(e.id));
+  const byDay = split.byDay;
+  const empty = view && !cards.length && !waiting.length && !byDay.length;
+  const card = (item: AttentionItem) => (
+    <AttentionCard
+      key={item.id}
+      item={item}
+      onDone={() => {
+        // Answered, or gone to its chat: a notification's question leaves this page with that.
+        const notice = noticeOf(item);
+        if (!notice) return;
+        gone.current.add(item.id);
+        pinned.current.delete(notice);
+        redraw();
+      }}
+    />
+  );
 
   return (
     <Page title={t("nav.notifications")}>
@@ -266,15 +302,19 @@ export function InboxPage() {
           </button>
         </div>
       )}
-      {view && (waiting.length > 0 || !!s?.pendingApprovals) && (
+      {(cards.length > 0 || waiting.length > 0) && (
         <Section label={t("inbox.waiting")}>
-          {!!s?.pendingApprovals && (
-            <a href={`${s.consoleUrl}/#/approvals`} target="_blank" rel="noopener noreferrer" className="flex items-center gap-3 px-3 py-2.5 text-sm hover:bg-surface-2/70">
-              <span className="min-w-0 flex-1 font-medium">{t("inbox.approvals", { n: s.pendingApprovals })}</span>
-              <ChevronRight className="size-4 text-muted" />
-            </a>
-          )}
+          {cards.map(card)}
           {waiting.map(row)}
+          {/* A plain browser that was never asked: one quiet line, and the browser's own question only on the click. */}
+          {permission === "default" && (
+            <div className="flex items-center gap-3 px-3 py-2 text-xs text-muted">
+              <span className="min-w-0 flex-1">{t("attention.notify.offer")}</span>
+              <button type="button" onClick={() => void askToNotify()} className="shrink-0 font-medium text-link hover:underline">
+                {t("attention.notify.on")}
+              </button>
+            </div>
+          )}
         </Section>
       )}
       {view &&

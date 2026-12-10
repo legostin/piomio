@@ -18,12 +18,16 @@ import { PluginSidebarItems, PluginStatusItems, RightPane, SidebarPanels, usePlu
 import { liveWindow, liveWindowActions } from "../plugins/liveview";
 import { cx, IconButton } from "./ui";
 import { dragRegion } from "../lib/desktop";
-import { ApprovalsBadge, ConnectionBadge, VaultBadge } from "./StatusBadges";
+import { ConnectionBadge, VaultBadge, WaitingBadge } from "./StatusBadges";
+import { AttentionDock } from "./AttentionDock";
+import { useWaiting } from "../state/attention";
+import { watchAttention } from "../state/attention-notify";
 import { CommandPalette, openPalette, paletteOpen } from "./CommandPalette";
 import { MOD, useShortcuts } from "./shortcuts";
 import { Icon } from "./icon";
 import { LiveViewWindow } from "./LiveViewWindow";
 import { SettingsPanel } from "./SettingsPanel";
+import { ShortcutsSheet } from "./ShortcutsSheet";
 import { AppUpdateButton, MachinesBlock } from "./MachinesBlock";
 import { OwlMark, type OwlMood } from "./OwlMark";
 import { TeamList } from "../pages/chat/TeamList";
@@ -75,6 +79,7 @@ function Rail({ onNavigate }: { onNavigate?: () => void }) {
   const s = useStore(session);
   const p = useStore(panel);
   const taskList = useStore(tasks);
+  const waitingCount = useWaiting();
   useEffect(() => ensureTasks(), []);
   const activeTasks = (taskList ?? []).filter((x) => x.kind !== "errand" && ACTIVE_STATUSES.includes(x.status)).length;
   const tasksOpen = p.open && p.section === "tasks";
@@ -111,12 +116,26 @@ function Rail({ onNavigate }: { onNavigate?: () => void }) {
       >
         <FolderGit2 className="size-[18px]" />
       </button>
-      <button type="button" onClick={() => open(inboxOpen, "notifications")} aria-pressed={inboxOpen} aria-label={t("nav.notifications")} title={t("nav.notifications")} className={item(inboxOpen)}>
+      <button
+        type="button"
+        onClick={() => open(inboxOpen, "notifications")}
+        aria-pressed={inboxOpen}
+        aria-label={waitingCount > 0 ? `${t("nav.notifications")} · ${t("attention.pill", { n: waitingCount })}` : t("nav.notifications")}
+        title={waitingCount > 0 ? `${t("nav.notifications")} · ${t("attention.pill", { n: waitingCount })}` : t("nav.notifications")}
+        className={item(inboxOpen)}
+      >
         <Inbox className="size-[18px]" />
-        {!!s?.inboxUnread && (
-          <span className="absolute -top-0.5 -right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-live px-1 text-[10px] leading-none font-semibold text-live-fg tabular-nums">
-            {s.inboxUnread}
+        {/* What waits for the person comes first, in ink; with nothing waiting, what is unread, in amber. */}
+        {waitingCount > 0 ? (
+          <span className="candy animate-pop absolute -top-0.5 -right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] leading-none font-semibold tabular-nums">
+            {waitingCount > 99 ? "99+" : waitingCount}
           </span>
+        ) : (
+          !!s?.inboxUnread && (
+            <span className="absolute -top-0.5 -right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-live px-1 text-[10px] leading-none font-semibold text-live-fg tabular-nums">
+              {s.inboxUnread}
+            </span>
+          )
         )}
       </button>
       <button
@@ -210,7 +229,7 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
 }
 
 /**
- * What the bar shows on the right: only what needs the person now (no connection, a sealed vault, approvals waiting),
+ * What the bar shows on the right: only what needs the person now (no connection, a sealed vault, what waits for them),
  * plugin status items when the bar is wide enough, and the plugin side pane's toggle when a plugin has one. Settings
  * live in the sidebar.
  */
@@ -225,7 +244,7 @@ export function HeaderActions() {
       <div className="md:hidden"><AppVersion /></div>
       <ConnectionBadge />
       <VaultBadge />
-      <ApprovalsBadge />
+      <WaitingBadge />
       {panes.length > 0 && (
         <IconButton label={t("layout.sidePanel")} onClick={shell.togglePane} active={shell.pane} className="size-8">
           <PanelRight className="size-[18px]" />
@@ -239,8 +258,8 @@ export function HeaderActions() {
 export function TopBar({ children }: { children?: ReactNode }) {
   const shell = useContext(ShellContext);
   return (
-    <header {...dragRegion(true)} className="glass @container/top relative z-20 flex h-12 shrink-0 items-center gap-1.5 border-b border-hairline px-2 sm:px-3 titlebar:max-md:h-[55px] titlebar:max-md:pl-[88px]">
-      <IconButton label={t("layout.menu")} onClick={shell.openDrawer} className="size-8 md:hidden">
+    <header {...dragRegion(true)} className="glass @container/top relative z-20 flex h-12 shrink-0 items-center gap-1.5 border-b border-hairline px-2 sm:px-3 titlebar:max-md:h-[55px] titlebar:max-md:pl-[88px] titlebar:solo:h-[55px] titlebar:solo:pl-[88px]">
+      <IconButton label={t("layout.menu")} onClick={shell.openDrawer} className="size-8 md:hidden solo:hidden">
         <Menu className="size-[18px]" />
       </IconButton>
       <div className="flex min-w-0 flex-1 items-center gap-1.5">{children}</div>
@@ -250,8 +269,10 @@ export function TopBar({ children }: { children?: ReactNode }) {
 }
 
 export function Layout({ children }: { children: ReactNode }) {
-  const [loc] = useLocation();
+  const [loc, navigate] = useLocation();
   const [drawer, setDrawer] = useState(false);
+  // A plain browser tab in the background says what started waiting with a system notification, if the person allowed it.
+  useEffect(() => watchAttention(navigate), [navigate]);
   const [pane, setPane] = useState<boolean>(() => {
     try {
       return localStorage.getItem("ob.pane") === "1";
@@ -293,7 +314,7 @@ export function Layout({ children }: { children: ReactNode }) {
     <ShellContext.Provider value={{ openDrawer: () => setDrawer(true), pane, togglePane: () => setPane((v) => !v) }}>
       {/* The shell never scrolls as a whole: it holds what escapes its panels (relative) and cannot be scrolled (clip). */}
       <div {...dragRegion()} className="relative flex h-dvh overflow-clip bg-canvas">
-        <SideColumn className="hidden w-[296px] shrink-0 md:flex" />
+        <SideColumn className="hidden w-[296px] shrink-0 md:flex solo:hidden!" />
 
         {drawer && (
           <div className="fixed inset-0 z-40 md:hidden">
@@ -302,11 +323,15 @@ export function Layout({ children }: { children: ReactNode }) {
           </div>
         )}
 
-        <main className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-bg md:my-1.5 md:mr-1.5 md:rounded-xl md:shadow-sheet">{children}</main>
+        <main className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-bg md:my-1.5 md:mr-1.5 md:rounded-xl md:shadow-sheet solo:m-0! solo:rounded-none!">
+          {children}
+          <AttentionDock />
+        </main>
         <SettingsPanel />
         <RightPane open={pane && panes.length > 0} onClose={() => setPane(false)} />
         <LiveViewWindow />
         <CommandPalette />
+        <ShortcutsSheet />
       </div>
     </ShellContext.Provider>
   );

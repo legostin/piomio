@@ -4,7 +4,7 @@ import type { Clock } from "../director/clock";
 import type { Person } from "../director/person";
 import type { AgentId } from "../world";
 
-export const CHAPTER_IDS = ["morning", "mail", "send", "security", "services", "team", "machines", "browser", "pages", "channels"] as const;
+export const CHAPTER_IDS = ["morning", "mail", "send", "security", "services", "team", "waiting", "machines", "project", "browser", "pages", "channels"] as const;
 export type ChapterId = (typeof CHAPTER_IDS)[number];
 
 export interface ChapterContext {

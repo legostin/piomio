@@ -28,6 +28,8 @@ import { MobileApp, useMobileReadyOnError } from "./pages/MobileApp";
 import { LibrarySheet } from "./components/LibrarySheet";
 import { mobileMode } from "./lib/mobile";
 import { desktopApp, desktopInvoke } from "./lib/desktop";
+import { titleWithCount } from "./lib/attention";
+import { useWaiting } from "./state/attention";
 import { t } from "./i18n";
 
 export function App() {
@@ -36,6 +38,11 @@ export function App() {
     void init();
   }, []);
   useMobileReadyOnError(p.kind === "error");
+  // The tab says how many things wait for the person: "(2) Piomio".
+  const waitingCount = useWaiting();
+  useEffect(() => {
+    if (!mobileMode) document.title = titleWithCount(document.title, waitingCount);
+  }, [waitingCount]);
 
   return (
     <>

@@ -9,7 +9,7 @@ import { onProjectEvent } from "./projects";
 import { onReviewEvent } from "./reviews";
 import { HubSocket, type ConnectionState } from "../lib/socket";
 import { applyDelta, askSince, joinLatest, mergeChanges, newestChange, prependOlder, removeMessage, upsertMessage } from "../lib/messages";
-import { desktopTicketFrom } from "../lib/desktop";
+import { desktopReauth, desktopTicketFrom } from "../lib/desktop";
 import { mobileMode } from "../lib/mobile";
 import { toastWorthy } from "../lib/notifications";
 import { native } from "../lib/native";
@@ -20,6 +20,8 @@ import { clearFeeds, feeds, onFeedEvent, refreshFeeds } from "./feeds";
 import { clearStreams } from "./streams";
 import { clearPages, onPageEvent } from "./pages";
 import { touchLibrary } from "./library";
+import { clearAttention, hubCount, refreshAttention, waiting } from "./attention";
+import { chatsShown } from "./chat-on-screen";
 
 export interface UiPluginEntry {
   id: string;
@@ -58,6 +60,8 @@ export interface Bootstrap {
   pendingApprovals: number;
   /** Reports, digests, alerts and questions not read yet (the Inbox's badge); missing on an older hub. */
   inboxUnread?: number;
+  /** How many things wait for the person (state/attention.ts has the list); missing on an older hub. */
+  attention?: number;
   uiPlugins: UiPluginEntry[];
   /** Built-in plugins that ship off and wait to be offered (Pio); missing on an older hub. */
   waitingPlugins?: Array<{ id: string; name: string }>;
@@ -159,7 +163,11 @@ export async function init(): Promise<void> {
     const auth = await request<AuthState>("GET", "/api/auth/state");
     adoptHubLocale(auth.language);
     if (!auth.hasPassword) return phase.set({ kind: "setup", auth });
-    if (!auth.authenticated) return phase.set({ kind: "login", auth });
+    if (!auth.authenticated) {
+      // The desktop app's own window whose session ran out (30 days): the app signs it in again; the form is the fallback.
+      desktopReauth();
+      return phase.set({ kind: "login", auth });
+    }
     adoptHubLocale((await bootstrap()).language);
     phase.set({ kind: "ready" });
   } catch (e) {
@@ -198,6 +206,8 @@ async function signInAgain(): Promise<void> {
 async function showLogin(): Promise<void> {
   stopSocket();
   session.set(null);
+  // The desktop app's own window never needs the password: the app signs it in again (the form shows if it cannot).
+  desktopReauth();
   try {
     const auth = await request<AuthState>("GET", "/api/auth/state");
     phase.set({ kind: auth.hasPassword ? "login" : "setup", auth });
@@ -217,8 +227,10 @@ export async function bootstrap(): Promise<Bootstrap> {
   const b = await request<Bootstrap>("GET", "/api/bootstrap");
   setCsrf(b.csrf);
   session.set(b);
+  hubCount(b.attention);
   keepOnDevice();
   startSocket();
+  void refreshAttention();
   void refreshConversations();
   void refreshTeam();
   void refreshGroups();
@@ -353,6 +365,7 @@ export async function refreshBootstrap(): Promise<void> {
     const b = await request<Bootstrap>("GET", "/api/bootstrap");
     setCsrf(b.csrf);
     session.set(b);
+    hubCount(b.attention);
   } catch {
     /* handled by onUnauthorized */
   }
@@ -375,6 +388,7 @@ export async function logout(): Promise<void> {
   clearFeeds();
   clearPages();
   clearStreams();
+  clearAttention();
   machineActivity.set(null);
   conversations.set([]);
   await showLogin();
@@ -399,7 +413,10 @@ function startSocket(): void {
     // What the page loaded before the socket opened (the device's copy, then the hub's answer) may have missed events.
     onFirstOpen: () => refreshDialogs(),
     onReconnect: () => {
+      // A new socket is a new client to the hub: it is told again what is on screen.
+      sendPresence();
       void refreshBootstrap();
+      void refreshAttention();
       void refreshConversations();
       void refreshTeam();
       void refreshGroups();
@@ -425,6 +442,11 @@ function startSocket(): void {
     },
   });
   socket.start();
+  // Queued until the socket opens.
+  sendPresence();
+  window.addEventListener("focus", sendPresence);
+  window.addEventListener("blur", sendPresence);
+  document.addEventListener("visibilitychange", sendPresence);
 }
 
 /**
@@ -440,6 +462,9 @@ export function hubIsBack(): void {
 function stopSocket(): void {
   window.removeEventListener("focus", lookForUpdates);
   document.removeEventListener("visibilitychange", lookForUpdates);
+  window.removeEventListener("focus", sendPresence);
+  window.removeEventListener("blur", sendPresence);
+  document.removeEventListener("visibilitychange", sendPresence);
   socket?.stop();
   socket = undefined;
   connection.set("connecting");
@@ -448,6 +473,19 @@ function stopSocket(): void {
 export function sendToHub(msg: unknown): void {
   socket?.send(msg);
 }
+
+/**
+ * Presence: the chats this page shows, and whether its window is the one in front. The hub sends no banner and no
+ * push for what comes into a chat the person is looking at. Said again whenever either changes, and to every new socket.
+ */
+function sendPresence(): void {
+  const focused = document.visibilityState === "visible" && (typeof document.hasFocus !== "function" || document.hasFocus());
+  sendToHub({ type: "presence", conversations: chatsShown.get(), focused });
+}
+chatsShown.subscribe(sendPresence);
+
+// The count on the session follows the list (an answer given here takes its item away before the hub says so).
+waiting.subscribe(() => session.set((s) => (s && (s.attention ?? 0) !== waiting.get() ? { ...s, attention: waiting.get() } : s)));
 
 function patchConv(id: string, fn: (c: ConvMessages) => ConvMessages): void {
   messages.set((all) => {
@@ -533,6 +571,10 @@ function handleEvent(e: UiEvent): void {
       break;
     case "inbox.changed":
       session.set((s) => (s ? { ...s, inboxUnread: e.data.unread } : s));
+      break;
+    case "attention.changed":
+      hubCount(e.data.count);
+      void refreshAttention();
       break;
     case "vault.state":
       session.set((s) => (s ? { ...s, vaultState: e.data.state } : s));
@@ -803,17 +845,19 @@ export function keptUnread(conversationId: string, newest: string): boolean {
 
 /** "Mark unread": the dialog's last message counts as unread again (the badge shows 1) until the dialog is read. */
 export async function markUnread(conversationId: string): Promise<void> {
-  const member = team.get()?.find((m) => m.conversationId === conversationId);
+  const member = team.get()?.find((m) => m.conversationId === conversationId) ?? groups.get()?.find((g) => g.conversationId === conversationId);
   const loaded = messages.get()[conversationId]?.messages ?? [];
   const newest = [member?.lastMessage?.createdAt ?? "", loaded[loaded.length - 1]?.createdAt ?? ""].sort().pop() ?? "";
   readHere.delete(conversationId);
   unreadHere.set(conversationId, newest);
   team.set((list) => (list ? list.map((m) => (m.conversationId === conversationId && !m.unread ? { ...m, unread: 1 } : m)) : list));
+  groups.set((list) => (list ? list.map((g) => (g.conversationId === conversationId && !g.unread ? { ...g, unread: 1 } : g)) : list));
   try {
     await api.post(`/api/conversations/${encodeURIComponent(conversationId)}/unread`, {});
   } catch (e) {
     unreadHere.delete(conversationId);
     void refreshTeam();
+    void refreshGroups();
     throw e;
   }
 }

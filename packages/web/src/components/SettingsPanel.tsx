@@ -164,7 +164,8 @@ export function SettingsPanel() {
   useEffect(() => {
     if (!p.open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !document.querySelector("[role=dialog][aria-modal=true]")) closePanel();
+      // A key something else took (a reply cancelled in the composer, a menu or the search closing) is not the panel's.
+      if (e.key === "Escape" && !e.defaultPrevented && !document.querySelector("[role=dialog][aria-modal=true]")) closePanel();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);

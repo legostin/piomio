@@ -9,9 +9,16 @@
 // A node that names another computer than the project's gets the code through the repository's remote: before its
 // stage the branch is pushed from where the newest work is (`flow.head`) and fetched there (the hub's own clone of the
 // project on that computer, a worktree of it per task: `flow.away`); after it, what it made goes back the same way.
+// Ahead (docs/superpowers/specs/2026-12-10-ahead-design.md): the coder may leave a choice to the person and go on with
+// its own pick (`flow.decisions`); the same answer costs nothing, another one sends the work back from the checkpoint,
+// and open decisions hold the flow before a ship node and before its end (`flow.held`). While a stage waits at a gate,
+// the stages after it that only read run ahead (`JobRun.ahead`). `flow.ledger` keeps where the time went.
+// Done with proof: a task may carry what done means (`flow.criteria`). The coder shows each with a command the hub runs
+// itself (project_task_proof) or with its word; the hub runs the commands again on the work as it stands before delivery,
+// a red one goes back to the coder, and one with no proof holds the flow for the person.
 
-import type { Approval, JobRun, JobStatus, Project, ProjectRepo, Review, ReviewInput, ShipOptions, ShipStep, ShipStepId, Task, ThinkingChoice, Workflow, WorkflowNode, WorkflowRun, WorkflowStage } from "@piomio/shared";
-import { allRemote, carryPrev, nowIso, sendBackText, ONCE_WORKFLOW_ID, QUICK_WORKFLOW, reworkStage, shipDefaults, stageNeedsWorktree, startRun, validateWorkflow, workflowFor } from "@piomio/shared";
+import type { Approval, FlowCriterion, FlowDecision, FlowProof, JobRun, JobStatus, Project, ProjectRepo, Review, ReviewInput, ShipOptions, ShipStep, ShipStepId, Task, ThinkingChoice, Workflow, WorkflowNode, WorkflowRun, WorkflowStage } from "@piomio/shared";
+import { aheadOf, allRemote, carryPrev, findNode, MAX_OPEN_DECISIONS, nowIso, ONCE_WORKFLOW_ID, openDecisions, QUICK_WORKFLOW, reworkStage, sameAnswer, sendBackText, shipDefaults, unproven, stageNeedsWorktree, startRun, validateWorkflow, workflowFor } from "@piomio/shared";
 import { ghUnavailableReason, runIdsOf, type Check } from "@piomio/shared/repo-flow";
 import { checksUrl, forgeUnavailableReason, reviewLabel } from "@piomio/shared/forges";
 import { NOT_FAST_FORWARD } from "@piomio/shared/repo";
@@ -183,8 +190,8 @@ export class WorkflowEngine {
     if (o.reviewWaitMs !== undefined) this.reviewWaitMs = o.reviewWaitMs;
   }
 
-  /** Changes to one task's flow, one at a time. */
-  private locked<T>(id: string, fn: () => Promise<T> | T): Promise<T> {
+  /** Changes to one task's flow, one at a time. The runner's budget and overlap writes go through it too. */
+  locked<T>(id: string, fn: () => Promise<T> | T): Promise<T> {
     const prev = this.chain.get(id) ?? Promise.resolve();
     const next = prev.then(fn, fn) as Promise<T>;
     this.chain.set(
@@ -246,7 +253,26 @@ export class WorkflowEngine {
   }
 
   private save(task: Task, flow: WorkflowRun, patch: Parameters<Store["updateTask"]>[1] = {}): Task {
+    this.tick(flow, patch.status ?? task.status);
     return this.h.store.updateTask(task.id, { ...patch, flow }) ?? { ...task, flow };
+  }
+
+  /** The ledger: the time since the last change goes to what the task was doing, and what it does now is noted. */
+  private tick(f: WorkflowRun, status: Task["status"]): void {
+    const l = f.ledger ?? { workMs: 0, personMs: 0, aheadMs: 0 };
+    const now = Date.now();
+    const since = l.since ? Date.parse(l.since) : NaN;
+    if (l.state && Number.isFinite(since) && now > since) {
+      const ms = now - since;
+      if (l.state === "person") l.personMs += ms;
+      else {
+        l.workMs += ms;
+        if (l.open) l.aheadMs += ms;
+      }
+    }
+    const state = status === "waiting_input" || status === "waiting_approval" ? "person" : status === "running" ? "work" : undefined;
+    const open = openDecisions(f).length > 0;
+    f.ledger = { workMs: l.workMs, personMs: l.personMs, aheadMs: l.aheadMs, ...(state ? { state, since: new Date(now).toISOString() } : {}), ...(state === "work" && open ? { open } : {}) };
   }
 
   private project(task: Task): Project | undefined {
@@ -327,6 +353,13 @@ export class WorkflowEngine {
       }
       const verdict = job.verdict;
       let failed = verdict === "fail" || verdict === "changes";
+      // Done means something here and part of it was not shown: one more turn for it (once), before anyone reviews.
+      if (!failed && !f.proofAsked && unproven(f).some((c) => !c.proof)) {
+        f.proofAsked = true;
+        this.save(task, f, { result: said || task.result, status: "running" });
+        this.h.codeTurn(task, ["Before this stage ends: part of what done means for this task has no proof yet.", ...this.criteriaLines(f), "Show each one now, then end your turn."].join("\n"));
+        return;
+      }
       const cost = addCost(job.cost, this.h.spent?.(task.conversationId, job.startedAt));
       let summary = firstLine(said) || t("workflow.done");
       let log = head(said, FAILURE_LOG);
@@ -394,7 +427,8 @@ export class WorkflowEngine {
         else if (f.endReview?.asking === childId) await this.endReviewTurnEnded(task);
         return;
       }
-      const node = f.stages[f.at]?.nodes.find((n) => n.id === id);
+      // Its stage is the current one, or one run ahead of a gate.
+      const node = findNode(f.stages, id)?.node;
       if (!node) return;
       const job = f.jobs[id];
       const said = (r.answer || r.text || "").trim();
@@ -454,11 +488,23 @@ export class WorkflowEngine {
     delete f.preparing;
     const stage = f.stages[f.at];
     const start: WorkflowNode[] = [];
+    let kept = false;
     for (const n of stage.nodes) {
       const was = f.jobs[n.id] ?? { status: "pending", attempts: 0 };
+      // Run ahead of a gate: what it found counts now, and one still at work goes on.
+      if (was.ahead) {
+        delete f.jobs[n.id].ahead;
+        kept = true;
+        if (was.status !== "pending") continue;
+      }
       if (was.status === "passed" || was.status === "skipped") continue;
       f.jobs[n.id] = { status: n.kind === "gate" ? "waiting" : "running", attempts: was.attempts + 1, startedAt: nowIso(), ...(was.cost ? { cost: was.cost } : {}), ...(was.staleTurns ? { staleTurns: was.staleTurns } : {}) };
       start.push(n);
+    }
+    // Everything here ran ahead already: the stage is through (or red, or still at work) without starting anything.
+    if (!start.length && kept) {
+      this.advance(this.save(task, f, { status: "running", question: undefined }));
+      return this.get(task.id) ?? task;
     }
     const code = stage.nodes.find((n) => n.kind === "code" && start.includes(n));
     const gate = stage.nodes.find((n) => n.kind === "gate" && start.includes(n));
@@ -565,6 +611,12 @@ export class WorkflowEngine {
       } else if (n.kind === "review" || n.kind === "agent") now = this.startChild(now, n);
       else if (n.kind === "run") void this.runNode(now.id, n, attempt);
       else if (n.kind === "ship") void this.shipNode(now.id, n, attempt);
+    }
+    // A stage that is only the person's: what comes after and only reads starts meanwhile.
+    const stage = f.stages[f.at];
+    if (stage?.nodes.every((n) => (n.kind === "gate" ? f.jobs[n.id]?.status === "waiting" : ["passed", "skipped"].includes(f.jobs[n.id]?.status ?? "")))) {
+      this.runAhead(now);
+      now = this.get(now.id) ?? now;
     }
     return now;
   }
@@ -838,7 +890,11 @@ export class WorkflowEngine {
       ...(n.prompt?.trim() ? [`This stage's job: ${n.prompt.trim()}`] : []),
       ...this.soFarLines(f),
       "Commit as you go with project_commit; end your turn when the stage's job is done (the workflow then goes on by itself).",
+      ...(aheadOf(this.project(task)) === "off"
+        ? []
+        : ["A choice that is the person's to make (behaviour they would notice, something costly to undo, taste): do not stop for it and do not guess in silence. Call task_ask with `options` and `assume` (your own pick) and go on with the pick; they answer when they can."]),
     ];
+    lines.push(...this.criteriaLines(f));
     if (!o.first) return lines.join("\n");
     return [`Task: ${task.title}`, "", task.goal, "", ...lines].join("\n");
   }
@@ -866,6 +922,8 @@ export class WorkflowEngine {
   private startChild(task: Task, n: WorkflowNode): Task {
     const f = task.flow!;
     const p = this.project(task);
+    // Its own stage: the current one, or a later one when it runs ahead of a gate.
+    const at = findNode(f.stages, n.id)?.stage ?? f.at;
     const agentId = n.agent && this.h.hasAgent(n.agent) ? n.agent : task.agentId;
     const job = n.prompt?.trim();
     // On another computer than the project's: that computer, the task's worktree there.
@@ -873,7 +931,7 @@ export class WorkflowEngine {
     const away = p && m && m !== p.machine ? { machineId: m, worktree: f.away?.[m] } : undefined;
     const worktree = away?.worktree ?? task.worktree;
     const where = worktree ? `the task's git worktree ${worktree}${away ? ` on ${this.h.computerName(m!)}` : ""} (branch ${task.branch}, from ${p?.baseBranch ?? "the base"})` : p ? `the project's folder ${p.path} (read only: this stage has no worktree)` : "the task's worktree";
-    const head = `This is one node of the workflow “${f.name}” of the project task “${task.title}”${p ? ` (project ${p.name})` : ""}: stage ${f.at + 1} of ${f.stages.length}, “${stageLabel(f.stages[f.at])}”${f.round ? `, rework round ${f.round}` : ""}.`;
+    const head = `This is one node of the workflow “${f.name}” of the project task “${task.title}”${p ? ` (project ${p.name})` : ""}: stage ${at + 1} of ${f.stages.length}, “${stageLabel(f.stages[at])}”${f.round ? `, rework round ${f.round}` : ""}.`;
     const goal =
       n.kind === "review"
         ? [
@@ -911,7 +969,7 @@ export class WorkflowEngine {
       if (!task || !f || task.status === "cancelled" || task.status === "done") return;
       const j = f.jobs[nodeId];
       if (!j || j.attempts !== attempt || (j.status !== "running" && j.status !== "waiting")) return;
-      if (!f.stages[f.at]?.nodes.some((n) => n.id === nodeId)) return;
+      if (!j.ahead && !f.stages[f.at]?.nodes.some((n) => n.id === nodeId)) return;
       this.apply(task, f, nodeId, out);
     });
   }
@@ -943,9 +1001,51 @@ export class WorkflowEngine {
     if (f.at >= f.stages.length) return;
     const stage = f.stages[f.at];
     const jobs = stage.nodes.map((n) => [n, f.jobs[n.id]] as const);
-    if (jobs.some(([, j]) => j?.status === "running" || j?.status === "waiting")) return;
+    if (jobs.some(([, j]) => j?.status === "running" || j?.status === "waiting")) {
+      // Only the person is waited for: what comes after and only reads starts meanwhile.
+      if (jobs.every(([n, j]) => (j?.status !== "running" && j?.status !== "waiting") || (n.kind === "gate" && j?.status === "waiting"))) this.runAhead(task);
+      return;
+    }
     const failed = jobs.find(([n, j]) => j?.status === "failed" && !n.allowFailure);
     if (failed) return this.failed(task, failed[0], failed[1]);
+    // The boundary: nothing is delivered, and the task does not end, on a choice the person has not had a word on.
+    const next = f.stages[f.at + 1];
+    if (!next || next.nodes.some((n) => n.kind === "ship")) {
+      // What the coder showed with a command, the hub runs again on the work as it is about to be delivered.
+      if (!f.proved && (f.criteria ?? []).some((c) => !c.waived && c.proof?.command)) {
+        if (!f.proving) {
+          f.proving = true;
+          this.save(task, f, { status: "running", question: undefined });
+          void this.recheck(task.id);
+        }
+        return;
+      }
+      if (f.held) return;
+      const red = (f.criteria ?? []).filter((c) => !c.waived && c.proof?.kind === "failed");
+      let target: number | undefined;
+      for (let i = f.at; i >= 0; i--) if (f.stages[i].nodes.some((n) => n.kind === "code")) { target = i; break; }
+      if (red.length && target !== undefined && f.round < f.maxRounds && !f.merged?.length) {
+        const text = [
+          "Before delivery the hub ran the checks of what done means again, on the work as it stands. These failed:",
+          ...red.flatMap((c) => [`- ${c.id} “${c.text}”: \`${c.proof!.command}\` exited ${c.proof!.code ?? "with an error"}`, ...(c.proof!.output ? [tailOf(c.proof!.output, 1500)] : [])]),
+          "Fix it, commit with project_commit, show each again with project_task_proof, and end your turn.",
+        ].join("\n");
+        return this.rework(task, target, text, t("workflow.criteria.reworkNote", { n: red.length, round: f.round + 1, max: f.maxRounds }));
+      }
+      const open = openDecisions(f);
+      const missing = unproven(f);
+      // At the flow's end the person's check of the work (an end review) shows them: no second stop before it.
+      const checkedAtEnd = !next && this.endReviewMayCome(task, f);
+      if ((open.length || missing.length) && !checkedAtEnd) {
+        f.held = true;
+        const question = this.heldQuestion(f);
+        const now = this.save(task, f, { status: "waiting_input", question });
+        this.h.audit.append("core", "workflow.held", task.id, { decisions: open.map((d) => d.id), criteria: missing.map((c) => c.id) });
+        void this.h.notifyStopped(now, question);
+        return;
+      }
+    }
+    delete f.held;
     f.at++;
     if (f.at >= f.stages.length) {
       void this.finish(task);
@@ -981,7 +1081,7 @@ export class WorkflowEngine {
   }
 
   /** Back to `target`: a round more, that stage and those after it from scratch, the coder told why. */
-  private rework(task: Task, target: number, text: string, note: string): void {
+  private rework(task: Task, target: number, text: string, note: string, o: { free?: boolean } = {}): void {
     const f = task.flow!;
     // The task's own review turn, if it still runs, is marked `writing`: its end is not the new attempt's.
     delete f.reviewAsk;
@@ -996,9 +1096,15 @@ export class WorkflowEngine {
         f.jobs[n.id] = { status: "pending", attempts: j?.attempts ?? 0, ...(j?.cost ? { cost: j.cost } : {}), ...(stale ? { staleTurns: stale } : {}) };
       }
     }
-    f.round++;
+    // The person's other answer to a decision is no failure: it takes no round.
+    if (!o.free) f.round++;
     f.at = target;
     delete f.stopped;
+    delete f.held;
+    // The work changes: the checks run again before delivery, and the coder may be reminded of them again.
+    delete f.proved;
+    delete f.proving;
+    delete f.proofAsked;
     this.h.audit.append("core", "workflow.rework", task.id, { stage: f.stages[target].id, round: f.round });
     // The person sees the way back in the task's chat; the coder gets `text` as its next turn.
     this.h.store.addMessage({ conversationId: task.conversationId, role: "system", parts: [{ type: "note", text: note }], status: "complete", taskId: task.id });
@@ -1055,6 +1161,7 @@ export class WorkflowEngine {
       return { status: "done" };
     }
     if (f.stopped) return { status: "waiting_input", question: f.stopped };
+    if (f.held) return { status: "waiting_input", question: this.heldQuestion(f) };
     const stage = f.stages[f.at];
     const gate = stage.nodes.find((n) => n.kind === "gate" && f.jobs[n.id]?.status === "waiting");
     if (gate) return { status: "waiting_input", question: t("workflow.gate", { stage: stageLabel(stage) }) };
@@ -1393,6 +1500,279 @@ export class WorkflowEngine {
     });
   }
 
+  // ----- ahead: decisions the work does not wait for, stages run before their turn -----
+
+  /**
+   * The stages after a waiting gate that only read start now, one stage at a time, up to the first that writes, ships
+   * or has a gate of its own. By the project's setting: scripts only ("checks"), or reviews and read-only agents too.
+   */
+  private runAhead(task: Task): void {
+    const f = task.flow!;
+    const p = this.project(task);
+    const mode = aheadOf(p);
+    if (!p || mode === "off" || f.stopped || f.moving || f.preparing || !task.worktree) return;
+    const reads = (n: WorkflowNode) => (n.kind === "run" || (mode === "all" && (n.kind === "review" || (n.kind === "agent" && n.workspace === "read")))) && this.machineOf(p, n) === p.machine;
+    for (let i = f.at + 1; i < f.stages.length; i++) {
+      const stage = f.stages[i];
+      if (!stage.nodes.every(reads)) return;
+      const jobs = stage.nodes.map((n) => f.jobs[n.id]);
+      if (jobs.every((j) => j?.status === "passed" || j?.status === "skipped")) continue;
+      // Started already: the next stage waits for it (a red one stops the run ahead).
+      if (jobs.some((j) => j?.ahead)) return;
+      for (const n of stage.nodes) {
+        const was = f.jobs[n.id] ?? { status: "pending", attempts: 0 };
+        f.jobs[n.id] = { status: "running", attempts: was.attempts + 1, startedAt: nowIso(), ahead: true, ...(was.cost ? { cost: was.cost } : {}) };
+      }
+      let now = this.save(task, f);
+      this.h.audit.append("core", "workflow.ahead", task.id, { stage: stage.id });
+      for (const n of stage.nodes) {
+        if (n.kind === "run") void this.runNode(now.id, n, f.jobs[n.id].attempts);
+        else now = this.startChild(now, n);
+      }
+      return;
+    }
+  }
+
+  /** What the person decides on at a gate or a hold: where each part of "done" stands, then what ran ahead. */
+  evidenceLines(task: Pick<Task, "flow">): Array<{ label: string; status: JobStatus; summary?: string }> {
+    const criteria = (task.flow?.criteria ?? []).map((c) => {
+      const p = c.proof;
+      if (c.waived) return { label: c.text, status: "skipped" as const, summary: t("workflow.criteria.waived") };
+      if (!p) return { label: c.text, status: "pending" as const, summary: t("workflow.criteria.none") };
+      if (p.kind === "claimed") return { label: c.text, status: "waiting" as const, summary: t("workflow.criteria.claimed", { how: p.how }) };
+      return { label: c.text, status: p.kind === "checked" ? ("passed" as const) : ("failed" as const), summary: t(p.kind === "checked" ? "workflow.criteria.checked" : "workflow.criteria.failed", { command: p.command ?? "" }) };
+    });
+    return [...criteria, ...this.aheadLines(task)];
+  }
+
+  /** What ran ahead of the gate the task waits at, a line each: the evidence on the gate's card. */
+  aheadLines(task: Pick<Task, "flow">): Array<{ label: string; status: JobStatus; summary?: string }> {
+    const f = task.flow;
+    if (!f) return [];
+    return f.stages.slice(f.at + 1).flatMap((s) => s.nodes.filter((n) => f.jobs[n.id]?.ahead).map((n) => ({ label: nodeLabel(n), status: f.jobs[n.id].status, ...(f.jobs[n.id].summary ? { summary: f.jobs[n.id].summary } : {}) })));
+  }
+
+  /**
+   * task_ask with an assumption, from the task's own coder: the choice is the person's, and the work goes on with the
+   * coder's pick from here. Refused (the coder then asks the old way, or decides) when the project wants every
+   * question to stop the task, when this is not the task's own running code node, or when too many are open.
+   */
+  decide(taskId: string, d: { question: string; options?: string[]; assume: string; why?: string }): Promise<{ ok: boolean; text: string }> {
+    return this.locked(taskId, async () => {
+      const task = this.get(taskId);
+      const f = task?.flow;
+      if (!task || !f || task.kind === "stage" || f.at >= f.stages.length) return { ok: false, text: "" };
+      const p = this.project(task);
+      const stage = f.stages[f.at];
+      const code = stage.nodes.find((n) => n.kind === "code");
+      if (!p || aheadOf(p) === "off" || !code || f.jobs[code.id]?.status !== "running" || f.moving || f.preparing) return { ok: false, text: "" };
+      const assume = d.assume.trim().slice(0, 300);
+      const question = d.question.trim().slice(0, 2000);
+      if (!assume || !question) return { ok: false, text: "" };
+      if (openDecisions(f).length >= MAX_OPEN_DECISIONS)
+        return { ok: true, text: `${MAX_OPEN_DECISIONS} of your choices already wait for the person: decide this one yourself (say so in your summary), or end your turn and wait.` };
+      const options = [...new Set((d.options ?? []).map((o) => o.trim().slice(0, 120)).filter(Boolean))].slice(0, 4);
+      if (options.length && !options.some((o) => sameAnswer(o, assume))) options.unshift(assume);
+      let checkpoint: string | undefined;
+      try {
+        if (task.worktree && this.machineOf(p, code) === p.machine) checkpoint = (await this.h.projects()!.head(task, p)) || undefined;
+      } catch {
+        // No checkpoint: another answer is reworked from what the coder remembers.
+      }
+      const id = `d${(f.decisions?.length ?? 0) + 1}`;
+      const decision: FlowDecision = { id, question, ...(options.length ? { options } : {}), assume, ...(d.why?.trim() ? { why: d.why.trim().slice(0, 300) } : {}), stage: stage.id, askedAt: nowIso(), ...(checkpoint ? { checkpoint } : {}) };
+      f.decisions = [...(f.decisions ?? []), decision];
+      this.h.store.addMessage({ conversationId: task.conversationId, role: "system", parts: [{ type: "note", text: t("workflow.decisions.asked", { question: firstLine(question, 300), assume }) }], status: "complete", taskId: task.id });
+      this.save(task, f);
+      this.h.audit.append("core", "workflow.decision", task.id, { id, stage: stage.id });
+      return {
+        ok: true,
+        text: `Noted as decision ${id}: the person sees it and can answer any time. Do not wait: go on now with your assumption (“${assume}”). Keep what depends on it easy to change. If they choose otherwise you will be told what to rework; nothing is delivered before they have had their word.`,
+      };
+    });
+  }
+
+  /** The person's word on a decision: `answer` (their own words or an option), or none for "as assumed". */
+  answer(taskId: string, decisionId: string, answer: string | undefined, by = "user"): Promise<Task> {
+    return this.locked(taskId, () => {
+      const task = this.get(taskId);
+      if (!task) throw new LocalizedError("task.notFound", undefined, 404);
+      const f = task.flow;
+      if (!f || task.kind === "stage") throw new LocalizedError("workflow.notFlow", undefined, 400);
+      if (task.status === "cancelled") throw new LocalizedError("workflow.cancelled", undefined, 409);
+      const ids = decisionId === "all" ? openDecisions(f).map((d) => d.id) : [decisionId];
+      if (!ids.length || !ids.every((id) => openDecisions(f).some((d) => d.id === id))) throw new LocalizedError("workflow.decisions.none", undefined, 409);
+      this.settle(task, f, ids, decisionId === "all" ? undefined : answer, by);
+      return this.get(taskId)!;
+    });
+  }
+
+  /** Decisions get their answer: the assumption confirmed, or another one, which sends the work back from the checkpoint. */
+  private settle(task: Task, f: WorkflowRun, ids: string[], answer: string | undefined, by: string): void {
+    const said = answer?.trim().slice(0, 2000);
+    let changed: FlowDecision | undefined;
+    for (const d of f.decisions ?? []) {
+      if (!ids.includes(d.id) || d.outcome) continue;
+      d.answer = said || d.assume;
+      d.answeredAt = nowIso();
+      d.outcome = !said || sameAnswer(said, d.assume) ? "confirmed" : "changed";
+      if (d.outcome === "changed") changed = d;
+      this.h.audit.append(by, `workflow.decision.${d.outcome}`, task.id, { id: d.id });
+      const note = d.outcome === "confirmed" ? t("workflow.decisions.confirmed", { question: firstLine(d.question, 200), answer: d.assume }) : t("workflow.decisions.changed", { question: firstLine(d.question, 200), assume: d.assume, answer: d.answer });
+      this.h.store.addMessage({ conversationId: task.conversationId, role: "system", parts: [{ type: "note", text: note }], status: "complete", taskId: task.id });
+    }
+    if (changed) {
+      // Back to the coder: the stage it was asked in, or the nearest one before with a code node.
+      const from = Math.min(f.at, f.stages.length - 1);
+      let target: number | undefined;
+      for (let i = from; i >= 0; i--) if (f.stages[i].nodes.some((n) => n.kind === "code")) { target = i; break; }
+      if (target !== undefined && !f.merged?.length) {
+        const finished = f.at >= f.stages.length;
+        const review = finished ? this.openEndReview(f) : this.openReviewAt(f, f.stages[f.at]);
+        if (review) this.h.reviews.answer(review.id, "closed", { by });
+        if (finished) {
+          f.at = from;
+          for (const n of f.stages[from].nodes) f.jobs[n.id] = { ...f.jobs[n.id], status: "pending" };
+        }
+        const text = [
+          "The person answered a choice you had left to them, and not the way you assumed.",
+          `The question: ${changed.question}`,
+          `You assumed: ${changed.assume}`,
+          `Their answer: ${changed.answer}`,
+          changed.checkpoint ? `You asked at commit ${changed.checkpoint}: \`git diff ${changed.checkpoint.split(",")[0]}..HEAD\` shows what you built on the assumption since.` : "",
+          "Change what depends on it and keep the rest. Commit with project_commit, and end your turn.",
+        ].filter(Boolean).join("\n");
+        this.rework(task, target, text, t("workflow.decisions.reworkNote", { answer: firstLine(changed.answer ?? "", 200) }), { free: true });
+        return;
+      }
+    }
+    const left = openDecisions(f).length;
+    if (f.held && !left && !unproven(f).length) {
+      // The boundary opens: the stage that passed goes on to delivery or the end.
+      delete f.held;
+      this.advance(this.save(task, f, { status: "running", question: undefined }));
+      return;
+    }
+    this.save(task, f, f.held ? { question: this.heldQuestion(f) } : {});
+  }
+
+  /**
+   * The person accepted the work as it stands (a gate after the last writing stage, the check at the end): the choices
+   * still open stay as the coder assumed, and lines of "done" nobody showed are let go. Not at a gate with writing
+   * still to come: nothing is shown yet there.
+   */
+  private accepted(task: Task, f: WorkflowRun, at: number, by: string): void {
+    if (f.stages.slice(at + 1).some((s) => s.nodes.some((n) => this.writes(n)))) return;
+    for (const c of unproven(f)) {
+      c.waived = true;
+      this.h.audit.append(by, "workflow.criterion.waived", task.id, { id: c.id });
+    }
+    for (const d of openDecisions(f)) {
+      d.answer = d.assume;
+      d.answeredAt = nowIso();
+      d.outcome = "confirmed";
+      this.h.audit.append(by, "workflow.decision.confirmed", task.id, { id: d.id });
+      this.h.store.addMessage({ conversationId: task.conversationId, role: "system", parts: [{ type: "note", text: t("workflow.decisions.confirmed", { question: firstLine(d.question, 200), answer: d.assume }) }], status: "complete", taskId: task.id });
+    }
+  }
+
+  /** Why the flow holds before delivery: choices without the person's word, and parts of "done" without proof. */
+  private heldQuestion(f: WorkflowRun): string {
+    const open = openDecisions(f).length;
+    const missing = unproven(f);
+    return [
+      ...(open ? [t("workflow.decisions.held", { n: open })] : []),
+      ...(missing.length ? [t(open ? "workflow.criteria.heldToo" : "workflow.criteria.held", { n: missing.length, list: missing.map((c) => `“${firstLine(c.text, 80)}”`).join(", ") })] : []),
+    ].join(" ");
+  }
+
+  // ----- done with proof -----
+
+  /** What done means, for the coder's brief: each line with where its proof stands, and how to show one. */
+  private criteriaLines(f: WorkflowRun): string[] {
+    const list = f.criteria ?? [];
+    if (!list.length) return [];
+    const state = (c: FlowCriterion) => (c.waived ? "let go by the person" : !c.proof ? "NO PROOF YET" : c.proof.kind === "checked" ? `checked: ${c.proof.command}` : c.proof.kind === "failed" ? `ITS CHECK FAILS: ${c.proof.command}` : `your word: ${c.proof.how}`);
+    return [
+      "Done means, for this task:",
+      ...list.map((c) => `- ${c.id}: ${c.text} [${state(c)}]`),
+      "Show each one before you end your turn: project_task_proof {criterion, command} runs the command in your worktree (a project's named command or a shell line: a test, a build, a grep) and its exit code is the proof; the hub runs it again before delivery. Only for what no command can show, pass `how` instead (what you did and saw): the person sees it as your word.",
+    ];
+  }
+
+  /** One command of a proof, run by the hub where the code is written. */
+  private async check(task: Task, p: Project, command: string, how: string): Promise<FlowProof> {
+    try {
+      const code = task.flow!.stages.flatMap((s) => s.nodes).find((n) => n.kind === "code");
+      const v = this.view(task, p, code ? this.machineOf(p, code) : p.machine);
+      const [r] = await this.h.projects()!.run(v.task, v.p, [command]);
+      const output = tailOf(`${r.output.trim()}${r.violations.length ? `\n[sandbox blocked: ${r.violations.join("; ")}]` : ""}`, 2000);
+      return { kind: r.code === 0 ? "checked" : "failed", how, command, code: r.code, ...(output ? { output } : {}), at: nowIso() };
+    } catch (e) {
+      return { kind: "failed", how, command, output: firstLine((e as Error).message, 300), at: nowIso() };
+    }
+  }
+
+  /**
+   * project_task_proof from the task's coder: with `command` the hub runs it and its exit code is the proof; with `how`
+   * alone it is the coder's word.
+   */
+  async prove(taskId: string, d: { criterion: string; command?: string; how?: string }): Promise<{ ok: boolean; text: string }> {
+    const task = this.get(taskId);
+    const f = task?.flow;
+    const p = task && this.project(task);
+    if (!task || !f || !p || task.kind === "stage") return { ok: false, text: "project_task_proof works inside a project task, from its coder." };
+    const find = (g: WorkflowRun) => (g.criteria ?? []).find((c) => c.id === d.criterion.trim().toLowerCase() || `c${Number(d.criterion)}` === c.id);
+    const c = find(f);
+    if (!c) return { ok: false, text: f.criteria?.length ? `No criterion “${d.criterion}”. This task has: ${f.criteria.map((x) => `${x.id} ${x.text}`).join("; ")}.` : "This task was given no criteria: nothing to prove. Say in your summary how you checked the work." };
+    const command = d.command?.trim().slice(0, 500);
+    const how = (d.how?.trim() || (command ? `ran ${command}` : "")).slice(0, 300);
+    if (!how) return { ok: false, text: "Pass `command` (the hub runs it: the proof), or `how` (what you did and saw) when no command can show it." };
+    if (command && !task.worktree) return { ok: false, text: "This task has no worktree to run a command in: pass `how` instead." };
+    const proof: FlowProof = command ? await this.check(task, p, command, how) : { kind: "claimed", how, at: nowIso() };
+    return this.locked(taskId, () => {
+      const now = this.get(taskId);
+      const g = now?.flow;
+      const target = g && find(g);
+      if (!now || !g || !target) return { ok: false, text: "The task changed meanwhile: call again." };
+      target.proof = proof;
+      delete target.waived;
+      delete g.proved;
+      this.save(now, g);
+      this.h.audit.append(`task:${taskId}`, "workflow.criterion.proof", taskId, { id: target.id, kind: proof.kind });
+      const left = unproven(g).filter((x) => x.id !== target.id);
+      const rest = left.length ? ` Still to show: ${left.map((x) => x.id).join(", ")}.` : " Every criterion has its proof now.";
+      if (proof.kind === "checked") return { ok: true, text: `${target.id} is checked: \`${command}\` exited 0.${rest}` };
+      if (proof.kind === "failed") return { ok: true, text: `${target.id} is NOT shown: \`${command}\` exited ${proof.code ?? "with an error"}.\n${proof.output ?? ""}\nFix the work (or the command) and call again.${rest}` };
+      return { ok: true, text: `${target.id} is noted as your word (no command ran): the person sees it as a claim.${rest}` };
+    });
+  }
+
+  /** Before delivery: every proof's command runs again on the work as it stands, then the flow goes on (or back). */
+  private async recheck(taskId: string): Promise<void> {
+    const task = this.get(taskId);
+    const p = task && this.project(task);
+    const results = new Map<string, FlowProof>();
+    if (task?.flow && p) {
+      for (const c of task.flow.criteria ?? []) {
+        if (c.waived || !c.proof?.command) continue;
+        results.set(c.id, task.worktree ? await this.check(task, p, c.proof.command, c.proof.how) : c.proof);
+      }
+    }
+    await this.locked(taskId, () => {
+      const now = this.get(taskId);
+      const g = now?.flow;
+      if (!now || !g || !g.proving || now.status === "cancelled") return;
+      for (const c of g.criteria ?? []) {
+        const r = results.get(c.id);
+        if (r && c.proof?.command === r.command) c.proof = r;
+      }
+      delete g.proving;
+      g.proved = true;
+      this.advance(this.save(now, g));
+    });
+  }
+
   // ----- the review at a gate -----
 
   /** Who did the work a gate checks: the task itself when a code node before it passed, else the last agent node's child. */
@@ -1430,6 +1810,11 @@ export class WorkflowEngine {
       : o.offered
         ? [`[Review] The task “${task.title}” is done. If there is something for the person to check (files you made, a page), call review_submit with a short summary and items pointing at it (send files into the chat with send_files first, then attach them); otherwise just end your turn.`]
         : [`[Review] The task “${task.title}” is done and changed code: the person checks the work before it counts as finished. Prepare the page they read.`, how];
+    // What the hub itself shows beside the page: the writer need not repeat it, only not contradict it.
+    const open = openDecisions(f);
+    if (open.length) lines.push("", `Beside your page the person sees the ${open.length === 1 ? "choice" : "choices"} you left to them and went on (${open.map((d) => `${d.id}: ${firstLine(d.question, 120)} → ${d.assume}`).join("; ")}): accepting the page confirms them as you assumed.`);
+    const lines2 = this.criteriaLines(f);
+    if (lines2.length) lines.push("", "Beside your page the person sees what done means and where each line's proof stands:", ...lines2.slice(1, 1 + (f.criteria?.length ?? 0)));
     const commented = prev?.items.filter((i) => i.comment?.trim() || !i.ok) ?? [];
     if (prev && (commented.length || prev.note?.trim())) {
       lines.push("", "The person's comments on the last review, to answer in review_submit answers (itemId + what you did):");
@@ -1534,9 +1919,11 @@ export class WorkflowEngine {
     if (p && task.worktree && f.head && f.head !== p.machine && f.away?.[f.head]) {
       await this.bringHome(task, p, f.head).catch((e) => this.h.audit.append("core", "workflow.away.handBack", task.id, { machine: f.head, error: (e as Error).message }));
     }
-    const required = !!(p && task.worktree && (await this.h.projects()?.touched(task, p).catch(() => []))?.length);
+    const changed = !!(p && task.worktree && (await this.h.projects()?.touched(task, p).catch(() => []))?.length);
+    // A choice the coder left open, or a line of "done" nobody showed: the person's check is wanted whatever changed.
+    const required = changed || openDecisions(f).length > 0 || unproven(f).length > 0;
     // What the coder left uncommitted is committed first: the page's diff shows it, and Accept leaves no loose work.
-    if (required && p) {
+    if (changed && p) {
       await this.h
         .projects()!
         .commit(task, `${task.title}\n\n${firstLine(task.result ?? "", 400)}`.trim(), undefined, p)
@@ -1683,7 +2070,7 @@ export class WorkflowEngine {
     if (f.at >= f.stages.length) return task.status !== "done" && !!this.openEndReview(f);
     // Part of a project of many is merged: words cannot send the work back (act refuses a rework then).
     if (f.merged?.length) return false;
-    return !!f.stopped || f.stages[f.at].nodes.some((n) => n.kind === "gate" && f.jobs[n.id]?.status === "waiting");
+    return !!f.stopped || !!f.held || f.stages[f.at].nodes.some((n) => n.kind === "gate" && f.jobs[n.id]?.status === "waiting");
   }
 
   /**
@@ -1724,6 +2111,7 @@ export class WorkflowEngine {
       if (finished && f.endReview && task.status !== "done" && (action === "approve" || action === "finish")) {
         if (endOpen) this.h.reviews.answer(endOpen.id, "accepted", { by: o.by ?? "user", ...(note ? { note } : {}) });
         else if (action === "approve") throw new LocalizedError("workflow.noGate", undefined, 409);
+        this.accepted(task, f, f.stages.length, o.by ?? "user");
         const reported = f.endReview.required || !!endOpen;
         await this.complete(task, { report: !reported });
         return this.get(taskId)!;
@@ -1738,7 +2126,9 @@ export class WorkflowEngine {
           }
         f.at = f.stages.length;
         delete f.stopped;
+        delete f.held;
         delete f.moving;
+        this.accepted(task, f, f.stages.length, o.by ?? "user");
         const now = this.save(task, f, { status: "done", question: undefined, error: undefined, result: [task.result?.trim(), t("workflow.finished")].filter(Boolean).join("\n\n") });
         void this.leave(task.id);
         await this.h.reportDone(now);
@@ -1783,12 +2173,21 @@ export class WorkflowEngine {
         this.rework(task, target, text, note ? t("workflow.reworkByYouNote", { note: note.slice(0, 300) }) : t("workflow.reworkByYou"));
         return this.get(taskId)!;
       }
+      if (action === "approve" && f.held && !pick((n, j) => n.kind === "gate" && j?.status === "waiting")) {
+        for (const c of unproven(f)) {
+          c.waived = true;
+          this.h.audit.append(o.by ?? "user", "workflow.criterion.waived", task.id, { id: c.id });
+        }
+        this.settle(task, f, openDecisions(f).map((d) => d.id), undefined, o.by ?? "user");
+        return this.get(taskId)!;
+      }
       if (action === "approve") {
         const gate = pick((n, j) => n.kind === "gate" && j?.status === "waiting");
         if (gate) {
           const review = this.openReviewAt(f, stage, gate.id);
           if (review) this.h.reviews.answer(review.id, "accepted", { by: o.by ?? "user", ...(note ? { note } : {}) });
           delete f.stopped;
+          this.accepted(task, f, at, o.by ?? "user");
           this.apply(task, f, gate.id, { status: "passed", summary: t("workflow.approvedByYou") });
           return this.get(taskId)!;
         }
@@ -1861,6 +2260,20 @@ export class WorkflowEngine {
           void this.move(task.id, f.stages[f.at].nodes.filter((n) => n.kind !== "gate" && f.jobs[n.id]?.status === "running"), {});
           return;
         }
+        // The checks before delivery were running when the hub stopped: they run again.
+        if (f.proving) void this.recheck(task.id);
+        // What ran ahead of a gate when the hub stopped: scripts run again, children get their end below.
+        for (const s of f.stages.slice(f.at + 1))
+          for (const n of s.nodes) {
+            const j = f.jobs[n.id];
+            if (!j?.ahead || j.status !== "running") continue;
+            if (n.kind === "run") void this.runNode(task.id, n, j.attempts);
+            else if (j.taskId) {
+              const child = this.get(j.taskId);
+              if (!child || child.status === "cancelled") void Promise.resolve().then(() => this.stageTaskCancelled(j.taskId!));
+              else if (child.status === "done" || child.status === "failed") void Promise.resolve().then(() => this.stageTaskEnded(child.id, { text: child.result ?? "", ...(child.status === "failed" ? { error: child.error ?? "failed" } : {}) }));
+            }
+          }
         // A gate whose worker's review turn the stop cut off: the hub's facts page.
         if (f.reviewAsk) void Promise.resolve().then(() => this.locked(task.id, () => this.reviewTurnEnded(this.get(task.id)!)));
         for (const n of f.stages[f.at].nodes) {
