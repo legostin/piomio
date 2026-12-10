@@ -418,6 +418,16 @@ describe("a project task through its workflow (integration)", () => {
     expect(done.worktree).toBe(made.worktree);
   }, 60_000);
 
+  it("a task's worktree asked for twice at once is made once", async () => {
+    const t = hub.store.createTask({ agentId: "assistant", title: "Made at once", goal: "Fix it", background: true, createdBy: "user", projectId: project.id, status: "paused" });
+    const make = () => (hub.runner as any).makeWorkspace(task(t.id)) as Promise<{ made: { worktree: string; branch: string } }>;
+    const [a, b] = await Promise.all([make(), make()]);
+    expect(b.made).toEqual(a.made);
+    expect(existsSync(a.made.worktree)).toBe(true);
+    expect(task(t.id).worktree).toBe(a.made.worktree);
+    hub.runner.cancelTask(t.id);
+  }, 60_000);
+
   it("a node skipped while the worktree is made: the next stage that writes still gets it", async () => {
     const other = repo();
     let p = await hub.projects.create({ name: "Skips", machine: "local", path: other.dir, agents: ["assistant"] });
