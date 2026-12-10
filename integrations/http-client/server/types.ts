@@ -59,6 +59,13 @@ export interface Entry {
   saved?: string;
   environment?: string;
   request: RequestSpec;
+  /** The values the call gave for the request's `{{names}}` (not the environment's or the defaults). */
+  vars?: Record<string, string>;
+  /**
+   * The parameters the call itself described (a send from the page: the draft's defaults and descriptions), so the entry
+   * opens again as it was sent. A run of a saved request without them used the saved request's.
+   */
+  params?: Param[];
   /** The address as sent, variables filled in; secrets stay references. */
   url: string;
   method: Method;
@@ -81,12 +88,38 @@ export interface EntrySummary {
   saved?: string;
 }
 
+/**
+ * A `{{name}}` of a saved request, described: what it is for and the value it takes when neither the call nor the
+ * environment gives one. A name in the request is a parameter whether it is described or not.
+ */
+export interface Param {
+  name: string;
+  description?: string;
+  default?: string;
+}
+
 export interface SavedRequest {
   id: string;
   name: string;
   folder?: string;
   request: RequestSpec;
+  /** Only for names the request holds. */
+  params?: Param[];
   updatedAt: number;
+}
+
+const NAMES = /\{\{\s*([\w.-]+)\s*\}\}/g;
+
+/** Whether a request sends its body: GET and HEAD never do. */
+export const sendsBody = (spec: RequestSpec): boolean => spec.method !== "GET" && spec.method !== "HEAD" && !!spec.body;
+
+/**
+ * The `{{names}}` a request holds, each once, in the order they stand: address, query, headers, body. What is not sent
+ * (a line switched off, the body of a GET) does not count.
+ */
+export function templateNames(spec: RequestSpec): string[] {
+  const texts = [spec.url, ...[...(spec.query ?? []), ...(spec.headers ?? [])].filter((p) => !p.off).flatMap((p) => [p.name, p.value]), sendsBody(spec) ? spec.body! : ""];
+  return [...new Set(texts.flatMap((s) => [...s.matchAll(NAMES)].map((m) => m[1])))];
 }
 
 export interface Environment {

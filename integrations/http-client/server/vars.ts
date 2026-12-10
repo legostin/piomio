@@ -2,7 +2,7 @@
 // vault for `vault://<id>` (or `vault://<id>#<field>`) references. The request as written is what the history keeps.
 
 import { ClientError } from "./errors.ts";
-import type { Pair, RequestSpec } from "./types.ts";
+import { sendsBody, type Pair, type RequestSpec } from "./types.ts";
 import type { Prepared } from "./send.ts";
 
 const VAR = /\{\{\s*([\w.-]+)\s*\}\}/g;
@@ -98,16 +98,86 @@ export function fillVars(spec: RequestSpec, vars: Record<string, string>): Reque
     return undefined;
   };
   const raw = (s: string) => fill(s, VAR, "raw", value);
-  const pairs = (list: Pair[] | undefined) => list?.map((p) => ({ ...p, name: raw(p.name), value: raw(p.value) }));
+  // A line switched off is not sent: it needs no value.
+  const pairs = (list: Pair[] | undefined) => list?.map((p) => (p.off ? p : { ...p, name: raw(p.name), value: raw(p.value) }));
   const filled: RequestSpec = {
     ...spec,
     url: raw(spec.url),
     ...(spec.query ? { query: pairs(spec.query) } : {}),
     ...(spec.headers ? { headers: pairs(spec.headers) } : {}),
-    ...(spec.body !== undefined ? { body: fill(spec.body, VAR, placeOf(bodyType(spec)), value, true) } : {}),
+    // A body that is not sent needs no values.
+    ...(spec.body !== undefined && sendsBody(spec) ? { body: fill(spec.body, VAR, placeOf(bodyType(spec)), value, true) } : {}),
   };
   if (missing.size) throw new ClientError("missingVars", { names: [...missing].join(", ") });
   return filled;
+}
+
+/** A part of an address's query as it reads ("a+b%26c" is "a b&c"); undefined when it is not valid percent-encoding. */
+function decodeQueryPart(s: string): string | undefined {
+  try {
+    return decodeURIComponent(s.replaceAll("+", " "));
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The address's query pairs whose value holds `from`, moved to the request's `query`, where a value is encoded as it
+ * leaves: swapped in the address's own text, `{{name}}` would be filled in raw, and a value given later with "&" or "#"
+ * would break into other parameters. Only a value an address has to encode moves; a plain id stays where it is.
+ */
+function moveQueryPairs(url: string, from: string): { url: string; moved: Pair[] } {
+  const none = { url, moved: [] };
+  const q = url.indexOf("?");
+  if (q < 0 || !/[^\w.~-]/.test(from)) return none;
+  const hash = url.indexOf("#", q);
+  const end = hash < 0 ? url.length : hash;
+  const kept: string[] = [];
+  const moved: Pair[] = [];
+  for (const part of url.slice(q + 1, end).split("&")) {
+    const eq = part.indexOf("=");
+    const name = eq < 0 ? undefined : decodeQueryPart(part.slice(0, eq));
+    const value = eq < 0 ? undefined : decodeQueryPart(part.slice(eq + 1));
+    if (name && value?.includes(from)) moved.push({ name, value });
+    else kept.push(part);
+  }
+  if (!moved.length) return none;
+  return { url: url.slice(0, q) + (kept.length ? `?${kept.join("&")}` : "") + url.slice(end), moved };
+}
+
+/**
+ * A request that was sent, turned into one that takes a value: every place `from` stands, written as that place writes
+ * it (percent-encoded in the address, escaped in a JSON string, form-encoded in a form), becomes `{{name}}`. A query
+ * value of the address that holds it moves to `query` (see moveQueryPairs). `count`: how many places did.
+ */
+export function templatize(spec: RequestSpec, name: string, from: string): { spec: RequestSpec; count: number } {
+  const mark = `{{${name}}}`;
+  let count = 0;
+  const swap = (text: string, forms: string[]): string => {
+    let out = text;
+    // The longest first: an escaped form holds the plain one inside it.
+    for (const form of [...new Set(forms)].filter(Boolean).sort((x, y) => y.length - x.length)) {
+      const parts = out.split(form);
+      count += parts.length - 1;
+      out = parts.join(mark);
+    }
+    return out;
+  };
+  const pairs = (list: Pair[] | undefined) => list?.map((p) => ({ ...p, value: swap(p.value, [from]) }));
+  const place = placeOf(bodyType(spec));
+  const json = jsonValue(from);
+  const bodyForms = place === "json" ? [from, json, json.replaceAll("/", "\\/")] : place === "form" ? [formValue(from), encodeURIComponent(from), from] : [from];
+  // The address's own query first, where it stood: the request's `query` is added after it.
+  const { url, moved } = moveQueryPairs(spec.url, from);
+  const query = moved.length ? [...moved, ...(spec.query ?? [])] : spec.query;
+  const out: RequestSpec = {
+    ...spec,
+    url: swap(url, [from, encodeURIComponent(from), formValue(from)]),
+    ...(query ? { query: pairs(query) } : {}),
+    ...(spec.headers ? { headers: pairs(spec.headers) } : {}),
+    ...(spec.body !== undefined ? { body: swap(spec.body, bodyForms) } : {}),
+  };
+  return { spec: out, count };
 }
 
 /** The address with its query parameters. A bare "api.example.com/x" is https. */
@@ -135,7 +205,7 @@ export function prepare(spec: RequestSpec): Prepared {
   const url = buildUrl(spec);
   const headers: Array<[string, string]> = [];
   for (const h of spec.headers ?? []) if (!h.off && h.name.trim()) headers.push([h.name.trim(), h.value]);
-  const carries = spec.method !== "GET" && spec.method !== "HEAD" && !!spec.body;
+  const carries = sendsBody(spec);
   if (carries && !headers.some(([name]) => name.toLowerCase() === "content-type")) headers.push(["content-type", DEFAULT_TYPE[spec.bodyType ?? "json"]]);
   return { method: spec.method, url: url.href, headers, ...(carries ? { body: spec.body } : {}) };
 }
