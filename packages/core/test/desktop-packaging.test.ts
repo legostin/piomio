@@ -200,7 +200,6 @@ describe("desktop updates", () => {
       pub_date: "2026-10-30T12:00:00.000Z",
       platforms: {
         "darwin-aarch64": mac,
-        "darwin-x86_64": mac,
         "windows-x86_64": { signature: "win-signature", url: "https://github.com/legostin/piomio/releases/download/v0.2.0/piomio-setup-0.2.0-x64.exe" },
       },
     });

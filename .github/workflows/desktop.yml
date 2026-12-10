@@ -213,7 +213,7 @@ jobs:
       # Pinned to a commit of its `stable` branch: a moved branch or tag would run in the job that signs.
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable, 2026-11-15
         with:
-          targets: aarch64-apple-darwin,x86_64-apple-darwin
+          targets: aarch64-apple-darwin
       # Restored from main's cache, which rust-cache.yml keeps: a tag or a PR reads only its own ref's caches and
       # main's, and a release tag never has one of its own, so this saves none.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -280,9 +280,7 @@ jobs:
           codesign --verify --strict --deep "$app"
           codesign -dv "$app" 2>&1 | grep -q "TeamIdentifier=$APPLE_TEAM_ID"
           codesign -dv "$app" 2>&1 | grep -Eq 'flags=0x[0-9a-f]+\([^)]*runtime'
-          for arch in arm64 x64; do
-            codesign -dv "$app/Contents/Resources/app/packages/tailnet/bin/darwin-$arch/piomio-tailnet" 2>&1 | grep -q "TeamIdentifier=$APPLE_TEAM_ID"
-          done
+          codesign -dv "$app/Contents/Resources/app/packages/tailnet/bin/darwin-arm64/piomio-tailnet" 2>&1 | grep -q "TeamIdentifier=$APPLE_TEAM_ID"
           codesign -dv "$dmg" 2>&1 | grep -q "TeamIdentifier=$APPLE_TEAM_ID"
           if [ "$NOTARIZED" = true ]; then
             xcrun stapler validate "$dmg"
@@ -315,7 +313,10 @@ jobs:
           test "$(readlink /tmp/owl-image/Applications)" = /Applications
           codesign --verify --strict /tmp/owl-image/Piomio.app
           codesign -dv /tmp/owl-image/Piomio.app/Contents/Resources/app/runtime/arm64/bin/node 2>&1 | grep -q "TeamIdentifier=HX7739G8FX"
-          lipo -archs /tmp/owl-image/Piomio.app/Contents/MacOS/Piomio | grep -q x86_64
+          # Apple silicon only: no Intel Node runtime or Tailscale node, an arm64-only app binary.
+          test "$(ls /tmp/owl-image/Piomio.app/Contents/Resources/app/runtime)" = arm64
+          test "$(ls /tmp/owl-image/Piomio.app/Contents/Resources/app/packages/tailnet/bin)" = darwin-arm64
+          test "$(lipo -archs /tmp/owl-image/Piomio.app/Contents/MacOS/Piomio)" = arm64
           ditto /tmp/owl-image/Piomio.app /Applications/Piomio.app
           hdiutil detach /tmp/owl-image
 

@@ -61,7 +61,7 @@ jobs:
       # The same pinned commits as desktop.yml: the toolchain is part of the cache key.
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable, 2026-11-15
         with:
-          targets: aarch64-apple-darwin,x86_64-apple-darwin
+          targets: aarch64-apple-darwin
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: packages/desktop/src-tauri
@@ -70,4 +70,4 @@ jobs:
       - run: npm ci
       - run: npm run build:ui -w @piomio/desktop
       - run: cargo test --manifest-path packages/desktop/src-tauri/Cargo.toml
-      - run: npm run tauri -w @piomio/desktop -- build --no-bundle --target universal-apple-darwin
+      - run: npm run tauri -w @piomio/desktop -- build --no-bundle --target aarch64-apple-darwin

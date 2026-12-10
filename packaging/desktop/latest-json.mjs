@@ -1,7 +1,8 @@
 // latest.json for the desktop app's updater (src-tauri/src/update.rs reads it from the latest GitHub release):
 //   node packaging/desktop/latest-json.mjs <dir with the release's files> <version> <owner/repo>
-// Lists the signed update files build.mjs made: the universal macOS app for both Mac architectures and the Windows
-// installer. Writes <dir>/latest.json; fails when a file or its signature is missing.
+// Lists the signed update files build.mjs made: the Apple silicon macOS app and the Windows installer. There is no
+// darwin-x86_64 entry: Intel Macs are no longer supported, and an app there keeps the last universal release instead of
+// being offered one it can't run. Writes <dir>/latest.json; fails when a file or its signature is missing.
 
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -16,7 +17,7 @@ export function latestJson(dir, version, repo, now = new Date()) {
   return {
     version,
     pub_date: now.toISOString(),
-    platforms: { "darwin-aarch64": mac, "darwin-x86_64": mac, "windows-x86_64": asset(`piomio-setup-${version}-x64.exe`) },
+    platforms: { "darwin-aarch64": mac, "windows-x86_64": asset(`piomio-setup-${version}-x64.exe`) },
   };
 }
 

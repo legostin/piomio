@@ -67,7 +67,7 @@ Piomio ставится на твой Mac, ПК или сервер, и у те�
 
 **На Mac или Windows.** Минуты две, и больше ничего ставить не придётся.
 
-1. Скачай Piomio из [последнего релиза](https://github.com/legostin/piomio/releases/latest): `piomio-<version>.dmg` для macOS 13.5 и новее (Apple silicon и Intel), `piomio-setup-<version>-x64.exe` для Windows 10 и 11.
+1. Скачай Piomio из [последнего релиза](https://github.com/legostin/piomio/releases/latest): `piomio-<version>.dmg` для macOS 13.5 и новее на Apple silicon, `piomio-setup-<version>-x64.exe` для Windows 10 и 11.
 2. Открой его, выбери **Новый Piomio на этом компьютере** и придумай пароль.
 3. В чате нажми **Войти** у Claude Code, Codex или Kimi Code (это твоя подписка).
 

@@ -10,7 +10,7 @@ Want Piomio on a server that stays on instead? See [On a Linux server](server.md
 
 ## What you need
 
-- **macOS 13.5 or later**, on Apple silicon or Intel (one app for both).
+- **macOS 13.5 or later** on Apple silicon (M1 and later). Intel Macs are no longer supported: the app there stays on the last release that ran on them and gets no updates. An Intel Mac can still join your Piomio as a computer with `piomio-node` and its own Node.js (the invite page shows the command).
 - **Windows 10 or 11**, 64-bit (x64).
 - An account with at least one of **Claude Code**, **Codex** or **Kimi Code**. Agents think with these official CLIs, signed in with your own plan. If the CLI isn't on the computer yet, Piomio can install it for you (see [Claude Code, Codex and Kimi Code](#claude-code-codex-and-kimi-code)).
 

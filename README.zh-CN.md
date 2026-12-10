@@ -69,7 +69,7 @@ Piomio 是你自己运行的个人智能体平台。你有一支不大的智能�
 
 **在 Mac 或 Windows 上。** 大约两分钟，不用再装别的。
 
-1. 从[最新版本](https://github.com/legostin/piomio/releases/latest)下载 Piomio：macOS 13.5 或更高版本用 `piomio-<version>.dmg`（Apple 芯片和 Intel），Windows 10 和 11 用 `piomio-setup-<version>-x64.exe`。
+1. 从[最新版本](https://github.com/legostin/piomio/releases/latest)下载 Piomio：macOS 13.5 或更高版本（Apple 芯片）用 `piomio-<version>.dmg`，Windows 10 和 11 用 `piomio-setup-<version>-x64.exe`。
 2. 打开它，选择 **A new Piomio on this computer**，然后设一个密码。
 3. 在聊天里，对 Claude Code、Codex 或 Kimi Code（你的订阅）点 **Sign in**。
 
