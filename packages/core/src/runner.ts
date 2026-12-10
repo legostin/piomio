@@ -615,7 +615,8 @@ export class SessionRunner {
     // A turn is running here: the message joins it and the brain takes it at its next step (voice notes become words
     // first). A brain that cannot take it, or a turn that ended meanwhile, gets it as the next turn.
     // The person's own words in the thread answer what was asked of them: a goal's question, a wait for the person.
-    if (task?.question && (task.kind === "goal" || !this.starterAsked.has(task.id))) this.answered(task);
+    // A workflow's gate (or red stage) keeps its question: the engine reads those words and decides.
+    if (task?.question && (task.kind === "goal" || !this.starterAsked.has(task.id)) && !this.flows.takesWords(task)) this.answered(task);
     if (task || this.activeTurns.has(conversationId) || this.isRunning(conversationId) || this.inputs.has(conversationId)) {
       this.inputStatus(msg.id, "sending");
       const previous = this.inputs.get(conversationId) ?? Promise.resolve();
