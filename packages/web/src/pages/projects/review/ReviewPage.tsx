@@ -9,7 +9,7 @@ import type { Task } from "@piomio/shared";
 import { canSendBack, reviewCounts, type Review, type ReviewItem } from "@piomio/shared/reviews";
 import { useStore } from "../../../lib/store";
 import { errorText } from "../../../lib/api";
-import { answeredLine, commentToSave, nextItem, reviewKey } from "../../../lib/review";
+import { answeredLine, commentToSave, nextItem, pendingSaves, reviewKey } from "../../../lib/review";
 import { acceptAll as acceptEvery, markItem, sendBackReview } from "../../../state/reviews";
 import { agents } from "../../../state/app";
 import { toast } from "../../../state/toast";
@@ -32,6 +32,8 @@ export function ReviewPage({ review: r, task, where }: { review: Review; task: T
   const comment = useRef<HTMLTextAreaElement>(null);
   // Typed in the box since it was last saved: only then does it write (another device's comment is not wiped).
   const edited = useRef(false);
+  // Marks on their way (a comment saved as its box lost focus to a button): the answer waits for them.
+  const saves = useRef(pendingSaves());
   const item = r.items.find((i) => i.id === selected);
   // An untouched box follows the hub (a comment from another device shows up here).
   useEffect(() => {
@@ -42,7 +44,7 @@ export function ReviewPage({ review: r, task, where }: { review: Review; task: T
 
   const mark = async (it: ReviewItem, m: { ok?: boolean | null; comment?: string | null }) => {
     try {
-      await markItem(r.id, it.id, m);
+      await saves.current.track(markItem(r.id, it.id, m));
     } catch (e) {
       toast(errorText(e), "error");
     }
@@ -58,6 +60,7 @@ export function ReviewPage({ review: r, task, where }: { review: Review; task: T
     setBusy("accept");
     try {
       await saveComment();
+      await saves.current.settled();
       await acceptEvery(r.id, note);
       toast(t("review.did.accepted"), "success");
     } catch (e) {
@@ -70,6 +73,7 @@ export function ReviewPage({ review: r, task, where }: { review: Review; task: T
     setBusy("send");
     try {
       await saveComment();
+      await saves.current.settled();
       await sendBackReview(r.id, note);
       toast(t("review.did.sentBack"), "success");
     } catch (e) {

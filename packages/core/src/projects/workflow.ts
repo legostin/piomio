@@ -608,6 +608,15 @@ export class WorkflowEngine {
     return { task: { ...task, worktree }, p: this.h.projects()!.awayView(p, m) };
   }
 
+  /** The newest work, on another computer, comes to the project's own worktree: committed and pushed there, caught up here. */
+  private async bringHome(task: Task, p: Project, head: string): Promise<void> {
+    const projects = this.h.projects()!;
+    const v = this.view(task, p, head);
+    await projects.commit(v.task, this.leftovers(task), undefined, v.p);
+    await projects.push(v.task, v.p);
+    if (task.worktree) await projects.catchUp(task, p);
+  }
+
   /** What a node left uncommitted is committed with this message where it ran. */
   private leftovers(task: Task, n?: WorkflowNode): string {
     return `${task.title}${n ? ` (${n.title?.trim() || n.kind})` : ""}`;
@@ -784,10 +793,7 @@ export class WorkflowEngine {
     let unsafe = head !== p.machine && !!f.away[head] && !projects.online(head);
     if (head !== p.machine && f.away[head] && projects.online(head)) {
       try {
-        const v = this.view(task, p, head);
-        await projects.commit(v.task, this.leftovers(task), undefined, v.p);
-        await projects.push(v.task, v.p);
-        if (task.worktree) await projects.catchUp(task, p);
+        await this.bringHome(task, p, head);
       } catch (e) {
         this.h.audit.append("core", "workflow.away.handBack", task.id, { machine: head, error: (e as Error).message });
         unsafe = true;
@@ -1524,6 +1530,10 @@ export class WorkflowEngine {
     const f = task?.flow;
     if (!task || !f || f.at < f.stages.length || !f.endReview || f.endReview.reviewId || f.endReview.asking || task.status === "cancelled" || task.status === "done") return;
     const p = this.project(task);
+    // The last work was done on another computer: it comes here first, so the check sees it and the page shows it.
+    if (p && task.worktree && f.head && f.head !== p.machine && f.away?.[f.head]) {
+      await this.bringHome(task, p, f.head).catch((e) => this.h.audit.append("core", "workflow.away.handBack", task.id, { machine: f.head, error: (e as Error).message }));
+    }
     const required = !!(p && task.worktree && (await this.h.projects()?.touched(task, p).catch(() => []))?.length);
     // What the coder left uncommitted is committed first: the page's diff shows it, and Accept leaves no loose work.
     if (required && p) {

@@ -80,3 +80,22 @@ export function commentToSave(value: string, edited: boolean, stored: string | u
   if (text === (stored ?? "").trim()) return undefined;
   return text || null;
 }
+
+/**
+ * Marks still on their way to the hub. Leaving the comment box starts its save before a button's click runs: Accept and
+ * Send back wait for every save already started, so a comment typed just before them goes with the answer.
+ */
+export function pendingSaves(): { track<T>(p: Promise<T>): Promise<T>; settled(): Promise<void> } {
+  const inFlight = new Set<Promise<unknown>>();
+  return {
+    track(p) {
+      inFlight.add(p);
+      const done = () => inFlight.delete(p);
+      p.then(done, done);
+      return p;
+    },
+    async settled() {
+      await Promise.allSettled([...inFlight]);
+    },
+  };
+}

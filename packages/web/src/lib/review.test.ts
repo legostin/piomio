@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Review, ReviewItem } from "@piomio/shared";
-import { answeredLine, commentToSave, evidenceChip, nextItem, reviewKey } from "./review";
+import { answeredLine, commentToSave, evidenceChip, nextItem, pendingSaves, reviewKey } from "./review";
 
 const items: ReviewItem[] = ["i1", "i2", "i3"].map((id) => ({ id, title: id, evidence: [] }));
 const key = (k: string, o: { meta?: boolean; ctrl?: boolean; target?: unknown } = {}) => ({ key: k, metaKey: !!o.meta, ctrlKey: !!o.ctrl, target: o.target ?? null }) as unknown as KeyboardEvent;
@@ -65,5 +65,26 @@ describe("what the comment box saves", () => {
     expect(commentToSave("  ", true, "fix cache")).toBeNull();
     expect(commentToSave("same", true, "same")).toBeUndefined();
     expect(commentToSave("", true, undefined)).toBeUndefined();
+  });
+});
+
+describe("saves on their way when the review is sent", () => {
+  it("waits for a save already started (by leaving the comment box) before the answer goes", async () => {
+    const saves = pendingSaves();
+    const order: string[] = [];
+    let finish!: () => void;
+    void saves.track(new Promise<void>((done) => (finish = done)).then(() => order.push("saved")));
+    const sent = saves.settled().then(() => order.push("sent"));
+    await Promise.resolve();
+    expect(order).toEqual([]);
+    finish();
+    await sent;
+    expect(order).toEqual(["saved", "sent"]);
+  });
+
+  it("a failed save does not hold the answer back", async () => {
+    const saves = pendingSaves();
+    void saves.track(Promise.reject(new Error("closed"))).catch(() => undefined);
+    await expect(saves.settled()).resolves.toBeUndefined();
   });
 });

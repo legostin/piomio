@@ -626,6 +626,22 @@ describe("workflow nodes on another computer (integration)", () => {
     await until(() => !existsSync(away) && !task(t.id).flow?.away && task(t.id), "box's worktree to go");
   }, 90_000);
 
+  it("a last code node on box that changed code: the end check sees box's work (and shows it here)", async () => {
+    project = hub.projects.saveWorkflow(project.id, { name: "Only on box", maxRounds: 1, stages: [{ id: "code", nodes: [{ id: "code", kind: "code", machine: "box" }] }] });
+    const t = hub.runner.createTask({ agentId: "assistant", title: "Change there", goal: "Change it there. LINGER", background: true, createdBy: "user", projectId: project.id, flow: hub.runner.flows.runFor(project, "Only on box") as any });
+    const away = join(realpathSync(boxWs), "projects", project.id, t.id);
+    await until(() => existsSync(away) && task(t.id).flow?.jobs.code?.status === "running" && task(t.id).flow?.head === "mach_box", "the coder on box");
+    writeFileSync(join(away, "boxed.txt"), "made on box\n");
+    git(away, "add", "-A");
+    git(away, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "boxed");
+    const waiting = await until(() => task(t.id).status === "waiting_input" && task(t.id).flow?.endReview?.reviewId && task(t.id), "the end check", 30_000);
+    expect(hub.reviews.get(waiting.flow!.endReview!.reviewId!)!.status).toBe("open");
+    // Box's work is on the task's branch here, so the page's diff shows it.
+    expect(readFileSync(join(waiting.worktree!, "boxed.txt"), "utf8")).toBe("made on box\n");
+    await hub.runner.flows.act(t.id, "finish");
+    await until(() => !existsSync(away) && !task(t.id).flow?.away && task(t.id), "box's worktree to go");
+  }, 90_000);
+
   it("work that read outside content does not move to box: the node stops with why, nothing is pushed", async () => {
     project = hub.projects.saveWorkflow(project.id, {
       name: "Tainted to box",
