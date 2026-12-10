@@ -8,6 +8,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, X } from "lucide-react";
+import { useLocation } from "wouter";
 import { dockView } from "../lib/attention";
 import { mobileMode } from "../lib/mobile";
 import { createStore, useStore } from "../lib/store";
@@ -31,6 +32,7 @@ const LIFT = "--owl-dock";
 export function AttentionDock() {
   const items = useAttention();
   const chats = useChatsShown();
+  const [loc] = useLocation();
   const p = useStore(panel);
   const hidden = useStore(closed);
   const inset = useStore(composerInset);
@@ -44,7 +46,7 @@ export function AttentionDock() {
   const frame = useRef<HTMLDivElement>(null);
   const [box, setBox] = useState<HTMLElement | null>(null);
 
-  const view = useMemo(() => dockView(items ?? [], { hidden, onScreen: new Set(chats), current: at.id, was: at.was }), [items, hidden, chats, at]);
+  const view = useMemo(() => dockView(items ?? [], { hidden, onScreen: new Set(chats), loc, current: at.id, was: at.was }), [items, hidden, chats, loc, at]);
   const item = view.list[view.index];
   const inboxOpen = p.open && p.section === "notifications";
   const shown = !mobileMode && !!item && !inboxOpen;

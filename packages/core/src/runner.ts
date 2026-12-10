@@ -454,6 +454,7 @@ export class SessionRunner {
     const flowLock = <T,>(id: string, fn: () => T): Promise<T> => this.flows.locked(id, fn);
     this.budget = new TaskBudgets({
       store: deps.store,
+      bus: deps.bus,
       audit: deps.audit,
       project: (id) => deps.projects?.()?.get(id),
       lock: flowLock,

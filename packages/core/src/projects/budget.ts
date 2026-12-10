@@ -22,6 +22,8 @@ const ENDED = new Set(["done", "failed", "cancelled"]);
 
 export interface BudgetHost {
   store: Store;
+  /** The hub's events (task.updated). */
+  bus: Pick<Store["bus"], "on">;
   audit: AuditLog;
   project(id: string): Project | undefined;
   /** The workflow engine's own queue for the task: a change of its flow here never falls between two of the engine's. */
@@ -65,7 +67,7 @@ export class TaskBudgets {
   constructor(h: BudgetHost) {
     this.h = h;
     // A task that ended while it waited (finished by the person, cancelled) waits on nothing.
-    h.store.bus.on("task.updated", (task: Task) => {
+    h.bus.on("task.updated", (task: Task) => {
       if (task.flow?.budget?.paused && ENDED.has(task.status)) void this.forget(task.id);
     });
   }

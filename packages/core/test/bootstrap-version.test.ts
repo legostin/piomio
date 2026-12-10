@@ -11,7 +11,7 @@ it("bootstrap reports the serving hub version and machine name, preserving web a
       settings: { get: () => ({ defaultAgent: "assistant", timezone: "UTC", language: "en" }) },
       store: { agentConversation: () => ({ id: "chat" }) },
       vault: { state: () => "locked" }, setup: { firstRun: () => false },
-      approvals: { pendingCount: () => 0 }, notifier: { unreadCount: () => 0 },
+      approvals: { pendingCount: () => 0 }, notifier: { unreadCount: () => 0 }, attention: { count: () => 0 },
       plugins: { uiPlugins: () => [], waiting: () => [] }, channels: { list: () => [] },
       // The computer serving this UI by the name the person knows it by (pairing.ts localComputerName).
       machines: { localName: () => "vps" },

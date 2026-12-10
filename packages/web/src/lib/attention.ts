@@ -24,12 +24,16 @@ export interface DockView {
 }
 
 /**
- * The floating card's items: those that may come up, were not closed on this page and whose chat is not on screen.
+ * The floating card's items: those that may come up, were not closed on this page and whose chat (or task page) is
+ * not on screen.
  * It stays on the item it shows (`current`) while that one waits; when that one goes, on the item that took its
  * place (`was`: where it stood).
  */
-export function dockView(items: readonly AttentionItem[], o: { hidden: ReadonlySet<string>; onScreen: ReadonlySet<string>; current?: string; was?: number }): DockView {
-  const list = items.filter((i) => interrupts(i) && !o.hidden.has(i.id) && !o.onScreen.has(i.conversationId));
+export function dockView(items: readonly AttentionItem[], o: { hidden: ReadonlySet<string>; onScreen: ReadonlySet<string>; loc?: string; current?: string; was?: number }): DockView {
+  // The page of the item's own task (its work, its review) is where it is answered: no card over it.
+  const parts = (o.loc ?? "").split(/[/?#]/);
+  const here = (i: AttentionItem) => o.onScreen.has(i.conversationId) || (!!o.loc && (i.path === o.loc || (!!i.taskId && parts.includes(i.taskId))));
+  const list = items.filter((i) => interrupts(i) && !o.hidden.has(i.id) && !here(i));
   const at = o.current ? list.findIndex((i) => i.id === o.current) : -1;
   return { list, index: at >= 0 ? at : Math.max(0, Math.min(o.was ?? 0, list.length - 1)) };
 }

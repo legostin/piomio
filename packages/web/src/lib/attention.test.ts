@@ -24,6 +24,13 @@ describe("the floating card", () => {
     expect(dockView([a, b, c], { hidden: none, onScreen: none })).toEqual({ list: [a, b, c], index: 0 });
   });
 
+  it("leaves out an item whose own task page is open: its work or its review", () => {
+    const gate = { ...item("g"), taskId: "t_1", path: "/projects/p_1/t_1/review/rv_1" };
+    expect(dockView([gate, b], { hidden: none, onScreen: none, loc: "/projects/p_1/t_1" }).list).toEqual([b]);
+    expect(dockView([gate, b], { hidden: none, onScreen: none, loc: "/projects/p_1/t_1/review/rv_1" }).list).toEqual([b]);
+    expect(dockView([gate, b], { hidden: none, onScreen: none, loc: "/projects/p_1/t_2" }).list).toEqual([gate, b]);
+  });
+
   it("leaves out what was closed here and what is in a chat on screen", () => {
     const v = dockView([a, b, c], { hidden: new Set(["a"]), onScreen: new Set(["c_c"]) });
     expect(v.list).toEqual([b]);

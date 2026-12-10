@@ -15,6 +15,7 @@ import { agents } from "../../../state/app";
 import { toast } from "../../../state/toast";
 import { Badge, Button, cx } from "../../../components/ui";
 import { Markdown } from "../../../components/markdown";
+import { useComposerInsetRef } from "../../../components/LiveViewWindow";
 import { EvidenceView } from "./EvidenceView";
 import { ItemList } from "./ItemList";
 import { t } from "../../../i18n";
@@ -24,6 +25,8 @@ const STATUS_TONE = { open: "warning", accepted: "success", sent_back: "danger",
 export function ReviewPage({ review: r, task, where }: { review: Review; task: Task; where: string }) {
   const list = useStore(agents);
   const readOnly = r.status !== "open";
+  // What floats in the corner (a waiting card, an agent's live view) keeps clear of the page's own buttons.
+  const footer = useComposerInsetRef();
   const [selected, setSelected] = useState<string | undefined>(() => (r.items.find((i) => !i.ok) ?? r.items[0])?.id);
   // On a phone the list and an item take the whole width in turn.
   const [itemOnPhone, setItemOnPhone] = useState(false);
@@ -177,7 +180,7 @@ export function ReviewPage({ review: r, task, where }: { review: Review; task: T
         </div>
       </div>
       {!readOnly && (
-        <footer className="shrink-0 border-t border-hairline bg-surface/80 px-4 py-2.5 pb-[calc(env(safe-area-inset-bottom)+10px)]">
+        <footer ref={footer} className="shrink-0 border-t border-hairline bg-surface/80 px-4 py-2.5 pb-[calc(env(safe-area-inset-bottom)+10px)]">
           <div className="mx-auto flex w-full max-w-6xl flex-wrap items-center gap-2">
             <span className="text-[12.5px] text-muted tabular-nums">{t("review.counts", counts)}</span>
             <input value={note} onChange={(e) => setNote(e.target.value)} placeholder={t("review.note")} className="min-w-[160px] flex-1 rounded-lg border border-hairline bg-surface px-2.5 py-1.5 text-[13px] outline-none focus:border-fg/30" />

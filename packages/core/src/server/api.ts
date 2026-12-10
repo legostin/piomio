@@ -83,7 +83,7 @@ export async function registerApi(api: FastifyInstance, hub: Hub, opts: ApiOptio
       firstRun: hub.setup.firstRun(),
       pendingApprovals: hub.approvals.pendingCount(),
       // What waits for the person (approvals among them): the "Waiting for you" count.
-      attention: hub.attention.list().length,
+      attention: hub.attention.count(),
       inboxUnread: hub.notifier.unreadCount(),
       uiPlugins: hub.plugins.uiPlugins(requestLocale(req)),
       // Built-in plugins waiting to be turned on (Pio): a line under the default agent invites the person.
