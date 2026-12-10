@@ -3,10 +3,15 @@
 // click brings the window forward at the item's chat, and it goes when the item does. The desktop app and the phone
 // app have their own (banners, pushes), so this is for neither. The permission is asked only from the Inbox's own
 // line, on a click.
+//
+// The desktop app on macOS shows nothing until the system allows its notifications (no banner, no number on the Dock
+// icon), and nothing there says so. The app tells this page what the system says, and the Inbox shows one line: the
+// system's own question on a click while it was never asked, the way to its settings once the answer was no.
 
 import { arrivals, interrupts } from "../lib/attention";
 import { desktopApp } from "../lib/desktop";
 import { mobileMode } from "../lib/mobile";
+import { type DesktopNotify, desktopNotifyLink, desktopNotifyOf } from "../lib/notify-permission";
 import { createStore } from "../lib/store";
 import { agents } from "./app";
 import { attention } from "./attention";
@@ -69,5 +74,59 @@ export function watchAttention(navigate: (path: string) => void): () => void {
     off();
     for (const n of open.values()) n.close();
     open.clear();
+  };
+}
+
+/** Undefined until the app has answered, and where it has nothing to say (another system, an older app, a hub on
+ * another computer). */
+export const desktopNotify = createStore<DesktopNotify | undefined>(undefined);
+
+function tellDesktop(what?: "ask" | "settings"): void {
+  const link = desktopNotifyLink(what);
+  if (link) location.href = link;
+}
+
+/** "Turn on": the system's own question, on the person's click. */
+export const askDesktopToNotify = () => tellDesktop("ask");
+/** The system's settings for the app's notifications: a no is changed only there. */
+export const openDesktopNotifySettings = () => tellDesktop("settings");
+
+const HIDDEN = "ob.notify.desktop.hidden";
+
+function readHidden(): boolean {
+  try {
+    return localStorage.getItem(HIDDEN) === "1";
+  } catch {
+    return false;
+  }
+}
+
+/** The person put the desktop line away: it stays away. */
+export const desktopNotifyHidden = createStore<boolean>(readHidden());
+
+export function hideDesktopNotify(): void {
+  desktopNotifyHidden.set(true);
+  try {
+    localStorage.setItem(HIDDEN, "1");
+  } catch {
+    /* no storage: away for this visit */
+  }
+}
+
+/** Follow what the system says while the Inbox is open: asked now and each time the window comes back to the front
+ * (the person may have just changed it in the system's settings). Returns the stop. */
+export function watchDesktopNotify(w: Pick<Window, "addEventListener" | "removeEventListener"> = window, ask: () => void = tellDesktop): () => void {
+  if (!desktopNotifyLink()) return () => {};
+  const hear = (e: Event) => {
+    const state = desktopNotifyOf((e as CustomEvent).detail);
+    if (state) desktopNotify.set(state);
+  };
+  const again = () => ask();
+  w.addEventListener("piomio-desktop", hear);
+  w.addEventListener("focus", again);
+  ask();
+  return () => {
+    w.removeEventListener("piomio-desktop", hear);
+    w.removeEventListener("focus", again);
   };
 }

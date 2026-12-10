@@ -118,7 +118,11 @@ export function llmsTxt(docs: Array<{ slug: string; title: string; description: 
 
 > ${t("meta.description")}
 
-Piomio is a self-hosted personal agent platform: a team of AI agents with names and jobs that you talk to in a chat. It runs as a desktop app for macOS and Windows, on a Linux server (one command), and several computers form one team. Agents think with the Claude Code, Codex and Kimi Code CLIs on the person's own plans, signed in with their own accounts; a hub on a server can also take API keys (Anthropic, OpenAI, OpenRouter, DeepSeek, GLM, any OpenAI-compatible server, Ollama) when started with PIOMIO_API_KEYS=1. Anything that reaches outside (emails, bookings, payments) waits for the person's approval in the chat; secrets live in a vault the model never sees. Free and open source under Apache-2.0.
+Piomio is a self-hosted hub that runs AI agents on the person's own computers and holds the rules of their work outside the model. It runs as a desktop app for macOS and Windows and on a Linux server (one command); several computers form one team, and a second hub can be a replica that takes the lead. Agents think with the Claude Code, Codex and Kimi Code CLIs on the person's own plans, signed in with their own accounts; a hub on a server can also take API keys (Anthropic, OpenAI, OpenRouter, DeepSeek, GLM, any OpenAI-compatible server, Ollama) when started with PIOMIO_API_KEYS=1.
+
+In a project (a git repository on a Mac or Linux computer) a task goes through the stages of a workflow: code, review, checks, the person's decision, then the pull request and the merge, each task on its own branch and worktree. The hub runs the commands that show what "done" means and runs them again before delivery; a coder that needs a choice names its pick and goes on, and nothing is delivered on a choice the person has not seen; a task can carry a spending cap that the hub keeps (a line at 80%, a stop at the cap). What waits for the person is one list: the Inbox, a card in the chat, desktop notifications, the iPhone app, Telegram.
+
+The same agents do personal chores (mail, a morning brief, browser tasks taught once, pages, news channels, apps on a Mac). What reaches outside (messages, posts, payments) waits for a yes: a rule, the person's own words, auto mode's reviewer or an approval card; secrets live in a vault the model never sees. Free and open source under Apache-2.0.
 
 ## Docs
 

@@ -90,6 +90,8 @@ While you are not looking at Piomio's window, the app shows what your agents wri
 
 When you answer somewhere else (the window, the phone, Telegram), the banner goes away by itself. The Dock icon carries the number of things waiting for you, and the menu bar icon's menu says **Waiting for you: 3**.
 
+On a Mac none of this shows until macOS lets Piomio notify, and macOS itself says nothing when it does not. While something waits for you, the **Inbox** says so in one line under **Waiting for you**: **Turn on** brings up the system's own question if it was never asked, and **Open settings** takes you to **System Settings** → **Notifications** → **Piomio** if the answer was no. Allow notifications there, and leave **Badge application icon** on for the number on the Dock icon. **Hide** puts the line away for good.
+
 On Windows the banner opens the chat and an approval has **Allow** and **Deny**; replies are typed in the window, and a red dot on the taskbar icon says something waits.
 
 ## Windows and the menu

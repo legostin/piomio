@@ -16,13 +16,16 @@ export interface DesktopApp {
   solo?: boolean;
   /** `<scheme>://reauth` signs this window in again (the app runs the hub): no password form when the session ran out. */
   reauth?: boolean;
+  /** The app shows this hub's banners and answers `<scheme>://notifications` with what the system says about them
+   * (state/attention-notify.ts). */
+  notifications?: boolean;
 }
 
 /** The desktop app whose window shows this page, if any. */
 export function desktopApp(w: unknown = globalThis): DesktopApp | undefined {
   const d = (w as { piomioDesktop?: Partial<DesktopApp> }).piomioDesktop;
   return d && typeof d.scheme === "string" && /^piomio(-test)?$/.test(d.scheme)
-    ? { scheme: d.scheme, test: d.test === true, overlayTitleBar: d.overlayTitleBar === true, pio: d.pio === true, ...(d.solo === true ? { solo: true } : {}), ...(d.reauth === true ? { reauth: true } : {}), ...(typeof d.version === "string" && d.version ? { version: d.version } : {}) }
+    ? { scheme: d.scheme, test: d.test === true, overlayTitleBar: d.overlayTitleBar === true, pio: d.pio === true, ...(d.solo === true ? { solo: true } : {}), ...(d.reauth === true ? { reauth: true } : {}), ...(d.notifications === true ? { notifications: true } : {}), ...(typeof d.version === "string" && d.version ? { version: d.version } : {}) }
     : undefined;
 }
 

@@ -74,9 +74,12 @@ pub fn clear_cache(app: &AppHandle) {
 /// What the hub's page learns about the window it is in. The version comes from the installed shell, even when its
 /// page is served by a remote hub. `solo`: a conversation's own window, which shows that page alone (the address says
 /// `solo=1` too, until the page goes elsewhere). `reauth`: `<scheme>://reauth` signs the window in again (the app runs
-/// this hub itself).
-fn desktop_hello(scheme: &str, test: bool, overlay: bool, version: &str, solo: bool, reauth: bool) -> String {
-  format!("window.piomioDesktop = Object.freeze({{ scheme: {scheme:?}, test: {test}, overlayTitleBar: {overlay}, version: {version:?}, solo: {solo}, reauth: {reauth} }});")
+/// this hub itself). `notifications`: the app shows this hub's banners and can say whether the system lets it
+/// (`<scheme>://notifications`, notify.rs).
+fn desktop_hello(scheme: &str, test: bool, overlay: bool, version: &str, solo: bool, reauth: bool, notifications: bool) -> String {
+  format!(
+    "window.piomioDesktop = Object.freeze({{ scheme: {scheme:?}, test: {test}, overlayTitleBar: {overlay}, version: {version:?}, solo: {solo}, reauth: {reauth}, notifications: {notifications} }});"
+  )
 }
 
 pub fn same_origin(a: &Url, b: &Url) -> bool {
@@ -299,7 +302,9 @@ fn open_hub(app: &AppHandle, label: &str, url: Url, place: Place) -> tauri::Resu
     grant_drag(app, &url)?;
   }
   // The hub's settings page offers "Quit" and "Reset Piomio…" when it runs in this window (deeplink.rs).
-  let hello = desktop_hello(scheme, flavor.test, overlay, &app.package_info().version.to_string(), place.solo, reauth);
+  // Banners are this hub's own (the hub the app runs writes them to the app): a window on another computer's hub has none.
+  let notifications = reauth && crate::notify::tells_permission();
+  let hello = desktop_hello(scheme, flavor.test, overlay, &app.package_info().version.to_string(), place.solo, reauth, notifications);
   let mut builder = WebviewWindowBuilder::new(app, label, WebviewUrl::External(url))
     .title(&app.package_info().name)
     .initialization_script(hello)
@@ -547,9 +552,9 @@ mod tests {
 
   #[test]
   fn announces_the_installed_shell_version() {
-    assert_eq!(desktop_hello("piomio", false, true, "0.2.25", false, true),
-      "window.piomioDesktop = Object.freeze({ scheme: \"piomio\", test: false, overlayTitleBar: true, version: \"0.2.25\", solo: false, reauth: true });");
-    assert!(desktop_hello("piomio-test", true, false, "0.4.0", true, false).ends_with("solo: true, reauth: false });"));
+    assert_eq!(desktop_hello("piomio", false, true, "0.2.25", false, true, true),
+      "window.piomioDesktop = Object.freeze({ scheme: \"piomio\", test: false, overlayTitleBar: true, version: \"0.2.25\", solo: false, reauth: true, notifications: true });");
+    assert!(desktop_hello("piomio-test", true, false, "0.4.0", true, false, false).ends_with("solo: true, reauth: false, notifications: false });"));
   }
 
   #[test]

@@ -15,7 +15,8 @@ import { useStore } from "../lib/store";
 import { agents, ensureAgents, hubEvents, reconnected, session } from "../state/app";
 import { toast } from "../state/toast";
 import { useAttention } from "../state/attention";
-import { askToNotify, notifyPermission } from "../state/attention-notify";
+import { notifyLine } from "../lib/notify-permission";
+import { askDesktopToNotify, askToNotify, desktopNotify, desktopNotifyHidden, hideDesktopNotify, notifyPermission, openDesktopNotifySettings, watchDesktopNotify } from "../state/attention-notify";
 import { AttentionCard } from "../components/AttentionCard";
 import { locale, t, tRich } from "../i18n";
 import { Markdown } from "../components/markdown";
@@ -143,7 +144,8 @@ export function InboxPage() {
   // What waits for the person. A notification's question leaves the hub's list once it is read, and this page reads what it shows: the
   // cards that stood here stay for the visit (`held`), until the person answers one or goes to its chat (`gone`).
   const items = useAttention();
-  const permission = useStore(notifyPermission);
+  const notify = notifyLine(useStore(notifyPermission), useStore(desktopNotify), useStore(desktopNotifyHidden));
+  useEffect(() => watchDesktopNotify(), []);
   const held = useRef(new Map<string, AttentionItem>());
   const gone = useRef(new Set<string>());
   // What load() reads to know how far the person has paged, and the number of the latest request (an older answer never replaces a newer one).
@@ -306,13 +308,22 @@ export function InboxPage() {
         <Section label={t("inbox.waiting")}>
           {cards.map(card)}
           {waiting.map(row)}
-          {/* A plain browser that was never asked: one quiet line, and the browser's own question only on the click. */}
-          {permission === "default" && (
+          {/* Notifications that were never asked for, or are off in the system: one quiet line, and the question itself only on the click. */}
+          {notify && (
             <div className="flex items-center gap-3 px-3 py-2 text-xs text-muted">
-              <span className="min-w-0 flex-1">{t("attention.notify.offer")}</span>
-              <button type="button" onClick={() => void askToNotify()} className="shrink-0 font-medium text-link hover:underline">
-                {t("attention.notify.on")}
+              <span className="min-w-0 flex-1">{t(notify === "browser" ? "attention.notify.offer" : notify === "desktop-ask" ? "attention.notify.desktopOffer" : "attention.notify.desktopOff")}</span>
+              <button
+                type="button"
+                onClick={() => (notify === "browser" ? void askToNotify() : notify === "desktop-ask" ? askDesktopToNotify() : openDesktopNotifySettings())}
+                className="shrink-0 font-medium text-link hover:underline"
+              >
+                {t(notify === "desktop-off" ? "attention.notify.settings" : "attention.notify.on")}
               </button>
+              {notify !== "browser" && (
+                <button type="button" onClick={hideDesktopNotify} className="shrink-0 hover:text-fg hover:underline">
+                  {t("attention.notify.hide")}
+                </button>
+              )}
             </div>
           )}
         </Section>
