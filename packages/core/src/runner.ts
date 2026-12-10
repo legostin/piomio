@@ -1374,7 +1374,19 @@ export class SessionRunner {
    * A project task's branch and worktree on the project's computer, then its setup (its output for the agent). Throws
    * when they cannot be made.
    */
-  private async makeWorkspace(task: Task): Promise<{ made: Pick<Task, "branch" | "worktree" | "repos">; setupNote?: string }> {
+  private makeWorkspace(task: Task): Promise<{ made: Pick<Task, "branch" | "worktree" | "repos">; setupNote?: string }> {
+    // Asked again while it is made (a stage skipped meanwhile, the next one needs it too): the same make, not a second
+    // `git worktree add` racing the first for the branch.
+    const going = this.making.get(task.id);
+    if (going) return going;
+    const make = this.makeWorkspaceNow(task).finally(() => this.making.delete(task.id));
+    this.making.set(task.id, make);
+    return make;
+  }
+
+  private readonly making = new Map<string, Promise<{ made: Pick<Task, "branch" | "worktree" | "repos">; setupNote?: string }>>();
+
+  private async makeWorkspaceNow(task: Task): Promise<{ made: Pick<Task, "branch" | "worktree" | "repos">; setupNote?: string }> {
     const projects = this.d.projects?.();
     const project = task.projectId ? projects?.get(task.projectId) : undefined;
     if (!projects || !project) throw new LocalizedError("projects.notFound");
