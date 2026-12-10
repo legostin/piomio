@@ -35,6 +35,14 @@ pub struct Frame {
   pub h: f64,
 }
 
+/// The app's look when it is not the system's (the View menu's Appearance).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Appearance {
+  Light,
+  Dark,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Settings {
   #[serde(default)]
@@ -55,6 +63,13 @@ pub struct Settings {
   /// The hub windows' page zoom, when it is not the actual size (the View menu).
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub zoom: Option<f64>,
+  /// Light or dark whatever the system shows; none follows the system. A word this app does not know follows it too.
+  #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "known_appearance")]
+  pub appearance: Option<Appearance>,
+}
+
+fn known_appearance<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Appearance>, D::Error> {
+  Ok(serde_json::from_value(serde_json::Value::deserialize(d)?).ok())
 }
 
 fn on() -> bool {
@@ -63,7 +78,7 @@ fn on() -> bool {
 
 impl Default for Settings {
   fn default() -> Self {
-    Settings { mode: None, autostart: true, pio: false, pio_pos: None, main_frame: None, zoom: None }
+    Settings { mode: None, autostart: true, pio: false, pio_pos: None, main_frame: None, zoom: None, appearance: None }
   }
 }
 
@@ -109,7 +124,7 @@ mod tests {
 
   #[test]
   fn first_run_has_no_mode_and_autostart_on() {
-    assert_eq!(load(&dir("none")), Settings { mode: None, autostart: true, pio: false, pio_pos: None, main_frame: None, zoom: None });
+    assert_eq!(load(&dir("none")), Settings { mode: None, autostart: true, pio: false, pio_pos: None, main_frame: None, zoom: None, appearance: None });
   }
 
   #[test]
@@ -122,10 +137,21 @@ mod tests {
       pio_pos: Some((1200.5, -40.0)),
       main_frame: Some(Frame { x: -1400.0, y: 60.5, w: 1100.0, h: 760.0 }),
       zoom: Some(1.25),
+      appearance: Some(Appearance::Dark),
     };
     save(&d, &s).unwrap();
     assert_eq!(load(&d), s);
     assert!(fs::read_to_string(file(&d)).unwrap().contains("\"node\""));
+  }
+
+  #[test]
+  fn a_look_this_app_does_not_know_follows_the_system() {
+    let d = dir("look");
+    fs::create_dir_all(&d).unwrap();
+    fs::write(file(&d), r#"{"mode":"hub","appearance":"sepia","zoom":1.1}"#).unwrap();
+    assert_eq!(load(&d), Settings { mode: Some(Mode::Hub), zoom: Some(1.1), ..Settings::default() });
+    fs::write(file(&d), r#"{"mode":"hub","appearance":"light"}"#).unwrap();
+    assert_eq!(load(&d).appearance, Some(Appearance::Light));
   }
 
   #[test]
@@ -136,7 +162,7 @@ mod tests {
     assert_eq!(load(&d), Settings { mode: Some(Mode::Hub), autostart: false, ..Settings::default() });
     save(&d, &load(&d)).unwrap();
     let text = fs::read_to_string(file(&d)).unwrap();
-    assert!(!text.contains("pio_pos") && !text.contains("main_frame") && !text.contains("zoom"), "{text}");
+    assert!(!text.contains("pio_pos") && !text.contains("main_frame") && !text.contains("zoom") && !text.contains("appearance"), "{text}");
     let _ = fs::remove_dir_all(&d);
   }
 

@@ -5,12 +5,15 @@
 //! Every menu's events arrive in the same handlers, the tray's too (tray.rs, app.rs on_menu): this menu's ids all
 //! start with `menu:`, and the tray's never do.
 
-use tauri::menu::{AboutMetadata, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu, HELP_SUBMENU_ID, WINDOW_SUBMENU_ID};
+use std::sync::OnceLock;
+
+use tauri::menu::{AboutMetadata, CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu, HELP_SUBMENU_ID, WINDOW_SUBMENU_ID};
 use tauri::{AppHandle, Manager, WebviewWindow, Wry};
 use tauri_plugin_opener::OpenerExt;
 
 use crate::app::AppState;
 use crate::i18n::texts;
+use crate::settings::Appearance;
 use crate::window;
 
 const DOCS: &str = "https://piomio.io/docs";
@@ -25,6 +28,10 @@ enum Command {
   ActualSize,
   ZoomIn,
   ZoomOut,
+  /// View → Appearance: the system's look, or light or dark whatever the system shows.
+  LookSystem,
+  LookLight,
+  LookDark,
   Back,
   Forward,
   Docs,
@@ -33,7 +40,17 @@ enum Command {
 
 use Command::*;
 
-const COMMANDS: [Command; 11] = [Settings, Quit, NewWindow, Reload, ActualSize, ZoomIn, ZoomOut, Back, Forward, Docs, Shortcuts];
+const COMMANDS: [Command; 14] = [Settings, Quit, NewWindow, Reload, ActualSize, ZoomIn, ZoomOut, LookSystem, LookLight, LookDark, Back, Forward, Docs, Shortcuts];
+
+/// The Appearance items with what each chooses: the tick moves between them.
+static LOOKS: OnceLock<Vec<(Option<Appearance>, CheckMenuItem<Wry>)>> = OnceLock::new();
+
+/// Ticks the Appearance item of the look in use.
+pub fn show_appearance(choice: Option<Appearance>) {
+  for (look, item) in LOOKS.get().into_iter().flatten() {
+    let _ = item.set_checked(*look == choice);
+  }
+}
 
 impl Command {
   /// (id, its text in the catalogs, its keys).
@@ -47,6 +64,9 @@ impl Command {
       // The key that has the plus on it: no Shift, as in every browser.
       ZoomIn => ("menu:zoom-in", "menu.zoomIn", Some("Cmd+=")),
       ZoomOut => ("menu:zoom-out", "menu.zoomOut", Some("Cmd+-")),
+      LookSystem => ("menu:look-system", "menu.appearanceSystem", None),
+      LookLight => ("menu:look-light", "menu.appearanceLight", None),
+      LookDark => ("menu:look-dark", "menu.appearanceDark", None),
       Back => ("menu:back", "menu.back", Some("Cmd+[")),
       Forward => ("menu:forward", "menu.forward", Some("Cmd+]")),
       Docs => ("menu:docs", "menu.docs", None),
@@ -56,6 +76,16 @@ impl Command {
 
   fn of(id: &str) -> Option<Command> {
     COMMANDS.into_iter().find(|c| c.spec().0 == id)
+  }
+
+  /// The look an Appearance item chooses (none inside: the system's); None for every other command.
+  fn look(self) -> Option<Option<Appearance>> {
+    match self {
+      LookSystem => Some(None),
+      LookLight => Some(Some(Appearance::Light)),
+      LookDark => Some(Some(Appearance::Dark)),
+      _ => None,
+    }
   }
 }
 
@@ -118,6 +148,14 @@ pub fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
       &PredefinedMenuItem::select_all(app, Some(&t.t("menu.selectAll")))?,
     ],
   )?;
+  // The saved look is not read yet (the menu is built before the app's setup): setup moves the tick.
+  let mut looks = Vec::new();
+  for c in [LookSystem, LookLight, LookDark] {
+    let (id, text, _) = c.spec();
+    looks.push((c.look().flatten(), CheckMenuItem::with_id(app, id, t.t(text), true, c == LookSystem, None::<&str>)?));
+  }
+  let appearance = Submenu::with_items(app, t.t("menu.appearance"), true, &[&looks[0].1, &looks[1].1, &looks[2].1])?;
+  let _ = LOOKS.set(looks);
   let view = Submenu::with_items(
     app,
     t.t("menu.view"),
@@ -128,6 +166,8 @@ pub fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
       &item(ActualSize)?,
       &item(ZoomIn)?,
       &item(ZoomOut)?,
+      &line()?,
+      &appearance,
       &line()?,
       &PredefinedMenuItem::fullscreen(app, Some(&t.t("menu.fullScreen")))?,
     ],
@@ -182,6 +222,7 @@ pub fn on_event(app: &AppHandle, event: MenuEvent) {
     ActualSize => window::zoom(app, 0),
     ZoomIn => window::zoom(app, 1),
     ZoomOut => window::zoom(app, -1),
+    LookSystem | LookLight | LookDark => window::set_appearance(app, command.look().flatten()),
     Reload | Back | Forward => {
       let Some(w) = window::focused_hub(app) else { return };
       let _ = match command {
@@ -227,7 +268,7 @@ mod tests {
   fn has_the_menus_texts_in_both_languages() {
     let (en, ru) = (Texts::for_locale(Some("en")), Texts::for_locale(Some("ru")));
     let system = [
-      "about", "services", "hide", "hideOthers", "showAll", "file", "closeWindow", "edit", "undo", "redo", "cut", "copy", "paste", "selectAll", "view", "fullScreen", "go",
+      "about", "services", "hide", "hideOthers", "showAll", "file", "closeWindow", "edit", "undo", "redo", "cut", "copy", "paste", "selectAll", "view", "appearance", "fullScreen", "go",
       "window", "minimize", "zoom", "bringAllToFront", "help",
     ];
     let keys = system.iter().map(|k| format!("menu.{k}")).chain(COMMANDS.into_iter().map(|c| c.spec().1.to_string()));
@@ -237,6 +278,16 @@ mod tests {
     }
     assert_eq!(en.f("menu.about", &[("name", "Piomio")]), "About Piomio");
     assert_eq!(ru.f("menu.quit", &[("name", "Piomio Test")]), "Выйти из Piomio Test");
+  }
+
+  #[test]
+  fn the_appearance_items_choose_a_look() {
+    assert_eq!(LookSystem.look(), Some(None));
+    assert_eq!(LookLight.look(), Some(Some(Appearance::Light)));
+    assert_eq!(LookDark.look(), Some(Some(Appearance::Dark)));
+    for c in COMMANDS.into_iter().filter(|c| ![LookSystem, LookLight, LookDark].contains(c)) {
+      assert_eq!(c.look(), None, "{c:?}");
+    }
   }
 
   #[test]

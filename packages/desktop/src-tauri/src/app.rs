@@ -199,6 +199,9 @@ pub fn setup(app: &mut tauri::App, args: Args) -> Result<(), Box<dyn std::error:
     updates: Default::default(),
     path_env,
   });
+  // The look chosen in the View menu, before any window opens.
+  #[cfg(target_os = "macos")]
+  crate::window::apply_appearance(&handle, settings.appearance);
   let state = handle.state::<AppState>();
   *state.tray.lock().unwrap() = Some(tray::build(&handle, &state.paths.flavor, settings.autostart, crate::update::enabled(&state))?);
   crate::update::start(&handle);
