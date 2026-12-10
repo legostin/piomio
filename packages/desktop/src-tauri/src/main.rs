@@ -12,6 +12,8 @@ mod flavor;
 mod gpucache;
 mod i18n;
 mod login;
+#[cfg(target_os = "macos")]
+mod menu;
 mod notify;
 #[cfg(target_os = "macos")]
 mod migration;
@@ -45,6 +47,9 @@ fn main() {
   // The hub's notifications on Windows and Linux (notify.rs); macOS has its own.
   #[cfg(not(target_os = "macos"))]
   let builder = builder.plugin(tauri_plugin_notification::init());
+  // The menu bar (menu.rs): macOS has one whatever window is in front; the windows elsewhere have none.
+  #[cfg(target_os = "macos")]
+  let builder = builder.menu(menu::build).on_menu_event(menu::on_event);
   builder
     .invoke_handler(tauri::generate_handler![
       commands::get_state,

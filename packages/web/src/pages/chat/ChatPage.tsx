@@ -33,6 +33,7 @@ export function ChatPage({ conversationId }: { conversationId?: string }) {
   if (!s || !id) return null;
   return (
     <ChatView
+      key={id}
       conversationId={id}
       bottom={archived ? undefined : <SetupGate conversationId={id} agentId={conv?.agentId} />}
       dock={archived ? <GroupArchivedBar group={archived} /> : undefined}

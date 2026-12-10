@@ -6,19 +6,22 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useLocation } from "wouter";
 import { ArrowUp, ChevronDown, ChevronRight, Plus, Workflow as WorkflowIcon } from "lucide-react";
 import type { Project } from "@piomio/shared";
-import { QUICK_WORKFLOW, type Workflow } from "@piomio/shared/workflows";
+import { QUICK_WORKFLOW, type ProjectStats, type ProjectStatsRow, type Workflow } from "@piomio/shared/workflows";
 import { api, errorText } from "../../../lib/api";
 import { useStore } from "../../../lib/store";
 import type { MenuAnchor } from "../../../lib/menu";
+import { formatUsd } from "../../../lib/spend";
 import { changedTrigger, triggerUrl } from "../../../lib/triggers";
+import { shortDuration } from "../../../lib/workflows";
 import { agents, ensureAgents, hubEvents, session } from "../../../state/app";
 import { openPanelItem } from "../../../state/panel";
 import { toast } from "../../../state/toast";
-import { startProjectTask } from "../../../state/workflows";
+import { projectStats, startProjectTask } from "../../../state/workflows";
 import { AgentAvatar } from "../../../components/AgentAvatar";
 import { ContextMenu, type MenuItem } from "../../../components/ContextMenu";
 import { Badge, Button, cx, Spinner, Toggle } from "../../../components/ui";
 import { typeInChat } from "../type-in-chat";
+import { kindName } from "./kinds";
 import { PipelineStrip } from "./Pipeline";
 import { t } from "../../../i18n";
 
@@ -289,6 +292,81 @@ export function RunsSection({ project }: { project: Project }) {
             </div>
           ))}
         </div>
+      )}
+    </section>
+  );
+}
+
+// ---------- how the work went: the done tasks in a line, and behind it who ran what and how it passed ----------
+
+/** "45s", "14m", "3h 20m": a span to the minute. */
+function span(ms: number): string {
+  const sec = Math.round(ms / 1000);
+  const min = Math.round(sec / 60);
+  return sec < 60 ? shortDuration(sec) : min < 60 ? `${min}m` : shortDuration(min * 60);
+}
+
+/**
+ * The project's memory of its work (GET /api/projects/:id/stats): nothing until a few tasks finished, then one quiet
+ * line that opens the rows. `ended`: the project's tasks that are over, so the numbers are read again when one ends.
+ */
+export function HistorySection({ project, ended }: { project: Project; ended: number }) {
+  const team = useStore(agents);
+  const [stats, setStats] = useState<ProjectStats>();
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    void projectStats(project.id).then(
+      (s) => alive && setStats(s),
+      () => {},
+    );
+    return () => {
+      alive = false;
+    };
+  }, [project.id, ended]);
+  if (!stats?.enough || stats.projectId !== project.id) return null;
+  const line = [
+    t("projects.history.tasks", { n: stats.tasks.done, days: stats.days }),
+    ...(stats.noRework !== undefined ? [t("projects.history.noRework", { pct: Math.round(stats.noRework * 100) })] : []),
+    ...(stats.cost ? [t("projects.history.aTask", { usd: formatUsd(stats.cost.medianUsd) })] : []),
+    ...(stats.time && stats.time.personMs >= 60_000 ? [t("projects.history.waited", { time: span(stats.time.personMs) })] : []),
+  ].join(" · ");
+  const more = (r: ProjectStatsRow) =>
+    [...(r.avgUsd !== undefined ? [t("projects.history.aRun", { usd: formatUsd(r.avgUsd) })] : []), ...(r.avgAttemptMs !== undefined ? [t("projects.history.anAttempt", { time: span(r.avgAttemptMs) })] : [])].join(" · ");
+  return (
+    <section>
+      <button
+        type="button"
+        aria-expanded={open}
+        disabled={!stats.rows.length}
+        onClick={() => setOpen((v) => !v)}
+        className="press flex min-h-7 w-full items-start gap-1.5 rounded-lg px-2 py-1 text-left text-[12.5px] leading-snug text-muted enabled:hover:text-fg"
+      >
+        {stats.rows.length > 0 && <ChevronRight className={cx("mt-0.5 size-3.5 shrink-0 transition-transform", open && "rotate-90")} />}
+        <span className="min-w-0">{line}</span>
+      </button>
+      {open && stats.rows.length > 0 && (
+        <>
+          <div className="mt-1.5 overflow-hidden rounded-xl border border-hairline bg-surface">
+            {stats.rows.map((r, i) => {
+              const who = team?.find((a) => a.id === r.agentId);
+              return (
+                <div key={`${r.kind} ${r.agentId} ${r.brain ?? ""} ${r.model ?? ""}`} className={cx("flex items-center gap-3 px-3.5 py-2.5", i > 0 && "border-t border-hairline")}>
+                  <AgentAvatar id={r.agentId} name={who?.name ?? r.agentName} avatar={who?.avatar} size={24} />
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-[13.5px] font-medium">{who?.name ?? r.agentName}</div>
+                    <div className="truncate text-[12px] text-muted">{[kindName(r.kind), r.brain, r.model].filter(Boolean).join(" · ")}</div>
+                  </div>
+                  <div className="shrink-0 text-right">
+                    <div className="text-[12.5px]">{t("projects.history.firstTry", { n: r.firstPass, runs: r.runs })}</div>
+                    {more(r) && <div className="text-[12px] text-muted max-sm:hidden">{more(r)}</div>}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+          <p className="mt-1.5 px-2 text-[12px] leading-relaxed text-muted">{t("projects.history.note")}</p>
+        </>
       )}
     </section>
   );

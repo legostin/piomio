@@ -1,5 +1,6 @@
 // The sidebar's tabs: the team (every agent with its one long-lived dialog), the group chats and the channels. A row
-// shows who said what last, whether someone is working right now and how much is unread; "Add agent" opens the
+// shows who said what last, whether someone is working right now, how much is unread and whether something there
+// waits for the person (an ink mark); "Add agent" opens the
 // new-agent form, "New group" the form for a chat with several agents, "New channel" the form for a channel.
 // The default agent sits large on top, the pinned under it; every agent, group chat and channel has a menu (right click,
 // a long press, "⋯"), and the archived ones wait behind "Archive · N" at the end of their tab. The always-on companion (Pio)
@@ -8,7 +9,7 @@
 
 import { useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { Link, useLocation } from "wouter";
-import { Archive, ArrowLeft, ChevronRight, Pin, Plus, Sparkles, Star, UsersRound } from "lucide-react";
+import { Archive, ArrowLeft, ChevronRight, Hourglass, Pin, Plus, Sparkles, Star, UsersRound } from "lucide-react";
 import type { AgentDef, GroupChat, TeamMember } from "@piomio/shared";
 import { useStore } from "../../lib/store";
 import { shortTime } from "../../lib/format";
@@ -23,6 +24,8 @@ import { desktopApp, desktopPio } from "../../lib/desktop";
 import { setSidebarTab, sidebarTab, type SidebarTab } from "../../state/prefs";
 import { AgentAvatar, AvatarPair } from "../../components/AgentAvatar";
 import { UnreadBadge } from "../../components/UnreadBadge";
+import { waitingByRow } from "../../lib/attention";
+import { useAttention } from "../../state/attention";
 import { menuAnchorFor, useLongPress } from "../../components/ContextMenu";
 import { cx, IconButton, Segmented, Spinner } from "../../components/ui";
 import { t } from "../../i18n";
@@ -99,6 +102,7 @@ function MemberRow({
   menu,
   onNavigate,
   lead,
+  waiting = 0,
   children,
 }: {
   agent: AgentDef;
@@ -107,6 +111,8 @@ function MemberRow({
   active: boolean;
   menu: AgentMenuApi;
   onNavigate?: () => void;
+  /** How many things of this agent's wait for the person. */
+  waiting?: number;
   /** The default agent: first in the list, with a star by its name. */
   lead?: boolean;
   /** The always-on companion beside the default agent (CompanionFace). */
@@ -134,6 +140,7 @@ function MemberRow({
           mark={lead ? <Star className="size-3 shrink-0 fill-muted/60 text-transparent" role="img" aria-label={t("team.defaultAgent")} /> : undefined}
           time={last ? shortTime(last.createdAt) : undefined}
           unread={unread}
+          waiting={waiting}
           running={running ? t("team.working") : undefined}
           preview={drop.over ? t("team.dropFile") : preview}
           draft={drop.over ? undefined : draft}
@@ -233,15 +240,26 @@ function rowClass(active: boolean): string {
   return cx("press group flex items-center gap-2.5 rounded-lg px-2 py-1.5", active ? "bg-row-active" : "hover:bg-row-hover");
 }
 
+/** Something in this row waits for the person: a small ink mark, apart from the amber of "unread" and the words of "working". */
+function WaitingMark({ n }: { n: number }) {
+  const label = t("attention.row", { n });
+  return (
+    <span className="candy animate-pop flex size-[17px] shrink-0 items-center justify-center rounded-full" role="img" title={label} aria-label={label}>
+      <Hourglass className="size-2.5" strokeWidth={2.6} />
+    </span>
+  );
+}
+
 /**
- * Name and time, then the last line (or what is happening now) and what is unread. In a row with a menu the time gives
- * way to the menu's button on hover (`menuOpen`: while the menu is open too).
+ * Name and time, then the last line (or what is happening now), what waits for the person and what is unread. In a
+ * row with a menu the time gives way to the menu's button on hover (`menuOpen`: while the menu is open too).
  */
 function RowText({
   title,
   mark,
   time,
   unread,
+  waiting = 0,
   running,
   preview,
   draft,
@@ -252,6 +270,7 @@ function RowText({
   mark?: React.ReactNode;
   time?: string;
   unread: number;
+  waiting?: number;
   running?: string;
   preview: string;
   /** Unsent text waiting in the chat: shown in place of the last line. */
@@ -290,13 +309,14 @@ function RowText({
         ) : (
           <span className={cx("min-w-0 flex-1 truncate text-[12px]", unread ? "text-fg" : "text-muted")}>{preview}</span>
         )}
-        {unread > 0 ? <UnreadBadge n={unread} /> : pinned && <Pin className="size-3 shrink-0 rotate-45 text-muted/70" aria-label={t("team.pinned")} />}
+        {waiting > 0 && <WaitingMark n={waiting} />}
+        {unread > 0 ? <UnreadBadge n={unread} /> : pinned && !waiting && <Pin className="size-3 shrink-0 rotate-45 text-muted/70" aria-label={t("team.pinned")} />}
       </span>
     </span>
   );
 }
 
-function GroupRow({ group, byId, active, menu, onNavigate }: { group: GroupChat; byId: Map<string, AgentDef>; active: boolean; menu: GroupMenuApi; onNavigate?: () => void }) {
+function GroupRow({ group, byId, active, menu, onNavigate, waiting = 0 }: { group: GroupChat; byId: Map<string, AgentDef>; active: boolean; menu: GroupMenuApi; onNavigate?: () => void; waiting?: number }) {
   const members = group.members.map((id) => byId.get(id) ?? { id, name: id, avatar: undefined });
   const name = (id: string | undefined) => (id ? (byId.get(id)?.name ?? id) : "");
   const last = group.lastMessage;
@@ -332,6 +352,7 @@ function GroupRow({ group, byId, active, menu, onNavigate }: { group: GroupChat;
           title={group.title}
           time={last ? shortTime(last.createdAt) : undefined}
           unread={group.unread}
+          waiting={waiting}
           running={group.running ? (speaker ? t("group.speaking", { name: name(speaker) }) : t("team.working")) : undefined}
           preview={drop.over ? t("team.dropFile") : preview}
           draft={drop.over ? undefined : draft}
@@ -410,6 +431,9 @@ export function TeamList({
     ensureFeeds();
   }, []);
   const byId = useMemo(() => new Map((agentList ?? []).map((a) => [a.id, a])), [agentList]);
+  const waitingItems = useAttention();
+  // What waits for the person, by the row it belongs to.
+  const waits = useMemo(() => waitingByRow(waitingItems ?? [], new Set((groupList ?? []).map((g) => g.conversationId))), [waitingItems, groupList]);
   const groupRows = useMemo(() => groupOrder((groupList ?? []).filter((g) => !g.archived)), [groupList]);
   const archivedGroups = useMemo(() => groupOrder((groupList ?? []).filter((g) => g.archived)), [groupList]);
   const archived = useMemo(() => (agentList ?? []).filter((a) => a.archived).sort((a, b) => a.name.localeCompare(b.name)), [agentList]);
@@ -479,7 +503,7 @@ export function TeamList({
               </div>
             )}
             {lead && (
-              <MemberRow agent={lead.agent} member={lead.member} href="/" active={lead.agent.id === activeAgentId} menu={menu} onNavigate={onNavigate} lead>
+              <MemberRow agent={lead.agent} member={lead.member} href="/" active={lead.agent.id === activeAgentId} menu={menu} onNavigate={onNavigate} waiting={waits.agents.get(lead.agent.id)} lead>
                 {companion && (
                   <CompanionFace agent={companion.agent} member={companion.member} active={companion.agent.id === activeAgentId} onSurface={lead.agent.id === activeAgentId} menu={menu} onNavigate={onNavigate} />
                 )}
@@ -489,7 +513,7 @@ export function TeamList({
               <WaitingPluginRow key={p.id} name={p.name} onAsk={() => void ask(p.name)} />
             ))}
             {rest.map(({ agent, member }) => (
-              <MemberRow key={agent.id} agent={agent} member={member} href={agentPath(agent.id, s?.defaultAgent)} active={agent.id === activeAgentId} menu={menu} onNavigate={onNavigate} />
+              <MemberRow key={agent.id} agent={agent} member={member} href={agentPath(agent.id, s?.defaultAgent)} active={agent.id === activeAgentId} menu={menu} onNavigate={onNavigate} waiting={waits.agents.get(agent.id)} />
             ))}
             {agentList && addRow(t("team.add"), <Plus className="size-4" />, add)}
             {archived.length > 0 && <ArchiveRow n={archived.length} onOpen={() => setArchiveOpen(true)} />}
@@ -507,7 +531,7 @@ export function TeamList({
         {tab === "groups" && !groupArchiveOpen && (
           <>
             {groupRows.map((g) => (
-              <GroupRow key={g.conversationId} group={g} byId={byId} active={g.conversationId === activeConversationId} menu={groupMenu} onNavigate={onNavigate} />
+              <GroupRow key={g.conversationId} group={g} byId={byId} active={g.conversationId === activeConversationId} menu={groupMenu} onNavigate={onNavigate} waiting={waits.groups.get(g.conversationId)} />
             ))}
             {canGroup ? addRow(t("team.newGroup"), <UsersRound className="size-4" />, () => setCreating(true)) : agentList && <p className="px-3 pt-2 text-xs leading-relaxed text-muted">{t("team.groupsNeedTwo")}</p>}
             {archivedGroups.length > 0 && <ArchiveRow n={archivedGroups.length} onOpen={() => setGroupArchiveOpen(true)} />}
@@ -517,7 +541,7 @@ export function TeamList({
           <>
             <ArchiveHeader onBack={() => setGroupArchiveOpen(false)} />
             {archivedGroups.map((g) => (
-              <GroupRow key={g.conversationId} group={g} byId={byId} active={g.conversationId === activeConversationId} menu={groupMenu} onNavigate={onNavigate} />
+              <GroupRow key={g.conversationId} group={g} byId={byId} active={g.conversationId === activeConversationId} menu={groupMenu} onNavigate={onNavigate} waiting={waits.groups.get(g.conversationId)} />
             ))}
             <p className="px-3 pt-2 text-xs leading-relaxed text-muted">{t("team.groupsArchiveHint")}</p>
           </>

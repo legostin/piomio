@@ -12,7 +12,10 @@ import { errorText } from "../../lib/api";
 import { agents, conversations, ensureAgents, groups, loadMessages, loadOlder, showingDialog, team, updateConversation, useConversationMessages } from "../../state/app";
 import { newSince, unreadOf, unreadStart } from "../../lib/unread-line";
 import { showDetails } from "../../state/prefs";
-import { messageJumps } from "../../state/reply-navigation";
+import { jumpToMessage, messageJumps } from "../../state/reply-navigation";
+import { showChat } from "../../state/chat-on-screen";
+import { messageInSearch, searchWithoutMessage } from "../../lib/attention";
+import { useLocation, useSearch } from "wouter";
 import { toast } from "../../state/toast";
 import { addFiles } from "../../state/attachments";
 import { Button, cx, EmptyState, ErrorNote, IconButton, Input, Spinner } from "../../components/ui";
@@ -125,6 +128,7 @@ export function ChatView({
   const prevHeight = useRef<number | null>(null);
   const content = useRef<HTMLDivElement>(null);
   const lastId = useRef<string | undefined>(undefined);
+  const firstId = useRef<string | undefined>(undefined);
   const lastTop = useRef(0);
   const [showDown, setShowDown] = useState(false);
   // What the person has not seen yet: `seen` is the last message that was on screen at the bottom ("" before all of
@@ -162,6 +166,23 @@ export function ChatView({
     ensureAgents();
   }, [conversationId]);
   useEffect(() => showingDialog(conversationId), [conversationId]);
+  useEffect(() => showChat({ conversationId }), [conversationId]);
+
+  // A found message's address ("?m=<id>", the search): once the chat's latest page is in, the message comes into view
+  // and lights up once if it is on that page, and the address is the chat's own again either way.
+  const [path, navigate] = useLocation();
+  const search = useSearch();
+  const wanted = messageInSearch(search);
+  const settled = conv.loaded && !conv.loading;
+  useEffect(() => {
+    if (!wanted || !settled) return;
+    // A found message may be far up: the history is paged back to it (as a reply's quote does).
+    void jumpToMessage(conversationId, wanted).then((found) => {
+      if (!found) toast(t("message.originalUnavailable"), "info");
+    });
+    const rest = searchWithoutMessage(search);
+    navigate(rest ? `${path}?${rest}` : path, { replace: true });
+  }, [wanted, settled, conversationId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => messageJumps.on((event) => {
     if (event.conversationId !== conversationId) return;
@@ -178,10 +199,14 @@ export function ChatView({
     const last = conv.messages[conv.messages.length - 1];
     if (!jumping.current && last && lastId.current !== undefined && last.id !== lastId.current && last.role === "user") stick.current = true;
     lastId.current = last?.id;
-    if (prevHeight.current !== null) {
+    // Older messages keep the place only once they are in: a reply streaming meanwhile changes the list too.
+    const first = conv.messages[0]?.id;
+    const prepended = first !== firstId.current;
+    firstId.current = first;
+    if (prevHeight.current !== null && prepended) {
       el.scrollTop += el.scrollHeight - prevHeight.current;
       prevHeight.current = null;
-    } else if (stick.current) el.scrollTop = el.scrollHeight;
+    } else if (prevHeight.current === null && stick.current) el.scrollTop = el.scrollHeight;
   }, [conv.messages]);
 
   // Content that grows after it rendered (plugin cards, images) and a list that shrinks (the phone's keyboard) keep
@@ -353,7 +378,7 @@ export function ChatView({
               </Button>
             </div>
           )}
-          {conv.error && <ErrorNote onRetry={() => void loadMessages(conversationId, true)}>{conv.error}</ErrorNote>}
+          {conv.error && !conv.messages.length && <ErrorNote onRetry={() => void loadMessages(conversationId, true)}>{conv.error}</ErrorNote>}
           {!conv.loaded && conv.loading && (
             <div className="flex justify-center py-10">
               <Spinner />
@@ -426,7 +451,8 @@ export function ChatView({
             aria-label={fresh > 0 ? t("chat.toLatestNew", { n: fresh }) : t("chat.scrollDown")}
             title={fresh > 0 ? t("chat.toLatestNew", { n: fresh }) : t("chat.scrollDown")}
             className={cx(
-              "glass press animate-pop sticky bottom-3 left-full mr-4 ml-auto flex h-9 min-w-9 items-center justify-center gap-1.5 rounded-full border border-hairline shadow-pop hover:text-fg",
+              // Above the floating "waiting" card when it stands in this corner (components/AttentionDock.tsx).
+              "glass press animate-pop sticky bottom-[calc(0.75rem+var(--owl-dock,0px))] left-full mr-4 ml-auto flex h-9 min-w-9 items-center justify-center gap-1.5 rounded-full border border-hairline shadow-pop hover:text-fg",
               fresh > 0 ? "px-3 text-fg" : "text-muted",
             )}
           >
@@ -439,6 +465,12 @@ export function ChatView({
       <div ref={composerArea} className="chat-dock relative shrink-0 px-3 pb-3 sm:px-6">
         <div className="pointer-events-none absolute inset-x-0 -top-6 h-6 bg-gradient-to-b from-transparent to-bg" aria-hidden />
         <div className="mx-auto w-full max-w-3xl">
+          {/* With messages on screen the view sits at the latest one: the error is said there, not above the history. */}
+          {conv.error && conv.messages.length > 0 && (
+            <div className="mb-2">
+              <ErrorNote onRetry={() => void loadMessages(conversationId, true)}>{conv.error}</ErrorNote>
+            </div>
+          )}
           {dock ?? <Composer key={conversationId} conversationId={conversationId} placeholder={placeholder} />}
         </div>
       </div>

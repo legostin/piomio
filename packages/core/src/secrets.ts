@@ -146,6 +146,13 @@ export class SecretIntake {
     );
   }
 
+  /** Every request still open in a chat and made after `since` (an older one was left behind, not waited for). */
+  open(since: string): SecretRequest[] {
+    return (this.d.db.prepare("select * from secret_requests where conversation_id is not null and status = 'pending' and created_at > ? order by created_at").all(since) as any[]).map((r) =>
+      this.fromRow(r),
+    );
+  }
+
   /** Store the value for a request (a login's username and password). `waited` tells whether a tool call was still waiting for it. */
   fulfil(id: string, value: string | { username?: string; password?: string }, actor: string): { request: SecretRequest; waited: boolean } {
     const req = this.get(id);

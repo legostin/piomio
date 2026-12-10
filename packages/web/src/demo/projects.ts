@@ -4,7 +4,7 @@
 // the chapters' lists stay as they are.
 
 import type { Conversation, Message, Project, ProjectSession, Task } from "@piomio/shared";
-import type { JobRun, Workflow, WorkflowRun } from "@piomio/shared/workflows";
+import type { JobRun, ProjectStats, Workflow, WorkflowRun } from "@piomio/shared/workflows";
 import type { Content, Line } from "./content/types";
 import { HOUR, iso, message, MIN } from "./world";
 
@@ -301,4 +301,33 @@ export function sessionsOf(p: DemoProjects): ProjectSession[] {
       const title = t.flow?.stages[t.flow.at]?.id;
       return { id: t.id, projectId: t.projectId!, title: t.title, status: t.status, brain: "claude-code", ...(title && status ? { stage: { title, status } } : {}) };
     });
+}
+
+/**
+ * How the shop's work went this month, as GET /api/projects/:id/stats answers it: the month behind the tasks on the
+ * page (most of its finished tasks are not in the demo's list). `agentName`: the team's names in the visitor's language.
+ */
+export function statsOf(p: DemoProjects, agentName: (id: string) => string): ProjectStats {
+  const open = p.tasks.filter((t) => t.kind !== "stage" && !["done", "failed", "cancelled"].includes(t.status)).length;
+  return {
+    projectId: p.project.id,
+    days: 30,
+    since: iso(30 * 24 * HOUR),
+    tasks: { done: 17, failed: 1, cancelled: 1, atWork: open },
+    finished: 18,
+    enough: true,
+    medianMs: 38 * MIN,
+    avgRounds: 0.35,
+    noRework: 0.7059,
+    cost: { totalUsd: 19.4, medianUsd: 1.1, tasks: 17 },
+    time: { workMs: 11 * HOUR + 40 * MIN, personMs: 3 * HOUR + 20 * MIN, aheadMs: 50 * MIN, tasks: 18 },
+    decisions: { confirmed: 6, changed: 1 },
+    rows: [
+      { kind: "code", agentId: "leo", agentName: agentName("leo"), brain: "claude-code", model: "opus", runs: 18, firstPass: 13, share: 0.7222, avgUsd: 0.84, avgAttemptMs: 14 * MIN },
+      { kind: "review", agentId: "ada", agentName: agentName("ada"), brain: "codex", runs: 17, firstPass: 12, share: 0.7059, avgUsd: 0.27, avgAttemptMs: 4 * MIN },
+      { kind: "agent", agentId: "pio", agentName: agentName("pio"), brain: "claude-code", model: "sonnet", runs: 16, firstPass: 16, share: 1, avgUsd: 0.05, avgAttemptMs: 3 * MIN },
+    ],
+    // For agents (project_info, project_stats): nobody reads it in the demo.
+    advice: "",
+  };
 }

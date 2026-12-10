@@ -62,6 +62,7 @@ import { runSkillScript } from "./skill-scripts.ts";
 import type { Habits } from "./habits/index.ts";
 import type { Projects } from "./projects/index.ts";
 import { pipelineLine, SHIP_CARD, WorkflowEngine } from "./projects/workflow.ts";
+import { TaskBudgets } from "./projects/budget.ts";
 import { readSkillScript } from "./taught-skills.ts";
 import { SCRIPT_BRAIN, SCRIPT_RUN_MARK, scriptHandover, scriptMissing, scriptNoteIn, scriptStarted, scriptValue, scriptWaiting, scriptWords } from "./script-runs.ts";
 
@@ -232,6 +233,8 @@ export interface TurnResult {
   messageId?: string;
   /** Channels whose messages joined the turn: they get the reply too. */
   channels?: string[];
+  /** It did not start: its project task is over its budget, and the turn is kept for the person's go (projects/budget.ts). */
+  overBudget?: boolean;
 }
 
 /** A turn streaming in a conversation: more input can join it. */
@@ -332,7 +335,7 @@ export class SessionRunner {
   private queues = new Map<string, Promise<unknown>>();
   private activeTurns = new Map<string, ActiveTurn>();
   /** By conversation: the question a brain's CLI put to the person and waits on (askPerson). */
-  private questions = new Map<string, { messageId?: string; options: string[]; settle: (a: PersonAnswer | Unanswered) => void; done: Promise<void> }>();
+  private questions = new Map<string, { messageId?: string; text: string; askedAt: string; options: string[]; settle: (a: PersonAnswer | Unanswered) => void; done: Promise<void> }>();
   private voiceContext = new Map<string, string>();
   private runningTasks = new Set<string>();
   private brainLoad = new Map<string, number>();
@@ -391,6 +394,8 @@ export class SessionRunner {
 
   /** Project tasks' workflows (projects/workflow.ts): the stages after and around a task's own turns. */
   readonly flows: WorkflowEngine;
+  /** What project tasks may spend, and their stop at that cap (projects/budget.ts). */
+  readonly budget: TaskBudgets;
 
   constructor(deps: RunnerDeps) {
     this.d = deps;
@@ -428,6 +433,25 @@ export class SessionRunner {
       spent: (conversationId, since) => conversationSpend(this.d.store.db, conversationId, since),
       tainted: (task) => this.flowTainted(task),
     });
+    // The engine's own queue for a task's flow (private there): what the budget and the overlaps write goes through it too.
+    const flowLock = <T,>(id: string, fn: () => T): Promise<T> => (this.flows as unknown as { locked<R>(id: string, fn: () => R): Promise<R> }).locked(id, fn);
+    this.budget = new TaskBudgets({
+      store: deps.store,
+      audit: deps.audit,
+      project: (id) => deps.projects?.()?.get(id),
+      lock: flowLock,
+      codeEnded: (id, r) => this.flows.codeTurnEnded(id, r),
+      stageEnded: (id, r) => this.flows.stageTaskEnded(id, r),
+      startTurn: (task, prompt, opts) => this.keptTurn(task, prompt, opts as TurnOpts | undefined),
+      requeue: (id) => {
+        const now = this.d.store.getTask(id);
+        if (now?.status !== "running" || this.flows.owns(now) || !now.flow || now.flow.at >= now.flow.stages.length || this.isRunning(now.conversationId) || this.runningTasks.has(id)) return;
+        this.d.store.updateTask(id, { status: "queued" });
+        setImmediate(() => this.scheduleTasks());
+      },
+      notify: (task, question) => void this.d.notifier.notify({ level: "notify", title: t("workflow.stoppedTitle", { title: task.title }), body: question, agentId: task.agentId, taskId: task.id }).catch(() => {}),
+    });
+    deps.projects?.()?.overlap.attach({ store: deps.store, lock: flowLock, steer: (task, text) => this.steerInto(task.conversationId, text) });
     this.rules = new WorkRules(deps.settings, () => deps.bus.emit("settings.updated", { keys: ["workRules"] }));
     deps.approvals.onDeferredApproved = (a) => this.onDeferredApproved(a);
     deps.approvals.onBlockedAllowed = (a) => this.onBlockedAllowed(a);
@@ -454,6 +478,7 @@ export class SessionRunner {
     this.flows.resume();
     this.timer = setInterval(() => {
       this.scheduleTasks();
+      this.d.projects?.()?.overlap.sweep();
       this.tidyErrands();
       const s = this.d.settings.get();
       const { remind } = this.d.approvals.sweep(s.approvalExpireHours);
@@ -915,19 +940,38 @@ export class SessionRunner {
     timer.unref?.();
     const entry = {
       messageId: this.streamingMessage.get(conversationId),
+      text,
+      askedAt: nowIso(),
       options,
       settle: (r: PersonAnswer | Unanswered) => {
         clearTimeout(timer);
         if (this.questions.get(conversationId) === entry) this.questions.delete(conversationId);
         settle(r);
+        this.d.bus.emit("attention.touched", {});
       },
       done: result.then(() => {}),
     };
     this.questions.set(conversationId, entry);
+    this.d.bus.emit("attention.touched", {});
     // The channels (the phone) get the question now: the reply itself goes there only when the turn ends.
     const conv = this.d.store.getConversation(conversationId);
     if (conv && conv.kind !== "group" && !a.quiet) void this.deliver(conv, [text, ...options.map((o) => `• ${o}`)].join("\n"), { replyChannel: a.replyChannel }, undefined, a.row).catch(() => {});
     return result;
+  }
+
+  /** The questions turns are held on right now (askPerson), for the list of what waits for the person (attention.ts). */
+  heldQuestions(): Array<{ conversationId: string; messageId?: string; text: string; askedAt: string; options: string[] }> {
+    return [...this.questions].map(([conversationId, q]) => ({ conversationId, ...(q.messageId ? { messageId: q.messageId } : {}), text: q.text, askedAt: q.askedAt, options: q.options }));
+  }
+
+  /** A task's open question is the person's to answer, not its starter's (task_ask goes to whoever started the task). */
+  asksPerson(task: Pick<Task, "id" | "question" | "kind">): boolean {
+    return !!task.question && (task.kind === "goal" || !this.starterAsked.has(task.id));
+  }
+
+  /** The dialog a task was started from, through its parent tasks: where the person hears of it. */
+  dialogOf(taskId: string | undefined): Conversation | undefined {
+    return this.starterDialog(taskId);
   }
 
   /** What the brain passed to one of its own tools in the reply being written: its CLI may hand the hub less of it. */
@@ -1231,6 +1275,19 @@ export class SessionRunner {
       if (!now || now.status === "cancelled" || this.stopped) return;
       this.d.store.updateTask(now.id, { status: "running", resumeAt: undefined, error: undefined });
       const r = await this.runTurn(conv, text, { task: now });
+      await this.afterTaskTurn(now.id, r);
+    });
+  }
+
+  /** A turn a project task's budget kept from starting runs now (the person said go on), after whatever runs in its conversation. */
+  private keptTurn(task: Task, prompt: string, opts: TurnOpts = {}): void {
+    const conv = this.d.store.getConversation(task.conversationId);
+    if (!conv) return;
+    void this.enqueue(conv.id, async () => {
+      const now = this.d.store.getTask(task.id);
+      if (!now || now.status === "cancelled" || this.stopped) return;
+      this.d.store.updateTask(now.id, { status: "running", resumeAt: undefined, error: undefined });
+      const r = await this.runTurn(conv, prompt, { ...opts, task: now });
       await this.afterTaskTurn(now.id, r);
     });
   }
@@ -1789,6 +1846,10 @@ export class SessionRunner {
       this.added.delete(taskId);
       return;
     }
+    // Over its budget, the turn did not start: it is kept, and the task waits for the person (projects/budget.ts).
+    if (r.overBudget) return;
+    // What its turn changed in its worktree: which of the project's other tasks change the same files (projects/overlap.ts).
+    if (cur.projectId) void this.d.projects?.()?.overlap.touch(cur.id, { force: true });
     // A goal the person paused stays paused, also when the pause cut its turn off.
     if (cur.kind === "goal" && cur.status === "paused" && !cur.resumeAt) return;
     if (r.limited) {
@@ -1840,6 +1901,8 @@ export class SessionRunner {
       this.d.store.updateTask(cur.id, { status: "waiting_approval", result: r.text });
       return;
     }
+    // Over its budget: the turn's end is kept from the workflow (nothing new starts from it) until the person says go on.
+    if (cur.projectId && (await this.budget.holdEnd(cur, r))) return;
     if (cur.question) {
       this.d.store.updateTask(cur.id, { status: "waiting_input", result: r.text || cur.result, error: undefined });
       return;
@@ -1915,6 +1978,12 @@ export class SessionRunner {
    * take a finished task up again, a cancelled one too (an agent starts a new task instead), and its starter hears.
    */
   async wakeTask(task: Task, text: string, opts: Pick<TurnOpts, "replyChannel" | "quote" | "attachments" | "speech" | "taint" | "fromUser" | "inputMessageIds"> = {}): Promise<"steered" | "queued" | "started" | "cancelled"> {
+    // The task waits on its budget: the person's words are their answer. A plain yes or no is all of it; anything else
+    // is a yes too, and their words go on to the task as ever.
+    if (opts.fromUser && task.projectId && this.budget.paused(task) && (await this.budget.answer(task, opts.quote ?? text)) !== "more") {
+      for (const id of opts.inputMessageIds ?? []) this.inputStatus(id, "steered");
+      return "started";
+    }
     const cur = this.d.store.getTask(task.id) ?? task;
     const words = truncate((opts.quote ?? text).trim(), ADDED_CHARS);
     // The person writing to a task stopped on a red stage (or at a gate): back to rework with their words.
@@ -3199,6 +3268,11 @@ export class SessionRunner {
   async runTurn(conv: Conversation, prompt: string, opts: TurnOpts): Promise<TurnResult> {
     // A group chat in the archive sleeps: what comes back to it later (a task's report, an answered card) wakes nobody.
     if (conv.kind === "group" && this.d.groupArchived?.(conv.id)) return { text: "", awaitingApproval: false };
+    // A project task over its budget starts no turn: it is kept until the person says go on (projects/budget.ts).
+    if (opts.task?.projectId && (await this.budget.holdTurn(opts.task, prompt, { opts }))) return { text: "", awaitingApproval: false, overBudget: true };
+    // The project's other tasks that change the same files, if its agent has not read of them yet (projects/overlap.ts).
+    const shared = opts.task?.projectId ? await this.d.projects?.()?.overlap.said(opts.task) : undefined;
+    if (shared) prompt = `${prompt}\n\n${shared}`;
     for (const id of opts.inputMessageIds ?? []) this.inputStatus(id, "started", true);
     this.setTurning(conv.id, 1);
     let failed = true;
@@ -3874,6 +3948,8 @@ export class SessionRunner {
           } catch (err: any) {
             console.warn(`[spend] not recorded: ${err?.message ?? err}`);
           }
+          // A project task near its budget: its chat gets a line, once (projects/budget.ts).
+          if (task?.projectId) this.budget.recorded(task);
           break;
         case "context":
           context = e.tokens;

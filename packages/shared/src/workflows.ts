@@ -111,9 +111,122 @@ export interface JobRun {
   approvalId?: string;
   /** What the node spent (its brain's turns; a code node's across rounds). */
   cost?: { usd?: number; tokens?: number };
+  /** Started before its stage's turn came, while a gate before it waited for the person (run ahead): its result counts once the flow gets there. */
+  ahead?: boolean;
   /** code: turns of an earlier attempt still to end (a rework came while one ran); their ends do not count. */
   staleTurns?: number;
 }
+
+/**
+ * A choice the coder left to the person without stopping: it named its own pick and went on with it. The same answer
+ * confirms what is already done; another one sends the work back from the checkpoint. Open decisions hold the flow at
+ * its boundary (before a ship node, and before the task ends).
+ */
+export interface FlowDecision {
+  /** "d1", "d2"…, unique in the run. */
+  id: string;
+  question: string;
+  /** Short answers to pick from (2–4); the person may also write their own. */
+  options?: string[];
+  /** What the work goes on with. */
+  assume: string;
+  /** Why this pick, in a line. */
+  why?: string;
+  /** The stage it was asked in. */
+  stage: string;
+  askedAt: ISODate;
+  /** The worktree's commit(s) when it was asked: what another answer is reworked from. */
+  checkpoint?: string;
+  answer?: string;
+  answeredAt?: ISODate;
+  /** "confirmed": the answer is the assumption; "changed": another answer, the work went back. Unset: still open. */
+  outcome?: "confirmed" | "changed";
+}
+
+/** How many decisions a task may have open: past it the coder decides itself or waits. */
+export const MAX_OPEN_DECISIONS = 8;
+
+/**
+ * What done means for a task, one checkable line, and how it was shown to hold. The hub runs a proof's `command`
+ * itself in the task's worktree ("checked" or "failed" by its exit code) and again at the commit that is about to be
+ * delivered; a proof without a command is the coder's word ("claimed"), shown as such.
+ */
+export interface FlowCriterion {
+  /** c1, c2, … in the order given. */
+  id: string;
+  text: string;
+  proof?: FlowProof;
+  /** The person let it go without proof. */
+  waived?: boolean;
+}
+
+export interface FlowProof {
+  kind: "checked" | "failed" | "claimed";
+  /** What was done to show it, one line. */
+  how: string;
+  /** The command the hub ran (a project's named command, or a shell line). */
+  command?: string;
+  code?: number;
+  /** The end of what the command printed. */
+  output?: string;
+  at: string;
+}
+
+export const MAX_CRITERIA = 8;
+
+/** Criteria that still stand between the work and its delivery: no proof yet, or a check that failed. */
+export function unproven(f: Pick<WorkflowRun, "criteria">): FlowCriterion[] {
+  return (f.criteria ?? []).filter((c) => !c.waived && (!c.proof || c.proof.kind === "failed"));
+}
+
+/** The lines a task is given as its criteria: trimmed, without doubles, at most MAX_CRITERIA. */
+export function cleanCriteria(v: unknown): FlowCriterion[] {
+  if (!Array.isArray(v)) return [];
+  const seen = new Set<string>();
+  const out: FlowCriterion[] = [];
+  for (const x of v) {
+    const text = typeof x === "string" ? x.trim().replace(/\s+/g, " ").slice(0, 300) : "";
+    if (!text || seen.has(text.toLowerCase())) continue;
+    seen.add(text.toLowerCase());
+    out.push({ id: `c${out.length + 1}`, text });
+    if (out.length >= MAX_CRITERIA) break;
+  }
+  return out;
+}
+
+/** A run's decisions that still wait for the person's word. */
+export const openDecisions = (f: Pick<WorkflowRun, "decisions"> | undefined): FlowDecision[] => (f?.decisions ?? []).filter((d) => !d.outcome);
+
+/** Whether an answer is the assumption: the same words, whatever their case and spacing. */
+export function sameAnswer(a: string, b: string): boolean {
+  const norm = (x: string) => x.trim().replace(/\s+/g, " ").replace(/[.!…]+$/, "").toLocaleLowerCase();
+  return norm(a) === norm(b);
+}
+
+/**
+ * Where a task's time went (milliseconds): at work, waiting for the person, and at work while something waited for
+ * them (an open decision, stages run ahead of a gate): the wait the person did not cause.
+ */
+export interface FlowLedger {
+  workMs: number;
+  personMs: number;
+  aheadMs: number;
+  /** What it is doing since `since`: counted at the next change. */
+  state?: "work" | "person";
+  since?: ISODate;
+  /** Something waits for the person while it works. */
+  open?: boolean;
+}
+
+/**
+ * How far a project's tasks go without waiting for the person:
+ * - "off": every question stops the task, and nothing runs before its stage's turn;
+ * - "checks" (default): the coder may ask with an assumption and go on; behind a waiting gate, scripts (run nodes) run ahead;
+ * - "all": reviews and read-only agents run ahead of a gate too (they spend tokens that a "send back" wastes).
+ */
+export type AheadMode = "off" | "checks" | "all";
+export const AHEAD_MODES: AheadMode[] = ["off", "checks", "all"];
+export const aheadOf = (p: { meta?: Pick<ProjectMeta, "ahead"> } | undefined): AheadMode => p?.meta?.ahead ?? "checks";
 
 /** A task's way through its workflow. */
 export interface WorkflowRun {
@@ -145,6 +258,61 @@ export interface WorkflowRun {
   prs?: Record<string, { number: number; url: string }>;
   /** A multi-repository task's repositories ship has merged so far (a retry merges only the rest). */
   merged?: string[];
+  /** Choices the coder left to the person and went on (FlowDecision), oldest first. */
+  decisions?: FlowDecision[];
+  /** The current stage passed, and the flow holds at its boundary until the open decisions have the person's word. */
+  held?: boolean;
+  /** What done means for this task, with the proof of each (see FlowCriterion). */
+  criteria?: FlowCriterion[];
+  /** The coder was reminded once to show the proofs it had not. */
+  proofAsked?: boolean;
+  /** The hub is running the criteria's checks again before delivery; `proved`: it did, at the work as it stands. */
+  proving?: boolean;
+  proved?: boolean;
+  ledger?: FlowLedger;
+  /** What the task may spend, and its stop at that cap (core/src/projects/budget.ts). */
+  budget?: TaskBudget;
+  /** The project's other open tasks that change the same files now (core/src/projects/overlap.ts). */
+  overlap?: FlowOverlap[];
+}
+
+/**
+ * A project task's budget: API-price dollars over its own conversation and its stage tasks. At the cap the task stops
+ * at its next safe point (the turn that runs may end; nothing new starts) and waits for the person: continue, or stop.
+ */
+export interface TaskBudget {
+  /** The task's own cap (project_task_create's budgetUsd). Unset: the project's meta.budget.taskUsd. */
+  usd?: number;
+  /** What the person added on top, in all. */
+  extended?: number;
+  /** The task stopped at its cap and waits for the person's word. Tells this wait from any other. */
+  paused?: true;
+  /** While paused: what it had spent, the cap it reached, and what "continue" adds. */
+  spent?: number;
+  cap?: number;
+  step?: number;
+  /** While paused: the question it put on the task. */
+  asked?: string;
+  /** While paused: the person said stop. It stays so until they continue, finish or cancel it. */
+  declined?: true;
+  /** The cap whose 80% line is in the task's chat already. */
+  warned?: number;
+  /** While paused: what waits for "continue", in order. */
+  kept?: BudgetKept[];
+}
+
+/**
+ * What a task waiting on its budget keeps back: a turn that ended (the engine has not heard: nothing new started from
+ * it), or a turn that did not start. `task`: the task itself, or one of its stage tasks.
+ */
+export type BudgetKept = { end: "code" | "stage"; task: string; text: string; answer?: string; error?: string } | { turn: string; prompt: string };
+
+/** Another open task of the project that changes the same files. `told`: the task's agent has read so. */
+export interface FlowOverlap {
+  taskId: string;
+  /** Relative to the project's folder (a repository's path first in a project of many), sorted. */
+  files: string[];
+  told?: true;
 }
 
 /** Where a repository's pull requests and CI live. */
@@ -193,8 +361,12 @@ export interface ProjectMeta {
    */
   forgeToken?: string;
   stack?: string[];
+  /** How far tasks go without waiting for the person (default "checks"): see AheadMode. */
+  ahead?: AheadMode;
   links?: { label: string; url: string }[];
   notes?: Record<string, string>;
+  /** What one task of the project may spend, in API-price dollars (TaskBudget); a task's own cap goes before it. */
+  budget?: { taskUsd?: number };
 }
 
 export interface WorkflowProblem {
@@ -330,4 +502,64 @@ export function findNode(stages: WorkflowStage[], id: string): { stage: number; 
     if (node) return { stage: i, node };
   }
   return undefined;
+}
+
+// ---------- how a project's work went (core/src/projects/stats.ts) ----------
+
+/** Finished tasks a project needs before its numbers say anything: below it there is no advice. */
+export const PROJECT_STATS_MIN_TASKS = 3;
+/** The days looked back at by default, and at most. */
+export const PROJECT_STATS_DAYS = 30;
+export const PROJECT_STATS_MAX_DAYS = 365;
+
+/** Who ran one kind of node in a project's finished tasks, and how it went. */
+export interface ProjectStatsRow {
+  kind: "code" | "review" | "agent";
+  /** The agent that ran it: the task's own for code, the node task's for review and agent nodes. */
+  agentId: string;
+  agentName: string;
+  /**
+   * The brain and model its turns really ran on (the spend rows of the run's conversation), when all of them had the
+   * same; unset when they differ or no row is left (spend rows are kept 90 days): such runs are a row by agent alone.
+   */
+  brain?: string;
+  model?: string;
+  /** A run: the node in one finished task, all its attempts. */
+  runs: number;
+  /** Runs that passed at their first attempt: code never sent back or retried, a review that approved at its first look. */
+  firstPass: number;
+  /** firstPass / runs, 0–1. */
+  share: number;
+  /** Dollars a run (all its attempts) at API prices, over the runs whose cost is known. */
+  avgUsd?: number;
+  /** How long an attempt took, over each run's latest attempt (earlier attempts' times are not kept). */
+  avgAttemptMs?: number;
+}
+
+/** How a project's work went over the last `days` (GET /api/projects/:id/stats, project_stats). */
+export interface ProjectStats {
+  projectId: string;
+  days: number;
+  since: ISODate;
+  /** Done, failed and cancelled: those that ended since `since`; at work: every task not ended yet. */
+  tasks: { done: number; failed: number; cancelled: number; atWork: number };
+  /** done + failed: the tasks the time, the decisions and the rows are measured on. */
+  finished: number;
+  /** At least PROJECT_STATS_MIN_TASKS finished: the numbers are worth showing. */
+  enough: boolean;
+  /** Done tasks: the median time from the task's start (when it was made) to done. */
+  medianMs?: number;
+  /** Done tasks: rework rounds a task, on average, and the share (0–1) of them with none. */
+  avgRounds?: number;
+  noRework?: number;
+  /** Done tasks whose nodes carry a cost (`tasks` of them): dollars at API prices, in all and the median a task. */
+  cost?: { totalUsd: number; medianUsd: number; tasks: number };
+  /** Finished tasks that kept a ledger (`tasks` of them): time at work, waiting for the person, at work while something waited for them. */
+  time?: { workMs: number; personMs: number; aheadMs: number; tasks: number };
+  /** The person's answers to choices the coders left them: the same as the coder's pick, or another one. */
+  decisions: { confirmed: number; changed: number };
+  /** By node kind and who ran it, most runs first. */
+  rows: ProjectStatsRow[];
+  /** Plain facts for an agent planning work here, a line each (English); empty without enough history. */
+  advice: string;
 }

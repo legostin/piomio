@@ -37,6 +37,8 @@ function readCorner(): Corner {
 }
 
 const corner = createStore<Corner>(readCorner());
+/** The corner the small window or its pills take now (null: none on screen). What else floats keeps out of it. */
+export const liveWindowCorner = createStore<Corner | null>(null);
 
 function setCorner(c: Corner): void {
   corner.set(c);
@@ -48,7 +50,7 @@ function setCorner(c: Corner): void {
 }
 
 /** Distance from the bottom of the window's box (the viewport or its frame) to the top of the chat composer (0: none). */
-const composerInset = createStore(0);
+export const composerInset = createStore(0);
 
 /** A ref for the chat composer's area: the window keeps its bottom corners above it, clear of the send button. */
 export function useComposerInsetRef(): (el: HTMLElement | null) => void {
@@ -260,6 +262,11 @@ export function LiveViewWindow({ frame }: { frame?: HTMLElement }) {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [expanded]);
+
+  useEffect(() => {
+    liveWindowCorner.set(mode === "hidden" || expanded ? null : where);
+    return () => liveWindowCorner.set(null);
+  }, [mode, expanded, where]);
 
   if (mode === "hidden") return null;
   const framed = !!frame;

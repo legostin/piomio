@@ -18,6 +18,7 @@ import { TopBar } from "../../components/Layout";
 import { ChatView } from "../chat/ChatView";
 import { MoreButton } from "../chat/AgentMenu";
 import { FlowStrip, NodePanel, useFlowSelection } from "./workflows/FlowPanel";
+import { CriteriaBar, DecisionsBar } from "./workflows/Decisions";
 import { t } from "../../i18n";
 
 export function ProjectTaskPage({ projectId, taskId }: { projectId: string; taskId: string }) {
@@ -92,11 +93,13 @@ export function ProjectTaskPage({ projectId, taskId }: { projectId: string; task
       {task.flow ? (
         <>
           <FlowStrip project={p} task={task} selected={selected} onSelect={select} />
+          <DecisionsBar task={task} />
+          <CriteriaBar task={task} />
           {selected ? <NodePanel key={selected} project={p} task={task} nodeId={selected} onSelect={select} /> : null}
         </>
       ) : (
         <div className="relative min-h-0 flex-1">
-          <ChatView conversationId={task.conversationId} header={false} emptyHint={t("task.notStarted")} />
+          <ChatView key={task.conversationId} conversationId={task.conversationId} header={false} emptyHint={t("task.notStarted")} />
         </div>
       )}
       {menu && <ContextMenu anchor={menu} items={items} label={task.title} onClose={() => setMenu(undefined)} />}

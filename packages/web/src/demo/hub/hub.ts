@@ -2,7 +2,7 @@
 // page. Routes answer from the world (routes.ts); the chapter scripts change it through the methods here, which push the
 // same events a real hub would.
 
-import type { Approval, Conversation, Feed, FeedPost, GroupChat, IntegrationView, Message, MessagePart, SecretRequest, TeamMember, UiEvent } from "@piomio/shared";
+import type { Approval, AttentionItem, Conversation, Feed, FeedPost, GroupChat, IntegrationView, Message, MessagePart, SearchHit, SearchView, SecretRequest, TeamMember, UiEvent } from "@piomio/shared";
 import type { ApiPeer } from "../shims";
 import { iso, type World } from "../world";
 import { Router } from "./router";
@@ -162,6 +162,7 @@ export class DemoHub implements ApiPeer, SocketPeer {
   raiseApproval(a: Approval): void {
     this.world.approvals.push(a);
     this.emit({ type: "approval.pending", data: { count: this.world.approvals.filter((x) => x.status === "pending").length } });
+    this.attentionChanged();
   }
 
   waitApproval(id: string): Promise<{ status: "approved" | "denied"; remember: boolean }> {
@@ -181,9 +182,91 @@ export class DemoHub implements ApiPeer, SocketPeer {
         if (m.parts.some((p) => p.type === "approval" && p.approvalId === id))
           this.updateMessage(m.id, (x) => ({ ...x, parts: x.parts.map((p) => (p.type === "approval" && p.approvalId === id ? { ...p, status } : p)) }));
     this.emit({ type: "approval.pending", data: { count: this.world.approvals.filter((x) => x.status === "pending").length } });
+    this.attentionChanged();
     const w = this.approvalWaiters.get(id);
     this.approvalWaiters.delete(id);
     w?.({ status, remember });
+  }
+
+  // ----- what waits for the person, and search -----
+
+  /** Where the UI shows a conversation, as the hub's attention list and search name it. */
+  private pathOf(c: Conversation): string {
+    if (c.kind === "task" && c.taskId) return `/tasks/${c.taskId}`;
+    return c.kind === "main" ? `/agent/${encodeURIComponent(c.agentId)}` : `/chat/${c.id}`;
+  }
+
+  /**
+   * GET /api/attention: the approval cards and the secrets that wait, the oldest first. A quick reply left unanswered
+   * in the demo's stories is not on it: no turn is held on one here.
+   */
+  attention(): AttentionItem[] {
+    const out: AttentionItem[] = [];
+    for (const a of this.world.approvals) {
+      const c = a.status === "pending" ? this.conversation(a.conversationId) : undefined;
+      if (!c) continue;
+      out.push({
+        id: `approval:${a.id}`,
+        kind: "approval",
+        agentId: a.agentId,
+        conversationId: c.id,
+        title: a.summary,
+        ...(a.ask?.reason ? { body: a.ask.reason } : {}),
+        createdAt: a.createdAt,
+        path: this.pathOf(c),
+        approval: { id: a.id, ...(a.ask ? { ask: a.ask } : {}), ...(a.tainted ? { tainted: true } : {}) },
+      });
+    }
+    for (const r of this.world.secretRequests) {
+      const c = r.status === "pending" && r.conversationId ? this.conversation(r.conversationId) : undefined;
+      if (!c) continue;
+      out.push({ id: `secret:${r.id}`, kind: "secret", agentId: c.agentId, conversationId: c.id, title: r.title, ...(r.hint ? { body: r.hint } : {}), createdAt: r.createdAt, path: this.pathOf(c) });
+    }
+    return out.sort((a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0));
+  }
+
+  /** The list changed (a card came or was answered): the pages read it again. */
+  attentionChanged(): void {
+    this.emit({ type: "attention.changed", data: { count: this.attention().length } });
+  }
+
+  /** GET /api/search: the demo's messages that have the words, as written, the newest first. */
+  search(q: string, limit = 30, conversationId?: string): SearchView {
+    const words = q.trim().toLowerCase();
+    if (!words) return { hits: [], more: false };
+    const hits: SearchHit[] = [];
+    for (const c of this.world.conversations) {
+      if (conversationId && c.id !== conversationId) continue;
+      for (const m of this.messagesOf(c.id)) {
+        if (m.quiet || m.status === "streaming") continue;
+        const text = m.parts
+          .filter((p): p is Extract<MessagePart, { type: "text" }> => p.type === "text")
+          .map((p) => p.text)
+          .join("\n");
+        const at = text.toLowerCase().indexOf(words);
+        if (at < 0) continue;
+        // The words with some of what is around them, as the hub cuts a snippet.
+        const from = Math.max(0, at - 40);
+        const snippet = `${from > 0 ? "…" : ""}${text.slice(from, at + words.length + 120).replace(/\s+/g, " ")}`;
+        const lower = snippet.toLowerCase();
+        const marks: Array<[number, number]> = [];
+        for (let i = lower.indexOf(words); i >= 0; i = lower.indexOf(words, i + words.length)) marks.push([i, i + words.length]);
+        hits.push({
+          messageId: m.id,
+          conversationId: c.id,
+          role: m.role,
+          ...(m.agentId || m.role !== "user" ? { agentId: m.agentId ?? c.agentId } : {}),
+          ...(c.taskId ? { taskId: c.taskId } : {}),
+          snippet,
+          marks,
+          createdAt: m.createdAt,
+          chat: { kind: c.kind, title: c.title },
+          path: this.pathOf(c),
+        });
+      }
+    }
+    hits.sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0));
+    return { hits: hits.slice(0, limit), more: hits.length > limit };
   }
 
   // ----- signals the scripts wait for -----
@@ -218,6 +301,7 @@ export class DemoHub implements ApiPeer, SocketPeer {
     const r: SecretRequest = { id: `sr_${crypto.randomUUID().slice(0, 10)}`, status: "pending", createdAt: iso(), ...spec };
     this.world.secretRequests.push(r);
     this.emit({ type: "secret.request", data: r });
+    this.attentionChanged();
     return r;
   }
 
@@ -228,6 +312,7 @@ export class DemoHub implements ApiPeer, SocketPeer {
     r.exists = true;
     r.resolvedAt = iso();
     this.emit({ type: "secret.request", data: r });
+    this.attentionChanged();
     this.signal(`secret:${id}`);
     return r;
   }

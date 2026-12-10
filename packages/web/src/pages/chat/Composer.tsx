@@ -194,6 +194,13 @@ export function DefaultComposer({ conversationId, placeholder }: { conversationI
   useEffect(() => {
     if (reply) ta.current?.focus();
   }, [reply]);
+  // A chat that opens is ready to be written to, unless the person is somewhere else on the page (a field, a menu).
+  // Not on a touch screen: the keyboard would come up over the chat.
+  useEffect(() => {
+    if (mobileMode || window.matchMedia?.("(pointer: coarse)").matches) return;
+    const at = document.activeElement;
+    if (!at || at === document.body) ta.current?.focus({ preventScroll: true });
+  }, []);
   const picker = useRef<HTMLInputElement>(null);
   const files = usePendingFiles(conversationId);
   const sendable = canSend(text, files);
@@ -257,7 +264,8 @@ export function DefaultComposer({ conversationId, placeholder }: { conversationI
       await send(value, readyPaths(sent));
       removeFiles(conversationId, sent.map((f) => f.id));
     } catch (e) {
-      setText(value);
+      // What the person typed meanwhile stays; the words that did not go come back only into an empty field.
+      setText((now) => now || value);
       toast(errorText(e), "error");
     } finally {
       setBusy(false);

@@ -10,7 +10,7 @@ import type { TriggerSettings, TriggerView } from "../../lib/triggers";
 import type { CoreSettings } from "../../pages/Settings";
 import { workflowTemplates } from "@piomio/shared/workflow-templates";
 import type { Workflow } from "@piomio/shared/workflows";
-import { sessionsOf } from "../projects";
+import { sessionsOf, statsOf } from "../projects";
 import { HOUR, iso } from "../world";
 import type { DemoHub } from "./hub";
 import { DemoError } from "./router";
@@ -81,6 +81,8 @@ export function registerRoutes(hub: DemoHub, notInDemo: string): void {
     apiKeys: false,
     firstRun: false,
     pendingApprovals: w().approvals.filter((a) => a.status === "pending").length,
+    inboxUnread: 0,
+    attention: hub.attention().length,
     uiPlugins: UI_PLUGINS.map((p) => ({
       id: p.id,
       name: p.messages[w().locale].name ?? p.id,
@@ -174,6 +176,16 @@ export function registerRoutes(hub: DemoHub, notInDemo: string): void {
   r.route("GET", "/api/tasks/:id", ({ params }) => w().tasks.find((t) => t.id === params.id) ?? w().projects.tasks.find((t) => t.id === params.id) ?? refuse());
   r.route("GET", "/api/machines/activity", () => w().machines);
   r.route("GET", "/api/notifications", () => []);
+  // What waits for the person (the Inbox's cards, the floating card, the counts), and the Inbox itself: nothing has
+  // come in there, and nothing is behind the scenes.
+  r.route("GET", "/api/attention", () => ({ items: hub.attention() }));
+  r.route("GET", "/api/inbox", () => ({ questions: [], entries: [], hasMore: false, behindCount: 0, unread: 0 }));
+  r.route("POST", "/api/inbox/read", () => ({ ok: true }));
+  r.route("GET", "/api/inbox/behind", () => []);
+  r.route("GET", "/api/search", ({ query }) => {
+    const limit = Number(query.get("limit") ?? 30);
+    return hub.search(query.get("q") ?? "", Number.isFinite(limit) && limit > 0 ? Math.min(limit, 100) : 30, query.get("conversation") || undefined);
+  });
   r.route("GET", "/api/commands", () => []);
   r.route("GET", "/api/tools", () => []);
   // The Skills page: one skill made from the person's requests, one whose last run stopped, one gone unused.
@@ -211,6 +223,7 @@ export function registerRoutes(hub: DemoHub, notInDemo: string): void {
     };
   });
   r.route("GET", "/api/projects/:id/triggers", ({ params }) => (project(params.id), w().projects.triggers));
+  r.route("GET", "/api/projects/:id/stats", ({ params }) => (project(params.id), statsOf(w().projects, (id) => w().agents.find((a) => a.id === id)?.name ?? id)));
   r.route("GET", "/api/workflow-templates", () => {
     // ?project=<id>: made for that project (the demo has one).
     const p = w().projects.project;
@@ -412,7 +425,10 @@ export function registerRoutes(hub: DemoHub, notInDemo: string): void {
   r.route("POST", "/api/secret-requests/:id", ({ params }) => hub.saveSecret(params.id) ?? refuse());
   r.route("POST", "/api/secret-requests/:id/cancel", ({ params }) => {
     const x = w().secretRequests.find((s) => s.id === params.id);
-    if (x && x.status === "pending") x.status = "cancelled";
+    if (x && x.status === "pending") {
+      x.status = "cancelled";
+      hub.attentionChanged();
+    }
     return x ?? refuse();
   });
 

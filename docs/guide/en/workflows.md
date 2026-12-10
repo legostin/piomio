@@ -76,6 +76,60 @@ A **You decide** stage waits the same way: **Approve** goes on; writing in the c
 
 In the chat: "send the footer task back: the button should say Save", "skip the review of the footer task", "approve the footer task".
 
+## Done with proof
+
+A task can carry what done means: a few checkable lines, like "the footer shows the year" or "the tests pass". Say them when you ask for the task ("…done when the footer shows the year and the tests pass"), and the agent that starts the task writes them down. A task without them works as before.
+
+The coder then has to show each line before its work goes on:
+
+- **Checked by the hub.** The coder names a command (a test, a build, a search in the files) and Piomio runs it itself in the task's worktree, sandboxed like the project's scripts. Its exit code is the proof, not the coder's report of it.
+- **The coder's word.** For what no command can show ("opened the page and saw the year"), the coder says what it did. It is shown as its word and kept apart from what was checked.
+
+Before the work is delivered (and before the task ends, when the workflow has no delivery stage), Piomio runs every such command again on the work as it stands, so a proof from an hour and five commits ago does not count for more than it is worth.
+
+- A check that fails then sends the work back to the coder with the output, as a failed stage does.
+- A line nobody showed stops the task before delivery. It moves to **Needs you** with the lines that have no proof. **Deliver anyway** lets them go; writing in the task's chat sends the work back with your words.
+- A coder that ends its turn with lines unshown is reminded once, before any review starts.
+
+A **You decide** stage shows the same list next to the work, so you approve knowing which lines were checked, which are the coder's word and which nobody showed.
+
+In the chat: "add a year to the footer of the site; done when the footer shows 2026 and npm test passes", "what is unproven in the footer task?", "deliver the footer task anyway".
+
+## Questions that do not stop the work
+
+A coder that needs your choice (which colour, which of two behaviours, keep the old field or drop it) used to guess, or stop and wait. Now it asks and goes on: it names the options and its own pick, and continues with the pick while you decide. You see the question as a **decision** with the pick marked.
+
+- The same answer as its pick costs nothing: the work is already done that way.
+- Another answer sends the work back to the coder with the question, both answers and the commit it asked at, so it changes what depended on the pick and keeps the rest. This does not count as a rework round.
+- Nothing is delivered on a choice you have not seen. With decisions still open, the task stops before its delivery stage (and before it ends, when the workflow has none), with everything else finished, and waits for you: confirm them all at once, or change any of them. It moves to **Needs you** and you get a notification then, not at every question.
+- A coder can have at most 8 decisions open. Past that it decides itself and says so, or waits.
+
+In the chat: "confirm the decisions of the footer task", "in the footer task: green, not blue".
+
+This is for project tasks, where the coder works on its own branch and there is a commit to go back to. Other tasks ask as before.
+
+## Ahead of your decision
+
+While a **You decide** stage waits for you, the stages after it that only read do not idle: scripts (tests, build, lint) start at once, stage by stage, up to the first stage that writes code, delivers, or asks you again. What they found is shown with the decision, so you approve with the test results in front of you. When you approve, the task goes straight through what already passed. When you send the work back, those results are dropped and the stages run again after the next round.
+
+Delivery never runs ahead: push, pull request and merge wait for your approval.
+
+### How far tasks go without you
+
+Each project has one setting for both, changed in the chat ("for the site project, run reviews ahead too", "for the site project, stop at every question"):
+
+| Setting | Questions | Behind a waiting decision stage |
+|---|---|---|
+| off | every question stops the task | nothing starts |
+| checks (default) | the coder asks with its pick and goes on | scripts run |
+| all | the same | scripts, reviews and read-only agents run |
+
+Scripts cost no tokens. Reviews and agents do, and that spend is wasted when you send the work back, which is why they are not ahead by default.
+
+## Where the time went
+
+Every project task keeps a ledger: how long it worked, how long it waited for you, and how long it worked while something waited for you (an open decision). The last number is the wait the task did not have.
+
 ## Shipping
 
 The ship node opens the pull request on the service your repository lives on: GitHub through `gh` and GitLab through `glab` on the project's computer, signed in with your own account there; Bitbucket from the hub with a token in the vault (see [Projects](projects.md#gitlab-and-bitbucket)). If something is missing, the node fails and says what to do.

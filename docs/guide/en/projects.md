@@ -72,6 +72,22 @@ The agent's tools go through the same checks as everywhere else in Piomio: auto 
 
 The **Info** button at the top of a project's page opens a panel on the right: the description, the working principles, the version, the repository's address, the stack, links and notes, the computer and folder, the base branch and how many of its tasks are at work, need you, are done or failed. Piomio reads the version (from `package.json`, `Cargo.toml`, `pyproject.toml` or the latest `v…` tag), the address and the stack from the repository each time the panel opens; what you set yourself wins. Change any of it there, or in the chat: "the site project is our marketing site on Astro", "add the staging link to the site project".
 
+## How the work went
+
+Ask the assistant: "how did the site project go this month?" It answers from the project's finished tasks of the last 30 days (or as far back as you say, up to a year): how many are done, failed and cancelled, how many of the done ones needed no rework, what a task cost and how long it took from start to done, how long tasks waited for you, and how often you kept or changed the choices the coders made for you.
+
+It also says who ran what. For each agent that wrote the code, reviewed it or ran an **Agent** step: how many times, how often it passed at the first try (code that was never sent back or retried, a review that approved at its first look), what a run cost and how long an attempt took. The brain and the model are named when every turn of a run used the same ones.
+
+Agents see the same facts when they look at a project before starting a task there, so the next task can go to whoever passes at the first try here.
+
+On the project's page the same is one quiet line under the tasks, for example "17 tasks done in 30 days · 71% without rework · $1.10 a task · waited for you 3h 20m". Click it to see the agents.
+
+- Nothing shows until three tasks have finished (done or failed) in that time: fewer say little. The assistant says there is not enough history yet.
+- Only finished tasks are measured. Cancelled tasks and tasks still at work are counted and nothing more.
+- Dollars are at API prices: what the same tokens would cost on the providers' APIs, not what your plan bills. "A task" is the median task.
+- A task that was reworked keeps the time of each step's last attempt only, so "an attempt" is that one.
+- Piomio keeps what each turn spent for 90 days. Runs older than that are listed by agent, without the brain and model.
+
 ## Who can use a project
 
 A project lists the agents that may use it: see it and its tasks, start tasks on it and change its workflows. A new project starts with your default agent (the assistant) and the agent that made it. To any other agent the project does not exist. Change the list in the chat: "let the developer agent work on the site project". Projects made before this version have no list and are open to every agent until you set one.

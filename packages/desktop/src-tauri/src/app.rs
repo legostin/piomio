@@ -1,9 +1,10 @@
 //! The app's state and what it does: run the hub or the machine daemon, open the right window, answer the tray,
 //! links and a second launch.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use tauri::{AppHandle, Manager, RunEvent, Url};
@@ -272,6 +273,7 @@ fn spec(st: &AppState, mode: Mode) -> Spec {
         log: p.hub_log.clone(),
         ports: p.hub_ports(),
         restart_delay: delay,
+        // Notifications, the banners to take back and what waits: the hub's lines for the app (notify.rs).
         notices: Some((crate::notify::PREFIX, crate::notify::on_line)),
       }
     }
@@ -387,6 +389,10 @@ pub fn open_ui_at(app: &AppHandle, path: Option<String>) {
     return;
   };
   if let Some(p) = &path {
+    // A conversation that has a window of its own shows there.
+    if window::show_chat(app, p) {
+      return;
+    }
     window::navigate_main(app, p);
   }
   if window::show_main(app) {
@@ -439,7 +445,7 @@ pub fn choose(app: &AppHandle, mode: Mode) -> Result<(), String> {
   }
   let running = matches!(*st.status.lock().unwrap(), Status::Starting | Status::Running | Status::Restarting);
   if previous != Some(mode) || !running {
-    window::close_main(app);
+    window::close_hub(app);
     crate::pio::close(app);
     start(app, mode);
   }
@@ -489,19 +495,69 @@ fn on_link(app: &AppHandle, url: &Url) -> bool {
   true
 }
 
-/// A link of the app's scheme the hub window navigated to: its "This app" settings ask to reset or quit, its page turns
-/// Pio's bubble on or off (deeplink.rs). Runs off the navigation callback, which must not open windows itself.
-pub fn on_window_link(app: &AppHandle, url: &Url) {
-  let (app, url) = (app.clone(), url.clone());
+/// A link of the app's scheme a hub window (`from`: its label) navigated to: its "This app" settings ask to reset or
+/// quit, its page turns Pio's bubble on or off, puts a conversation in a window of its own or asks to be signed in
+/// again (deeplink.rs). Runs off the navigation callback, which must not open windows itself.
+pub fn on_window_link(app: &AppHandle, from: &str, url: &Url) {
+  let (app, from, url) = (app.clone(), from.to_string(), url.clone());
   std::thread::spawn(move || match deeplink::window_action(&url, app.state::<AppState>().paths.flavor.scheme()) {
     Some(WindowAction::Reset) => on_menu(&app, "reset"),
     Some(WindowAction::Quit) => app.exit(0),
     Some(WindowAction::Pio(show)) => crate::pio::set_shown(&app, show),
     Some(WindowAction::Open) => open_ui(&app),
+    Some(WindowAction::Window(path)) => open_window(&app, &from, &path),
+    Some(WindowAction::Reauth) => reauth(&app, &from),
     None => {
       on_link(&app, &url);
     }
   });
+}
+
+/// The hub's page `path` in a window of its own (window.rs open_chat), at the address of the window that asked: that
+/// page alone (`solo=1`), signed in with a ticket of its own when the app runs the hub, so that it never opens on the
+/// password form (the windows share their cookies, but the hub window's may have run out).
+fn open_window(app: &AppHandle, from: &str, path: &str) {
+  let st = app.state::<AppState>();
+  let Some(mut url) = app.get_webview_window(from).filter(|_| window::is_hub(from)).and_then(|w| w.url().ok()) else { return };
+  url.set_path(path);
+  url.set_query(Some("solo=1"));
+  url.set_fragment(None);
+  let hub = st.settings.lock().unwrap().mode == Some(Mode::Hub);
+  let url = hub.then(|| signed_in(&st, url.as_str())).flatten().unwrap_or(url);
+  let _ = window::open_chat(app, from, url, path);
+}
+
+/// A window signs in again at most this often: a page that asks over and over (its ticket did not let it in) is
+/// left on its sign-in form.
+const REAUTH_EVERY: Duration = Duration::from_secs(20);
+
+/// True when `label` may sign in again now, which this call then counts.
+fn may_reauth(last: &mut HashMap<String, Instant>, label: &str, now: Instant) -> bool {
+  if last.get(label).is_some_and(|t| now.duration_since(*t) < REAUTH_EVERY) {
+    return false;
+  }
+  last.retain(|_, t| now.duration_since(*t) < REAUTH_EVERY);
+  last.insert(label.to_string(), now);
+  true
+}
+
+/// The page in the hub window `from` lost its session (the cookie lasts 30 days; the window is hidden, not opened
+/// anew, so its first ticket is long used): the hub gets a fresh ticket and the page loads again with it, signed in
+/// the way it was the first time. Only where the app runs the hub: another hub takes its password.
+fn reauth(app: &AppHandle, from: &str) {
+  static LAST: Mutex<Option<HashMap<String, Instant>>> = Mutex::new(None);
+  let st = app.state::<AppState>();
+  if st.settings.lock().unwrap().mode != Some(Mode::Hub) {
+    return;
+  }
+  let Some(w) = app.get_webview_window(from).filter(|_| window::is_hub(from)) else { return };
+  if !may_reauth(LAST.lock().unwrap().get_or_insert_with(HashMap::new), from, Instant::now()) {
+    return;
+  }
+  let ticket = login::new_ticket();
+  if st.supervisor.send_line(&format!("ticket {ticket}")) {
+    let _ = w.eval(login::reload_with_ticket(&ticket));
+  }
 }
 
 /// A second launch hands its arguments to this one: `--quit` stops the app, `--update` and `--install-update` are the
@@ -538,10 +594,11 @@ pub fn second_instance(app: &AppHandle, argv: Vec<String>) {
 pub fn reset(app: &AppHandle, quit: bool) -> Result<(), String> {
   let st = app.state::<AppState>();
   st.supervisor.stop();
-  if let Some(w) = app.get_webview_window(window::MAIN) {
+  // The hub's windows share their browsing data: any of them clears it for all.
+  if let Some(w) = window::hub_windows(app).first() {
     let _ = w.clear_all_browsing_data();
   }
-  window::close_main(app);
+  window::close_hub(app);
   crate::pio::close(app);
   let p = &st.paths;
   let exe = std::env::current_exe().ok();
@@ -646,6 +703,7 @@ pub fn on_run_event(app: &AppHandle, event: RunEvent) {
     // The last window was closed: the app stays in the tray. Quit and --quit exit with a code.
     RunEvent::ExitRequested { code: None, api, .. } => api.prevent_exit(),
     RunEvent::Exit => {
+      window::save_frame(app);
       crate::computer::stop();
       if let Some(st) = app.try_state::<AppState>() {
         st.supervisor.stop();
@@ -690,6 +748,20 @@ mod tests {
     assert_eq!(hub_ports(Some(r#"{"port":18080}"#), 41790), vec![18080, 18081, 18089]);
     assert_eq!(hub_ports(Some(r#"{"port":18080,"egressPort":19999}"#), 41780), vec![18080, 18081, 19999]);
     assert_eq!(hub_ports(Some("{nope"), 41780), vec![41780, 41781, 41789]);
+  }
+
+  #[test]
+  fn a_window_signs_in_again_once_in_a_while() {
+    let (mut last, t) = (HashMap::new(), Instant::now());
+    assert!(may_reauth(&mut last, "main", t));
+    assert!(!may_reauth(&mut last, "main", t + Duration::from_secs(1)));
+    // Each window on its own.
+    assert!(may_reauth(&mut last, "chat-1", t + Duration::from_secs(1)));
+    assert!(!may_reauth(&mut last, "main", t + Duration::from_secs(19)));
+    assert!(may_reauth(&mut last, "main", t + Duration::from_secs(21)));
+    // Windows long gone are forgotten.
+    assert!(may_reauth(&mut last, "chat-2", t + Duration::from_secs(120)));
+    assert_eq!(last.len(), 1);
   }
 
   #[test]

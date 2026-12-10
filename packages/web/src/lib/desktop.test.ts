@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { desktopApp, desktopInvoke, desktopTicketFrom, dragRegion, guardFileDrops, onAnotherComputer, pairLink } from "./desktop";
+import { desktopApp, desktopInvoke, desktopTicketFrom, dragRegion, guardFileDrops, onAnotherComputer, pairLink, soloWindow } from "./desktop";
 
 describe("desktop app links", () => {
   it("reads a sign-in ticket from the address fragment", () => {
@@ -87,5 +87,25 @@ describe("files dropped where nothing takes them", () => {
     w.dispatchEvent(card);
     expect(card.defaultPrevented).toBe(false);
     expect(card.dataTransfer.dropEffect).toBe("move");
+  });
+});
+
+describe("a page in a window of its own", () => {
+  const storage = () => {
+    const kept = new Map<string, string>();
+    return { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v) } as unknown as Storage;
+  };
+
+  it("the desktop app says so; the app's flags are read only when they are set", () => {
+    expect(desktopApp({ piomioDesktop: { scheme: "piomio", solo: true, reauth: true } })).toMatchObject({ solo: true, reauth: true });
+    expect(desktopApp({ piomioDesktop: { scheme: "piomio" } })).not.toHaveProperty("solo");
+    expect(soloWindow({ location: { search: "" }, piomioDesktop: { scheme: "piomio", solo: true } } as never)).toBe(true);
+  });
+
+  it("a browser window opened with ?solo=1 stays alone as the page moves on", () => {
+    const sessionStorage = storage();
+    expect(soloWindow({ location: { search: "" }, sessionStorage })).toBe(false);
+    expect(soloWindow({ location: { search: "?solo=1" }, sessionStorage })).toBe(true);
+    expect(soloWindow({ location: { search: "" }, sessionStorage })).toBe(true);
   });
 });
