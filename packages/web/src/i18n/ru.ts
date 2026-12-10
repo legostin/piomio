@@ -1126,6 +1126,10 @@ export default {
   "attention.decision.assumed": "пока так",
   "attention.notify.offer": "Браузер может сообщать, когда что-то начинает ждать вас, а вкладка в фоне.",
   "attention.notify.on": "Включить",
+  "attention.notify.desktopOffer": "Piomio может показать баннер, когда вы нужны агенту, и ответить можно прямо на нём.",
+  "attention.notify.desktopOff": "Уведомления Piomio выключены в macOS: баннеров и числа на значке в Dock не будет.",
+  "attention.notify.settings": "Открыть настройки",
+  "attention.notify.hide": "Скрыть",
 
   // agents
   "agents.subtitle": "Агент — это роль: характер, интеллект, инструменты и уровень инициативы.",

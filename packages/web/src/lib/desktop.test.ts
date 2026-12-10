@@ -23,6 +23,8 @@ describe("desktop app links", () => {
     expect(desktopApp({ piomioDesktop: { scheme: "piomio-test", test: true } })).toEqual({ scheme: "piomio-test", test: true, overlayTitleBar: false, pio: false });
     expect(desktopApp({ piomioDesktop: { scheme: "piomio", pio: true } })?.pio).toBe(true);
     expect(desktopApp({ piomioDesktop: { scheme: "piomio", overlayTitleBar: true } })?.overlayTitleBar).toBe(true);
+    expect(desktopApp({ piomioDesktop: { scheme: "piomio", notifications: true } })?.notifications).toBe(true);
+    expect(desktopApp({ piomioDesktop: { scheme: "piomio", notifications: "yes" } })?.notifications).toBeUndefined();
     expect(desktopApp({ piomioDesktop: { scheme: "javascript" } })).toBeUndefined();
   });
 

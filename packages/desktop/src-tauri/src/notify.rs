@@ -7,6 +7,9 @@
 //! an approval, a typed reply, an agent's quick replies as buttons. The answer goes back to the hub as an `answer …`
 //! line on its stdin (packages/core/src/desktop-login.ts DesktopAnswer). Two more lines come the same way as the
 //! notifications: `clear` takes banners away once they are answered elsewhere, `badge` says how much waits.
+//!
+//! macOS shows none of it until the person allows the app's notifications, and says nothing when they have not: the
+//! hub's page asks what the system says (`<scheme>://notifications`, deeplink.rs) and shows a line of its own.
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -171,6 +174,91 @@ fn remember(id: &str, meta: Meta) {
 
 fn meta_of(id: &str) -> Option<Meta> {
   NOTES.lock().unwrap().iter().rev().find(|(i, _)| i == id).map(|(_, m)| m.clone())
+}
+
+/// What the system says about this app's notifications. Without a yes there is no banner and no number on the Dock
+/// icon.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Permission {
+  Allowed,
+  Denied,
+  /// The system has not asked the person yet.
+  Unasked,
+}
+
+impl Permission {
+  /// From macOS's UNAuthorizationStatus: 0 not determined, 1 denied, 2 authorized, 3 provisional, 4 ephemeral. A
+  /// status this app does not know counts as allowed: the page then says nothing.
+  #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+  pub fn of_status(status: isize) -> Self {
+    match status {
+      0 => Self::Unasked,
+      1 => Self::Denied,
+      _ => Self::Allowed,
+    }
+  }
+
+  fn word(self) -> &'static str {
+    match self {
+      Self::Allowed => "allowed",
+      Self::Denied => "denied",
+      Self::Unasked => "unasked",
+    }
+  }
+}
+
+/// The script that tells a hub page what the system says (web state/attention-notify.ts hears it).
+pub fn page_event(p: Permission) -> String {
+  let detail = serde_json::json!({ "type": "notifications", "state": p.word() });
+  format!("window.dispatchEvent(new CustomEvent('piomio-desktop', {{ detail: {detail} }}))")
+}
+
+/// The app can say whether the system lets it notify: macOS, from its bundle.
+pub fn tells_permission() -> bool {
+  #[cfg(target_os = "macos")]
+  return mac::bundled();
+  #[cfg(not(target_os = "macos"))]
+  false
+}
+
+/// The system's settings page for this app's notifications.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn settings_url(bundle_id: &str) -> String {
+  format!("x-apple.systempreferences:com.apple.Notifications-Settings.extension?id={bundle_id}")
+}
+
+/// The hub page in the window `from` asks about notifications (deeplink.rs NotifyAsk): it hears what the system says
+/// now; `Ask` has the system put its question first (once: after that it answers at once with what the person chose),
+/// and the answer reaches every hub window; `Settings` opens the system's page, where the person changes it.
+pub fn on_page(app: &AppHandle, from: &str, what: crate::deeplink::NotifyAsk) {
+  #[cfg(target_os = "macos")]
+  {
+    use crate::deeplink::NotifyAsk;
+    if !mac::bundled() {
+      return;
+    }
+    let (handle, from) = (app.clone(), from.to_string());
+    match what {
+      NotifyAsk::State => mac::permission(move |p| {
+        if let Some(w) = handle.get_webview_window(&from) {
+          let _ = w.eval(page_event(p));
+        }
+      }),
+      NotifyAsk::Ask => mac::ask(move |p| {
+        for w in crate::window::hub_windows(&handle) {
+          let _ = w.eval(page_event(p));
+        }
+        // The Dock icon's number shows only once the system allows it.
+        show_badge(&handle);
+      }),
+      NotifyAsk::Settings => {
+        use tauri_plugin_opener::OpenerExt;
+        let _ = app.opener().open_url(settings_url(&app.config().identifier), None::<&str>);
+      }
+    }
+  }
+  #[cfg(not(target_os = "macos"))]
+  let _ = (app, from, what);
 }
 
 pub fn init(app: &AppHandle) {
@@ -382,6 +470,7 @@ mod other {
 mod mac {
   //! The system's UserNotifications: they need the app's bundle (a dev run from `tauri dev` has none and shows none).
 
+  use std::ptr::NonNull;
   use std::sync::Mutex;
 
   use block2::RcBlock;
@@ -393,11 +482,11 @@ mod mac {
   use objc2_user_notifications::{
     UNAuthorizationOptions, UNMutableNotificationContent, UNNotification, UNNotificationAction, UNNotificationActionOptions, UNNotificationCategory,
     UNNotificationCategoryOptions, UNNotificationContent, UNNotificationDefaultActionIdentifier, UNNotificationDismissActionIdentifier,
-    UNNotificationPresentationOptions, UNNotificationRequest, UNNotificationResponse, UNNotificationSound, UNTextInputNotificationAction,
+    UNNotificationPresentationOptions, UNNotificationRequest, UNNotificationResponse, UNNotificationSettings, UNNotificationSound, UNTextInputNotificationAction,
     UNTextInputNotificationResponse, UNUserNotificationCenter, UNUserNotificationCenterDelegate,
   };
 
-  use super::{Ask, Choices, Meta, Note, APPROVE, CHOOSE, DENY, REPLY, TAP};
+  use super::{Ask, Choices, Meta, Note, Permission, APPROVE, CHOOSE, DENY, REPLY, TAP};
   use crate::i18n::texts;
 
   const APPROVAL_CATEGORY: &str = "piomio.approval";
@@ -449,7 +538,7 @@ mod mac {
     }
   }
 
-  fn bundled() -> bool {
+  pub fn bundled() -> bool {
     std::env::current_exe().map(|p| p.to_string_lossy().contains(".app/Contents/MacOS/")).unwrap_or(false)
   }
 
@@ -564,6 +653,24 @@ mod mac {
       }
     });
     center.requestAuthorizationWithOptions_completionHandler(UNAuthorizationOptions::Alert | UNAuthorizationOptions::Sound | UNAuthorizationOptions::Badge, &then);
+  }
+
+  /// What the system says now about the app's notifications. `then` runs on a thread of the system's.
+  pub fn permission(then: impl Fn(Permission) + Send + 'static) {
+    let block = RcBlock::new(move |settings: NonNull<UNNotificationSettings>| {
+      // SAFETY: the system hands a valid settings object for the length of the call.
+      let status = unsafe { settings.as_ref() }.authorizationStatus();
+      then(Permission::of_status(status.0));
+    });
+    UNUserNotificationCenter::currentNotificationCenter().getNotificationSettingsWithCompletionHandler(&block);
+  }
+
+  /// The system's own question (banners, sounds, the Dock icon's number), then what it says. Asked before, it answers
+  /// at once with what the person chose then.
+  pub fn ask(then: impl Fn(Permission) + Send + Clone + 'static) {
+    let block = RcBlock::new(move |_granted: Bool, _err: *mut NSError| permission(then.clone()));
+    UNUserNotificationCenter::currentNotificationCenter()
+      .requestAuthorizationWithOptions_completionHandler(UNAuthorizationOptions::Alert | UNAuthorizationOptions::Sound | UNAuthorizationOptions::Badge, &block);
   }
 
   /// Takes these banners out of the Notification Centre (and off the screen).
@@ -699,6 +806,23 @@ mod tests {
     let json = serde_json::to_string(&meta).unwrap();
     assert_eq!(serde_json::from_str::<Meta>(&json).unwrap(), meta);
     assert_eq!(serde_json::to_string(&Meta { path: "/agent/a".into(), ask: None }).unwrap(), r#"{"path":"/agent/a"}"#);
+  }
+
+  #[test]
+  fn reads_what_the_system_says_about_notifications() {
+    assert_eq!(Permission::of_status(0), Permission::Unasked);
+    assert_eq!(Permission::of_status(1), Permission::Denied);
+    for allowed in [2, 3, 4, 9] {
+      assert_eq!(Permission::of_status(allowed), Permission::Allowed, "{allowed}");
+    }
+  }
+
+  #[test]
+  fn tells_the_page_what_the_system_says() {
+    assert_eq!(page_event(Permission::Denied), r#"window.dispatchEvent(new CustomEvent('piomio-desktop', { detail: {"state":"denied","type":"notifications"} }))"#);
+    assert!(page_event(Permission::Unasked).contains(r#""state":"unasked""#));
+    assert!(page_event(Permission::Allowed).contains(r#""state":"allowed""#));
+    assert_eq!(settings_url("ai.piomio.app"), "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=ai.piomio.app");
   }
 
   #[test]
