@@ -49,7 +49,8 @@ jobs:
       - run: cargo test --manifest-path packages/desktop/src-tauri/Cargo.toml
       - run: npm run tauri -w @piomio/desktop -- build --no-bundle
 
-  # desktop.yml builds each Mac architecture on a Mac of its kind; each keeps a cache of its own.
+  # desktop.yml builds each Mac architecture on an Apple silicon runner (Intel cross-compiled); each keeps a cache of
+  # its own.
   macos:
     strategy:
       fail-fast: false
@@ -59,7 +60,7 @@ jobs:
             runner: macos-latest
             rust: aarch64-apple-darwin
           - arch: x64
-            runner: macos-15-intel
+            runner: macos-latest
             rust: x86_64-apple-darwin
     name: macos (${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
@@ -82,4 +83,5 @@ jobs:
       - run: npm ci
       - run: npm run build:ui -w @piomio/desktop
       - run: cargo test --manifest-path packages/desktop/src-tauri/Cargo.toml
+        if: matrix.arch == 'arm64'
       - run: npm run tauri -w @piomio/desktop -- build --no-bundle --target ${{ matrix.rust }}

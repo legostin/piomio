@@ -190,7 +190,8 @@ jobs:
             dist/linux/piomio-*-linux-*.tar.gz.sig
           if-no-files-found: ignore
 
-  # One app per Mac architecture, each built and checked on a Mac of its own kind, side by side.
+  # One app per Mac architecture, side by side. Both build on Apple silicon runners: the Intel app is cross-compiled
+  # and checked under Rosetta. An Intel runner took 45 minutes and its hdiutil timed out detaching the disk image.
   macos:
     strategy:
       fail-fast: false
@@ -200,7 +201,7 @@ jobs:
             runner: macos-latest
             rust: aarch64-apple-darwin
           - arch: x64
-            runner: macos-15-intel
+            runner: macos-latest
             rust: x86_64-apple-darwin
     name: macos (${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
@@ -248,7 +249,13 @@ jobs:
           TELEGRAM_API_HASH: ${{ inputs.sign && secrets.TELEGRAM_API_HASH || '' }}
         run: node scripts/telegram-app-keys.mjs
       - run: npm run build:ui -w @piomio/desktop
+      # The tests run on the runner's own architecture; the arm64 job has them.
       - run: cargo test --manifest-path packages/desktop/src-tauri/Cargo.toml
+        if: matrix.arch == 'arm64'
+      # The Intel app runs under Rosetta in the checks below.
+      - name: Rosetta for the Intel app
+        if: matrix.arch == 'x64'
+        run: arch -x86_64 /usr/bin/true 2>/dev/null || sudo softwareupdate --install-rosetta --agree-to-license
       # A keychain of the run's own holds the Developer ID; the build finds it by APPLE_SIGNING_IDENTITY, and the team
       # in its name is the notary's APPLE_TEAM_ID. A "Developer ID Installer" identity in the same .p12 signs the .pkg.
       - name: The Developer ID, in a keychain of its own
