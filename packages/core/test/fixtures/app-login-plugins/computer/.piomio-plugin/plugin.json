@@ -1,0 +1,7 @@
+{
+  "id": "computer",
+  "name": "Computer (stand-in)",
+  "server": "./server/index.ts",
+  "contributes": { "tools": true },
+  "permissions": { "vault": ["login:*"], "core": ["tasks.waitForPerson"] }
+}

@@ -876,6 +876,7 @@ export default {
   "secret.login.username": "Username, email or phone",
   "secret.login.password": "Password",
   "secret.login.privacy": "Goes straight into the encrypted vault, for {domain} only: the browser types it there, the assistant never sees it.",
+  "secret.login.privacyApp": "Goes straight into the encrypted vault, for {app} only: it is typed in that app on your Mac, the assistant never sees it.",
   "vaultGate.createTitle": "First, create the vault",
   "vaultGate.createHint": "Secrets are encrypted with a passphrase only you know. Pick one (8+ characters) and keep it somewhere safe.",
   "vaultGate.unlockTitle": "The vault is locked",

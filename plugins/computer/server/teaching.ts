@@ -7,8 +7,8 @@
 import { readFileSync } from "node:fs";
 import { basename } from "node:path";
 import type { ComputerApp, ComputerSpeech, ComputerStep, ComputerTeachPoll, ComputerTeachRecording } from "@piomio/shared";
-import { COMPUTER_TEACH_VERSION } from "@piomio/shared";
-import { PERSON_MS, ToolError, type Caller, type Engine, type Host, type Session } from "./engine.ts";
+import { COMPUTER_ACCESS_VERSION, COMPUTER_TEACH_VERSION } from "@piomio/shared";
+import { KINDS, PERSON_MS, ToolError, type Caller, type Engine, type Host, type Session } from "./engine.ts";
 import type { Journal } from "./journal.ts";
 import { addStep, hintText, isAction, toMarkdown, type Recording } from "./recording.ts";
 
@@ -61,6 +61,10 @@ export class Teaching {
   private live = new Map<string, { app: string; steps: ComputerStep[] }>();
   /** The person's last input at the Mac (Session.personAt) that the session has already been told about. */
   private told = new Map<string, { app: string; at: number }>();
+  /** Why no demonstration can start on a computer now, in words (asking.ts: a request to the person is up there). */
+  busy: (machine: string) => string | undefined = () => undefined;
+  /** Takes down a request to the person that is nobody's any more, before a bar goes up on that Mac (asking.ts). */
+  clear: (machine: string) => Promise<void> = async () => {};
   private disposed = false;
 
   constructor(engine: Engine, host: Host, journal: Journal) {
@@ -87,6 +91,8 @@ export class Teaching {
   async start(o: { app: string; machine: string; goal: string; scope?: "task" | "step"; agentId?: string; conversationId?: string; sessionId?: string; taskId?: string; unasked?: boolean }): Promise<TeachView> {
     const c = await this.engine.computer(o.machine);
     if (this.lessons.has(c.id)) throw new ToolError(`The person is already showing something on ${c.name}: wait for that recording to come.`, "busy");
+    const busy = this.busy(c.id);
+    if (busy) throw new ToolError(busy, "busy");
     if (c.computerUse.version < COMPUTER_TEACH_VERSION) {
       throw new ToolError(`Update the Piomio app on ${c.name}: the one there cannot record what the person shows yet. Until then, ask the person to describe the steps in words.`, "old");
     }
@@ -95,6 +101,8 @@ export class Teaching {
       await this.engine.ready(c, by);
       const found = await this.engine.app(c, o.app, by);
       if (found.readOnly) throw new ToolError(`Agents only look at ${found.name}, so there is nothing to learn to do there. For a website, the person shows it in your own browser (browser_teach).`, "read-only");
+      // Opened by the person or not: what is typed in a terminal or an editor may be a password, and a browser has browser_teach.
+      if (found.kind) throw new ToolError(`A task in ${found.name} is not recorded (${KINDS[found.kind]}): what the person types there may be a password. For a website, the person shows it in your own browser (browser_teach); otherwise ask them to tell you the steps.`, "kind");
       const app = found.running ? found : await this.engine.call<ComputerApp>(c.id, "apps.open", { app: found.id }, by, 20_000);
       const speech = await this.host.core
         .call<{ available?: boolean }>("speech.transcribe", { check: true })
@@ -103,6 +111,7 @@ export class Teaching {
       // The bar says who asks. A lesson the person started themselves (the live view's Teach) is asked by nobody.
       const who = o.agentId && !o.unasked ? await this.engine.agentName(o.agentId) : undefined;
       const goal = o.goal.trim().slice(0, 200);
+      if (c.computerUse.version >= COMPUTER_ACCESS_VERSION) await this.clear(c.id);
       await this.engine.call<{ id: string }>(c.id, "teach.begin", { app: app.id, goal, ...(who ? { who } : {}), speech }, by, 20_000);
       const l: Lesson = {
         id: this.journal.newId(),
@@ -204,7 +213,7 @@ export class Teaching {
         }
         this.lessons.delete(l.machine);
         this.engine.onChange();
-        await this.forgetTakeover(l);
+        await this.absorb(l);
         if (r.state === "done") await this.taken(l);
         else await this.ended(l, r.state === "off" ? "lost" : l.state === "ask" ? "unstarted" : "cancelled");
         return;
@@ -338,7 +347,8 @@ export class Teaching {
   async hint(s: Session): Promise<string> {
     // They are still at it, or told the agent to stop: it hears it all at once, when it may go on.
     const now = this.engine.now();
-    if (s.control || s.paused || now < s.stoppedUntil || this.in(s.machine, s.app) || now - s.personAt < PERSON_MS) return "";
+    // Nor while they do what an agent asked of them there: that comes whole, with their answer.
+    if (s.control || s.paused || now < s.stoppedUntil || this.in(s.machine, s.app) || this.engine.asked(s.machine, s.app) || now - s.personAt < PERSON_MS) return "";
     const mine = this.live.get(s.id);
     this.live.delete(s.id);
     let steps = mine?.app === s.app ? mine.steps : [];
@@ -361,10 +371,11 @@ export class Teaching {
   }
 
   /**
-   * A demonstration in an app agents work in has ended: what the Mac kept of the person's input there meanwhile is
-   * the demonstration again, not a takeover. What they did before it started still reaches the agent.
+   * A demonstration in an app agents work in has ended (or the person answered an agent's request there): what the
+   * Mac kept of the person's input there meanwhile is that again, not a takeover. What they did before it started
+   * still reaches the agent.
    */
-  private async forgetTakeover(l: Lesson): Promise<void> {
+  async absorb(l: { machine: string; app: string; startedAt: number }): Promise<void> {
     for (const s of this.engine.sessions.values()) {
       if (s.machine !== l.machine || s.app.toLowerCase() !== l.app.toLowerCase() || s.version < COMPUTER_TEACH_VERSION) continue;
       try {

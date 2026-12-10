@@ -27,7 +27,7 @@ import type { AuditLog } from "./audit.ts";
 import type { EventBus } from "./bus.ts";
 import type { Redactor } from "./vault/redact.ts";
 import type { ToolGateway } from "./tools/gateway.ts";
-import type { ApprovalService } from "./approvals.ts";
+import { NO_STANDING_YES, type ApprovalService } from "./approvals.ts";
 import { detailOfTool, stepOfTool, type MachineActivityFeed } from "./activity.ts";
 import { stepLine, threadLines } from "./task-thread.ts";
 import { needOf, route, skillOfGoal, type Route } from "./model-router.ts";
@@ -375,6 +375,12 @@ export class SessionRunner {
    * task's line among its open tasks and with the new result. In memory: after a restart the result comes plain.
    */
   private added = new Map<string, string[]>();
+  /**
+   * Tasks whose open question went to whoever started them (task_ask, a blocked goal). A question of any other task
+   * is for the person themselves (waitForPerson). In memory: after a restart every open question counts as the
+   * person's, so what they did or wrote ends the wait.
+   */
+  private starterAsked = new Set<string>();
   /** Tasks that could not run for now (brains not connected, a broken turn): since when, and how many broken turns. */
   private waiting = new Map<string, { since: number; broken: number }>();
   waits: TaskWaits = { brainMs: 30 * 60_000, machineMs: 24 * 60 * 60_000, everyMs: 60_000, dialogMs: 30 * 60_000 };
@@ -608,7 +614,8 @@ export class SessionRunner {
     const task = conv.taskId ? this.d.store.getTask(conv.taskId) : undefined;
     // A turn is running here: the message joins it and the brain takes it at its next step (voice notes become words
     // first). A brain that cannot take it, or a turn that ended meanwhile, gets it as the next turn.
-    if (task?.kind === "goal" && task.question) this.d.store.updateTask(task.id, { question: undefined });
+    // The person's own words in the thread answer what was asked of them: a goal's question, a wait for the person.
+    if (task?.question && (task.kind === "goal" || !this.starterAsked.has(task.id))) this.answered(task);
     if (task || this.activeTurns.has(conversationId) || this.isRunning(conversationId) || this.inputs.has(conversationId)) {
       this.inputStatus(msg.id, "sending");
       const previous = this.inputs.get(conversationId) ?? Promise.resolve();
@@ -1193,6 +1200,8 @@ export class SessionRunner {
   private cancel(id: string, o: { keepWorktree?: boolean } = {}): { task?: Task; stopped: Promise<void> } {
     const t = this.d.store.getTask(id);
     if (!t) return { stopped: Promise.resolve() };
+    // Nobody is waited for any more: a task taken up again later does not go back to waiting for the person.
+    this.personAnswered(id);
     this.interrupt(t.conversationId);
     const r = this.d.store.updateTask(id, { status: "cancelled" });
     // A workflow's node tasks go with their task; a node task cancelled on its own turns its node red.
@@ -2132,7 +2141,7 @@ export class SessionRunner {
     let taskId: string;
     if (thread) {
       this.d.store.addMessage({ conversationId: thread.conversationId, role: "user", agentId: from.agentId, parts: [{ type: "text", text }], status: "complete", taskId: thread.id });
-      if (thread.question) this.d.store.updateTask(thread.id, { question: undefined });
+      if (thread.question) this.answered(thread);
       const how = await this.wakeTask(thread, `${this.agentLabel(from.agentId)} (your teammate) writes:\n${text}`, from.tainted ? { taint: true } : {});
       if (how === "cancelled") return { ok: false, text: `Your thread with ${name} was cancelled meanwhile. Write again to start a new one.` };
       taskId = thread.id;
@@ -2181,6 +2190,7 @@ export class SessionRunner {
     const parent = this.starterOf(task);
     if (!parent) return { ok: false, text: "Nobody to ask: the conversation that started this task is gone. Decide yourself, or say what you need in your result." };
     this.d.store.updateTask(task.id, { question });
+    this.starterAsked.add(task.id);
     const agent = this.d.agents.get(task.agentId);
     const who = agent ? agentName(agent, hubLocale()) : task.agentId;
     await this.tellStarter(
@@ -2195,6 +2205,42 @@ export class SessionRunner {
       ok: true,
       text: `Asked ${starter}. Go on with anything that does not depend on the answer; if nothing is left, end your turn: the answer arrives as a message and you continue then.`,
     };
+  }
+
+  /**
+   * A task waits for the person (core `tasks.waitForPerson`: a plugin asked them for what only they can do, on their
+   * Mac): it gets the open question task_ask gives it, with no message to whoever started it. As after task_ask, the
+   * wait begins when the turn that is running ends: the task is then waiting_input, which is no finish and no report,
+   * and a goal gets no next round. A task with no turn running keeps its state and waits after its next turn.
+   * What the person did (conversations.tell with the task's id), their own words in its thread, or its starter's
+   * task_message end the wait. A task that is unknown, done, failed or cancelled waits for nobody: an error.
+   */
+  waitForPerson(taskId: string, question: string): Task {
+    const q = question.trim();
+    if (!q) throw new Error("question is required: what the task waits for the person to do");
+    const task = this.d.store.getTask(taskId);
+    if (!task) throw new Error(`No task ${taskId}.`);
+    if (task.status === "done" || task.status === "failed" || task.status === "cancelled") throw new Error(`Task ${taskId} is ${task.status}: it waits for nobody.`);
+    this.starterAsked.delete(task.id);
+    return this.d.store.updateTask(task.id, { question: truncate(q, 2000) }) ?? task;
+  }
+
+  /**
+   * The person did, or answered, what a task waited for them with (waitForPerson): the wait is over, and the task's
+   * next turn may be its last. Not for a question asked of whoever started the task (task_ask): their answer ends
+   * that one. True when a wait ended.
+   */
+  personAnswered(taskId: string): boolean {
+    const task = this.d.store.getTask(taskId);
+    if (!task?.question || task.status === "cancelled" || this.starterAsked.has(task.id)) return false;
+    this.answered(task);
+    return true;
+  }
+
+  /** A task's open question got its answer. */
+  private answered(task: Pick<Task, "id">): void {
+    this.starterAsked.delete(task.id);
+    this.d.store.updateTask(task.id, { question: undefined });
   }
 
   /** task_message / task_cancel are for whoever started the task (a dialog, a parent task) and for the task's own agent. */
@@ -2213,7 +2259,8 @@ export class SessionRunner {
     const mayAsk = !task.question && task.kind !== "message";
     const note = `[System] ${this.agentLabel(from.agentId)}, who started this task, writes: ${text}${mayAsk ? "\n(If they ask you something, answer with task_tell — it reaches them at once — and go on with the work.)" : ""}`;
     this.d.store.addMessage({ conversationId: task.conversationId, role: "system", parts: [{ type: "text", text: note }], status: "complete", taskId: task.id });
-    if (task.question || mayAsk) this.d.store.updateTask(task.id, { ...(task.question ? { question: undefined } : {}), ...(mayAsk ? { owesReply: true } : {}) });
+    if (task.question) this.answered(task);
+    if (mayAsk) this.d.store.updateTask(task.id, { owesReply: true });
     const how = await this.wakeTask(task, note, from.tainted ? { taint: true } : {});
     const said = {
       steered: "Delivered: the task is working and takes it at its next step.",
@@ -2587,6 +2634,7 @@ export class SessionRunner {
       ...(a.ask ? { ask: a.ask } : {}),
       ...(asked ? { asked: true } : {}),
       ...(a.auto ? { auto: a.auto } : {}),
+      ...(NO_STANDING_YES.has(a.tool) ? { once: true as const } : {}),
     };
     const msgId = this.streamingMessage.get(a.conversationId);
     const m = msgId ? this.d.store.getMessage(msgId) : undefined;

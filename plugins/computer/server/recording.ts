@@ -86,6 +86,9 @@ function lines(steps: ComputerStep[]): string {
   return steps.map((s, i) => `${i + 1}. ${stepText(s)}`).join("\n");
 }
 
+/** Steps as numbered lines in words, as a recording lists them. */
+export const stepLines = lines;
+
 /** The whole recording for the model (recording.md). */
 export function toMarkdown(r: Recording): string {
   const minutes = Math.max(1, Math.round((r.endedAt - r.startedAt) / 60_000));

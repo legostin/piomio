@@ -3,12 +3,15 @@
 //! "button «Save»" is what an agent's look at the window shows. Nothing typed into a password field, or while the
 //! system's secure input is on, keeps a value. Pure: the watcher (watch.rs) feeds it; the merge rules are the browser
 //! recorder's (plugins/browser/server/recorder.ts). The JSON is `ComputerStep` of packages/shared/src/computer.ts.
+//! `Ask` is an agent's request for the person's hands: what they do in the app it names, while the bar waits for
+//! their Done, is recorded the same way.
 
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
+use super::guard::Keeps;
 use super::tree::clean;
 
 /// Two clicks on the same control this close together are one double click.
@@ -196,12 +199,21 @@ pub struct Recorder {
   /// Fields a secret was typed into: nothing typed there later, and nothing the field says it holds, is kept
   /// either. Not forgotten when the steps are handed out.
   sealed: Vec<Target>,
+  /// Only where the person clicked and which menu items they chose: nothing typed, no keys (an app of the five
+  /// kinds: a password typed into a terminal is plain typing).
+  clicks_only: bool,
 }
 
 impl Recorder {
   /// A recording of at most `max` steps: what comes after is dropped.
   pub fn new(max: usize) -> Self {
-    Recorder { max, steps: vec![], pressed: None, sealed: vec![] }
+    Recorder { max, steps: vec![], pressed: None, sealed: vec![], clicks_only: false }
+  }
+
+  /// A recording that keeps only the app, its windows, clicks, menu items and answered file panels: whatever else
+  /// it is told (typing, a field's value, keys, scrolling, drags, framed places, words) is dropped.
+  pub fn clicks(max: usize) -> Self {
+    Recorder { clicks_only: true, ..Recorder::new(max) }
   }
 
   fn push(&mut self, s: Step) -> bool {
@@ -274,6 +286,9 @@ impl Recorder {
   /// and the field stays a secret for the rest of the recording. With no characters it only marks the secret: macOS
   /// shows a watcher no keys while secure input is on.
   pub fn text(&mut self, chars: &str, field: &Target, secure_input: bool, at: u64) {
+    if self.clicks_only {
+      return;
+    }
     if (field.secure || secure_input) && !self.is_sealed(field) && self.sealed.len() < MAX_SEALED {
       self.sealed.push(field.clone());
     }
@@ -297,7 +312,7 @@ impl Recorder {
   /// What the field holds now, read from the app: the truth over the keystrokes (autocomplete, a selection
   /// replaced). Never for a secret.
   pub fn field_value(&mut self, field: &Target, value: &str) {
-    if field.secure || self.is_sealed(field) {
+    if self.clicks_only || field.secure || self.is_sealed(field) {
       return;
     }
     let last = self.steps.iter_mut().rev().find(|s| matches!(s, Step::Type { .. }));
@@ -312,7 +327,7 @@ impl Recorder {
   /// from what is being typed; Tab is no step (the next field's typing says where it went); an arrow key again counts.
   pub fn key(&mut self, keys: &str, field: Option<&Target>, at: u64) {
     let keys = keys.to_lowercase();
-    if modifier(&keys) {
+    if self.clicks_only || modifier(&keys) {
       return;
     }
     if keys == "backspace" {
@@ -347,6 +362,9 @@ impl Recorder {
   }
 
   pub fn scroll(&mut self, at: u64) {
+    if self.clicks_only {
+      return;
+    }
     if let Some(Step::Scroll { count, .. }) = self.steps.last_mut() {
       *count += 1;
       return;
@@ -356,6 +374,10 @@ impl Recorder {
 
   /// A press that ended somewhere else. `at`: when the press was; the click recorded for it is replaced.
   pub fn drag(&mut self, from: Option<Target>, to: Option<Target>, at: u64) {
+    // The press that began it stays the click it was recorded as.
+    if self.clicks_only {
+      return;
+    }
     if self.pressed.take() == Some(at) {
       let clicks = match self.steps.last_mut() {
         Some(Step::Click { count, button: None, .. }) => {
@@ -378,6 +400,9 @@ impl Recorder {
 
   /// A place the person framed: its words, its controls (role, name) and the name of its picture.
   pub fn highlight(&mut self, text: &str, controls: Vec<(String, String)>, image: Option<&str>, at: u64) {
+    if self.clicks_only {
+      return;
+    }
     let controls = controls.into_iter().take(MAX_CONTROLS).map(|(role, name)| Control { role, name }).collect();
     self.push(Step::Highlight { at, text: cut(&clean(text), MAX_HIGHLIGHT), controls, image: image.map(str::to_string) });
   }
@@ -385,7 +410,7 @@ impl Recorder {
   /// Words the person said, placed where they were said: the transcript comes in later than the steps after them.
   pub fn say(&mut self, text: &str, at: u64) {
     let text = cut(&clean(text), MAX_SAY);
-    if text.is_empty() || self.steps.len() >= self.max {
+    if self.clicks_only || text.is_empty() || self.steps.len() >= self.max {
       return;
     }
     let mut i = self.steps.len();
@@ -653,6 +678,170 @@ impl Lesson {
   }
 }
 
+/// Where an agent's request for the person's hands stands. "waiting": the bar is up; "done" / "cannot": the person
+/// answered and the answer is not yet taken; "off": none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AskState {
+  Waiting,
+  Done,
+  Cannot,
+  Off,
+}
+
+/// `ask.poll`'s answer.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct AskPoll {
+  pub seq: u64,
+  pub state: AskState,
+  pub steps: usize,
+}
+
+/// The app a request names.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct AskApp {
+  pub id: String,
+  pub name: String,
+}
+
+/// `ask.take`'s answer: the answered request.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AskResult {
+  pub id: String,
+  pub state: AskState,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub app: Option<AskApp>,
+  pub asked_at: u64,
+  pub ended_at: u64,
+  pub steps: Vec<Step>,
+}
+
+/// One request for the person's hands on this Mac, from the hub's asking to the hub's taking the answer. There is
+/// no time limit: the bar stays until the person answers. The clock comes from the caller.
+#[derive(Debug)]
+pub struct Ask {
+  pub id: String,
+  /// What the person is asked to do: one line, in their language.
+  pub what: String,
+  /// Who asks (an agent's name), when someone does.
+  pub who: Option<String>,
+  pub app: Option<AskApp>,
+  keeps: Keeps,
+  state: AskState,
+  /// Grows with every change a poll would show.
+  seq: u64,
+  /// When the person answered, or a hub last asked about the answer.
+  touched: Instant,
+  asked_at: u64,
+  ended_at: u64,
+  recorder: Recorder,
+}
+
+impl Ask {
+  /// The bar goes up. `seq`: the number the last request ended on. `keeps`: what may be recorded in `app`, as it
+  /// stands now (`record` is told again at every step: a switch may change while the bar is up).
+  #[allow(clippy::too_many_arguments)]
+  pub fn new(id: String, what: String, who: Option<String>, app: Option<AskApp>, keeps: Keeps, seq: u64, at: u64, now: Instant) -> Ask {
+    let keeps = if app.is_some() { keeps } else { Keeps::Nothing };
+    let mut recorder = if keeps == Keeps::All { Recorder::new(LESSON_STEPS) } else { Recorder::clicks(LESSON_STEPS) };
+    if let (Some(a), true) = (&app, keeps != Keeps::Nothing) {
+      recorder.app(&a.id, &a.name, None, at);
+    }
+    Ask { id, what, who, app, keeps, state: AskState::Waiting, seq: seq + 1, touched: now, asked_at: at, ended_at: 0, recorder }
+  }
+
+  pub fn state(&self) -> AskState {
+    self.state
+  }
+
+  pub fn seq(&self) -> u64 {
+    self.seq
+  }
+
+  pub fn keeps(&self) -> Keeps {
+    self.keeps
+  }
+
+  /// The bar is up: the person has not answered.
+  pub fn waiting(&self) -> bool {
+    self.state == AskState::Waiting
+  }
+
+  /// No other request or demonstration starts meanwhile: the bar is up, or the answer waits to be taken. An
+  /// answer no hub asked about for two minutes (it restarted, another one leads now) gives way.
+  pub fn holds(&self, now: Instant) -> bool {
+    match self.state {
+      AskState::Waiting => true,
+      AskState::Done | AskState::Cannot => now.duration_since(self.touched) < UNATTENDED,
+      AskState::Off => false,
+    }
+  }
+
+  /// Done or Can't, on the bar or from the hub (the person said so in the chat). False unless the bar was up.
+  pub fn answer(&mut self, done: bool, at: u64, now: Instant) -> bool {
+    if self.state != AskState::Waiting {
+      return false;
+    }
+    self.state = if done { AskState::Done } else { AskState::Cannot };
+    self.ended_at = at;
+    self.touched = now;
+    self.seq += 1;
+    true
+  }
+
+  /// The request is withdrawn: what was recorded goes. False when there was none.
+  pub fn cancel(&mut self) -> bool {
+    if self.state == AskState::Off {
+      return false;
+    }
+    self.state = AskState::Off;
+    self.seq += 1;
+    self.recorder = Recorder::clicks(0);
+    true
+  }
+
+  /// A hub asked about it.
+  pub fn asked(&mut self, now: Instant) {
+    if self.state != AskState::Waiting {
+      self.touched = now;
+    }
+  }
+
+  /// While the bar is up: the recorder, for the person's next step in the named app. `keeps`: what may be kept of
+  /// that app now; nothing is, when it says so or the request never could (no app, an app closed when it began).
+  /// Once only clicks may be kept, it stays so for the rest of the request.
+  pub fn record<R>(&mut self, keeps: Keeps, f: impl FnOnce(&mut Recorder) -> R) -> Option<R> {
+    if self.state != AskState::Waiting || keeps == Keeps::Nothing || self.keeps == Keeps::Nothing {
+      return None;
+    }
+    if keeps == Keeps::Clicks {
+      self.recorder.clicks_only = true;
+    }
+    let before = self.recorder.actions();
+    let out = f(&mut self.recorder);
+    if self.recorder.actions() != before {
+      self.seq += 1;
+    }
+    Some(out)
+  }
+
+  pub fn poll(&self) -> AskPoll {
+    AskPoll { seq: self.seq, state: self.state, steps: self.recorder.actions() }
+  }
+
+  /// The answered request, once; then there is none.
+  pub fn take(&mut self) -> Option<AskResult> {
+    if !matches!(self.state, AskState::Done | AskState::Cannot) {
+      return None;
+    }
+    let state = self.state;
+    self.state = AskState::Off;
+    self.seq += 1;
+    Some(AskResult { id: self.id.clone(), state, app: self.app.clone(), asked_at: self.asked_at, ended_at: self.ended_at, steps: self.recorder.drain() })
+  }
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -860,6 +1049,166 @@ mod tests {
     }
     assert_eq!(r.drain().len(), 100);
     assert_eq!(r.steps(), vec![]);
+  }
+
+  #[test]
+  fn a_recording_of_clicks_keeps_nothing_typed() {
+    let mut r = Recorder::clicks(LESSON_STEPS);
+    let line = t("text area", "shell");
+    r.app("com.apple.Terminal", "Terminal", None, 1);
+    r.window("zsh", 2);
+    r.click(line.clone(), false, 3);
+    r.text("sudo rm", &line, false, 4);
+    r.text("hunter2", &line, false, 5);
+    r.text("", &password(), true, 6);
+    r.field_value(&line, "sudo rm hunter2");
+    r.key("enter", Some(&line), 7);
+    r.key("ctrl+c", Some(&line), 8);
+    r.scroll(9);
+    r.say("my password is hunter2", 10);
+    r.highlight("hunter2", vec![], None, 11);
+    r.menu(vec!["Shell".into(), "New Tab".into()], Some("cmd+t"), 12);
+    r.file(Panel::Open, Some("notes.txt"), 13);
+    // A press that became a drag stays the click it was.
+    r.click(t("button", "Clear"), false, 14);
+    r.drag(Some(t("button", "Clear")), None, 14);
+    let kinds: Vec<String> = r.steps().iter().map(|s| json(s).split('"').nth(3).unwrap().to_string()).collect();
+    assert_eq!(kinds, vec!["app", "window", "click", "menu", "file", "click"]);
+    let all = format!("{:?}{}", r.steps(), serde_json::to_string(&r.steps()).unwrap());
+    assert!(!all.contains("hunter2") && !all.contains("sudo") && !all.contains("enter") && !all.contains("ctrl+c"), "{all}");
+    assert_eq!(r.actions(), 4);
+  }
+
+  fn mail() -> Option<AskApp> {
+    Some(AskApp { id: "com.apple.mail".into(), name: "Mail".into() })
+  }
+
+  fn ask(app: Option<AskApp>, keeps: Keeps, now: Instant) -> Ask {
+    Ask::new("a1".into(), "enter the code from the SMS".into(), Some("Ada".into()), app, keeps, 4, 1_000, now)
+  }
+
+  #[test]
+  fn an_ask_goes_from_waiting_to_done_to_taken() {
+    let t0 = Instant::now();
+    let mut a = ask(mail(), Keeps::All, t0);
+    assert_eq!(serde_json::to_string(&a.poll()).unwrap(), r#"{"seq":5,"state":"waiting","steps":0}"#);
+    assert!(a.waiting() && a.holds(t0));
+    // Not answered: nothing to take.
+    assert_eq!(a.take(), None);
+    let code = t("text field", "Code");
+    assert_eq!(a.record(Keeps::All, |r| r.window("Sign in", 1_100)), Some(()));
+    // The app and its window are no step of the person's.
+    assert_eq!(a.poll(), AskPoll { seq: 5, state: AskState::Waiting, steps: 0 });
+    a.record(Keeps::All, |r| r.text("123456", &code, false, 1_200));
+    a.record(Keeps::All, |r| r.click(t("button", "Continue"), false, 1_300));
+    assert_eq!(a.poll(), AskPoll { seq: 7, state: AskState::Waiting, steps: 2 });
+    // There is no time limit: hours later the bar is still up.
+    assert!(a.holds(t0 + Duration::from_secs(8 * 3600)));
+    assert!(a.answer(true, 9_000, t0));
+    assert!(!a.answer(false, 9_500, t0));
+    assert_eq!(a.poll().state, AskState::Done);
+    // Answered: nothing more is recorded.
+    assert_eq!(a.record(Keeps::All, |r| r.scroll(9_600)), None);
+    let taken = a.take().unwrap();
+    assert_eq!(a.take(), None);
+    assert_eq!(a.state(), AskState::Off);
+    assert!(!a.holds(t0));
+    let v = serde_json::to_value(&taken).unwrap();
+    assert_eq!(v["id"], "a1");
+    assert_eq!(v["state"], "done");
+    assert_eq!(v["app"], serde_json::json!({ "id": "com.apple.mail", "name": "Mail" }));
+    assert_eq!((v["askedAt"].as_u64(), v["endedAt"].as_u64()), (Some(1_000), Some(9_000)));
+    let kinds: Vec<&str> = v["steps"].as_array().unwrap().iter().map(|s| s["kind"].as_str().unwrap()).collect();
+    assert_eq!(kinds, vec!["app", "window", "type", "click"]);
+    assert_eq!(v["steps"][0], serde_json::json!({ "kind": "app", "at": 1_000, "app": "com.apple.mail", "name": "Mail" }));
+  }
+
+  #[test]
+  fn cannot_is_an_answer_and_cancel_drops_the_steps() {
+    let t0 = Instant::now();
+    let mut a = ask(mail(), Keeps::All, t0);
+    a.record(Keeps::All, |r| r.click(t("button", "Resend"), false, 2_000));
+    assert!(a.answer(false, 3_000, t0));
+    let taken = a.take().unwrap();
+    assert_eq!((taken.state, taken.steps.len(), taken.ended_at), (AskState::Cannot, 2, 3_000));
+    // Withdrawn while the bar is up, and after an answer nobody took: off, with nothing kept.
+    for answered in [false, true] {
+      let mut a = ask(mail(), Keeps::All, t0);
+      a.record(Keeps::All, |r| r.click(t("button", "Resend"), false, 2_000));
+      if answered {
+        a.answer(true, 3_000, t0);
+      }
+      let before = a.seq();
+      assert!(a.cancel());
+      assert!(!a.cancel());
+      assert_eq!(a.poll(), AskPoll { seq: before + 1, state: AskState::Off, steps: 0 });
+      assert_eq!(a.take(), None);
+      assert!(!a.answer(true, 4_000, t0));
+      assert_eq!(a.record(Keeps::All, |r| r.scroll(1)), None);
+    }
+  }
+
+  #[test]
+  fn an_answer_nobody_takes_gives_way_after_two_minutes() {
+    let t0 = Instant::now();
+    let mut a = ask(mail(), Keeps::All, t0);
+    let answered = t0 + Duration::from_secs(3_600);
+    a.answer(true, 5_000, answered);
+    assert!(a.holds(answered + Duration::from_secs(119)));
+    assert!(!a.holds(answered + Duration::from_secs(120)));
+    // A hub that still asks about it keeps it.
+    a.asked(answered + Duration::from_secs(100));
+    assert!(a.holds(answered + Duration::from_secs(219)));
+    assert!(!a.holds(answered + Duration::from_secs(220)));
+    // It can still be taken by a hub that comes back later, as long as nothing took its place.
+    assert!(a.take().is_some());
+  }
+
+  #[test]
+  fn an_ask_with_no_app_or_a_closed_one_records_nothing() {
+    let t0 = Instant::now();
+    // No app named: a system prompt the agent cannot see.
+    let mut a = ask(None, Keeps::All, t0);
+    assert_eq!(a.keeps(), Keeps::Nothing);
+    assert_eq!(a.record(Keeps::All, |r| r.click(t("button", "Allow"), false, 2_000)), None);
+    a.answer(true, 3_000, t0);
+    let taken = a.take().unwrap();
+    assert_eq!(taken.steps, vec![]);
+    assert_eq!(serde_json::to_string(&taken).unwrap(), r#"{"id":"a1","state":"done","askedAt":1000,"endedAt":3000,"steps":[]}"#);
+    // An app closed to agents: named on the bar and in the answer, never recorded, whatever is said later.
+    let keychain = Some(AskApp { id: "com.apple.keychainaccess".into(), name: "Keychain Access".into() });
+    let mut a = ask(keychain.clone(), Keeps::Nothing, t0);
+    assert_eq!(a.record(Keeps::All, |r| r.click(t("button", "Show password"), false, 2_000)), None);
+    assert_eq!(a.record(Keeps::Clicks, |r| r.click(t("button", "Show password"), false, 2_000)), None);
+    a.answer(true, 3_000, t0);
+    let taken = a.take().unwrap();
+    assert_eq!((taken.app, taken.steps), (keychain, vec![]));
+    // An app that was closed while the bar was up: nothing from then on.
+    let mut a = ask(mail(), Keeps::All, t0);
+    assert_eq!(a.record(Keeps::Nothing, |r| r.click(t("button", "Send"), false, 2_000)), None);
+    assert_eq!(a.poll().steps, 0);
+  }
+
+  #[test]
+  fn an_ask_in_an_app_of_the_five_kinds_keeps_clicks_and_no_typing() {
+    let t0 = Instant::now();
+    let terminal = Some(AskApp { id: "com.apple.Terminal".into(), name: "Terminal".into() });
+    let mut a = ask(terminal, Keeps::Clicks, t0);
+    let line = t("text area", "shell");
+    a.record(Keeps::Clicks, |r| r.window("zsh", 1_100));
+    a.record(Keeps::Clicks, |r| r.click(line.clone(), false, 1_200));
+    a.record(Keeps::Clicks, |r| r.text("hunter2", &line, false, 1_300));
+    a.record(Keeps::Clicks, |r| r.key("enter", Some(&line), 1_400));
+    a.record(Keeps::Clicks, |r| r.menu(vec!["Shell".into(), "New Tab".into()], None, 1_500));
+    assert_eq!(a.poll().steps, 2);
+    a.answer(true, 2_000, t0);
+    let taken = serde_json::to_string(&a.take().unwrap()).unwrap();
+    assert!(!taken.contains("hunter2") && !taken.contains("\"type\"") && !taken.contains("\"key\""), "{taken}");
+    // Told to keep only clicks in the middle of a request that kept all: so it stays.
+    let mut a = ask(mail(), Keeps::All, t0);
+    a.record(Keeps::Clicks, |r| r.text("a", &line, false, 1_100));
+    a.record(Keeps::All, |r| r.text("b", &line, false, 1_200));
+    assert_eq!(a.poll().steps, 0);
   }
 
   fn lesson(now: Instant) -> Lesson {

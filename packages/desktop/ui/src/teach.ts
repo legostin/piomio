@@ -1,7 +1,8 @@
 // A demonstration's two windows (src-tauri/src/computer/teach.rs): the bar above every window ("computer-teach",
 // teach.html) and the window the person drags a frame in ("computer-highlight", highlight.html). The app puts
 // `window.piomioTeach` in before the page runs and says what changed with a `piomio-teach` event; the pages have five
-// commands and nothing else of the app.
+// commands and nothing else of the app. The bar has a second mode: an agent's request for the person's hands
+// (`mode: "ask"`), with who asks what, Done and Can't, and one line on what of their doing is told.
 
 import { invoke } from "@tauri-apps/api/core";
 // Cutting speech into pieces on a pause is the agents' browser's: one way of hearing the person show a task.
@@ -9,6 +10,7 @@ import { blobToBase64, startVoice, type Segment, type Voice } from "../../../../
 
 interface Teach {
   page: "bar" | "highlight";
+  mode?: undefined;
   lang: string;
   /** "ask": the bar waits for Start (nothing is recorded yet); "on": recording. */
   state: "ask" | "on";
@@ -21,9 +23,21 @@ interface Teach {
   texts: { start: string; steps: string; highlight: string; done: string; cancel: string; mic: string; frame: string };
 }
 
+/** The bar as an agent's request for the person's hands: it stays until Done or Can't. */
+interface Ask {
+  page: "bar";
+  mode: "ask";
+  lang: string;
+  /** Who asks what. */
+  ask: string;
+  /** What of the person's doing in the app is told to the agent; none when nothing is. */
+  note?: string | null;
+  texts: { done: string; cannot: string };
+}
+
 declare global {
   interface Window {
-    piomioTeach?: Teach;
+    piomioTeach?: Teach | Ask;
   }
 }
 
@@ -146,6 +160,19 @@ function bar(root: HTMLElement, t: Teach): void {
   render();
 }
 
+function askBar(root: HTMLElement, a: Ask): void {
+  root.classList.add("ask");
+  let answered = false;
+  const end = (how: "done" | "cannot") => {
+    if (answered) return;
+    answered = true;
+    call("computer_teach_end", { how });
+  };
+  const words = h("div", { class: "words" }, h("div", { class: "what", title: a.ask }, a.ask));
+  if (a.note) words.append(h("div", { class: "note", title: a.note }, a.note));
+  root.replaceChildren(words, button(a.texts.done, () => end("done"), "main"), button(a.texts.cannot, () => end("cannot")));
+}
+
 /** A frame smaller than this is a slip of the hand, not a place. */
 const FRAME_MIN = 6;
 
@@ -189,6 +216,8 @@ const teach = window.piomioTeach;
 if (teach) {
   document.documentElement.lang = teach.lang;
   const root = document.getElementById("root");
-  if (teach.page === "bar" && root) bar(root, teach);
+  if (teach.mode === "ask") {
+    if (root) askBar(root, teach);
+  } else if (teach.page === "bar" && root) bar(root, teach);
   else if (teach.page === "highlight") highlight(teach);
 }

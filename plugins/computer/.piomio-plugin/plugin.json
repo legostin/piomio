@@ -6,11 +6,12 @@
   "author": "Piomio",
   "builtin": true,
   "defaultEnabled": false,
-  "offer": "Computer use: agents work in the apps of the person's Mac (Mail, Notes, Numbers, Finder, any app with buttons and menus) through the Piomio desktop app, in the background: the person keeps their mouse and keyboard, sees what the agent does in a live view and can take the app over from their phone. Each app is allowed by the person on a card; what sends, deletes or pays asks first. The person can also show a task in an app on the Mac itself, and the agent turns it into a skill that belongs to that Mac and can run on a schedule. macOS only for now.",
+  "offer": "Computer use: agents work in the apps of the person's Mac (Mail, Notes, Numbers, Finder, any app with buttons and menus) through the Piomio desktop app, in the background: the person keeps their mouse and keyboard, sees what the agent does in a live view and can take the app over from their phone. Each app is allowed by the person on a card; what sends, deletes or pays asks first. The person can also show a task in an app on the Mac itself, and the agent turns it into a skill that belongs to that Mac and can run on a schedule. An agent signs in to an app with a login the person keeps in the vault (it never sees the password) and, when a step is the person's own (a code from their phone), asks them on the Mac and waits. Terminals, the person's own browsers, code editors, System Settings and other assistants' apps stay closed or look-only until the person opens that kind on a Mac. macOS only for now.",
   "server": "./server/index.ts",
   "ui": "./ui/dist/index.js",
   "contributes": {
     "tools": true,
+    "http": true,
     "settings": {
       "type": "object",
       "properties": {
@@ -39,11 +40,18 @@
       "files.deliver",
       "agents.list",
       "conversations.tell",
-      "speech.transcribe"
+      "speech.transcribe",
+      "notify",
+      "tasks.get",
+      "tasks.waitForPerson"
+    ],
+    "vault": [
+      "login:*"
     ],
     "ui": [
       "live.view",
-      "chat.toolResult"
+      "chat.toolResult",
+      "settings.section"
     ]
   }
 }

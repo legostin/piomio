@@ -78,5 +78,13 @@
   "computer.teach.done": "Done",
   "computer.teach.cancel": "Cancel",
   "computer.teach.mic": "Microphone",
-  "computer.teach.frame": "Drag a frame around the place — Esc to leave"
+  "computer.teach.frame": "Drag a frame around the place — Esc to leave",
+  "computer.ask.asks": "{who} asks: {what}",
+  "computer.ask.plain": "An agent asks: {what}",
+  "computer.ask.told": "{who} is told what you do in {app}. Passwords never.",
+  "computer.ask.toldPlain": "The agent is told what you do in {app}. Passwords never.",
+  "computer.ask.clicks": "{who} is told where you click in {app}. Nothing you type.",
+  "computer.ask.clicksPlain": "The agent is told where you click in {app}. Nothing you type.",
+  "computer.ask.done": "Done",
+  "computer.ask.cannot": "Can't"
 }

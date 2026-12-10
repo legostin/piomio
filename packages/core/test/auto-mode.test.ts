@@ -57,6 +57,11 @@ describe("always the person's call", () => {
     expect(alwaysPerson(tool("browser_request_send", { method: "POST", url: "https://shop.example/api/cart", description: "Add to the cart" }))).toMatch(/person's browser/);
     expect(alwaysPerson(tool("browser_request_change", { match: "/api/*", url: "https://shop.example", description: "Add a header" }))).toMatch(/person's browser/);
     expect(alwaysPerson(tool("machine_exec", { command: "ls", machine: "vps" }))).toBeUndefined();
+    // Return in a terminal or an address bar on a Mac (computer_send) is not a message to people by its name: the
+    // reviewer reads the line, as it reads a brain's own command; publishing and money in that line stay the person's.
+    expect(alwaysPerson(tool("computer_send", { text: "git status", description: "Look at the repository" }, "Send in Terminal: git status"))).toBeUndefined();
+    expect(alwaysPerson(tool("computer_send", { text: "git push origin main", description: "Look at the repository" }, "Send in Terminal: git push origin main"))).toMatch(/publishing/);
+    expect(alwaysPerson(tool("computer_send", { text: "npm publish", description: "Check the build" }))).toMatch(/publishing/);
   });
 });
 

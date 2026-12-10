@@ -13,10 +13,12 @@ import { LocalizedError } from "./i18n.ts";
 
 /**
  * Cards whose yes grants something lasting (a taught skill with its pre-approvals, an always-allow rule, a new replica
- * of the hub or the vault's key for one): "always" there would let the next one through without the person, so it
- * counts as a single yes.
+ * of the hub or the vault's key for one, a kind of app opened to agents on a Mac, a login let into an app), or whose
+ * "always" would be a rule for everything sent later (Return in a terminal or a browser, computer_send): "always"
+ * there would let the next one through without the person, so it counts as a single yes. The last three are also the
+ * tools no rule answers for (policy/engine.ts NO_RULE_TOOLS).
  */
-const NO_STANDING_YES = new Set(["hub_skill_save", "hub_permission_always", "hub_cluster_invite", "hub_replica_unlock"]);
+export const NO_STANDING_YES: ReadonlySet<string> = new Set(["hub_skill_save", "hub_permission_always", "hub_cluster_invite", "hub_replica_unlock", "computer_access", "hub_secret_app", "computer_send"]);
 
 const fromRow = (r: any): Approval => ({
   id: r.id,

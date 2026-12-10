@@ -79,6 +79,9 @@ const TIMEOUT_MS = 60_000;
 /** Tool names (and what a tool runs for an outside app) that write to people. */
 const MESSAGES = /(?:^|[_\s.-])(?:send|reply|forward|post|publish|tweet|comment|email|mail|message|messages|dm|invite|share)(?:[_\s.-]|$)/i;
 
+/** Not a message to people by its name: the reviewer reads the line it sends (see alwaysPerson). */
+const COMPUTER_SEND = "computer_send";
+
 /** Why an action is always the person's call, or undefined. */
 export function alwaysPerson(a: AutoAction): string | undefined {
   const i = (a.input && typeof a.input === "object" ? a.input : {}) as Record<string, unknown>;
@@ -92,6 +95,12 @@ export function alwaysPerson(a: AutoAction): string | undefined {
     const what = publishingCommand(str("command"));
     if (what) return `publishing: ${what}`;
   }
+  // Return in a terminal, an address bar or an assistant's chat box on a Mac (the computer plugin's computer_send, whose
+  // `text` is the line the plugin checked against the field): judged as a brain's own command is, by the line itself.
+  if (a.tool === COMPUTER_SEND) {
+    const what = publishingCommand(str("text"));
+    if (what) return `publishing: ${what}`;
+  }
   // A read (a web address after outside content, policy/egress.ts) pays and sends nothing itself: the reviewer judges it.
   if (a.kind !== "tool" || a.effect === "read") return undefined;
   if (i.amount !== undefined && i.amount !== null) return "money";
@@ -102,7 +111,7 @@ export function alwaysPerson(a: AutoAction): string | undefined {
   if (a.effect === "external") {
     if (/^browser_(?:submit|upload)/.test(a.tool) && sendsOrPublishes(str("label"))) return "a message or a post on a site";
     const runs = [a.tool, str("tool"), str("action"), str("slug")].join(" ");
-    if (!a.tool.startsWith("browser_") && MESSAGES.test(runs)) return "a message to people";
+    if (!a.tool.startsWith("browser_") && a.tool !== COMPUTER_SEND && MESSAGES.test(runs)) return "a message to people";
   }
   return undefined;
 }
