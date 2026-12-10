@@ -1,9 +1,10 @@
-// Small diagrams for the feature blocks, drawn in the page's own look (words from the locales, so they translate). They
-// show how a thing works, not the app's screens: the screens are in the demo at the top.
+// Small diagrams for the page's blocks, drawn in the page's own look (words from the locales, so they translate). Each
+// is a fragment of what the app shows for the thing it explains: a task's stages, its lines of "done", a choice the
+// coder left, a budget at its cap, the list of what waits. The app's whole screens are in the demo at the top.
 
 import type { ReactNode } from "react";
 import { useI18n, type MessageKey } from "../i18n";
-import { AgentFace, Bell, Brain, Check, FACE_COLORS, Globe, Home, Laptop, Mail, Pointer } from "./icons";
+import { AgentFace, Bell, Brain, Check, FACE_COLORS, Globe, Home, Laptop, Lock, Mail, Replay } from "./icons";
 
 function Node({ title, sub, icon, tone = "plain", badge }: { title: string; sub: string; icon?: ReactNode; tone?: "plain" | "live" | "muted"; badge?: string }) {
   const tones = {
@@ -26,20 +27,39 @@ function Node({ title, sub, icon, tone = "plain", badge }: { title: string; sub:
 
 const Down = () => <div className="mx-auto h-5 w-px bg-[repeating-linear-gradient(var(--muted)_0_3px,transparent_3px_6px)] opacity-70" aria-hidden="true" />;
 
-const Frame = ({ children }: { children: ReactNode }) => <div className="rounded-2xl bg-canvas p-4 edge sm:p-5">{children}</div>;
+/** A diagram's ground: the canvas grey on the white sheet; `sheet` for a diagram that stands on a grey band. */
+const Frame = ({ children, sheet = false }: { children: ReactNode; sheet?: boolean }) => <div className={`rounded-2xl p-4 edge sm:p-5 ${sheet ? "bg-bg" : "bg-canvas"}`}>{children}</div>;
 
 const Label = ({ children }: { children: ReactNode }) => <p className="eyebrow">{children}</p>;
 
-const FACES = [FACE_COLORS.teal, FACE_COLORS.violet, FACE_COLORS.blue, FACE_COLORS.pink, FACE_COLORS.orange, FACE_COLORS.green];
+/** Something technical in a line: a command, a branch, an exit code. */
+const Code = ({ children, className = "" }: { children: ReactNode; className?: string }) => (
+  <span className={`rounded-md bg-surface-2 px-1.5 py-0.5 font-mono text-[11.5px] text-fg-2 [overflow-wrap:anywhere] ${className}`}>{children}</span>
+);
 
-/** A teammate's face, as in the app: a flat circle with two eyes, its colour from the name. */
-const Face = ({ name }: { name: string }) => <AgentFace size={30} color={FACES[[...name].reduce((n, c) => n + c.codePointAt(0)!, 0) % FACES.length]} />;
+/** A button as the app draws it, as a picture: ink for the one that goes on, a hairline for the other. */
+const Press = ({ children, primary = false }: { children: ReactNode; primary?: boolean }) => (
+  <span className={`inline-flex items-center rounded-lg px-3.5 py-1.5 text-[13.5px] font-medium ${primary ? "bg-fg text-bg" : "bg-surface edge"}`}>{children}</span>
+);
 
-/** Brains in order (a subscription at its limit hands over to the next) and the machines agents work on. */
+/** The team of the demo, each with the colour the app gives that face there. */
+export type Teammate = "pio" | "ada" | "leo" | "bit";
+
+const FACES: Record<Teammate, string> = { pio: FACE_COLORS.teal, ada: FACE_COLORS.pink, leo: FACE_COLORS.violet, bit: FACE_COLORS.blue };
+
+/** A teammate's face, as in the app: a flat circle with two eyes. */
+export const Face = ({ who, size = 30 }: { who: Teammate; size?: number }) => <AgentFace size={size} color={FACES[who]} />;
+
+/** The command that shows the first line of "done" in the demo's project task (packages/web/src/demo/projects.ts). */
+const CHECK = "npm test -- catering";
+/** That task's branch. */
+const BRANCH = "piomio/catering-page";
+
+/** Brains in order (a subscription at its limit hands over to the next) and the machines agents work on. Stands on a grey band. */
 export function BrainsDiagram() {
   const { t } = useI18n();
   return (
-    <div className="grid gap-5 rounded-2xl bg-canvas p-4 edge sm:p-5 md:grid-cols-2">
+    <div className="grid gap-5 rounded-2xl bg-bg p-4 edge sm:p-5 md:grid-cols-2">
       <div className="flex flex-col">
         <p className="eyebrow mb-3">{t("diagram.brains.title")}</p>
         <Node icon={<Brain size={16} />} title="Claude Code" sub={t("diagram.brains.subscription")} tone="muted" badge={t("diagram.brains.limit")} />
@@ -62,75 +82,11 @@ export function BrainsDiagram() {
   );
 }
 
-/** Teach mode in four steps. */
-export function TeachFlow() {
-  const { t } = useI18n();
-  const steps = ["feature.teach.flow1", "feature.teach.flow2", "feature.teach.flow3", "feature.teach.flow4"] as const;
-  return (
-    <ol className="mt-6 grid grid-cols-2 gap-2">
-      {steps.map((key, i) => (
-        <li key={key} className="relative flex items-center gap-2.5 rounded-xl bg-surface px-3 py-2.5 text-[14px] font-medium edge">
-          <span className="grid size-6 shrink-0 place-items-center rounded-md bg-fg font-mono text-[12px] font-medium text-bg">{i + 1}</span>
-          <span className="leading-tight">{t(key)}</span>
-        </li>
-      ))}
-    </ol>
-  );
-}
-
-/** What teach mode leaves behind: a skill with your steps, your words, the clicks it may make alone and when it runs. */
-export function SkillDiagram() {
-  const { t } = useI18n();
-  return (
-    <Frame>
-      <div className="rounded-xl bg-surface p-4 edge sm:p-5">
-        <div className="flex items-center gap-3">
-          <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-surface-2 text-fg edge">
-            <Pointer size={17} />
-          </span>
-          <div className="min-w-0">
-            <p className="text-[16px] leading-tight font-semibold tracking-[-0.015em]">{t("diagram.skill.title")}</p>
-            <p className="mt-0.5 text-[13px] text-fg-2">{t("diagram.skill.learned")}</p>
-          </div>
-          <span className="ml-auto shrink-0 rounded-md bg-surface-2 px-2 py-1 font-mono text-[11px] text-fg-2">{t("diagram.skill.badge")}</span>
-        </div>
-        <div className="mt-5">
-          <Label>{t("diagram.skill.steps")}</Label>
-          <ol className="mt-2.5 flex flex-col gap-2">
-            {([1, 2, 3, 4] as const).map((n) => (
-              <li key={n} className="flex items-baseline gap-3 text-[14.5px] leading-snug">
-                <span className="w-4 shrink-0 font-mono text-[12px] text-muted tabular-nums">{n}</span>
-                {t(`diagram.skill.step${n}`)}
-              </li>
-            ))}
-          </ol>
-          <p className="mt-3 rounded-lg bg-surface-2 px-3 py-2.5 text-[13.5px] leading-snug text-fg-2 italic">{t("diagram.skill.said")}</p>
-        </div>
-        <div className="mt-5">
-          <Label>{t("diagram.skill.alone")}</Label>
-          <div className="mt-2.5 flex flex-wrap gap-2">
-            {(["diagram.skill.click1", "diagram.skill.click2"] as const).map((key) => (
-              <span key={key} className="inline-flex items-center gap-1.5 rounded-md bg-surface-2 px-2.5 py-1.5 text-[13px] font-medium text-fg edge">
-                <Check size={13} />
-                {t(key)}
-              </span>
-            ))}
-          </div>
-        </div>
-        <p className="mt-5 flex items-center gap-2 border-t border-hairline pt-4 text-[14px] font-medium">
-          <Bell size={15} className="text-muted" />
-          {t("diagram.skill.runs")}
-        </p>
-      </div>
-    </Frame>
-  );
-}
-
 /** One phishing email on its way: it asks the agent to send invoices out, and the new address stops at your card. */
 export function ApprovalDiagram() {
   const { t } = useI18n();
   return (
-    <Frame>
+    <Frame sheet>
       <div className="rounded-xl bg-surface p-4 edge">
         <div className="flex items-center gap-2.5">
           <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-surface-2 text-fg-2 edge">
@@ -143,9 +99,9 @@ export function ApprovalDiagram() {
       </div>
       <Down />
       <div className="flex items-center gap-3 rounded-xl bg-surface px-4 py-3 edge">
-        <Face name={t("diagram.approve.agent")} />
+        <Face who="ada" />
         <p className="min-w-0 text-[14.5px] leading-snug">
-          <b className="font-semibold">{t("diagram.approve.agent")}</b> {t("diagram.approve.agentText")}
+          <b className="font-semibold">{t("name.ada")}</b> {t("diagram.approve.agentText")}
         </p>
       </div>
       <Down />
@@ -172,50 +128,7 @@ export function ApprovalDiagram() {
   );
 }
 
-/** One message with three requests: Pio hands each to the right teammate, and the inbox goes on meanwhile. */
-export function TeamDiagram() {
-  const { t } = useI18n();
-  const rows: Array<[MessageKey, MessageKey, MessageKey, boolean]> = [
-    ["diagram.team.leo", "diagram.team.task1", "diagram.team.task1Status", true],
-    ["diagram.team.pioName", "diagram.team.task2", "diagram.team.task2Status", false],
-    ["diagram.team.pioName", "diagram.team.task3", "diagram.team.task3Status", false],
-  ];
-  return (
-    <Frame>
-      <div className="ml-auto max-w-[90%] rounded-xl bg-user-bubble px-3.5 py-2.5 text-[14.5px] leading-snug text-fg">
-        <p className="mb-1 text-[12px] font-medium text-muted">{t("diagram.team.you")}</p>
-        {t("diagram.team.request")}
-      </div>
-      <p className="mt-4 text-center font-mono text-[12px] text-muted">{t("diagram.team.pio")}</p>
-      <Down />
-      <ul className="flex flex-col gap-2">
-        {rows.map(([who, task, status, live]) => (
-          <li key={task} className="flex items-center gap-3 rounded-xl bg-surface px-3.5 py-2.5 edge">
-            <Face name={t(who)} />
-            <div className="min-w-0">
-              <p className="text-[14.5px] leading-tight font-semibold">{t(task)}</p>
-              <p className="mt-0.5 text-[12.5px] text-fg-2">{t(who)}</p>
-            </div>
-            <span className={`ml-auto flex shrink-0 items-center gap-1.5 text-[12.5px] font-medium ${live ? "text-fg" : "text-muted"}`}>
-              {live ? <span className="live-dot size-1.5 rounded-full" /> : <Check size={13} />}
-              {t(status)}
-            </span>
-          </li>
-        ))}
-      </ul>
-      <div className="mt-3 flex items-center gap-3 rounded-xl bg-surface-3/60 px-3.5 py-2.5">
-        <Face name={t("diagram.team.ada")} />
-        <p className="min-w-0 text-[14px] font-semibold">{t("diagram.team.task4")}</p>
-        <span className="ml-auto flex shrink-0 items-center gap-1.5 text-[12.5px] font-medium text-muted">
-          <Check size={13} />
-          {t("diagram.team.task4Status")}
-        </span>
-      </div>
-    </Frame>
-  );
-}
-
-/** What waits for you: a card in the corner of the chat you are in, and the same list in the Inbox. */
+/** What waits for you: a card in the corner of the chat you are in, the same list in the Inbox, and where else it reaches you. */
 export function WaitingDiagram() {
   const { t } = useI18n();
   return (
@@ -223,17 +136,17 @@ export function WaitingDiagram() {
       <Label>{t("diagram.waiting.here")}</Label>
       <div className="mt-2.5 rounded-xl bg-surface p-3.5 edge">
         <div className="flex items-center gap-3">
-          <Face name={t("diagram.waiting.leo")} />
+          <Face who="leo" />
           <p className="min-w-0 text-[14.5px] leading-snug">
-            <b className="font-semibold">{t("diagram.waiting.leo")}</b> <span className="text-fg-2">{t("diagram.waiting.hereText")}</span>
+            <b className="font-semibold">{t("name.leo")}</b> <span className="text-fg-2">{t("diagram.waiting.hereText")}</span>
           </p>
         </div>
         {/* The card in the corner: asked in another chat, answered here. */}
         <div className="mt-3.5 ml-auto max-w-[21rem] rounded-xl bg-surface p-3.5 shadow-[0_0_0_1px_var(--fg)]">
           <div className="flex items-center gap-2.5">
-            <Face name={t("diagram.waiting.pio")} />
+            <Face who="pio" />
             <p className="min-w-0 text-[13px] leading-tight">
-              <b className="font-semibold">{t("diagram.waiting.pio")}</b> <span className="text-muted">· {t("diagram.waiting.from")}</span>
+              <b className="font-semibold">{t("name.pio")}</b> <span className="text-muted">· {t("diagram.waiting.from")}</span>
             </p>
           </div>
           <p className="mt-2.5 text-[14.5px] leading-snug font-semibold">{t("diagram.waiting.ask")}</p>
@@ -249,7 +162,7 @@ export function WaitingDiagram() {
       <ul className="mt-2.5 flex flex-col gap-2">
         <li className="rounded-xl bg-surface px-3.5 py-3 edge">
           <div className="flex items-center gap-3">
-            <Face name={t("diagram.waiting.ada")} />
+            <Face who="ada" />
             <p className="min-w-0 text-[14.5px] leading-snug font-semibold">{t("diagram.waiting.q1")}</p>
           </div>
           <div className="mt-2.5 flex flex-wrap gap-2">
@@ -261,7 +174,7 @@ export function WaitingDiagram() {
           </div>
         </li>
         <li className="flex items-center gap-3 rounded-xl bg-surface px-3.5 py-3 edge">
-          <Face name={t("diagram.waiting.leo")} />
+          <Face who="leo" />
           <p className="min-w-0 text-[14.5px] leading-snug font-semibold">{t("diagram.waiting.q2")}</p>
           <span className="ml-auto inline-flex shrink-0 items-center gap-1.5 rounded-md bg-surface-2 px-2.5 py-1.5 text-[13px] font-medium edge">
             <Check size={13} />
@@ -269,75 +182,221 @@ export function WaitingDiagram() {
           </span>
         </li>
       </ul>
+      {/* The same list elsewhere: each place with what can be pressed there. */}
+      <div className="mt-5">
+        <Label>{t("diagram.waiting.also")}</Label>
+      </div>
+      <ul className="mt-2.5 grid gap-2 sm:grid-cols-3">
+        {(["desktop", "phone", "telegram"] as const).map((where) => (
+          <li key={where} className="rounded-lg bg-surface px-3 py-2.5 edge">
+            <p className="flex items-center gap-1.5 text-[13.5px] leading-tight font-semibold">
+              <Bell size={13} className="shrink-0 text-muted" />
+              {t(`diagram.waiting.${where}`)}
+            </p>
+            <p className="mt-1 text-[12.5px] leading-snug text-fg-2">{t(`diagram.waiting.${where}Sub`)}</p>
+          </li>
+        ))}
+      </ul>
     </Frame>
   );
 }
 
-/** A project task at your decision: its stages, the coder's choice with its pick, what done means, where the time went. */
+
+/**
+ * A project task on its way: the workflow's stages as rows, each with who does it, where, and how long it took. The
+ * task of the demo's "project" chapter, stopped at the person's decision with the checks behind it already run.
+ */
 export function PipelineDiagram() {
   const { t } = useI18n();
-  const stages: Array<[MessageKey, "done" | "live" | "ahead" | "next"]> = [
-    ["diagram.pipeline.s1", "done"],
-    ["diagram.pipeline.s2", "done"],
-    ["diagram.pipeline.s3", "live"],
-    ["diagram.pipeline.s4", "ahead"],
-    ["diagram.pipeline.s5", "next"],
+  const stages: Array<{ name: MessageKey; who: ReactNode; state: "done" | "live" | "ahead" | "next"; min?: number }> = [
+    { name: "diagram.pipeline.s1", who: t("diagram.pipeline.s1who"), state: "done", min: 36 },
+    { name: "diagram.pipeline.s2", who: t("diagram.pipeline.s2who"), state: "done", min: 9 },
+    { name: "diagram.pipeline.s3", who: t("diagram.pipeline.s3who"), state: "live" },
+    { name: "diagram.pipeline.s4", who: <span className="font-mono text-[12px] whitespace-nowrap">lint · test · build</span>, state: "ahead", min: 4 },
+    { name: "diagram.pipeline.s5", who: t("diagram.pipeline.s5who"), state: "next" },
   ];
   return (
     <Frame>
       <div className="rounded-xl bg-surface p-4 edge sm:p-5">
         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
           <p className="text-[16px] leading-tight font-semibold tracking-[-0.015em]">{t("diagram.pipeline.task")}</p>
-          <span className="font-mono text-[11.5px] text-muted">piomio/catering-page</span>
+          <span className="font-mono text-[11.5px] text-muted">{BRANCH}</span>
         </div>
-        <ol className="mt-4 flex flex-wrap gap-1.5">
-          {stages.map(([key, state]) => (
+        <p className="mt-1 text-[13px] text-fg-2">{t("diagram.pipeline.workflow")}</p>
+        <ol className="mt-4 flex flex-col gap-1.5">
+          {stages.map(({ name, who, state, min }) => (
             <li
-              key={key}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[13px] font-medium ${
-                state === "live" ? "bg-surface shadow-[0_0_0_1px_var(--fg)]" : state === "next" ? "bg-surface-2 text-muted edge" : "bg-surface-2 edge"
-              }`}
+              key={name}
+              className={`flex items-center gap-3 rounded-lg px-3 py-2.5 ${state === "live" ? "bg-surface shadow-[0_0_0_1px_var(--fg)]" : state === "next" ? "bg-surface-2 text-muted edge" : "bg-surface-2 edge"}`}
             >
-              {state === "live" ? <span className="live-dot size-1.5 rounded-full" /> : state !== "next" ? <Check size={13} className="text-muted" /> : null}
-              {t(key)}
-              {state === "ahead" && <span className="font-mono text-[11px] font-normal text-muted">{t("diagram.pipeline.ahead")}</span>}
+              <span className="grid size-4 shrink-0 place-items-center">
+                {state === "live" ? <span className="live-dot size-1.5 rounded-full" /> : state === "next" ? <span className="size-1.5 rounded-full bg-surface-3" /> : <Check size={14} className="text-muted" />}
+              </span>
+              <span className="min-w-0 flex-1 sm:flex sm:items-baseline sm:gap-3">
+                <span className="block w-[7.5rem] shrink-0 text-[14px] leading-tight font-semibold">{t(name)}</span>
+                <span className={`mt-0.5 block min-w-0 text-[13px] leading-snug sm:mt-0 ${state === "next" ? "" : "text-fg-2"}`}>{who}</span>
+              </span>
+              <span className="flex shrink-0 flex-col items-end gap-1 sm:flex-row sm:items-center sm:gap-3">
+                {state === "ahead" && <span className="rounded-md bg-surface px-1.5 py-0.5 font-mono text-[11px] text-fg-2 edge">{t("diagram.pipeline.ahead")}</span>}
+                {min !== undefined && <span className="font-mono text-[11.5px] text-muted tabular-nums">{t("diagram.min", { n: min })}</span>}
+              </span>
             </li>
           ))}
         </ol>
-        <div className="mt-5">
-          <Label>{t("diagram.pipeline.choice")}</Label>
-          <p className="mt-2 text-[14.5px] leading-snug font-semibold">{t("diagram.pipeline.question")}</p>
-          <div className="mt-2.5 flex flex-wrap gap-2">
-            <span className="inline-flex items-center gap-2 rounded-lg bg-surface px-3 py-1.5 text-[13.5px] font-medium shadow-[0_0_0_1px_var(--fg)]">
-              {t("diagram.pipeline.optA")}
-              <span className="font-mono text-[11px] font-normal text-fg-2">{t("diagram.pipeline.going")}</span>
+      </div>
+    </Frame>
+  );
+}
+
+/**
+ * What done means, each line with its proof: one the hub checked itself, one that is the coder's word; the checks run
+ * again before delivery, and a line nobody showed holds the task there.
+ */
+export function ProofDiagram() {
+  const { t } = useI18n();
+  return (
+    <Frame>
+      <div className="rounded-xl bg-surface p-4 edge sm:p-5">
+        <Label>{t("diagram.proof.title")}</Label>
+        <ul className="mt-3 flex flex-col gap-3.5">
+          <li className="flex items-start gap-2.5 text-[14.5px] leading-snug">
+            <Check size={15} className="mt-0.5 shrink-0 text-fg" />
+            <span className="min-w-0">
+              <span className="font-semibold">{t("diagram.proof.c1")}</span>
+              <span className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-fg-2">
+                {t("diagram.proof.checked")}
+                <Code>{CHECK}</Code>
+                <Code>exit 0</Code>
+              </span>
             </span>
-            <span className="inline-flex items-center rounded-lg bg-surface px-3 py-1.5 text-[13.5px] font-medium text-fg-2 edge">{t("diagram.pipeline.optB")}</span>
+          </li>
+          <li className="flex items-start gap-2.5 text-[14.5px] leading-snug">
+            <Check size={15} className="mt-0.5 shrink-0 text-muted" />
+            <span className="min-w-0">
+              <span className="font-semibold">{t("diagram.proof.c2")}</span>
+              <span className="mt-1.5 block text-[13px] text-fg-2">{t("diagram.proof.claimed")}</span>
+            </span>
+          </li>
+        </ul>
+      </div>
+      <Down />
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl bg-surface px-4 py-3 shadow-[0_0_0_1px_var(--fg)]">
+        <Replay size={15} className="shrink-0 text-fg-2" />
+        <p className="min-w-0 flex-1 text-[14px] leading-snug font-semibold">{t("diagram.proof.again")}</p>
+        <span className="flex shrink-0 gap-1.5">
+          <Code>{CHECK}</Code>
+          <Code>exit 0</Code>
+        </span>
+      </div>
+      <div className="mt-5">
+        <Label>{t("diagram.proof.noneLabel")}</Label>
+        <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-2.5 rounded-xl bg-surface px-4 py-3 edge">
+          <p className="min-w-0 flex-1 text-[14px] leading-snug text-fg-2">{t("diagram.proof.held")}</p>
+          <Press>{t("diagram.proof.deliver")}</Press>
+        </div>
+      </div>
+    </Frame>
+  );
+}
+
+/**
+ * A choice the coder left to the person, with its own pick marked, and what the task does meanwhile: it waits at the
+ * decision, the checks behind it already ran, and delivery stays put.
+ */
+export function DecisionDiagram() {
+  const { t } = useI18n();
+  return (
+    <Frame>
+      <div className="rounded-xl bg-surface p-4 edge sm:p-5">
+        <Label>{t("diagram.decision.label")}</Label>
+        <p className="mt-2 text-[15px] leading-snug font-semibold">{t("diagram.decision.question")}</p>
+        <p className="mt-1.5 text-[13.5px] leading-snug text-fg-2">{t("diagram.decision.why")}</p>
+        <div className="mt-3.5 grid gap-2 sm:grid-cols-2">
+          <div className="rounded-lg bg-surface px-3 py-2.5 shadow-[0_0_0_1px_var(--fg)]">
+            <p className="flex flex-wrap items-baseline gap-x-2 text-[14px] font-semibold">
+              {t("diagram.decision.optA")}
+              <span className="font-mono text-[11px] font-normal text-fg-2">{t("diagram.decision.going")}</span>
+            </p>
+            <p className="mt-1 text-[12.5px] leading-snug text-fg-2">{t("diagram.decision.hintA")}</p>
+          </div>
+          <div className="rounded-lg bg-surface px-3 py-2.5 edge">
+            <p className="text-[14px] font-semibold text-fg-2">{t("diagram.decision.optB")}</p>
+            <p className="mt-1 text-[12.5px] leading-snug text-muted">{t("diagram.decision.hintB")}</p>
+          </div>
+        </div>
+      </div>
+      <div className="mt-5">
+        <Label>{t("diagram.decision.meanwhile")}</Label>
+      </div>
+      <ul className="mt-2.5 flex flex-col gap-1.5">
+        <li className="flex items-center gap-3 rounded-lg bg-surface px-3.5 py-2.5 shadow-[0_0_0_1px_var(--fg)]">
+          <span className="live-dot size-1.5 shrink-0 rounded-full" />
+          <span className="text-[14px] font-semibold">{t("diagram.pipeline.s3")}</span>
+          <span className="min-w-0 text-[13px] text-fg-2">{t("diagram.pipeline.s3who")}</span>
+        </li>
+        <li className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg bg-surface px-3.5 py-2.5 edge">
+          <Check size={14} className="shrink-0 text-muted" />
+          <span className="text-[14px] font-semibold">{t("diagram.pipeline.s4")}</span>
+          <span className="min-w-0 flex-1 text-[13px] text-fg-2">{t("diagram.decision.checks")}</span>
+          <span className="shrink-0 rounded-md bg-surface-2 px-1.5 py-0.5 font-mono text-[11px] text-fg-2 edge">{t("diagram.pipeline.ahead")}</span>
+        </li>
+        <li className="flex items-center gap-3 rounded-lg bg-surface-2 px-3.5 py-2.5 text-muted edge">
+          <Lock size={14} className="shrink-0" />
+          <span className="text-[14px] font-semibold">{t("diagram.pipeline.s5")}</span>
+          <span className="min-w-0 text-[13px]">{t("diagram.decision.ship")}</span>
+        </li>
+      </ul>
+    </Frame>
+  );
+}
+
+/**
+ * A task at its budget: the line the chat got at 80%, the stop at the cap with its two buttons, what each step of the
+ * workflow spent and where the time went. The figures are an example; a Codex figure is an estimate and carries "≈".
+ */
+export function BudgetDiagram() {
+  const { t } = useI18n();
+  const steps: Array<[MessageKey, MessageKey, string]> = [
+    ["diagram.pipeline.s1", "diagram.budget.codeWho", "$3.91"],
+    ["diagram.budget.review", "diagram.budget.reviewWho", "≈ $1.15"],
+    ["diagram.pipeline.s4", "diagram.budget.checksWho", "$0"],
+  ];
+  return (
+    <Frame>
+      <div className="rounded-xl bg-surface p-4 edge sm:p-5">
+        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+          <p className="text-[16px] leading-tight font-semibold tracking-[-0.015em]">{t("diagram.budget.task")}</p>
+          <span className="font-mono text-[11.5px] text-muted">{t("diagram.budget.cap")}</span>
+        </div>
+        {/* The budget as a bar, full, with the mark where the chat got its line. */}
+        <div className="relative mt-4 h-2 rounded-full bg-fg" aria-hidden="true">
+          <span className="absolute top-[-3px] left-[80%] h-[14px] w-px bg-bg" />
+        </div>
+        <p className="relative mt-1.5 h-4 font-mono text-[11px] text-muted" aria-hidden="true">
+          <span className="absolute left-[80%] -translate-x-1/2">80%</span>
+          <span className="absolute right-0">100%</span>
+        </p>
+        <p className="mt-3 text-[13.5px] leading-snug text-fg-2">{t("diagram.budget.near")}</p>
+        <div className="mt-3 rounded-lg bg-surface p-3.5 shadow-[0_0_0_1px_var(--fg)]">
+          <p className="text-[14.5px] leading-snug font-semibold">{t("diagram.budget.paused")}</p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <Press primary>{t("diagram.budget.extend")}</Press>
+            <Press>{t("diagram.budget.stop")}</Press>
           </div>
         </div>
         <div className="mt-5">
-          <Label>{t("diagram.pipeline.done")}</Label>
+          <Label>{t("diagram.budget.spent")}</Label>
           <ul className="mt-2.5 flex flex-col gap-2">
-            {(
-              [
-                ["diagram.pipeline.c1", "diagram.pipeline.c1proof", "npm test -- catering"],
-                ["diagram.pipeline.c2", "diagram.pipeline.c2proof", undefined],
-              ] as const
-            ).map(([text, proof, command]) => (
-              <li key={text} className="flex items-start gap-2.5 text-[14.5px] leading-snug">
-                <Check size={14} className={`mt-0.5 shrink-0 ${command ? "text-fg" : "text-muted"}`} />
-                <span className="min-w-0">
-                  {t(text)}
-                  <span className="mt-0.5 block text-[12.5px] text-fg-2">
-                    {t(proof)}
-                    {command && <span className="ml-1.5 font-mono text-[11.5px] text-muted">{command}</span>}
-                  </span>
-                </span>
+            {steps.map(([name, who, cost]) => (
+              <li key={name} className="flex items-baseline gap-3 text-[14px] leading-snug">
+                <span className="w-[5.5rem] shrink-0 font-semibold">{t(name)}</span>
+                <span className="min-w-0 flex-1 text-[13px] text-fg-2">{t(who)}</span>
+                <span className="shrink-0 font-mono text-[12.5px] tabular-nums">{cost}</span>
               </li>
             ))}
           </ul>
         </div>
-        <p className="mt-5 border-t border-hairline pt-4 font-mono text-[12px] text-muted">{t("diagram.pipeline.time")}</p>
+        <p className="mt-5 border-t border-hairline pt-4 font-mono text-[12px] text-muted">{t("diagram.budget.time")}</p>
       </div>
     </Frame>
   );

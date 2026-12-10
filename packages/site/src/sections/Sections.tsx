@@ -1,5 +1,4 @@
-// Below the feature blocks: how it works, the comparison, security, integrations, the iPhone app, questions, install,
-// footer.
+// The lower half of the landing page: security, integrations, the iPhone app, questions, install, footer.
 
 import { useState, type ReactNode } from "react";
 import { siteConfig } from "../../site.config";
@@ -7,62 +6,18 @@ import { data } from "../data";
 import { useI18n, type MessageKey } from "../i18n";
 import { CopyBlock } from "../components/CopyBlock";
 import { downloadHref } from "../components/Download";
-import { AgentFace, Apple, ArrowRight, Bell, Box, Brain, Chain, Check, ChevronDown, FACE_COLORS, FaceId, Filter, GitHub, Globe, Home, Laptop, Lock, Mic, OwlMark, Server, ThumbUp, Windows } from "../components/icons";
+import { SeeAlso } from "../components/DemoChip";
+import { ApprovalDiagram } from "../components/Diagrams";
+import { AgentFace, Apple, ArrowRight, Bell, Box, Brain, Chain, ChevronDown, FACE_COLORS, FaceId, Filter, GitHub, Globe, Lock, Mic, OwlMark, Server, Windows } from "../components/icons";
+import { Heading, Section } from "../components/Section";
 import { LOGOS } from "../logos";
 
-function Heading({ eyebrow, title, lead, center }: { eyebrow: string; title: string; lead?: string; center?: boolean }) {
-  return (
-    <header className={`reveal ${center ? "mx-auto text-center" : ""} max-w-[44rem]`}>
-      <p className="eyebrow">{eyebrow}</p>
-      <h2 className="mt-3 text-[clamp(1.7rem,3vw,2.4rem)] leading-[1.08] font-semibold tracking-[-0.03em] text-balance">{title}</h2>
-      {lead && <p className={`mt-3.5 text-[16px] leading-relaxed text-fg-2 text-pretty ${center ? "mx-auto max-w-[36rem]" : "max-w-[36rem]"}`}>{lead}</p>}
-    </header>
-  );
-}
-
-function Section({ id, children, tone }: { id: string; children: ReactNode; tone?: "canvas" }) {
-  return (
-    <section id={id} className={`relative py-16 sm:py-24 ${tone === "canvas" ? "border-y border-hairline bg-canvas" : ""}`}>
-      <div className="relative mx-auto max-w-[1320px] px-4 sm:px-6 lg:px-10">{children}</div>
-    </section>
-  );
-}
-
-export function HowItWorks() {
-  const { t } = useI18n();
-  const cards: Array<[ReactNode, MessageKey, MessageKey, string[]]> = [
-    [<Brain size={18} />, "how.brains.title", "how.brains.text", ["Claude Code", "Codex", "Kimi Code"]],
-    [<Laptop size={18} />, "how.hardware.title", "how.hardware.text", ["macOS", "Windows", "Linux", "Tailscale"]],
-    [<Home size={18} />, "how.home.title", "how.home.text", ["Apache-2.0", "Markdown", "SQLite", "Git"]],
-  ];
-  return (
-    <Section id="how" tone="canvas">
-      <Heading eyebrow={t("how.eyebrow")} title={t("how.title")} />
-      <div className="mt-10 grid gap-3 md:grid-cols-3">
-        {cards.map(([icon, title, text, tags]) => (
-          <article key={title} className="reveal flex flex-col rounded-2xl bg-surface p-5 edge sm:p-6">
-            <span className="grid size-9 place-items-center rounded-lg bg-surface-2 text-fg edge">{icon}</span>
-            <h3 className="mt-4 text-[17px] leading-tight font-semibold tracking-[-0.015em]">{t(title)}</h3>
-            <p className="mt-2 text-[15px] leading-relaxed text-fg-2">{t(text)}</p>
-            <div className="mt-auto flex flex-wrap gap-1.5 pt-6">
-              {tags.map((tag) => (
-                <span key={tag} className="rounded-md bg-surface-2 px-2 py-1 font-mono text-[11.5px] text-fg-2">
-                  {tag}
-                </span>
-              ))}
-            </div>
-          </article>
-        ))}
-      </div>
-    </Section>
-  );
-}
-
+/** What an agent may do is decided outside the model: the three rules of a yes, the phishing email they stop, and the layers around them. */
 export function Security() {
   const { t } = useI18n();
+  const rules = ["yes", "auto", "outside"] as const;
   const layers: Array<[ReactNode, MessageKey, MessageKey]> = [
     [<Lock size={17} />, "security.vault.title", "security.vault.text"],
-    [<ThumbUp size={17} />, "security.approvals.title", "security.approvals.text"],
     [<Box size={17} />, "security.sandbox.title", "security.sandbox.text"],
     [<Filter size={17} />, "security.egress.title", "security.egress.text"],
     [<Chain size={17} />, "security.audit.title", "security.audit.text"],
@@ -70,14 +25,36 @@ export function Security() {
   return (
     <Section id="security" tone="canvas">
       <Heading eyebrow={t("security.eyebrow")} title={t("security.title")} lead={t("security.lead")} />
-      {/* The path of one action: from the agent, through the five layers, out into the world. */}
-      <div className="reveal mt-10 overflow-hidden rounded-2xl bg-surface p-4 edge sm:p-5">
+      <div className="mt-10 grid items-center gap-10 lg:grid-cols-12 lg:gap-14">
+        <div className="reveal lg:col-span-5">
+          <dl className="flex flex-col gap-6">
+            {rules.map((r) => (
+              <div key={r}>
+                <dt>
+                  <h3 className="text-[17px] leading-tight font-semibold tracking-[-0.015em]">{t(`security.${r}.title`)}</h3>
+                </dt>
+                <dd className="mt-2 text-[15px] leading-relaxed text-fg-2 text-pretty">{t(`security.${r}.text`)}</dd>
+              </div>
+            ))}
+          </dl>
+          <div className="mt-7">
+            <SeeAlso demo={["send", "security"]} docs="approvals" />
+          </div>
+        </div>
+        <div className="reveal lg:col-span-7">
+          <div className="mx-auto w-full max-w-[680px]">
+            <ApprovalDiagram />
+          </div>
+        </div>
+      </div>
+      {/* The path of one action: from the agent, through the layers, out into the world. */}
+      <div className="reveal mt-12 overflow-hidden rounded-2xl bg-surface p-4 edge sm:p-5 lg:mt-16">
         <div className="flex flex-col items-stretch gap-3 xl:flex-row xl:items-center">
           <div className="flex items-center gap-3 rounded-xl bg-fg px-4 py-3 text-bg xl:w-[130px] xl:shrink-0 xl:flex-col xl:py-6">
             <OwlMark size={30} inverse />
             <span className="text-[14.5px] font-semibold">{t("security.diagram.agent")}</span>
           </div>
-          <div className="relative grid flex-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
+          <div className="relative grid flex-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <div className="pointer-events-none absolute inset-x-0 top-1/2 hidden h-px -translate-y-1/2 bg-[repeating-linear-gradient(90deg,var(--muted)_0_4px,transparent_4px_9px)] opacity-50 xl:block" />
             {layers.map(([icon, title, text]) => (
               <div key={title} className="relative flex flex-col rounded-xl bg-surface p-4 edge">
@@ -239,68 +216,6 @@ export function Iphone() {
   );
 }
 
-/** Piomio next to the two other kinds of personal agents: a table on a wide screen, one card per question on a phone. */
-export function Compare() {
-  const { t } = useI18n();
-  const rows = ["runs", "keys", "cost", "start", "code"] as const;
-  const cols = [
-    ["cloud", t("compare.cloud")],
-    ["diy", t("compare.diy")],
-    ["piomio", "Piomio"],
-  ] as const;
-  return (
-    <Section id="compare">
-      <Heading eyebrow={t("compare.eyebrow")} title={t("compare.title")} lead={t("compare.lead")} center />
-      <div className="reveal mx-auto mt-10 hidden max-w-[1040px] overflow-hidden rounded-2xl bg-surface edge md:block">
-        <table className="w-full table-fixed border-collapse text-left">
-          <thead>
-            <tr>
-              <td className="w-[22%]" />
-              {cols.map(([id, label]) => (
-                <th key={id} scope="col" className={`px-5 py-3.5 text-[14.5px] font-semibold ${id === "piomio" ? "bg-surface-2" : "text-muted"}`}>
-                  <span className="inline-flex items-center gap-2">
-                    {id === "piomio" && <OwlMark size={20} />}
-                    {label}
-                  </span>
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((r) => (
-              <tr key={r} className="border-t border-hairline">
-                <th scope="row" className="px-5 py-3.5 text-[13.5px] font-medium text-muted">
-                  {t(`compare.${r}`)}
-                </th>
-                {cols.map(([id]) => (
-                  <td key={id} className={`px-5 py-3.5 text-[14.5px] leading-snug ${id === "piomio" ? "bg-surface-2 font-medium text-fg" : "text-fg-2"}`}>
-                    {t(`compare.${r}.${id}`)}
-                  </td>
-                ))}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      <div className="mx-auto mt-10 flex max-w-[34rem] flex-col gap-3 md:hidden">
-        {rows.map((r) => (
-          <article key={r} className="reveal rounded-2xl bg-surface p-4 edge">
-            <h3 className="eyebrow px-1">{t(`compare.${r}`)}</h3>
-            <dl className="mt-2.5 flex flex-col gap-1">
-              {cols.map(([id, label]) => (
-                <div key={id} className={`flex items-baseline gap-4 rounded-lg px-3 py-2 text-[14.5px] leading-snug ${id === "piomio" ? "bg-surface-2 font-medium" : ""}`}>
-                  <dt className="w-[38%] shrink-0 text-[13px] text-muted">{label}</dt>
-                  <dd>{t(`compare.${r}.${id}`)}</dd>
-                </div>
-              ))}
-            </dl>
-          </article>
-        ))}
-      </div>
-    </Section>
-  );
-}
-
 /** The questions people ask before installing, each answer folded under its question (the first one open). */
 export function Faq() {
   const { t } = useI18n();
@@ -325,7 +240,7 @@ export function Faq() {
 }
 
 /** The questions, in order (faq.q<n> / faq.a<n>); entry-server.tsx gives them to search engines too. */
-export const FAQ = [1, 2, 3, 4, 5, 6, 7] as const;
+export const FAQ = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] as const;
 
 export function Install() {
   const { lang, t } = useI18n();

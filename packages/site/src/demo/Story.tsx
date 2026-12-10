@@ -1,23 +1,24 @@
-// The day as stories, full screen on a phone: one chapter after another in the live app, a bar per chapter on top
-// (tap one to go there), the next chapter coming by itself when one ends. Here the app takes touches: the visitor may
-// tap around in it. The page underneath stays where it was.
+// The demo as stories, full screen on a phone: one chapter after another in the live app, in the page's order
+// (demo/order.ts), a bar per chapter on top (tap one to go there), the next chapter coming by itself when one ends.
+// Here the app takes touches: the visitor may tap around in it. The page underneath stays where it was.
 
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { useI18n } from "../i18n";
 import { ChevronLeft, ChevronRight, Close } from "../components/icons";
 import { DemoWindow } from "./DemoWindow";
-import { CHAPTERS, type ChapterId } from "./protocol";
+import { SHOWN } from "./order";
+import type { ChapterId } from "./protocol";
 
 /** After a chapter ends, the next one starts this much later. */
 const NEXT_MS = 1600;
 
 export function Story({ start, onClose }: { start: ChapterId; onClose: () => void }) {
   const { t } = useI18n();
-  const [at, setAt] = useState(Math.max(0, CHAPTERS.indexOf(start)));
+  const [at, setAt] = useState(Math.max(0, SHOWN.indexOf(start)));
   const [done, setDone] = useState<ReadonlySet<number>>(new Set());
-  const id = CHAPTERS[at];
-  const last = CHAPTERS.length - 1;
+  const id = SHOWN[at];
+  const last = SHOWN.length - 1;
   const go = (n: number) => setAt(Math.max(0, Math.min(last, n)));
 
   // The page holds still under the story; Escape and the arrow keys work too.
@@ -48,10 +49,10 @@ export function Story({ start, onClose }: { start: ChapterId; onClose: () => voi
   }, [ended, last]);
 
   return createPortal(
-    <div role="dialog" aria-modal="true" aria-label={t("demo.story", { n: at + 1, total: CHAPTERS.length })} className="story fixed inset-0 z-[100] flex flex-col bg-canvas">
+    <div role="dialog" aria-modal="true" aria-label={t("demo.story", { n: at + 1, total: SHOWN.length })} className="story fixed inset-0 z-[100] flex flex-col bg-canvas">
       <div className="px-3 pt-[max(10px,env(safe-area-inset-top))]">
         <div className="flex gap-1">
-          {CHAPTERS.map((c, n) => (
+          {SHOWN.map((c, n) => (
             <button key={c} type="button" onClick={() => go(n)} aria-label={t(`chapter.${c}.chip`)} className="h-6 flex-1 py-2.5">
               <span className="block h-1 overflow-hidden rounded-full bg-fg/15">
                 <span className={`block h-full rounded-full bg-fg ${n < at || done.has(n) ? "w-full" : n === at ? "story-progress" : "w-0"}`} />
@@ -61,9 +62,7 @@ export function Story({ start, onClose }: { start: ChapterId; onClose: () => voi
         </div>
         <div className="flex items-center gap-3 pt-1 pb-2.5">
           <div className="min-w-0 flex-1">
-            <p className="font-mono text-[11.5px] font-medium text-muted">
-              {t(`chapter.${id}.time`)} · {t(`chapter.${id}.chip`)}
-            </p>
+            <p className="font-mono text-[11.5px] font-medium text-muted">{t(`chapter.${id}.chip`)}</p>
             <p className="truncate text-[16px] leading-tight font-semibold tracking-[-0.015em]">{t(`chapter.${id}.title`)}</p>
           </div>
           <button type="button" onClick={onClose} aria-label={t("demo.close")} className="grid size-10 shrink-0 place-items-center rounded-lg bg-surface edge">
