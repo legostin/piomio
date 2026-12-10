@@ -1258,8 +1258,21 @@ export class SessionRunner {
     }
     const own = !t.projectId ? Promise.resolve() : o.keepWorktree || !t.worktree ? this.stopWork(t) : this.dropWorktree(t);
     // Its worktrees on other computers go once nothing works in them (workflow nodes there).
-    const stopped = !t.flow ? own : Promise.all([own, ...nodes]).then(() => this.flows.leave(t.id));
+    const stopped = !t.flow ? own : Promise.all([own, ...nodes]).then(() => this.leaveFlow(t.id));
     return { task: r, stopped };
+  }
+
+  /**
+   * A cancelled task leaves its workflow. Callers need not wait for it (cancelTask), so a hub that stopped meanwhile,
+   * its database closed, is no error here: the next start finds the task cancelled.
+   */
+  private async leaveFlow(taskId: string): Promise<void> {
+    if (this.stopped) return;
+    try {
+      await this.flows.leave(taskId);
+    } catch (e) {
+      if (!this.stopped) throw e;
+    }
   }
 
   /**
