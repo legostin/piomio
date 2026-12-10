@@ -64,7 +64,7 @@ A task's agent works with its own brain (Claude Code, Codex, Kimi Code or anothe
 
 Write in the chat to steer it. Words you send while it works reach it in the middle of its turn. A task that asks you something moves to **Needs you** and reads **awaiting reply** until you answer.
 
-When the last stage of its workflow passes, the task is **Done**: its result goes back to the chat where the task was started. With the **Quick** workflow the work stays on its branch; a workflow that ships merges it and removes the branch and the worktree. Write to a finished task and it goes on. What happens when a stage fails is in [Workflows](workflows.md#when-a-stage-fails).
+When the last stage of its workflow passes, the task is **Done** (a task that changed code and did not merge first waits for [your check](workflows.md#at-the-end-of-a-task)): its result goes back to the chat where the task was started. With the **Quick** workflow the work stays on its branch; a workflow that ships merges it and removes the branch and the worktree. Write to a finished task and it goes on. What happens when a stage fails is in [Workflows](workflows.md#when-a-stage-fails).
 
 The agent's tools go through the same checks as everywhere else in Piomio: auto mode or an approval card, as you have set it up.
 

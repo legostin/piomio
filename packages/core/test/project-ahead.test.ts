@@ -29,7 +29,9 @@ async function until<T>(fn: () => T | undefined | false | Promise<T | undefined 
 
 const ASK = 'CALL task_ask {"question":"Blue or green for the button?","options":["Blue","Green"],"assume":"Blue","why":"The header is blue"}';
 
-const CODE_ONLY: Workflow = { id: "", name: "Code", maxRounds: 3, stages: [{ id: "code", nodes: [{ id: "code", kind: "code" }] }] };
+// Code, then delivery: the boundary the flow holds at is the one before the merge.
+const CODE_ONLY: Workflow = { id: "", name: "Code", maxRounds: 3, stages: [{ id: "code", nodes: [{ id: "code", kind: "code" }] }, { id: "ship", nodes: [{ id: "ship", kind: "ship", ship: { pr: false, waitCi: false, merge: true } }] }] };
+const JUST_CODE: Workflow = { id: "", name: "Just code", maxRounds: 3, stages: [{ id: "code", nodes: [{ id: "code", kind: "code" }] }] };
 const GATED: Workflow = {
   id: "",
   name: "Gate, then checks",
@@ -84,6 +86,7 @@ describe("ahead: work that does not wait for the person (integration)", () => {
     project = hub.projects.update(project.id, { run: { build: "sleep 0.3; echo built" } });
     project = hub.projects.saveWorkflow(project.id, CODE_ONLY);
     project = hub.projects.saveWorkflow(project.id, GATED);
+    project = hub.projects.saveWorkflow(project.id, JUST_CODE);
     main = hub.store.agentConversation("assistant").id;
   }, 60_000);
 
@@ -148,6 +151,39 @@ describe("ahead: work that does not wait for the person (integration)", () => {
     expect(done.flow!.decisions![0]).toMatchObject({ outcome: "confirmed", answer: "Blue" });
   });
 
+  const endReviewOf = (id: string) => {
+    const rid = task(id).flow?.endReview?.reviewId;
+    return rid ? hub.reviews.get(rid) : undefined;
+  };
+
+  it("with no delivery stage the person's check at the end is the boundary: accepting the page confirms the open choice", async () => {
+    const t = await start("Paint the cart", `Paint the cart. ${ASK}`, "Just code");
+    // No second stop before the page: the choice is open, so the check is wanted though no file changed.
+    const r = await until(() => endReviewOf(t.id), "the end review");
+    const waits = await until(() => (task(t.id).status === "waiting_input" ? task(t.id) : undefined), "waiting for the person");
+    expect(waits.flow!.held).toBeUndefined();
+    expect(waits.flow!.endReview).toMatchObject({ required: true });
+    expect(waits.flow!.decisions![0].outcome).toBeUndefined();
+    expect(hub.attention.list().find((i) => i.taskId === t.id && i.kind === "decision")).toMatchObject({ decision: { id: "d1", assumed: "Blue" } });
+    await hub.runner.flows.answerReview(r.id, "accept", { by: "user" });
+    const done = await until(() => (task(t.id).status === "done" ? task(t.id) : undefined), "the task to end");
+    expect(done.flow!.decisions![0]).toMatchObject({ outcome: "confirmed", answer: "Blue" });
+    expect(notes(done)).toContain("“Blue”, as assumed.");
+    expect(hub.attention.list().filter((i) => i.taskId === t.id)).toEqual([]);
+  });
+
+  it("another answer while the page at the end is open closes the page and sends the work back", async () => {
+    const t = await start("Paint the list", `Paint the list. ${ASK}`, "Just code");
+    const r = await until(() => endReviewOf(t.id), "the end review");
+    await until(() => task(t.id).status === "waiting_input", "waiting for the person");
+    await hub.runner.flows.answer(t.id, "d1", "Green");
+    const done = await until(() => (task(t.id).status === "done" ? task(t.id) : undefined), "the task to end after the rework");
+    expect(hub.reviews.get(r.id)!.status).toBe("closed");
+    expect(done.flow!.decisions![0]).toMatchObject({ outcome: "changed", answer: "Green" });
+    expect(done.flow!.jobs.code.attempts).toBe(2);
+    expect(done.flow!.round).toBe(0);
+  });
+
   it("in the chat: an agent sees the open decision and answers it only with the person's own words", async () => {
     const t = await start("Paint the tabs", `Paint the tabs. ${ASK}`, "Code");
     await until(() => task(t.id).flow?.held, "the flow to hold");
@@ -185,6 +221,17 @@ describe("ahead: work that does not wait for the person (integration)", () => {
     expect(done.flow!.jobs.make).toMatchObject({ status: "passed", attempts: 1 });
     expect(done.flow!.jobs.make.ahead).toBeUndefined();
     expect(done.flow!.jobs.ship.status).toBe("passed");
+  });
+
+  it("approving at a decision stage after the last change confirms the open choice: delivery does not stop for it again", async () => {
+    const t = await start("Rename the cart", `Rename the cart. ${ASK}`, "Gate, then checks");
+    await until(() => task(t.id).flow?.jobs.look?.status === "waiting", "the gate");
+    expect(task(t.id).flow!.decisions![0].outcome).toBeUndefined();
+    await hub.runner.flows.act(t.id, "approve");
+    const done = await until(() => (task(t.id).status === "done" ? task(t.id) : undefined), "the task to end");
+    expect(done.flow!.decisions![0]).toMatchObject({ outcome: "confirmed", answer: "Blue" });
+    expect(done.flow!.jobs.ship.status).toBe("passed");
+    expect(notes(done)).not.toContain("waits for your word");
   });
 
   it("words at the gate send the work back: what ran ahead is dropped and runs again after the next pass", async () => {

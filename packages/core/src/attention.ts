@@ -123,7 +123,11 @@ export class Attention {
       waitingTasks.add(task.id);
       const f = task.flow;
       const stage = f && f.at < f.stages.length ? f.stages[f.at] : undefined;
-      const gate = !!stage?.nodes.some((n) => n.kind === "gate" && f!.jobs[n.id]?.status === "waiting");
+      const waitingGate = stage?.nodes.find((n) => n.kind === "gate" && f!.jobs[n.id]?.status === "waiting");
+      // The page the person checks the work on (at a decision stage, or at the task's end): the item leads there, and
+      // its approval is the page's "accept".
+      const reviewId = waitingGate ? f!.jobs[waitingGate.id]?.reviewId : f && f.at >= f.stages.length ? f.endReview?.reviewId : undefined;
+      const gate = !!waitingGate || !!reviewId;
       const evidence = gate || f?.held ? (runner?.flows.evidenceLines(task) ?? []) : [];
       out.push({
         id: `task:${task.id}`,
@@ -134,9 +138,10 @@ export class Attention {
         title: truncate(task.title, TITLE_MAX),
         body: truncate(task.question, BODY_MAX),
         createdAt: task.updatedAt,
-        path: this.path(c, task, task.agentId),
+        path: reviewId && task.projectId ? `/projects/${encodeURIComponent(task.projectId)}/${encodeURIComponent(task.id)}/review/${encodeURIComponent(reviewId)}` : this.path(c, task, task.agentId),
         ...(gate ? { gate: true } : {}),
         ...(f?.held ? { held: true } : {}),
+        ...(f?.budget?.paused ? { budget: { spent: f.budget.spent ?? 0, cap: f.budget.cap ?? 0, step: f.budget.step ?? f.budget.cap ?? 0, ...(f.budget.declined ? { declined: true } : {}) } } : {}),
         ...(evidence.length ? { evidence } : {}),
         reply: true,
       });

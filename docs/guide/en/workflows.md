@@ -44,7 +44,7 @@ A stage has one to four nodes that run at the same time; it passes when all of t
 | Review | **Review** | An agent reads the change (`git diff` against the base), runs what helps and changes nothing | it approves; asking for changes sends the work back with its notes; no verdict counts as failed |
 | Agent | **Agent** | Any agent of the team does any job you describe, with all its tools | its turn ends, unless it says the stage failed or sends the work back |
 | Script | **Script** | Commands in the task's worktree: names from the project's run commands (`test`) or commands as written | every command exits with 0 |
-| You | **You decide** | Waits for you | you approve |
+| You | **You decide** | Waits for you with a page to check the work (see [Checking the work](#checking-the-work)) | you accept |
 | Ship | **Ship** | Commits what is left, pushes the branch, opens (or reuses) a pull request, waits for CI, merges | every step it has passed |
 
 Each code, review or agent node can name the agent, its brain, model and effort, and say its job in words. Agent nodes are not limited to the code: "deploy to staging and check the form in the browser", "tell the team in Telegram what shipped, with the link to the pull request". Every agent node gets what the earlier nodes did (their results, the review notes, the pull request, the state of CI).
@@ -72,9 +72,39 @@ The task stops and waits for you when there is no code stage to go back to, when
 - write in the task's chat what to change: the work goes back to the coder with your words;
 - or press **Back to rework** (with a note), **Retry** (the failed node again), **Skip** (go on without it) or **Finish** (done as it is).
 
-A **You decide** stage waits the same way: **Approve** goes on; writing in the chat sends the work back with your words.
+A **You decide** stage waits for you too, with a page to check the work: see [Checking the work](#checking-the-work).
 
 In the chat: "send the footer task back: the button should say Save", "skip the review of the footer task", "approve the footer task".
+
+## Checking the work
+
+At a **You decide** stage, the agent that did the work prepares a page for you to check it: what it did, its doubts, and a list of items, each with what proves it. While it writes the page, the stage says **Preparing the review**; then the task's chat gets a card **Ready to check · 3 items** with **Open the review** and **Accept all**, and you get a notification. The task's page opens on its **Review** tab (**Work** is the strip and the chats).
+
+Each item shows its evidence, and each piece of evidence says where it comes from:
+
+- **from git**: the change itself (files you can fold, line numbers, added and removed lines), the commits, a file of the branch (a picture opens in the viewer);
+- **from the hub**: what a script stage ran, with its log;
+- **from CI** and **from the code host**: the checks and the pull request;
+- **the agent says**: its notes, links and files or pages it sent into the chat.
+
+Facts come from the hub, never from the agent's words: an item that points at the change shows the change as git has it. When the work read something from outside, the page says so at the top: check links and commands before you accept.
+
+Tick an item to accept it, or write a comment on it (a comment on a ticked item is only a note). Your marks are saved at once and are the same on every device. At the bottom:
+
+- **Accept all** ticks what is left and passes the stage;
+- **Send back** returns the work with every item you did not accept, your comments, and the note on the whole; it is open when an item is not accepted or there is a note.
+
+On a computer: `j`/`k` or the arrows move between items, `x` ticks, `c` opens the comment, ⌘⏎ (Ctrl⏎) sends. On a phone the list comes first, and an item opens on its own.
+
+You can answer in the chat as well: "looks good" accepts, "the button should say Save" sends the work back with those words, and a question goes to the agent while the page keeps waiting. When it is not clear what you meant, the work goes back with your words.
+
+If the agent sends no page within 10 minutes, or its turn ends without one, the hub makes one from the facts: **Built from facts: the agent sent no review**, with the changes, the commits, each script's result and the pull request. The agent can still send its own page until you mark anything.
+
+After **Send back** the next page, in the next round, shows under each item what you said last time and what the agent answered. The earlier rounds stay under **Rounds**, read-only, with how each was answered. A page nobody answered, because the stage was skipped or the task finished or was cancelled, is **Closed**. **Back to rework** from the workflow panel takes your comments on the page too.
+
+### At the end of a task
+
+A task that changed code and did not go through a **You decide** stage or a merge after its last change waits for your check at the end, the same way: its status is **awaiting reply** with **Ready to check · N items**, and the chat where you started it hears that the work is done and you are checking it. What the agent left uncommitted is committed first, so the page shows all of it. **Accept all** (or **Finish**) makes it **Done**; **Send back** returns it to the agent. A task that changed nothing waits for no check; one that changed no code but sent you files waits only if its agent makes a page for them.
 
 ## Done with proof
 
@@ -89,9 +119,10 @@ Before the work is delivered (and before the task ends, when the workflow has no
 
 - A check that fails then sends the work back to the coder with the output, as a failed stage does.
 - A line nobody showed stops the task before delivery. It moves to **Needs you** with the lines that have no proof. **Deliver anyway** lets them go; writing in the task's chat sends the work back with your words.
+- When the workflow has no delivery stage, there is no extra stop: the lines without proof are shown above the page you check at the end of the task (see [At the end of a task](#at-the-end-of-a-task)), and accepting the page lets them go.
 - A coder that ends its turn with lines unshown is reminded once, before any review starts.
 
-A **You decide** stage shows the same list next to the work, so you approve knowing which lines were checked, which are the coder's word and which nobody showed.
+A **You decide** stage shows the same list next to the work, so you approve knowing which lines were checked, which are the coder's word and which nobody showed. Approving there, once no stage that writes code is left, lets go of the lines nobody showed.
 
 In the chat: "add a year to the footer of the site; done when the footer shows 2026 and npm test passes", "what is unproven in the footer task?", "deliver the footer task anyway".
 
@@ -101,7 +132,8 @@ A coder that needs your choice (which colour, which of two behaviours, keep the 
 
 - The same answer as its pick costs nothing: the work is already done that way.
 - Another answer sends the work back to the coder with the question, both answers and the commit it asked at, so it changes what depended on the pick and keeps the rest. This does not count as a rework round.
-- Nothing is delivered on a choice you have not seen. With decisions still open, the task stops before its delivery stage (and before it ends, when the workflow has none), with everything else finished, and waits for you: confirm them all at once, or change any of them. It moves to **Needs you** and you get a notification then, not at every question.
+- Nothing is delivered on a choice you have not seen. With decisions still open, the task stops before its delivery stage, with everything else finished, and waits for you: confirm them all at once, or change any of them. It moves to **Needs you** and you get a notification then, not at every question. When the workflow has no delivery stage, the open decisions are shown above the page you check at the end of the task.
+- Approving a **You decide** stage after the last change, or accepting the page at the end, confirms what is still open as the coder assumed. Changing an answer while a page waits closes that page: the work goes back and a new page comes with the next pass.
 - A coder can have at most 8 decisions open. Past that it decides itself and says so, or waits.
 
 In the chat: "confirm the decisions of the footer task", "in the footer task: green, not blue".
@@ -129,6 +161,31 @@ Scripts cost no tokens. Reviews and agents do, and that spend is wasted when you
 ## Where the time went
 
 Every project task keeps a ledger: how long it worked, how long it waited for you, and how long it worked while something waited for you (an open decision). The last number is the wait the task did not have.
+
+## A budget for a task
+
+A project can cap what each of its tasks may spend, and a task can carry a cap of its own. The hub keeps the cap, not the agent: it counts what the task's own turns and its stages' agents (reviews, read-only agents) spent, in dollars at API prices, also when the brain runs on a subscription. Scripts cost nothing.
+
+- At 80% the task's chat gets a line.
+- At the cap the task stops at its next safe point: the turn that runs may end, and nothing new starts. It moves to **Waiting for you** with what it spent, and two buttons: **Continue for $5 more** (as much again as the budget was) and **Stop here**. The task page shows the same line.
+- **Stop here** keeps the work as it is. You can still continue later, finish the task or cancel it.
+- The stop survives a restart of the hub.
+
+Setting or lowering a project's budget takes effect at once. When an agent raises it or takes it away, you get a card first: the limit is yours.
+
+In the chat: "let each task of the site project spend up to $5", "add a year to the footer, spend at most $2 on it", "how much of its budget did the footer task spend?", "let the footer task go on".
+
+Tasks outside a project have no budget.
+
+## Tasks that change the same files
+
+Every project task works on its own branch, so two tasks that edit the same file used to find out at merge time. The hub now compares what the project's open tasks really changed (their branches against their base, committed or not) and, when two of them share a file:
+
+- each task's agent is told once which task it is and which files, and asked to keep its change to them small;
+- the task page shows **2 other tasks change the same 3 files**, with the tasks and files on a click;
+- an agent you ask about the project sees it too ("which tasks of the site project touch the same files?").
+
+The hub only tells: it does not hold a task back or reorder delivery because of an overlap.
 
 ## Shipping
 

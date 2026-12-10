@@ -28,8 +28,10 @@ async function until<T>(fn: () => T | undefined | false | Promise<T | undefined 
 }
 
 
-const CODE_ONLY: Workflow = { id: "", name: "Code", maxRounds: 3, stages: [{ id: "code", nodes: [{ id: "code", kind: "code" }] }] };
-const ONE_ROUND: Workflow = { id: "", name: "One round", maxRounds: 1, stages: [{ id: "code", nodes: [{ id: "code", kind: "code" }] }] };
+// Code, then delivery: the boundary the flow holds at is the one before the merge.
+const CODE_ONLY: Workflow = { id: "", name: "Code", maxRounds: 3, stages: [{ id: "code", nodes: [{ id: "code", kind: "code" }] }, { id: "ship", nodes: [{ id: "ship", kind: "ship", ship: { pr: false, waitCi: false, merge: true } }] }] };
+const JUST_CODE: Workflow = { id: "", name: "Just code", maxRounds: 3, stages: [{ id: "code", nodes: [{ id: "code", kind: "code" }] }] };
+const ONE_ROUND: Workflow = { id: "", name: "One round", maxRounds: 1, stages: [{ id: "code", nodes: [{ id: "code", kind: "code" }] }, { id: "ship", nodes: [{ id: "ship", kind: "ship", ship: { pr: false, waitCi: false, merge: true } }] }] };
 const proof = (input: unknown) => `CALL project_task_proof ${JSON.stringify(input)}`;
 
 describe("criteria as given", () => {
@@ -86,6 +88,7 @@ describe("done with proof (integration)", () => {
     project = hub.projects.update(project.id, { run: { build: "sleep 0.3; echo built" } });
     project = hub.projects.saveWorkflow(project.id, CODE_ONLY);
     project = hub.projects.saveWorkflow(project.id, ONE_ROUND);
+    project = hub.projects.saveWorkflow(project.id, JUST_CODE);
     main = hub.store.agentConversation("assistant").id;
   }, 60_000);
 
@@ -119,6 +122,21 @@ describe("done with proof (integration)", () => {
     await hub.runner.flows.act(t.id, "approve");
     const done = await until(() => (task(t.id).status === "done" ? task(t.id) : undefined), "the task to end");
     expect(done.flow!.criteria!.map((c) => c.waived)).toEqual([true, true]);
+  });
+
+  it("with no delivery stage, lines nobody showed come to the person's check at the end; accepting lets them go", async () => {
+    const t = await start("Silent, no delivery", "Change something.", "Just code", ["The page loads"]);
+    const r = await until(() => {
+      const rid = task(t.id).flow?.endReview?.reviewId;
+      return rid ? hub.reviews.get(rid) : undefined;
+    }, "the end review");
+    const waits = await until(() => (task(t.id).status === "waiting_input" ? task(t.id) : undefined), "waiting for the person");
+    expect(waits.flow!.held).toBeUndefined();
+    expect(waits.flow!.proofAsked).toBe(true);
+    expect(waits.flow!.criteria![0]).not.toHaveProperty("waived");
+    await hub.runner.flows.answerReview(r.id, "accept", { by: "user" });
+    const done = await until(() => (task(t.id).status === "done" ? task(t.id) : undefined), "the task to end");
+    expect(done.flow!.criteria![0].waived).toBe(true);
   });
 
   it("the coder's word is a proof too, kept apart from what the hub checked", async () => {

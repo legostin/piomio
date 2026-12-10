@@ -367,6 +367,8 @@ export type MessagePart =
   | { type: "agent_archive"; agentId: string }
   /** A page the agent made (page_create, page_show): its card, which opens the page full screen. */
   | { type: "page"; pageId: string }
+  /** A review the person checks (projects): the card with Open the review and Accept all. */
+  | { type: "review"; reviewId: string }
   /**
    * A plugin's own card (its tool called PluginContext.widgets.show): the plugin's UI module draws `data` with the
    * component it registered for `kind` (ui.widgets.add). Without that module the part shows nothing.
@@ -1312,6 +1314,8 @@ export interface AttentionItem {
   decision?: { id: string; assumed: string; why?: string };
   /** The work is done up to delivery and holds for the task's open decisions (a "task"): "Confirm all" is POST /api/tasks/:taskId/decisions/all. */
   held?: boolean;
+  /** The task stopped at its budget (a "task"): POST /api/tasks/:taskId/budget {action: "extend"} lets it go on with `step` more, {action: "stop"} keeps it stopped. */
+  budget?: { spent: number; cap: number; step: number; declined?: boolean };
   /** What already ran ahead of a gate, a line each: the evidence to decide on. */
   evidence?: Array<{ label: string; status: "pending" | "running" | "passed" | "failed" | "skipped" | "waiting"; summary?: string }>;
 }
@@ -2004,6 +2008,7 @@ export type UiEvent =
   | { type: "feed.deleted"; data: { id: string } }
   | { type: "feed.post"; data: FeedPost }
   | { type: "page.updated"; data: PageView }
+  | { type: "review.updated"; data: import("./reviews.ts").Review }
   | { type: "page.deleted"; data: { id: string } }
   | { type: "stream.updated"; data: Stream }
   | { type: "stream.deleted"; data: { id: string } }

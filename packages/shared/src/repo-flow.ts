@@ -4,9 +4,9 @@
 // Info panel shows. Everything runs through execFile with a fixed argv, never a shell string; git never runs the
 // repository's hooks; `gh` uses the person's own sign-in on that computer.
 
-import { execFile } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { execFile, spawn } from "node:child_process";
+import { closeSync, existsSync, openSync, readFileSync, readSync, realpathSync, statSync } from "node:fs";
+import { extname, isAbsolute, join, resolve, sep } from "node:path";
 import { forgeFor } from "./forges/index.ts";
 import type { MergeMethod } from "./forges/types.ts";
 import { forgeOf, type ForgeKind } from "./workflows.ts";
@@ -108,14 +108,147 @@ async function identity(cwd: string): Promise<string[]> {
   return email ? [] : ["-c", "user.name=Piomio", "-c", "user.email=piomio@localhost"];
 }
 
-/** The branch's change against the base: the files and lines, and the diff's start (a reviewer reads the rest itself). */
-export async function repoDiff(o: { worktree: string; base: string }): Promise<{ stat: string; diff: string; head: string }> {
+/**
+ * The branch's change against the base: the files and lines, and the diff's start (a reviewer reads the rest itself).
+ * `path`: one file only; `max`: where the diff is cut (default LOG_TAIL), `truncated` says it was.
+ */
+export async function repoDiff(o: { worktree: string; base: string; path?: string; max?: number }): Promise<{ stat: string; diff: string; head: string; truncated: boolean }> {
   safeRef(o.base);
   const range = `${o.base}...HEAD`;
-  const stat = (await git(o.worktree, ["diff", "--stat", range])).out.trim();
-  const diff = (await git(o.worktree, ["diff", range])).out;
+  const max = o.max ?? LOG_TAIL;
   const head = line((await git(o.worktree, ["rev-parse", "HEAD"])).out);
-  return { stat, diff: diff.length > LOG_TAIL ? `${diff.slice(0, LOG_TAIL)}\n…` : diff, head };
+  if (o.path) {
+    const only = ["--", safePath(o.path)];
+    const stat = (await gitCapped(o.worktree, ["diff", "--stat", range, ...only], LOG_TAIL)).out.trim();
+    const d = await gitCapped(o.worktree, ["diff", range, ...only], max);
+    return { stat, diff: d.cut ? `${d.out}\n…` : d.out, head, truncated: d.cut };
+  }
+  const stat = (await gitCapped(o.worktree, ["diff", "--stat", range], LOG_TAIL)).out.trim();
+  // A file of many changed lines (a lockfile, generated code) gets its own share at the end: it never takes the whole.
+  const big = (await changedLines(o.worktree, range)).filter((f) => f.lines > BIG_FILE_LINES).map((f) => f.path);
+  const rest = await gitCapped(o.worktree, ["diff", range, "--", ".", ...big.map((p) => `:(exclude,literal)${p}`)], max);
+  if (rest.cut) return { stat, diff: `${rest.out}\n…`, head, truncated: true };
+  let diff = rest.out;
+  let truncated = false;
+  for (const p of big) {
+    const room = max - diff.length;
+    if (room <= 0) {
+      truncated = true;
+      break;
+    }
+    const d = await gitCapped(o.worktree, ["diff", range, "--", `:(literal)${p}`], Math.min(BIG_FILE_SHARE, room));
+    diff += d.cut ? `${d.out}\n…\n` : d.out;
+    truncated ||= d.cut;
+  }
+  return { stat, diff, head, truncated };
+}
+
+/** A file with more changed lines than this shows only its start in a whole-branch diff. */
+const BIG_FILE_LINES = 2_000;
+const BIG_FILE_SHARE = 20_000;
+
+/** Each changed file of the range and how many lines changed in it (binary files count as none). */
+async function changedLines(cwd: string, range: string): Promise<Array<{ path: string; lines: number }>> {
+  const parts = (await gitCapped(cwd, ["diff", "--numstat", "-z", range], BUFFER)).out.split("\0");
+  const out: Array<{ path: string; lines: number }> = [];
+  for (let i = 0; i < parts.length; i++) {
+    const m = /^(-|\d+)\t(-|\d+)\t(.*)$/s.exec(parts[i]);
+    if (!m) continue;
+    // A rename: "a\td\t" then the old and the new path.
+    let path = m[3];
+    if (!path) {
+      path = parts[i + 2] ?? "";
+      i += 2;
+    }
+    if (path) out.push({ path, lines: (Number(m[1]) || 0) + (Number(m[2]) || 0) });
+  }
+  return out;
+}
+
+/** git's output up to `max` characters: past that the process is stopped and `cut` says so (never an error). */
+function gitCapped(cwd: string, args: string[], max: number): Promise<{ out: string; cut: boolean }> {
+  return new Promise((done, fail) => {
+    const child = spawn("git", ["-c", `core.hooksPath=${NO_HOOKS}`, ...args], { cwd, env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0", LC_ALL: "C" } });
+    const chunks: Buffer[] = [];
+    let size = 0;
+    let cut = false;
+    let err = "";
+    child.stdout.on("data", (b: Buffer) => {
+      if (cut) return;
+      chunks.push(b);
+      size += b.length;
+      if (size > max) {
+        cut = true;
+        child.kill();
+      }
+    });
+    child.stderr.on("data", (b: Buffer) => {
+      if (err.length < 2_000) err += b.toString("utf8");
+    });
+    child.on("error", fail);
+    child.on("close", (code) => {
+      const text = Buffer.concat(chunks).toString("utf8");
+      if (cut) return done({ out: text.slice(0, max), cut: true });
+      if (code !== 0) return fail(new Error(`git ${args[0]}: ${err.trim().slice(0, 300)}`));
+      done({ out: text, cut: false });
+    });
+  });
+}
+
+/** A path inside a repository as git takes it: relative, no "..", no option. */
+function safePath(p: string): string {
+  if (!p || isAbsolute(p) || p.startsWith("-") || p.split(/[\\/]/).includes("..")) throw new Error(`outside the worktree: ${p}`);
+  return p;
+}
+
+/** The branch's commits the base has not, newest first. */
+export async function repoLog(o: { worktree: string; base: string; max?: number }): Promise<Array<{ sha: string; subject: string; at: string }>> {
+  safeRef(o.base);
+  const out = (await git(o.worktree, ["log", `--max-count=${o.max ?? 100}`, "--format=%H%x1f%cI%x1f%s", `${o.base}..HEAD`])).out;
+  return out
+    .split("\n")
+    .filter(Boolean)
+    .map((l) => {
+      const [sha, at, subject] = l.split("\x1f");
+      return { sha, at, subject };
+    });
+}
+
+const PICTURES: Record<string, string> = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp", ".svg": "image/svg+xml" };
+/** The largest picture a review shows. */
+export const REVIEW_PICTURE_MAX = 5 * 1024 * 1024;
+
+/**
+ * A file of the worktree as a review shows it: text (cut at `max`), or a picture as data. Refuses any path that leaves
+ * the worktree, links included; `{ gone: true }` when the file is not there.
+ */
+export async function repoReadFile(o: { worktree: string; path: string; max: number }): Promise<{ text?: string; image?: { mime: string; base64: string }; binary?: true; size: number; truncated?: boolean } | { gone: true }> {
+  const root = realpathSync(o.worktree);
+  const want = resolve(root, o.path);
+  if (isAbsolute(o.path) || (want !== root && !want.startsWith(root + sep))) throw new Error(`outside the worktree: ${o.path}`);
+  if (!existsSync(want)) return { gone: true };
+  const real = realpathSync(want);
+  if (real !== root && !real.startsWith(root + sep)) throw new Error(`outside the worktree: ${o.path}`);
+  const st = statSync(real);
+  if (!st.isFile()) return { gone: true };
+  const mime = PICTURES[extname(real).toLowerCase()];
+  if (mime) {
+    if (st.size > REVIEW_PICTURE_MAX) return { size: st.size, truncated: true };
+    return { image: { mime, base64: readFileSync(real).toString("base64") }, size: st.size };
+  }
+  // Only the start is read (a file can be huge); a NUL byte there means it is not text.
+  const buf = Buffer.alloc(Math.min(st.size, o.max * 4));
+  const fd = openSync(real, "r");
+  let n: number;
+  try {
+    n = readSync(fd, buf, 0, buf.length, 0);
+  } finally {
+    closeSync(fd);
+  }
+  const start = buf.subarray(0, n);
+  if (start.subarray(0, 8_000).includes(0)) return { binary: true, size: st.size };
+  const text = start.toString("utf8");
+  return text.length > o.max || n < st.size ? { text: text.slice(0, o.max), size: st.size, truncated: true } : { text, size: st.size };
 }
 
 /** The commit the worktree is at. */

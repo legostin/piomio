@@ -140,6 +140,8 @@ describe("a project task's budget (integration)", () => {
     const shown = await hub.gateway.call(session, "project_task_budget", { task: t.id });
     expect(JSON.stringify(shown.content)).toContain("spent $0.01 of its $0.01 budget; STOPPED");
     expect((await api(`/api/tasks/${t.id}/budget`)).body).toMatchObject({ cap: 0.01, spent: 0.01, paused: true, declined: false });
+    // In "Waiting for you": the task, with what "continue" adds.
+    expect(hub.attention.list().find((i) => i.taskId === t.id && i.kind === "task")).toMatchObject({ budget: { spent: 0.01, cap: 0.01, step: 0.01 } });
     expect((await api(`/api/tasks/${t.id}/budget`, { action: "more" })).status).toBe(400);
 
     // Continue: the review runs, its turn is the task's spend too, and its end is kept at the new cap.

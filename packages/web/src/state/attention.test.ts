@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AttentionItem } from "@piomio/shared";
-import { answerApproval, answerDecision, answerReply, approveGate, attention, chooseOption, clearAttention, confirmAll, hubCount, itemsFor, refreshAttention, replyDraft, setReplyDraft, waiting } from "./attention";
+import { answerApproval, answerBudget, answerDecision, answerReply, approveGate, attention, chooseOption, clearAttention, confirmAll, hubCount, itemsFor, refreshAttention, replyDraft, setReplyDraft, waiting } from "./attention";
 import { toasts } from "./toast";
 
 const item = (id: string, over: Partial<AttentionItem> = {}): AttentionItem => ({
@@ -166,9 +166,19 @@ describe("each kind's own answer", () => {
     ]);
   });
 
-  it("held work is confirmed with all its decisions at once", async () => {
+  it("held work is approved as it stands: its open decisions and unshown lines of done go with it", async () => {
     await confirmAll(item("task:t1", { kind: "task", taskId: "t1", held: true, reply: true }));
-    expect(hub.posted).toEqual([{ path: "/api/tasks/t1/decisions/all", body: {} }]);
+    expect(hub.posted).toEqual([{ path: "/api/tasks/t1/flow", body: { action: "approve" } }]);
+  });
+
+  it("a task stopped at its budget goes on or stays stopped, by the button", async () => {
+    const paused = item("task:t2", { kind: "task", taskId: "t2", budget: { spent: 5.2, cap: 5, step: 5 }, reply: true });
+    await answerBudget(paused, "extend");
+    await answerBudget(paused, "stop");
+    expect(hub.posted).toEqual([
+      { path: "/api/tasks/t2/budget", body: { action: "extend" } },
+      { path: "/api/tasks/t2/budget", body: { action: "stop" } },
+    ]);
   });
 
   it("a decision goes to its task, never to the chat: the agent's pick as it is, anything else as the person's answer", async () => {

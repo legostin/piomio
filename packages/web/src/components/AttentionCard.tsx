@@ -10,7 +10,7 @@ import { decisionOptions } from "../lib/attention";
 import { formatDateTime, shortTime } from "../lib/format";
 import { useStore } from "../lib/store";
 import { agents, ensureAgents } from "../state/app";
-import { answerApproval, answerReply, approveGate, chooseOption, confirmAll, replyDraft, setReplyDraft } from "../state/attention";
+import { answerApproval, answerBudget, answerReply, approveGate, chooseOption, confirmAll, replyDraft, setReplyDraft } from "../state/attention";
 import { t } from "../i18n";
 import { AgentAvatar } from "./AgentAvatar";
 import { Button, cx, Spinner } from "./ui";
@@ -118,6 +118,7 @@ function caption(item: AttentionItem): string | undefined {
   if (item.kind === "decision") return t("attention.kind.decision");
   if (item.kind === "secret") return t("attention.kind.secret");
   if (item.held) return t("attention.kind.held");
+  if (item.budget) return t("attention.kind.budget");
   return undefined;
 }
 
@@ -215,7 +216,7 @@ export function AttentionCard({
           </div>
         )}
 
-        {(item.gate || item.held) && (
+        {(item.gate || item.held) && !item.budget && (
           <div className="flex">
             <Button variant="primary" className="h-8" onClick={() => act(item.gate ? approveGate : confirmAll)}>
               {t(item.gate ? "flow.approve" : "attention.confirmAll")}
@@ -223,7 +224,21 @@ export function AttentionCard({
           </div>
         )}
 
-        {item.reply && (
+        {item.budget && (
+          <div className="flex flex-wrap gap-2">
+            <Button variant="primary" className="h-8" onClick={() => act((i) => answerBudget(i, "extend"))}>
+              {t("flow.budget.extend", { more: "$" + (Number.isInteger(item.budget.step) ? item.budget.step : item.budget.step.toFixed(2)) })}
+            </Button>
+            {!item.budget.declined && (
+              <Button variant="secondary" className="h-8" onClick={() => act((i) => answerBudget(i, "stop"))}>
+                {t("flow.budget.stop")}
+              </Button>
+            )}
+          </div>
+        )}
+
+        {/* Words to a task stopped at its budget would read as "continue": it takes the buttons only. */}
+        {item.reply && !item.budget && (
           <ReplyField
             item={item}
             placeholder={t(item.gate ? "attention.reply.gate" : decision ? "attention.reply.decision" : "attention.reply")}

@@ -6,10 +6,14 @@
 
 import { useState } from "react";
 import { Check, ChevronDown, CornerDownLeft } from "lucide-react";
-import type { Task } from "@piomio/shared";
+import { Link } from "wouter";
+import type { Project, Task } from "@piomio/shared";
 import { openDecisions, sameAnswer, unproven, type FlowCriterion, type FlowDecision } from "@piomio/shared/workflows";
 import { errorText } from "../../../lib/api";
-import { answerDecision, flowAction } from "../../../state/workflows";
+import { answerBudget, answerDecision, flowAction } from "../../../state/workflows";
+import { tasks } from "../../../state/app";
+import { useStore } from "../../../lib/store";
+import { totalCost } from "../../../lib/workflows";
 import { toast } from "../../../state/toast";
 import { Button, cx, Input } from "../../../components/ui";
 import { StatusDot } from "./Pipeline";
@@ -160,5 +164,91 @@ function CriterionRow({ criterion: c }: { criterion: FlowCriterion }) {
         {p?.kind === "failed" && p.output && <pre className="mt-1.5 max-h-40 overflow-auto rounded-lg bg-code-bg px-2.5 py-2 font-mono text-[11.5px] leading-relaxed whitespace-pre">{p.output}</pre>}
       </span>
     </li>
+  );
+}
+
+const usd = (n: number) => "$" + (Number.isInteger(n) ? String(n) : n.toFixed(2));
+
+/**
+ * What the task may spend and how much of it is gone: a quiet line with a thin measure. At the cap the hub stops the
+ * task at its next safe point; the line turns into the question then, with "continue" and "stop here".
+ */
+export function BudgetBar({ project, task }: { project: Project; task: Task }) {
+  const run = task.flow!;
+  const b = run.budget;
+  const [busy, setBusy] = useState<"extend" | "stop" | null>(null);
+  const base = b?.usd ?? project.meta?.budget?.taskUsd;
+  if (!base && !b?.paused) return null;
+  const cap = b?.paused && b.cap ? b.cap : (base ?? 0) + (b?.extended ?? 0);
+  const spent = b?.paused && b.spent !== undefined ? b.spent : (totalCost(run.jobs)?.usd ?? 0);
+  if (!cap) return null;
+  const paused = !!b?.paused && task.status !== "done" && task.status !== "cancelled";
+  const share = Math.max(0, Math.min(1, spent / cap));
+  const say = async (action: "extend" | "stop") => {
+    setBusy(action);
+    try {
+      await answerBudget(task.id, action);
+    } catch (e) {
+      toast(errorText(e), "error");
+    } finally {
+      setBusy(null);
+    }
+  };
+  return (
+    <div className={cx("shrink-0 border-b border-hairline", paused ? "bg-warning-soft" : "bg-surface/60")}>
+      <div className="mx-auto flex min-h-10 w-full max-w-3xl flex-wrap items-center gap-x-3 gap-y-1.5 px-4 py-1.5">
+        <span className={cx("min-w-0 flex-1 truncate text-[13px]", paused ? "text-warning" : "text-fg/80")}>
+          {t(paused ? (b?.declined ? "flow.budget.stopped" : "flow.budget.paused") : "flow.budget.line", { spent: usd(spent), cap: usd(cap) })}
+        </span>
+        {!paused && (
+          <span className="h-1 w-24 shrink-0 overflow-hidden rounded-full bg-border" role="meter" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(share * 100)} aria-label={t("flow.budget.line", { spent: usd(spent), cap: usd(cap) })}>
+            <span className={cx("block h-full rounded-full", share >= 0.8 ? "bg-warning" : "bg-muted/60")} style={{ width: `${share * 100}%` }} />
+          </span>
+        )}
+        {paused && (
+          <span className="flex shrink-0 gap-1.5">
+            <Button size="sm" variant="primary" loading={busy === "extend"} disabled={busy !== null} onClick={() => void say("extend")}>
+              {t("flow.budget.extend", { more: usd(b?.step ?? cap) })}
+            </Button>
+            {!b?.declined && (
+              <Button size="sm" variant="secondary" loading={busy === "stop"} disabled={busy !== null} onClick={() => void say("stop")}>
+                {t("flow.budget.stop")}
+              </Button>
+            )}
+          </span>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** The project's other open tasks that change the same files now: a quiet line, the tasks and files on a click. */
+export function OverlapBar({ project, task }: { project: Project; task: Task }) {
+  const list = task.flow?.overlap ?? [];
+  const all = useStore(tasks);
+  const [shown, setShown] = useState(false);
+  if (!list.length || task.status === "done" || task.status === "cancelled") return null;
+  const files = new Set(list.flatMap((o) => o.files)).size;
+  return (
+    <div className="shrink-0 border-b border-hairline bg-surface/60">
+      <div className="mx-auto flex w-full max-w-3xl flex-col px-4">
+        <button type="button" aria-expanded={shown} onClick={() => setShown((v) => !v)} className="press flex min-h-10 min-w-0 items-center gap-1.5 py-1.5 text-left text-[13px] text-fg/80">
+          <ChevronDown className={cx("size-3.5 shrink-0 text-muted transition-transform", !shown && "-rotate-90")} />
+          <span className="truncate">{t("flow.overlap.line", { n: list.length, files })}</span>
+        </button>
+        {shown && (
+          <ul className="mb-3 overflow-hidden rounded-xl border border-hairline bg-surface">
+            {list.map((o) => (
+              <li key={o.taskId} className="border-b border-hairline px-3 py-2 last:border-b-0">
+                <Link href={`/projects/${encodeURIComponent(project.id)}/${encodeURIComponent(o.taskId)}`} className="text-[13.5px] font-medium hover:underline">
+                  {all?.find((x) => x.id === o.taskId)?.title ?? o.taskId}
+                </Link>
+                <div className="mt-0.5 font-mono text-[12px] leading-relaxed break-all text-muted">{o.files.slice(0, 12).join(", ")}{o.files.length > 12 ? ` +${o.files.length - 12}` : ""}</div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </div>
   );
 }

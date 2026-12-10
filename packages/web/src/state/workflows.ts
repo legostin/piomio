@@ -89,6 +89,11 @@ export async function flowAction(taskId: string, action: FlowAction, opts: { nod
   return taskUpdated(await api.post<Task>(`/api/tasks/${enc(taskId)}/flow`, { action, ...opts }));
 }
 
+/** The person's word to a task stopped at its budget: go on with `usd` more (the budget's own step when none), or stay stopped. */
+export async function answerBudget(taskId: string, action: "extend" | "stop", usd?: number): Promise<Task> {
+  return taskUpdated(await api.post<Task>(`/api/tasks/${enc(taskId)}/budget`, { action, ...(usd !== undefined ? { usd } : {}) }));
+}
+
 /** The person's word on a choice the coder left to them: `answer` (an option or their own words), none for "as assumed"; `decision` "all" confirms every open one. */
 export async function answerDecision(taskId: string, decision: string, answer?: string): Promise<Task> {
   return taskUpdated(await api.post<Task>(`/api/tasks/${enc(taskId)}/decisions/${enc(decision)}`, answer ? { answer } : {}));

@@ -2,7 +2,7 @@
 // setup list asks on a card too), its tasks from any chat, and committing a task's work on its own branch.
 
 import type { FolderCheck, Project, Task, ToolCallContext, ToolDescriptor, ToolResult, WorkflowRun } from "@piomio/shared";
-import { cleanCriteria, openDecisions, stageNeedsWorktree, unproven } from "@piomio/shared";
+import { cleanCriteria, cleanReviewInput, EVIDENCE_KINDS, openDecisions, stageNeedsWorktree, unproven } from "@piomio/shared";
 import type { Hub } from "../app.ts";
 import { hubLocale, tFor } from "../i18n.ts";
 import { LocalizedError } from "../i18n.ts";
@@ -777,7 +777,7 @@ export function registerProjectTools(hub: Hub): void {
       name: "project_task_flow",
       effect: "local-write",
       description:
-        "Move a project task along its workflow when the person asks: rework (back to the coder, with `note` saying what to change), retry (run the red node again), skip (pass over a red or running node), approve (a gate waiting for the person, or a delivery card), finish (end the task as done now). project_tasks shows where each task is.",
+        "Move a project task along its workflow when the person asks: rework (back to the coder, with `note` saying what to change), retry (run the red node again), skip (pass over a red or running node), approve (a gate waiting for the person, or a delivery card), finish (end the task as done now). At a review page, approve accepts it and rework sends it back with your note. project_tasks shows where each task is.",
       inputSchema: {
         type: "object",
         properties: {
@@ -880,6 +880,66 @@ export function registerProjectTools(hub: Hub): void {
       if (!ctx.taskId) return text("workflow_verdict works only inside a node of a project task's workflow.", true);
       if (!["pass", "changes", "fail"].includes(i.verdict)) return text("verdict is pass, changes or fail.", true);
       const r = await hub.runner.flows.verdict(ctx.taskId, i.verdict, typeof i.notes === "string" ? i.notes : "");
+      return text(r.text, !r.ok);
+    },
+  );
+
+  reg(
+    {
+      name: "review_submit",
+      effect: "read",
+      description:
+        "When the hub asks you for a review (a message starting with [Review]): what the person should check, item by item. summary: what you did, in a few lines. doubts: what you are not sure of, said plainly. items: one per thing to check, each with evidence the hub can show — diff (repo?, path?), commits, run (nodeId), ci, pr, file (path in the worktree), attachment (an item of your library: send files or pages into the chat with send_files first), link (http/https), note (your words). answers: on a later round, your answer to each comment of the previous review (itemId). The hub drops references it cannot find and tells you which. Call it once.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          summary: { type: "string", description: "What you did, in a few lines" },
+          doubts: { type: "string", description: "What you are not sure of, said plainly" },
+          items: {
+            type: "array",
+            description: "One per thing the person should check (at most 30)",
+            items: {
+              type: "object",
+              properties: {
+                title: { type: "string" },
+                detail: { type: "string" },
+                was: { type: "string", description: "On a later round: the id of the previous review's item this one continues" },
+                evidence: {
+                  type: "array",
+                  description: "At most 8 per item",
+                  items: {
+                    type: "object",
+                    properties: {
+                      kind: { type: "string", enum: [...EVIDENCE_KINDS] },
+                      repo: { type: "string", description: "diff, commits, ci, pr, file: the repository's path in a project of many" },
+                      path: { type: "string", description: "diff: one file; file: the file, relative to the worktree" },
+                      nodeId: { type: "string", description: "run: the workflow node whose run shows it" },
+                      id: { type: "string", description: "attachment: the library item's id" },
+                      url: { type: "string", description: "link: an http(s) address" },
+                      label: { type: "string" },
+                      text: { type: "string", description: "note: your words" },
+                    },
+                    required: ["kind"],
+                  },
+                },
+              },
+              required: ["title"],
+            },
+          },
+          answers: {
+            type: "array",
+            description: "Your answer to each comment of the previous review",
+            items: { type: "object", properties: { itemId: { type: "string" }, text: { type: "string" } }, required: ["itemId", "text"] },
+          },
+        },
+        required: ["summary", "items"],
+      },
+    },
+    async (i, ctx) => {
+      const input = cleanReviewInput(i);
+      if ("error" in input) return text(input.error, true);
+      if (!ctx.taskId) return text("review_submit works only inside a project task asked for a review.", true);
+      const r = await hub.runner.flows.submitReview(ctx.taskId, input);
       return text(r.text, !r.ok);
     },
   );

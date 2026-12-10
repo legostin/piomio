@@ -383,4 +383,44 @@ describe("project tools", () => {
     const deleted = await call("project_workflow_delete", { project: "Flows", workflow: "Review only" });
     expect(textOf(deleted)).toContain("deleted");
   });
+
+  describe("review_submit and project_task_flow at a review", () => {
+    const task = (id: string) => hub.store.getTask(id)!;
+    const gateReview = async () => {
+      let p = await hub.projects.create({ name: `Reviewed ${Math.random().toString(36).slice(2, 7)}`, machine: "local", path: repo("reviewed"), agents: ["assistant"] });
+      p = hub.projects.saveWorkflow(p.id, { name: "Code then look", maxRounds: 2, stages: [{ id: "code", nodes: [{ id: "code", kind: "code" }] }, { id: "you", nodes: [{ id: "you", kind: "gate" }] }] });
+      const t = hub.runner.createTask({ agentId: "assistant", title: "Reviewed", goal: "Fix it.", background: true, createdBy: "user", projectId: p.id, flow: hub.runner.flows.runFor(p, "Code then look") as any });
+      const rid = await until(() => task(t.id).flow?.jobs.you?.reviewId, "the gate's review", 30_000);
+      return { t: task(t.id), rid };
+    };
+
+    it("review_submit outside a task asked for a review is refused; a bad input says why", async () => {
+      const outside = await call("review_submit", { summary: "s", items: [{ title: "x" }] });
+      expect(outside.isError).toBe(true);
+      expect(textOf(outside)).toContain("works only inside a project task asked for a review");
+      const bad = await call("review_submit", { items: [{ title: "x" }] });
+      expect(bad.isError).toBe(true);
+      expect(textOf(bad)).toContain("summary is required");
+    });
+
+    it("review_submit keeps the review and says which references it dropped", async () => {
+      const { t } = await gateReview();
+      const own = hub.store.activeSession(t.conversationId, t.agentId) ?? hub.store.createSession({ conversationId: t.conversationId, taskId: t.id, agentId: t.agentId, brainRef: "fake@local", background: true }).row;
+      const r = await hub.gateway.call(own.id, "review_submit", { summary: "Did it", items: [{ title: "The file", evidence: [{ kind: "file", path: "../x" }, { kind: "note", text: "fine" }] }] });
+      expect(r.isError, textOf(r)).toBeFalsy();
+      expect(textOf(r)).toContain("Review kept: 1 item");
+      expect(textOf(r)).toContain("Dropped: file ../x");
+      const kept = hub.reviews.get(task(t.id).flow!.jobs.you.reviewId!)!;
+      expect(kept.items[0].evidence).toEqual([{ kind: "note", text: "fine" }]);
+      await hub.runner.flows.act(t.id, "finish");
+    }, 40_000);
+
+    it("project_task_flow approve on the person's words accepts the open review", async () => {
+      const { t, rid } = await gateReview();
+      hub.store.addMessage({ conversationId: hub.store.agentConversation("assistant").id, role: "user", parts: [{ type: "text", text: "Looks right, approve the reviewed task" }], status: "complete" });
+      const r = await call("project_task_flow", { task: t.id, action: "approve", asked: "approve the reviewed task" });
+      expect(r.isError, textOf(r)).toBeFalsy();
+      expect(hub.reviews.get(rid)).toMatchObject({ status: "accepted", by: "agent:assistant" });
+    }, 40_000);
+  });
 });

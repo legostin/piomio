@@ -166,8 +166,14 @@ export function approveGate(item: AttentionItem): Promise<boolean> {
   return answer(item, () => api.post(`/api/tasks/${enc(item.taskId!)}/flow`, { action: "approve" }));
 }
 
-/** Work held for its open decisions: all of them stay as the agent assumed. */
+/** Work held before delivery: the open decisions stay as the agent assumed, lines of "done" nobody showed are let go. */
 export function confirmAll(item: AttentionItem): Promise<boolean> {
   if (!item.taskId) return Promise.resolve(false);
-  return answer(item, () => api.post(`/api/tasks/${enc(item.taskId!)}/decisions/all`, {}));
+  return answer(item, () => api.post(`/api/tasks/${enc(item.taskId!)}/flow`, { action: "approve" }));
+}
+
+/** A task stopped at its budget: it goes on with the budget's step more, or stays stopped. */
+export function answerBudget(item: AttentionItem, action: "extend" | "stop"): Promise<boolean> {
+  if (!item.taskId) return Promise.resolve(false);
+  return answer(item, () => api.post(`/api/tasks/${enc(item.taskId!)}/budget`, { action }));
 }

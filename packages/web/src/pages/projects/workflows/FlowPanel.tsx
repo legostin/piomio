@@ -4,7 +4,9 @@
 // decide at a gate. A red or stopped node says why and offers Back to rework (with a note), Retry and Skip.
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Clock, ExternalLink, RotateCcw, SkipForward, Undo2, Check } from "lucide-react";
+import { Clock, ExternalLink, RotateCcw, SkipForward, Undo2, Check, ClipboardCheck } from "lucide-react";
+import { Link } from "wouter";
+import { acceptAll, reviewHref } from "../../../state/reviews";
 import type { Project, Task } from "@piomio/shared";
 import { findNode, ONCE_WORKFLOW_ID, type JobRun, type WorkflowNode, type WorkflowRun } from "@piomio/shared/workflows";
 import { errorText } from "../../../lib/api";
@@ -127,7 +129,7 @@ export function NodePanel({ project, task, nodeId, onSelect }: { project: Projec
         <div className="shrink-0 border-b border-hairline px-4 py-2.5">
           <div className="mx-auto flex w-full max-w-3xl flex-col gap-2.5">
             <NodeHeader node={node} job={job} />
-            {needs && <ActionBar task={task} run={run} node={node} job={job} />}
+            {needs && <ActionBar project={project} task={task} run={run} node={node} job={job} />}
             {tap && (
               <div className="animate-in rounded-xl bg-warning-soft px-3 py-2.5">
                 <p className="text-[13px] leading-snug text-warning">{t("flow.approval.waiting")}</p>
@@ -230,8 +232,8 @@ function NodeHeader({ node, job }: { node: WorkflowNode; job?: JobRun }) {
 }
 
 /** Why a node is red or the run stopped, and what the person can do: back to rework (with a note), retry, skip; a gate: approve. */
-function ActionBar({ task, run, node, job }: { task: Task; run: WorkflowRun; node: WorkflowNode; job?: JobRun }) {
-  const [busy, setBusy] = useState<FlowAction>();
+function ActionBar({ project, task, run, node, job }: { project: Project; task: Task; run: WorkflowRun; node: WorkflowNode; job?: JobRun }) {
+  const [busy, setBusy] = useState<FlowAction | "acceptAll">();
   const [note, setNote] = useState<string>();
   const gate = node.kind === "gate" && job?.status === "waiting";
   const act = async (action: FlowAction, extra: { note?: string } = {}) => {
@@ -246,10 +248,25 @@ function ActionBar({ task, run, node, job }: { task: Task; run: WorkflowRun; nod
       setBusy(undefined);
     }
   };
-  const reason = gate ? (task.question ?? t("flow.gate.hint")) : (run.stopped ?? job?.summary ?? t("flow.failedNoReason"));
+  const acceptReviewAll = async (reviewId: string) => {
+    setBusy("acceptAll");
+    try {
+      await acceptAll(reviewId);
+      toast(t("review.did.accepted"), "success");
+    } catch (e) {
+      toast(errorText(e), "error");
+    } finally {
+      setBusy(undefined);
+    }
+  };
+  const preparing = gate && !job?.reviewId && run.reviewAsk?.node === node.id;
+  const reason = preparing ? t("review.preparing") : gate ? (job?.summary ?? task.question ?? t("flow.gate.hint")) : (run.stopped ?? job?.summary ?? t("flow.failedNoReason"));
   return (
     <div className={cx("animate-in flex flex-col gap-2 rounded-xl px-3 py-2.5", gate ? "bg-warning-soft" : "bg-danger-soft")}>
-      <p className={cx("text-[13px] leading-snug", gate ? "text-warning" : "text-danger")}>{reason}</p>
+      <p className={cx("flex items-center gap-2 text-[13px] leading-snug", gate ? "text-warning" : "text-danger")}>
+        {preparing && <Spinner size={14} />}
+        {reason}
+      </p>
       {note !== undefined ? (
         <div className="flex flex-col gap-2">
           <Textarea autoFocus rows={2} value={note} onChange={(e) => setNote(e.target.value)} placeholder={t("flow.reworkNote")} className="bg-surface" />
@@ -264,11 +281,21 @@ function ActionBar({ task, run, node, job }: { task: Task; run: WorkflowRun; nod
         </div>
       ) : (
         <div className="flex flex-wrap gap-1.5">
-          {gate && (
+          {gate && job?.reviewId ? (
+            <>
+              <Link href={reviewHref(project.id, task.id, job.reviewId)} className="press inline-flex h-8 items-center gap-1.5 rounded-lg bg-surface px-3 text-[13px] font-medium hover:bg-row-hover">
+                <ClipboardCheck className="size-3.5" />
+                {t("review.open")}
+              </Link>
+              <Button size="sm" variant="primary" icon={<Check className="size-3.5" />} loading={busy === "acceptAll"} onClick={() => void acceptReviewAll(job.reviewId!)}>
+                {t("review.acceptAll")}
+              </Button>
+            </>
+          ) : gate ? (
             <Button size="sm" variant="primary" icon={<Check className="size-3.5" />} loading={busy === "approve"} onClick={() => void act("approve")}>
               {t("flow.approve")}
             </Button>
-          )}
+          ) : null}
           <Button size="sm" variant={gate ? "secondary" : "primary"} icon={<Undo2 className="size-3.5" />} onClick={() => setNote("")}>
             {t("flow.rework")}
           </Button>
