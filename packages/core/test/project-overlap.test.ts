@@ -154,8 +154,27 @@ describe("tasks that change the same files (integration)", () => {
     expect([a.title, b.title].sort()).toEqual(["Footer", "Header"]);
     takes = false;
     const c = await atGate(project, "Menu");
+    // A look has read the files when one of them changes: a forced look waits for the look after it, which sees the file.
+    const scan = o() as any;
+    const files = scan.files.bind(scan);
+    let read!: () => void;
+    let release!: () => void;
+    const wasRead = new Promise<void>((r) => (read = r));
+    const held = new Promise<void>((r) => (release = r));
+    scan.files = async (...a: unknown[]) => {
+      const r = await files(...a);
+      scan.files = files;
+      read();
+      await held;
+      return r;
+    };
+    const running = o().touch(c.id, { force: true });
+    await wasRead;
     writeFileSync(join(c.worktree!, "shared.ts"), "from c\n");
-    await look(c.id);
+    const fresh = look(c.id);
+    release();
+    await fresh;
+    await running;
     expect(task(c.id).flow!.overlap!.map((x) => x.told)).toEqual([undefined, undefined]);
     expect(steered).toHaveLength(2);
     // The person sends it back to work: its turn starts with the line, and its flow says it was told.

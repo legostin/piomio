@@ -67,7 +67,8 @@ export class Overlaps {
   private readonly lookedAt = new Map<string, number>();
   /** Looks under way, by task: one at a time. */
   private readonly looking = new Map<string, Promise<void>>();
-  private readonly again = new Set<string>();
+  /** A forced look asked for while one was running: the look after it, which callers wait for. */
+  private readonly again = new Map<string, Promise<void>>();
   /** Each project's flows are brought up to date one after the other. */
   private readonly settling = new Map<string, Promise<void>>();
 
@@ -105,15 +106,23 @@ export class Overlaps {
     if (!own) return Promise.resolve();
     const going = this.looking.get(own.id);
     if (going) {
-      if (o.force) this.again.add(own.id);
-      return going;
+      if (!o.force) return going;
+      // The look that runs may have read the files before what just changed: the caller's is the one after it.
+      let next = this.again.get(own.id);
+      if (!next) {
+        next = going.then(() => {
+          this.again.delete(own.id);
+          return this.touch(own.id, { force: true });
+        });
+        this.again.set(own.id, next);
+      }
+      return next;
     }
     if (!o.force && Date.now() - (this.lookedAt.get(own.id) ?? 0) < OVERLAP_EVERY_MS) return Promise.resolve();
     const look = this.look(own.id)
       .catch(() => {})
       .finally(() => {
         this.looking.delete(own.id);
-        if (this.again.delete(own.id)) void this.touch(own.id, { force: true });
       });
     this.looking.set(own.id, look);
     return look;
