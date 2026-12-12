@@ -34,6 +34,28 @@ export class DesktopTickets {
   }
 }
 
+/**
+ * Two of the hub's lines for the app on its stdout, beside the banners' own (push.ts desktopNotifyLine and its
+ * neighbours; src-tauri/src/notify.rs reads them all). `unanswered`: an answer from a banner was not taken (the item
+ * is gone, the hub refused it, it failed): the app brings its window forward there and the page says why.
+ */
+export const DESKTOP_UNANSWERED_PREFIX = "\u001epiomio-unanswered ";
+const UNANSWERED_MAX = 500;
+/** JSON keeps a line break out of a string, but not the two Unicode ones, which end a line for the app's reader too. */
+const oneLine = (json: string) => json.replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
+export function desktopUnansweredLine(id: string, message: string): string {
+  return `${DESKTOP_UNANSWERED_PREFIX}${oneLine(JSON.stringify({ id, message: message.slice(0, UNANSWERED_MAX) }))}\n`;
+}
+
+/**
+ * `feed`: whether this hub shows the app its banners and its count. Only the leader does: while another replica leads,
+ * the app takes them from the page in its window instead (web lib/banners.ts), and it must not show both.
+ */
+export const DESKTOP_FEED_PREFIX = "\u001epiomio-feed ";
+export function desktopFeedLine(on: boolean): string {
+  return `${DESKTOP_FEED_PREFIX}${JSON.stringify({ on })}\n`;
+}
+
 /** What the person did with a banner of the desktop app (its buttons, its text field): src-tauri/src/notify.rs. */
 export interface DesktopAnswer {
   /** The notice the banner showed. */

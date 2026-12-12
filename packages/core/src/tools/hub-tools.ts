@@ -81,13 +81,14 @@ const OWN_CARD = new Set(["plugin_install", "permission_always", "skill_save", "
 const NO_GUARD = new Set(["habit_dismiss"]);
 /**
  * The same by their full names: auto mode never decides for them (policy/auto.ts), the person always does.
- * group-tools.ts's group_delete, streams/tools.ts's stream_delete and feed-tools.ts's feed_delete too, and what gives
+ * group-tools.ts's group_delete, task-tools.ts's task_delete, streams/tools.ts's stream_delete and feed-tools.ts's feed_delete too, and what gives
  * another machine all the hub holds: a replica's invite and the vault's key for a replica (their card is the gateway's
  * ordinary one). So is hub_secret_app's (a login let into an app) and the computer plugin's computer_access.
  */
 export const OWN_CARD_TOOLS: ReadonlySet<string> = new Set([
   ...[...OWN_CARD].map((n) => HUB_TOOL_PREFIX + n),
   "group_delete",
+  "task_delete",
   "stream_delete",
   "feed_delete",
   ...PROJECT_CARD_TOOLS,

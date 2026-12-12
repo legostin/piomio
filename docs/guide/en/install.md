@@ -92,7 +92,11 @@ When you answer somewhere else (the window, the phone, Telegram), the banner goe
 
 On a Mac none of this shows until macOS lets Piomio notify, and macOS itself says nothing when it does not. While something waits for you, the **Inbox** says so in one line under **Waiting for you**: **Turn on** brings up the system's own question if it was never asked, and **Open settings** takes you to **System Settings** → **Notifications** → **Piomio** if the answer was no. Allow notifications there, and leave **Badge application icon** on for the number on the Dock icon. **Hide** puts the line away for good.
 
-On Windows the banner opens the chat and an approval has **Allow** and **Deny**; replies are typed in the window, and a red dot on the taskbar icon says something waits.
+On Windows the banner carries the same: **Allow** and **Deny** for an approval, a question's first three options, and a text box with **Send** for a typed reply. A click on it opens the window at that chat, it goes away once you answer somewhere else, and a red dot on the taskbar icon says something waits. A banner answers while Piomio is running; one that stayed in the notification centre from before Piomio was restarted only opens the window.
+
+If an answer from a banner is not taken (the card was answered already, the hub refused it, or it never got there), Piomio's window comes forward at that chat and says why. An answer is never dropped without a word.
+
+The app shows these banners and the number for the hub its window looks at, whichever computer runs that hub. When this computer is [connected to a hub elsewhere](machines.md), or its own hub is a standby copy of another one, the page in the app's window hands the app what waits for you, and your answer on the banner goes out through that window. For this the app has to be running with its window signed in (closing the window to the menu bar is fine). Messages that ask nothing get a banner only from the hub the app runs itself.
 
 ## Windows and the menu
 

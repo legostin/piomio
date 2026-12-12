@@ -1,14 +1,16 @@
 // Task detail: summary, cancel/retry, and the task's conversation. A teammate's thread (team_message) reads as the
-// two agents' conversation: both of them on top, no job summary. "⋯" in the header has "Copy link".
+// two agents' conversation: both of them on top, no job summary. "⋯" in the header has "Copy link" and, once the task
+// is over, "Delete".
 
 import { useEffect, useMemo, useState } from "react";
-import { Link } from "wouter";
-import { ArrowLeft, ArrowLeftRight, Ban, ChevronDown, Link2, RotateCcw } from "lucide-react";
+import { Link, useLocation } from "wouter";
+import { ArrowLeft, ArrowLeftRight, Ban, ChevronDown, Link2, RotateCcw, Trash2 } from "lucide-react";
 import type { Task } from "@piomio/shared";
 import { useStore } from "../lib/store";
 import { api, errorText } from "../lib/api";
 import { ACTIVE_STATUSES, formatDateTime, relativeTime, shortTime, taskStatus, threadStatus } from "../lib/format";
 import type { MenuAnchor } from "../lib/menu";
+import { canDelete } from "../lib/task-list";
 import { agents, ensureAgents, hubEvents, reconnected, tasks } from "../state/app";
 import { toast } from "../state/toast";
 import { t, tRich } from "../i18n";
@@ -16,6 +18,7 @@ import { Markdown } from "../components/markdown";
 import { Badge, Button, EmptyState, ErrorNote, Loading } from "../components/ui";
 import { AgentAvatar } from "../components/AgentAvatar";
 import { ContextMenu } from "../components/ContextMenu";
+import { DeleteTaskDialog } from "../components/DeleteTaskDialog";
 import { copyLink, MoreButton } from "./chat/AgentMenu";
 import { ChatView } from "./chat/ChatView";
 import { TopBar } from "../components/Layout";
@@ -26,6 +29,8 @@ export function TaskDetailPage({ id }: { id: string }) {
   const [busy, setBusy] = useState<"cancel" | "retry" | undefined>();
   const [expanded, setExpanded] = useState(false);
   const [menu, setMenu] = useState<MenuAnchor>();
+  const [deleting, setDeleting] = useState(false);
+  const [, navigate] = useLocation();
   const agentList = useStore(agents);
   const cached = useStore(tasks)?.find((x) => x.id === id);
 
@@ -42,6 +47,11 @@ export function TaskDetailPage({ id }: { id: string }) {
     ensureAgents();
     const off1 = hubEvents.on((e) => {
       if (e.type === "task.updated" && e.data.id === id) setTask(e.data);
+      // Deleted (here or elsewhere): nothing to show any more.
+      if (e.type === "task.deleted" && e.data.id === id) {
+        setTask(null);
+        setError(t("task.wasDeleted"));
+      }
     });
     const off2 = reconnected.on(() => void load());
     return () => {
@@ -216,11 +226,15 @@ export function TaskDetailPage({ id }: { id: string }) {
       {menu && (
         <ContextMenu
           anchor={menu}
-          items={[{ id: "link", label: t("common.copyLink"), icon: <Link2 className="size-4" />, onSelect: () => copyLink(`/tasks/${encodeURIComponent(current.id)}`) }]}
+          items={[
+            { id: "link", label: t("common.copyLink"), icon: <Link2 className="size-4" />, onSelect: () => copyLink(`/tasks/${encodeURIComponent(current.id)}`) },
+            ...(canDelete(current, ACTIVE_STATUSES) ? [{ id: "delete", label: t("agentMenu.delete"), icon: <Trash2 className="size-4" />, danger: true, divider: true, onSelect: () => setDeleting(true) }] : []),
+          ]}
           label={current.title || t("task.untitled")}
           onClose={() => setMenu(undefined)}
         />
       )}
+      <DeleteTaskDialog task={current} open={deleting} onClose={() => setDeleting(false)} onGone={() => navigate("/tasks", { replace: true })} />
       <div className="min-h-0 flex-1">
         <ChatView key={current.conversationId} conversationId={current.conversationId} header={false} top={thread ? hint : summary} emptyHint={t("task.notStarted")} placeholder={over ? t("task.writeToContinue") : undefined} />
       </div>

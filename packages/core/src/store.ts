@@ -332,19 +332,53 @@ export class Store {
 
   /** A task's thread goes for good: its conversation with messages, sessions, approvals and notifications, and the task. */
   deleteTaskData(taskId: string): void {
-    const task = this.getTask(taskId);
-    if (!task) return;
+    this.deleteTasks([taskId]);
+  }
+
+  /** The tasks a task started: from its thread, or as its own steps. */
+  childTasks(task: Pick<Task, "id" | "conversationId">): Task[] {
+    return this.db.prepare("select * from tasks where (parent_task_id = ? or parent_conversation_id = ?) and id != ?").all(task.id, task.conversationId, task.id).map(taskFrom);
+  }
+
+  /**
+   * Tasks go for good, all or none: each one's conversation with its messages, sessions, approvals and notifications,
+   * its reviews and the task. Tasks left behind that were started from them no longer point at what is gone (their
+   * last change stays as it was). Returns those tasks.
+   */
+  deleteTasks(taskIds: string[]): Task[] {
+    const tasks = taskIds.map((id) => this.getTask(id)).filter((t): t is Task => !!t);
+    const left = new Set<string>();
     this.db.exec("begin");
     try {
-      for (const table of ["messages", "sessions", "approvals", "notifications"]) this.db.prepare(`delete from ${table} where conversation_id = ?`).run(task.conversationId);
-      this.db.prepare("delete from conversations where id = ?").run(task.conversationId);
-      this.db.prepare("delete from notifications where task_id = ?").run(taskId);
-      this.db.prepare("delete from tasks where id = ?").run(taskId);
+      for (const task of tasks) {
+        for (const table of ["messages", "sessions", "approvals", "notifications"]) this.db.prepare(`delete from ${table} where conversation_id = ?`).run(task.conversationId);
+        this.db.prepare("delete from conversations where id = ?").run(task.conversationId);
+        this.db.prepare("delete from notifications where task_id = ?").run(task.id);
+        this.db.prepare("delete from reviews where task_id = ?").run(task.id);
+        this.db.prepare("delete from tasks where id = ?").run(task.id);
+      }
+      for (const task of tasks) {
+        for (const c of this.childTasks(task)) left.add(c.id);
+        this.db.prepare("update tasks set parent_task_id = null where parent_task_id = ?").run(task.id);
+        this.db.prepare("update tasks set parent_conversation_id = null where parent_conversation_id = ?").run(task.conversationId);
+      }
       this.db.exec("commit");
     } catch (e) {
       this.db.exec("rollback");
       throw e;
     }
+    return [...left].map((id) => this.getTask(id)).filter((t): t is Task => !!t);
+  }
+
+  /**
+   * The tasks the lists show (taskList) that ended and last changed before `before`, the oldest first: what
+   * "finished long ago" means when the person asks to clear it.
+   */
+  endedBefore(before: string, limit = 500): Task[] {
+    return this.db
+      .prepare("select * from tasks where status in ('done', 'failed', 'cancelled') and (kind is null or kind not in ('stage', 'errand')) and updated_at < ? order by updated_at limit ?")
+      .all(before, limit)
+      .map(taskFrom);
   }
 
   /** The conversations of a channel's runs (their threads). */

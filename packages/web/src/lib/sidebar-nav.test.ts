@@ -29,6 +29,27 @@ describe("the chats the shortcuts walk through", () => {
     expect(sidebarPaths({ ...lists, tab: "channels" })).toEqual(["/channels/news"]);
   });
 
+  it("pinned chats keep their numbers whatever is written elsewhere; the rest follow by the latest message", () => {
+    const pinned: SidebarLists = {
+      ...lists,
+      agents: [agent("dev"), agent("main"), agent("ops"), agent("research")],
+      members: [member("dev", "2026-12-01", { pinned: 1 }), member("main", "2026-11-01"), member("ops", "2026-10-01", { pinned: 0 }), member("research", "2026-12-02")],
+      groups: [...(lists.groups ?? []).map((g) => (g.conversationId === "g1" ? { ...g, pinned: 0 } : g)), { conversationId: "g4", title: "D", members: [], lastActivityAt: "2026-12-05", unread: 0, running: false, speaking: [] } as unknown as GroupChat],
+    };
+    expect(sidebarPaths(pinned)).toEqual(["/", "/agent/ops", "/agent/dev", "/agent/research"]);
+    expect(sidebarPaths({ ...pinned, tab: "groups" })).toEqual(["/chat/g1", "/chat/g4", "/chat/g2"]);
+    // Somebody unpinned writes: the pinned ones' numbers do not move.
+    const busy: SidebarLists = {
+      ...pinned,
+      members: pinned.members!.map((m) => (m.agentId === "research" ? { ...m, lastActivityAt: "2026-12-12" } : m)),
+      groups: pinned.groups!.map((g) => (g.conversationId === "g2" ? { ...g, lastActivityAt: "2026-12-12" } : g)),
+    };
+    expect(sidebarPaths(busy).slice(0, 3)).toEqual(["/", "/agent/ops", "/agent/dev"]);
+    expect(shortcutTarget("2", sidebarPaths(busy), "/", true)).toBe("/agent/ops");
+    expect(sidebarPaths({ ...busy, tab: "groups" })).toEqual(["/chat/g1", "/chat/g2", "/chat/g4"]);
+    expect(shortcutTarget("1", sidebarPaths({ ...busy, tab: "groups" }), "/", true)).toBe("/chat/g1");
+  });
+
   it("the chat above and below the open one, stopping at the ends", () => {
     const paths = ["/", "/agent/research", "/agent/dev"];
     expect(neighbour(paths, "/", 1)).toBe("/agent/research");

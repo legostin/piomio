@@ -644,6 +644,8 @@ export interface GroupChat {
   unread: number;
   /** In the archive: out of the Groups list, and nobody writes there until it comes back. */
   archived?: boolean;
+  /** Pinned to the top of the Groups list: its place among the pinned, 0 first (POST /api/groups/:id/pin). */
+  pinned?: number;
 }
 
 // ---------- Tasks ----------
@@ -2094,6 +2096,8 @@ export type UiEvent =
   /** A set's items changed: re-read them. */
   | { type: "stream.items"; data: { id: string } }
   | { type: "task.updated"; data: Task }
+  /** A task was deleted for good, with its thread (DELETE /api/tasks/:id): lists forget it and its conversation. */
+  | { type: "task.deleted"; data: { id: string; conversationId: string; projectId?: string } }
   /** An agent's goals, autonomy or today's goal spend changed: re-read GET /api/agents/:id/goals. `goalId`: the goal that changed. */
   | { type: "goals.updated"; data: { agentId: string; goalId?: string } }
   | { type: "project.updated"; data: Project }

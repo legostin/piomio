@@ -38,6 +38,11 @@ describe("desktop app links", () => {
     expect(desktopApp({ piomioDesktop: { scheme: "piomio", pio: true } })?.pio).toBe(true);
     expect(desktopApp({ piomioDesktop: { scheme: "piomio", overlayTitleBar: true } })?.overlayTitleBar).toBe(true);
     expect(desktopApp({ piomioDesktop: { scheme: "piomio", notifications: true } })?.notifications).toBe(true);
+    // The window's key for handing banners over: a token, or nothing.
+    expect(desktopApp({ piomioDesktop: { scheme: "piomio", banners: "k".repeat(43) } })?.banners).toBe("k".repeat(43));
+    expect(desktopApp({ piomioDesktop: { scheme: "piomio", banners: "short" } })?.banners).toBeUndefined();
+    expect(desktopApp({ piomioDesktop: { scheme: "piomio", banners: true } })?.banners).toBeUndefined();
+    expect(desktopApp({ piomioDesktop: { scheme: "piomio", banners: `${"k".repeat(20)}&x=1` } })?.banners).toBeUndefined();
     expect(desktopApp({ piomioDesktop: { scheme: "piomio", notifications: "yes" } })?.notifications).toBeUndefined();
     expect(desktopApp({ piomioDesktop: { scheme: "javascript" } })).toBeUndefined();
   });

@@ -8,11 +8,20 @@
 //! line on its stdin (packages/core/src/desktop-login.ts DesktopAnswer). Two more lines come the same way as the
 //! notifications: `clear` takes banners away once they are answered elsewhere, `badge` says how much waits.
 //!
+//! An answer that is not taken is never only a log line: the hub says so (`unanswered`), or the app could not pass it
+//! on at all, and the hub window comes forward on the item with the reason on its page (`failed_event`).
+//!
+//! Only a hub that leads writes these lines (`feed`). An app whose window looks at another computer's hub, or whose
+//! own hub is a standby replica, takes what waits from the page in its hub window instead (page.rs, `on_page_banners`):
+//! the same banners with the same buttons, answered by that page through its own session. Never both at once.
+//!
 //! macOS shows none of it until the person allows the app's notifications, and says nothing when they have not: the
 //! hub's page asks what the system says (`<scheme>://notifications`, deeplink.rs) and shows a line of its own.
+//! Windows shows the system's toasts (win.rs, toast.rs) with the same buttons and a text box; Linux goes through the
+//! notification plugin (`linux`), with buttons where the notification server shows them and no typed reply.
 
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use serde::{Deserialize, Serialize};
@@ -20,8 +29,15 @@ use tauri::{AppHandle, Manager};
 
 use crate::deeplink::safe_path;
 
+pub mod page;
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+pub mod toast;
+#[cfg(windows)]
+mod win;
+
 /// The hub's stdout lines that are for the app, not log: `<this>notify {json}`, `<this>clear {json}`,
-/// `<this>badge {json}` (push.ts DESKTOP_NOTIFY_PREFIX and its neighbours). The supervisor keeps every line that
+/// `<this>badge {json}` (push.ts DESKTOP_NOTIFY_PREFIX and its neighbours), `<this>unanswered {json}` and
+/// `<this>feed {json}` (desktop-login.ts). The supervisor keeps every line that
 /// starts with it out of the log, whatever the word.
 pub const PREFIX: &str = "\u{1e}piomio-";
 
@@ -72,7 +88,14 @@ pub enum Line {
   Clear(Vec<String>),
   /// How much waits for the person.
   Badge(u32),
+  /// The hub did not take a banner's answer: why, in its own words.
+  Unanswered { id: String, message: String },
+  /// The hub shows the app its banners (it leads), or stopped (another replica leads).
+  Feed(bool),
 }
+
+/// What the page is told of a reason at most.
+const MESSAGE_MAX: usize = 500;
 
 /// A line of the hub's without `PREFIX`: its word, then JSON. None for a word or JSON the app does not know.
 pub fn parse_line(rest: &str) -> Option<Line> {
@@ -85,6 +108,13 @@ pub fn parse_line(rest: &str) -> Option<Line> {
       Some(Line::Clear(ids))
     }
     "badge" => Some(Line::Badge(u32::try_from(value()?.get("count")?.as_u64()?).unwrap_or(u32::MAX))),
+    "unanswered" => {
+      let v = value()?;
+      let id = v.get("id")?.as_str().filter(|i| !i.is_empty())?.to_string();
+      let message = v.get("message").and_then(|m| m.as_str()).unwrap_or_default().chars().take(MESSAGE_MAX).collect();
+      Some(Line::Unanswered { id, message })
+    }
+    "feed" => Some(Line::Feed(value()?.get("on")?.as_bool()?)),
     _ => None,
   }
 }
@@ -154,6 +184,54 @@ struct Meta {
   path: String,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   ask: Option<Ask>,
+  /// The banner is a page's (page.rs), not the hub's: its buttons are answered by that page.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  page: Option<FromPage>,
+}
+
+/// Whose banner it is when a page handed it over: the window the page is in, and the page's own mark on it.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+struct FromPage {
+  window: String,
+  nonce: String,
+}
+
+/// A page event's JSON as it goes into the page's script: one line. JSON keeps a line break out of a string, but not
+/// the two Unicode ones, which older script engines read as the end of a line.
+fn for_page(detail: serde_json::Value) -> String {
+  detail.to_string().replace('\u{2028}', "\\u2028").replace('\u{2029}', "\\u2029")
+}
+
+/// What the page in a hub window is told (`window.piomioBanner`, web state/banners.ts): the person answered one of
+/// the page's own banners. The page takes it only with its own nonce, for an item on its own list, and answers
+/// through its own session. None for what the ask does not offer.
+fn answer_event(id: &str, nonce: &str, path: &str, ask: &Ask, act: &Act) -> Option<String> {
+  // The same rules as for the hub: nothing the ask does not offer, a reply cut and on one line.
+  let line = answer_line(id, ask, act)?;
+  let answer: serde_json::Value = serde_json::from_str(line.strip_prefix("answer ")?).ok()?;
+  let mut detail = serde_json::json!({ "type": "answer", "id": id, "nonce": nonce, "path": path, "action": answer.get("action")? });
+  for key in ["text", "index"] {
+    if let Some(v) = answer.get(key) {
+      detail[key] = v.clone();
+    }
+  }
+  Some(for_page(detail))
+}
+
+/// What the page is told when a banner's answer was not taken: by the hub (`message`: its reason), or by the app
+/// itself, which could not pass it on (no message: the page has words for that).
+fn failed_event(id: &str, message: Option<&str>) -> String {
+  let mut detail = serde_json::json!({ "type": "failed", "id": id });
+  if let Some(m) = message.filter(|m| !m.trim().is_empty()) {
+    detail["message"] = serde_json::Value::from(m.chars().take(MESSAGE_MAX).collect::<String>());
+  }
+  for_page(detail)
+}
+
+/// What a page is told about who shows the banners: `hub` (this app's own hub does: the page hands nothing over until
+/// told otherwise) or `page` (nobody does: the page hands over what waits, starting with how much).
+fn feed_event(hub: bool) -> String {
+  for_page(serde_json::json!({ "type": "feed", "from": if hub { "hub" } else { "page" } }))
 }
 
 /// The newest banners by notification id (a restart forgets them; the click then opens the window).
@@ -161,6 +239,8 @@ static NOTES: Mutex<VecDeque<(String, Meta)>> = Mutex::new(VecDeque::new());
 static APP: OnceLock<AppHandle> = OnceLock::new();
 /// What the last `badge` line said: the Dock icon and the hub window come and go, the number stays.
 static WAITING: AtomicU32 = AtomicU32::new(0);
+/// The app's own hub shows the banners and the count (its last `feed` line): what a page hands over is then left out.
+static HUB_FEEDS: AtomicBool = AtomicBool::new(false);
 const KEEP: usize = 200;
 
 fn remember(id: &str, meta: Meta) {
@@ -174,6 +254,10 @@ fn remember(id: &str, meta: Meta) {
 
 fn meta_of(id: &str) -> Option<Meta> {
   NOTES.lock().unwrap().iter().rev().find(|(i, _)| i == id).map(|(_, m)| m.clone())
+}
+
+fn forget(id: &str) {
+  NOTES.lock().unwrap().retain(|(i, _)| i != id);
 }
 
 /// What the system says about this app's notifications. Without a yes there is no banner and no number on the Dock
@@ -295,8 +379,10 @@ pub fn init(app: &AppHandle) {
   let _ = APP.set(app.clone());
   #[cfg(target_os = "macos")]
   mac::init();
-  #[cfg(not(target_os = "macos"))]
-  other::init(app);
+  #[cfg(windows)]
+  win::init(app);
+  #[cfg(not(any(target_os = "macos", windows)))]
+  linux::init(app);
 }
 
 /// A line from the hub (without `PREFIX`). A notification shows unless the person is looking at it in a hub window;
@@ -308,33 +394,94 @@ pub fn on_line(rest: &str) {
       if note.ask.is_none() && crate::window::in_front(app, &note.path) {
         return;
       }
-      let meta = Meta { path: note.path.clone(), ask: note.ask.clone() };
+      let meta = Meta { path: note.path.clone(), ask: note.ask.clone(), page: None };
       remember(&note.id, meta.clone());
       show(app, &note, &meta);
     }
-    Some(Line::Clear(ids)) => clear(&ids),
-    Some(Line::Badge(count)) => {
-      WAITING.store(count, Ordering::SeqCst);
-      crate::tray::set_waiting(app, count);
-      show_badge(app);
-    }
+    Some(Line::Clear(ids)) => clear(app, &ids),
+    Some(Line::Badge(count)) => set_waiting(app, count),
+    Some(Line::Unanswered { id, message }) => not_taken(app, &id, meta_of(&id).map(|m| m.path), Some(&message)),
+    Some(Line::Feed(on)) => hub_feeds(app, on),
     None => {}
   }
 }
 
-/// The person clicked a banner (`TAP`) or one of its buttons. `carried`: what the banner itself kept (macOS). An
-/// answer goes to the hub; a click, or an answer that cannot be sent (the hub is not running, the banner is too old to
-/// know its ask), opens the hub window there instead.
+fn set_waiting(app: &AppHandle, count: u32) {
+  WAITING.store(count, Ordering::SeqCst);
+  crate::tray::set_waiting(app, count);
+  show_badge(app);
+}
+
+/// The app's hub started or stopped showing the banners (its `feed` line; it is not running: `on` false). The pages
+/// in the hub windows hear it: one whose hub shows nothing hands over what waits from now on, the others stop.
+pub fn hub_feeds(app: &AppHandle, on: bool) {
+  if HUB_FEEDS.swap(on, Ordering::SeqCst) == on {
+    return;
+  }
+  for w in crate::window::hub_windows(app) {
+    crate::window::tell(&w, &feed_event(on));
+  }
+}
+
+/// The page in the hub window `from` handed over what waits (`<scheme>://banners`, deeplink.rs): `key` is that
+/// window's own (window.rs: only its top page has it, not a frame inside it and nothing outside the app), `data` the
+/// link's JSON (page.rs). Left out while the app's own hub shows the banners, and the page is told so.
+pub fn on_page_banners(app: &AppHandle, from: &str, key: &str, data: &str) {
+  if !crate::window::has_key(from, key) {
+    return;
+  }
+  let Some(w) = app.get_webview_window(from) else { return };
+  if HUB_FEEDS.load(Ordering::SeqCst) {
+    crate::window::tell(&w, &feed_event(true));
+    return;
+  }
+  let Some(banners) = page::parse(data) else { return };
+  // A page takes back only what a page showed.
+  let gone: Vec<String> = banners.clear.into_iter().filter(|id| meta_of(id).is_some_and(|m| m.page.is_some())).collect();
+  for id in &gone {
+    forget(id);
+  }
+  clear(app, &gone);
+  for note in banners.show {
+    let meta = Meta { path: note.path.clone(), ask: note.ask.clone(), page: Some(FromPage { window: from.to_string(), nonce: banners.nonce.clone() }) };
+    remember(&note.id, meta.clone());
+    show(app, &note, &meta);
+  }
+  set_waiting(app, banners.count);
+}
+
+/// A banner's answer was not taken: the hub window comes forward on the item (`path`, when the app still knows it),
+/// and its page says why.
+fn not_taken(app: &AppHandle, id: &str, path: Option<String>, message: Option<&str>) {
+  crate::window::tell_main(app, failed_event(id, message));
+  crate::app::open_ui_at(app, path);
+}
+
+/// The person clicked a banner (`TAP`) or one of its buttons. `carried`: what the banner itself kept (macOS). A
+/// click opens the hub window there. An answer goes to the hub, or, for a banner a page handed over, to that page; one
+/// that cannot be passed on (the hub is not running, that window is gone, the banner is too old to know its ask)
+/// opens the hub window there and says so.
 fn responded(id: &str, action: &str, text: Option<&str>, carried: Option<Meta>) {
   let Some(app) = APP.get() else { return };
   let meta = carried.filter(|m| safe_path(&m.path)).or_else(|| meta_of(id));
-  let line = match (action, meta.as_ref().and_then(|m| m.ask.as_ref())) {
-    (TAP, _) | (_, None) => None,
-    (_, Some(ask)) => act_of(action, text).and_then(|act| answer_line(id, ask, &act)),
+  let path = meta.as_ref().map(|m| m.path.clone());
+  if action == TAP {
+    crate::app::open_ui_at(app, path);
+    return;
+  }
+  // The hub may say later that it did not take the answer: the app then still knows where the item is.
+  if let Some(m) = &meta {
+    remember(id, m.clone());
+  }
+  let sent = match meta.as_ref().and_then(|m| m.ask.as_ref().map(|ask| (m, ask))) {
+    Some((m, ask)) => act_of(action, text).is_some_and(|act| match &m.page {
+      Some(page) => answer_event(id, &page.nonce, &m.path, ask, &act).is_some_and(|detail| app.get_webview_window(&page.window).is_some_and(|w| crate::window::tell(&w, &detail))),
+      None => answer_line(id, ask, &act).is_some_and(|l| app.try_state::<crate::app::AppState>().is_some_and(|st| st.supervisor.send_line(&l))),
+    }),
+    None => false,
   };
-  let sent = line.is_some_and(|l| app.try_state::<crate::app::AppState>().is_some_and(|st| st.supervisor.send_line(&l)));
   if !sent {
-    crate::app::open_ui_at(app, meta.map(|m| m.path));
+    not_taken(app, id, path, None);
   }
 }
 
@@ -349,7 +496,7 @@ pub fn show_badge(app: &AppHandle) {
   }
   #[cfg(windows)]
   if let Some(w) = app.get_webview_window(crate::window::MAIN) {
-    let _ = w.set_overlay_icon((count > 0).then(other::dot));
+    let _ = w.set_overlay_icon((count > 0).then(win::dot));
   }
   #[cfg(not(any(target_os = "macos", windows)))]
   let _ = (app, count);
@@ -357,14 +504,14 @@ pub fn show_badge(app: &AppHandle) {
 
 /// A category of its own for every list of quick replies in use: the system knows a banner's buttons by its category,
 /// and the set it is given replaces the one before, so the lists still on screen stay in it.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg_attr(windows, allow(dead_code))]
 #[derive(Default)]
 struct Choices {
   /// (category id, button titles), the most recently used last.
   lists: VecDeque<(String, Vec<String>)>,
 }
 
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg_attr(windows, allow(dead_code))]
 impl Choices {
   /// Older lists go: their banners keep the click and lose the buttons.
   const KEEP: usize = 24;
@@ -387,7 +534,6 @@ impl Choices {
 }
 
 /// The first quick replies as button titles: one line each, cut to what a button shows.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn button_titles(options: &[String]) -> Vec<String> {
   const MAX: usize = 40;
   options
@@ -405,7 +551,7 @@ fn button_titles(options: &[String]) -> Vec<String> {
 }
 
 /// The same titles give the same category (FNV-1a over them), so a repeated question registers nothing new.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg_attr(windows, allow(dead_code))]
 fn category_id(titles: &[String]) -> String {
   let mut h: u64 = 0xcbf2_9ce4_8422_2325;
   for b in titles.iter().flat_map(|t| t.bytes().chain([0x1f])) {
@@ -419,34 +565,63 @@ fn show(_app: &AppHandle, note: &Note, meta: &Meta) {
   mac::show(note, meta);
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
+fn show(_app: &AppHandle, note: &Note, _meta: &Meta) {
+  win::show(note);
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
 fn show(app: &AppHandle, note: &Note, _meta: &Meta) {
-  other::show(app, note);
+  linux::show(app, note);
 }
 
-#[cfg(target_os = "macos")]
-fn clear(ids: &[String]) {
-  mac::clear(ids);
+/// Takes these banners back: they are answered or gone.
+fn clear(app: &AppHandle, ids: &[String]) {
+  #[cfg(target_os = "macos")]
+  {
+    let _ = app;
+    mac::clear(ids);
+  }
+  #[cfg(windows)]
+  {
+    let _ = app;
+    win::clear(ids);
+  }
+  #[cfg(not(any(target_os = "macos", windows)))]
+  linux::clear(app, ids);
 }
 
-/// Windows and Linux: the notification plugin cannot take a shown banner back.
-#[cfg(not(target_os = "macos"))]
-fn clear(_ids: &[String]) {}
+/// The notification plugin knows a notification by a number: this one stands for the hub's id (FNV-1a, folded into
+/// what is positive in 32 bits).
+#[cfg_attr(any(target_os = "macos", windows), allow(dead_code))]
+fn numeric_id(id: &str) -> i32 {
+  let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+  for b in id.bytes() {
+    h = (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3);
+  }
+  ((h ^ (h >> 31)) & 0x7fff_ffff) as i32
+}
 
-#[cfg(not(target_os = "macos"))]
-mod other {
-  //! Windows and Linux, through the notification plugin: a click opens the hub window there (on Windows only while
-  //! the banner is on screen, not from the Action Center), an approval has its two buttons. No typed reply.
+#[cfg(not(any(target_os = "macos", windows)))]
+mod linux {
+  //! Linux, through the notification plugin (the freedesktop notification server): a click opens the hub window
+  //! there, an approval has its two buttons and a question its quick replies where the server shows actions, and a
+  //! banner is closed once its item is answered elsewhere. The server has no text box: a typed reply is given in the
+  //! window the click opens.
+
+  use std::sync::Mutex;
 
   use tauri::AppHandle;
   use tauri_plugin_notification::{Action, ActionType, NotificationExt};
 
-  use super::{Ask, Note, APPROVE, DENY};
+  use super::{numeric_id, Ask, Choices, Note, APPROVE, CHOOSE, DENY};
   use crate::i18n::texts;
 
   const APPROVAL: &str = "piomio.approval";
   /// The notification's own id travels with it: the plugin's ids are numbers.
   const NOTE: &str = "note";
+
+  static CHOICES: Mutex<Choices> = Mutex::new(Choices { lists: std::collections::VecDeque::new() });
 
   pub fn init(app: &AppHandle) {
     let t = texts();
@@ -454,7 +629,7 @@ mod other {
     let buttons = vec![Action::builder(APPROVE, t.t("notify.allow")).build(), Action::builder(DENY, t.t("notify.deny")).build()];
     let _ = n.register_action_types(vec![ActionType::builder(APPROVAL).actions(buttons).build()]);
     // With a handler the plugin reports what the person does with a banner (`TAP` is its word for the banner's own
-    // click too), and shows an action type's buttons.
+    // click too), shows an action type's buttons, and can close a banner it showed.
     let _ = n.on_action(|performed| {
       let id = performed.notification().and_then(|n| n.extra().get(NOTE)).and_then(|v| v.as_str());
       if let Some(id) = id {
@@ -463,14 +638,32 @@ mod other {
     });
   }
 
+  /// The action type whose buttons this ask needs; a new list of quick replies is registered first.
+  fn action_type(app: &AppHandle, ask: &Ask) -> Option<String> {
+    match ask {
+      Ask::Approval { .. } => Some(APPROVAL.into()),
+      Ask::Reply { .. } => None,
+      Ask::Choices { options, .. } => {
+        let mut choices = CHOICES.lock().unwrap();
+        let (id, changed) = choices.category(options);
+        if changed {
+          let titles = choices.lists.back().map(|(_, titles)| titles.clone()).unwrap_or_default();
+          let buttons = titles.iter().enumerate().map(|(i, title)| Action::builder(format!("{CHOOSE}{i}"), title).build()).collect();
+          let _ = app.notification().register_action_types(vec![ActionType::builder(&id).actions(buttons).build()]);
+        }
+        Some(id)
+      }
+    }
+  }
+
   pub fn show(app: &AppHandle, note: &Note) {
     let title = match &note.agent {
       Some(a) if !a.is_empty() => format!("{a}: {}", note.title),
       _ => note.title.clone(),
     };
-    let mut b = app.notification().builder().title(title).body(&note.body).extra(NOTE, &note.id);
-    if matches!(note.ask, Some(Ask::Approval { .. })) {
-      b = b.action_type_id(APPROVAL);
+    let mut b = app.notification().builder().id(numeric_id(&note.id)).title(title).body(&note.body).extra(NOTE, &note.id);
+    if let Some(kind) = note.ask.as_ref().and_then(|ask| action_type(app, ask)) {
+      b = b.action_type_id(kind);
     }
     if !note.silent {
       b = b.sound("Default");
@@ -478,21 +671,11 @@ mod other {
     let _ = b.show();
   }
 
-  /// The taskbar button's mark that something waits: a red dot.
-  #[cfg(windows)]
-  pub fn dot() -> tauri::image::Image<'static> {
-    const SIZE: u32 = 32;
-    let (centre, radius) = ((SIZE as f32 - 1.0) / 2.0, SIZE as f32 / 2.0 - 2.0);
-    let mut rgba = Vec::with_capacity((SIZE * SIZE * 4) as usize);
-    for y in 0..SIZE {
-      for x in 0..SIZE {
-        let distance = ((x as f32 - centre).powi(2) + (y as f32 - centre).powi(2)).sqrt();
-        // One pixel of soft edge.
-        let alpha = ((radius - distance + 0.5).clamp(0.0, 1.0) * 255.0) as u8;
-        rgba.extend_from_slice(&[232, 54, 46, alpha]);
-      }
+  /// Closes the banners of these items that the server still shows.
+  pub fn clear(app: &AppHandle, ids: &[String]) {
+    if !ids.is_empty() {
+      let _ = app.notification().remove_active(ids.iter().map(|id| numeric_id(id)).collect());
     }
-    tauri::image::Image::new_owned(rgba, SIZE, SIZE)
   }
 }
 
@@ -775,6 +958,69 @@ mod tests {
   }
 
   #[test]
+  fn reads_what_the_hub_says_about_an_answer_and_about_who_shows_the_banners() {
+    assert_eq!(
+      parse_line(r#"unanswered {"id":"approval:apr_1","message":"This approval has already been handled (denied)"}"#),
+      Some(Line::Unanswered { id: "approval:apr_1".into(), message: "This approval has already been handled (denied)".into() })
+    );
+    assert_eq!(parse_line(r#"unanswered {"id":"n_1"}"#), Some(Line::Unanswered { id: "n_1".into(), message: String::new() }));
+    assert!(matches!(parse_line(&format!(r#"unanswered {{"id":"n_1","message":"{}"}}"#, "я".repeat(900))), Some(Line::Unanswered { message, .. }) if message.chars().count() == 500));
+    assert_eq!(parse_line(r#"feed {"on":true}"#), Some(Line::Feed(true)));
+    assert_eq!(parse_line(r#"feed {"on":false}"#), Some(Line::Feed(false)));
+    for odd in [r#"unanswered {"id":""}"#, r#"unanswered {"message":"x"}"#, "unanswered {", r#"feed {"on":1}"#, "feed {}", r#"feed {"on":"true"}"#] {
+      assert_eq!(parse_line(odd), None, "{odd}");
+    }
+  }
+
+  #[test]
+  fn tells_the_page_which_of_its_banners_was_answered() {
+    let json = |s: Option<String>| serde_json::from_str::<serde_json::Value>(&s.unwrap()).unwrap();
+    assert_eq!(
+      json(answer_event("approval:apr_1", "nonce-1", "/agent/coder", &approval(), &Act::Approve)),
+      serde_json::json!({ "type": "answer", "id": "approval:apr_1", "nonce": "nonce-1", "path": "/agent/coder", "action": "approve" })
+    );
+    assert_eq!(json(answer_event("question:m_1", "n", "/chat/c_1", &choices(), &Act::Choose(1)))["index"], 1);
+    let reply = json(answer_event("question:m_1", "n", "/chat/c_1", &choices(), &Act::Reply(format!("  On it\u{2028}{} ", "я".repeat(9000)))));
+    assert_eq!((reply["action"].as_str(), reply["text"].as_str().map(|t| t.chars().count())), (Some("reply"), Some(8000)));
+    // What goes into the page's script is one line, whatever was typed, and reads back as it was typed.
+    let typed = answer_event("n", "n", "/chat/c_1", &Ask::Reply { conversation: "c".into() }, &Act::Reply("</script>'\"\n\u{2028}`${x}`".into())).unwrap();
+    assert!(!typed.contains(['\n', '\r', '\u{2028}', '\u{2029}']), "{typed}");
+    assert_eq!(serde_json::from_str::<serde_json::Value>(&typed).unwrap()["text"], "</script>'\"\n\u{2028}`${x}`");
+    // Nothing the ask does not offer reaches the page.
+    assert_eq!(answer_event("n", "n", "/chat/c_1", &approval(), &Act::Reply("yes".into())), None);
+    assert_eq!(answer_event("n", "n", "/chat/c_1", &choices(), &Act::Choose(2)), None);
+    assert_eq!(answer_event("n", "n", "/chat/c_1", &choices(), &Act::Approve), None);
+  }
+
+  #[test]
+  fn tells_the_page_why_an_answer_was_not_taken_and_who_shows_the_banners() {
+    assert_eq!(failed_event("approval:apr_1", Some("Approval not found")), r#"{"id":"approval:apr_1","message":"Approval not found","type":"failed"}"#);
+    assert_eq!(failed_event("n_1", None), r#"{"id":"n_1","type":"failed"}"#);
+    assert_eq!(failed_event("n_1", Some("  ")), r#"{"id":"n_1","type":"failed"}"#);
+    assert!(!failed_event("n_1", Some("a\nb\u{2028}c")).contains(['\n', '\u{2028}']));
+    assert_eq!(feed_event(true), r#"{"from":"hub","type":"feed"}"#);
+    assert_eq!(feed_event(false), r#"{"from":"page","type":"feed"}"#);
+  }
+
+  #[test]
+  fn a_pages_banner_keeps_whose_it_is() {
+    let meta = Meta { path: "/agent/coder".into(), ask: Some(approval()), page: Some(FromPage { window: "main".into(), nonce: "nonce-1".into() }) };
+    let json = serde_json::to_string(&meta).unwrap();
+    assert_eq!(serde_json::from_str::<Meta>(&json).unwrap(), meta);
+    // A banner of the hub's, and one an older app left in the Notification Centre, has no page.
+    assert_eq!(serde_json::from_str::<Meta>(r#"{"path":"/agent/a","ask":{"kind":"approval","approval":"apr_1"}}"#).unwrap().page, None);
+  }
+
+  #[test]
+  fn an_id_has_a_number_for_the_notification_plugin() {
+    assert_eq!(numeric_id("approval:apr_1"), numeric_id("approval:apr_1"));
+    assert_ne!(numeric_id("approval:apr_1"), numeric_id("approval:apr_2"));
+    for id in ["", "n", "approval:apr_1", &"x".repeat(300), "я"] {
+      assert!(numeric_id(id) >= 0, "{id}");
+    }
+  }
+
+  #[test]
   fn reads_a_banners_buttons() {
     assert_eq!(act_of("approve", None), Some(Act::Approve));
     assert_eq!(act_of("deny", None), Some(Act::Deny));
@@ -823,23 +1069,23 @@ mod tests {
 
   #[test]
   fn remembers_where_a_click_goes_and_what_it_answers() {
-    remember("n_a", Meta { path: "/agent/a".into(), ask: None });
-    remember("approval:apr_9", Meta { path: "/tasks/b".into(), ask: Some(approval()) });
+    remember("n_a", Meta { path: "/agent/a".into(), ask: None, page: None });
+    remember("approval:apr_9", Meta { path: "/tasks/b".into(), ask: Some(approval()), page: None });
     assert_eq!(meta_of("n_a").map(|m| m.path).as_deref(), Some("/agent/a"));
     assert_eq!(meta_of("approval:apr_9").and_then(|m| m.ask), Some(approval()));
     assert_eq!(meta_of("n_zzz"), None);
     // The newest wins, and takes the older one's place.
-    remember("n_a", Meta { path: "/agent/a2".into(), ask: None });
+    remember("n_a", Meta { path: "/agent/a2".into(), ask: None, page: None });
     assert_eq!(meta_of("n_a").map(|m| m.path).as_deref(), Some("/agent/a2"));
     assert_eq!(NOTES.lock().unwrap().iter().filter(|(i, _)| i == "n_a").count(), 1);
   }
 
   #[test]
   fn a_banner_carries_what_its_buttons_answer() {
-    let meta = Meta { path: "/chat/c_1".into(), ask: Some(choices()) };
+    let meta = Meta { path: "/chat/c_1".into(), ask: Some(choices()), page: None };
     let json = serde_json::to_string(&meta).unwrap();
     assert_eq!(serde_json::from_str::<Meta>(&json).unwrap(), meta);
-    assert_eq!(serde_json::to_string(&Meta { path: "/agent/a".into(), ask: None }).unwrap(), r#"{"path":"/agent/a"}"#);
+    assert_eq!(serde_json::to_string(&Meta { path: "/agent/a".into(), ask: None, page: None }).unwrap(), r#"{"path":"/agent/a"}"#);
   }
 
   #[test]

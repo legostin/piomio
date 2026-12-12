@@ -20,13 +20,16 @@ export interface DesktopApp {
   /** The app shows this hub's banners and answers `<scheme>://notifications` with what the system says about them
    * (state/attention-notify.ts). */
   notifications?: boolean;
+  /** The window's key in a new enough app: with it the page hands the app what waits for the person, for banners and
+   * the Dock badge, where no hub of the app's shows them (lib/banners.ts). */
+  banners?: string;
 }
 
 /** The desktop app whose window shows this page, if any. */
 export function desktopApp(w: unknown = globalThis): DesktopApp | undefined {
   const d = (w as { piomioDesktop?: Partial<DesktopApp> }).piomioDesktop;
   return d && typeof d.scheme === "string" && /^piomio(-test)?$/.test(d.scheme)
-    ? { scheme: d.scheme, test: d.test === true, overlayTitleBar: d.overlayTitleBar === true, pio: d.pio === true, ...(d.solo === true ? { solo: true } : {}), ...(d.reauth === true ? { reauth: true } : {}), ...(d.notifications === true ? { notifications: true } : {}), ...(typeof d.version === "string" && d.version ? { version: d.version } : {}) }
+    ? { scheme: d.scheme, test: d.test === true, overlayTitleBar: d.overlayTitleBar === true, pio: d.pio === true, ...(d.solo === true ? { solo: true } : {}), ...(d.reauth === true ? { reauth: true } : {}), ...(d.notifications === true ? { notifications: true } : {}), ...(typeof d.banners === "string" && /^[\w-]{16,128}$/.test(d.banners) ? { banners: d.banners } : {}), ...(typeof d.version === "string" && d.version ? { version: d.version } : {}) }
     : undefined;
 }
 

@@ -290,6 +290,11 @@ export async function registerApi(api: FastifyInstance, hub: Hub, opts: ApiOptio
     const archived = (req.body as { archived?: unknown } | undefined)?.archived !== false;
     return hub.archiveGroup((req.params as { id: string }).id, archived, "user");
   });
+  // "Pin" / "Unpin" in the same menu: to the top of the Groups list, after the ones pinned before it.
+  api.post("/api/groups/:id/pin", async (req) => {
+    const pinned = (req.body as { pinned?: unknown } | undefined)?.pinned !== false;
+    return hub.pinGroup((req.params as { id: string }).id, pinned, "user");
+  });
   api.delete("/api/groups/:id", async (req) => {
     hub.deleteGroup((req.params as { id: string }).id, "user");
     return { ok: true };
@@ -729,6 +734,17 @@ export async function registerApi(api: FastifyInstance, hub: Hub, opts: ApiOptio
   api.get("/api/reviews/:id/evidence/:itemId/:n", async (req) => {
     const { id, itemId, n } = req.params as { id: string; itemId: string; n: string };
     return evidenceContent(hub, reviewOf(id), itemId, Number(n));
+  });
+  // "Delete" in a task's menu: a task that is over goes for good with its thread (Runner.deleteTask says what else).
+  api.delete("/api/tasks/:id", async (req) => {
+    await hub.runner.deleteTask((req.params as { id: string }).id, "user");
+    return { ok: true };
+  });
+  // The same for many at once (the "Earlier" row): each on its own; the ones that stay come back with the reason.
+  api.post("/api/tasks/delete", async (req) => {
+    const ids = (req.body as { ids?: unknown } | undefined)?.ids;
+    if (!Array.isArray(ids) || ids.length > 500 || ids.some((x) => typeof x !== "string")) throw new HttpError(400, "task.deleteList");
+    return hub.runner.deleteTasks(ids as string[], "user", requestLocale(req));
   });
   api.post("/api/tasks/:id/cancel", async (req) => hub.runner.cancelTask((req.params as any).id) ?? { error: "not found" });
   api.post("/api/tasks/:id/retry", async (req) => hub.runner.retryTask((req.params as any).id) ?? { error: "not found" });

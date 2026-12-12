@@ -48,6 +48,7 @@ import { thinkingView } from "./thinking.ts";
 import { registerPageTools } from "./tools/page-tools.ts";
 import { registerCardTools } from "./tools/card-tools.ts";
 import { registerGroupTools } from "./tools/group-tools.ts";
+import { registerTaskTools } from "./tools/task-tools.ts";
 import { registerNativePermission } from "./tools/native-permission.ts";
 import { registerVaultExec } from "./tools/vault-exec.ts";
 import { ownedWorkspaces, ownsWorkspacePaths } from "@piomio/shared/agent-workspaces";
@@ -86,7 +87,7 @@ import { createCoreCall } from "./core-call.ts";
 import { CoreTriggers } from "./signals/core-host.ts";
 import { proxiedGet } from "./signals/net.ts";
 import { SignalSources } from "./signals/sources.ts";
-import { configureHubLocale, coreCatalog, hubLocale, localizePluginValue, LocalizedError, t } from "./i18n.ts";
+import { configureHubLocale, coreCatalog, errorText, hubLocale, localizePluginValue, LocalizedError, t } from "./i18n.ts";
 import { MAX_FOLDERS, sameFolder } from "./agent-folders.ts";
 import { registerHubTools, slug } from "./tools/hub-tools.ts";
 import { SecretIntake } from "./secrets.ts";
@@ -114,7 +115,7 @@ import type { PushNote } from "./push.ts";
 import { askOf, Attention, attentionNote, openChoices, Presence, QUESTION_WAIT_MS, STOP_WAIT_MS } from "./attention.ts";
 import { burstNote, BurstNotes, Bursts, BURST_MS } from "./attention-burst.ts";
 import { AttentionLog } from "./attention-log.ts";
-import type { DesktopAnswer } from "./desktop-login.ts";
+import { desktopFeedLine, desktopUnansweredLine, type DesktopAnswer } from "./desktop-login.ts";
 import { pageReader } from "./signals/extract.ts";
 import { scriptSandbox } from "./signals/sandbox.ts";
 import { skillSandbox } from "./skill-scripts.ts";
@@ -688,6 +689,7 @@ export class Hub {
       isRunning: (id) => this.runner.isRunning(id),
       floor: (id) => this.runner.floor(id),
       archived: (id) => this.groupsState.isArchived(id),
+      groupPinned: () => this.groupsState.pinned(),
     });
     this.setupChats = new SetupChats({ store: this.store, bus: this.bus, settings: this.settings });
     this.feeds = new Feeds({
@@ -981,7 +983,17 @@ export class Hub {
       store: this.store,
       agents: this.agents,
       archive: (id, archived, opts) => this.archiveGroup(id, archived, "agent", opts),
+      pin: (id, pinned) => this.pinGroup(id, pinned, "agent"),
       remove: (id, opts) => this.deleteGroup(id, "agent", opts),
+      approvals: this.approvals,
+      approvalWaitMs: () => Math.max(120_000, this.settings.get().approvalInlineWaitSec * 1000),
+    });
+    registerTaskTools({
+      registry: this.tools,
+      task: (id) => this.store.getTask(id),
+      remove: (id) => this.runner.deleteTask(id, "agent"),
+      removeMany: (ids) => this.runner.deleteTasks(ids, "agent"),
+      endedDaysAgo: (days) => this.runner.endedDaysAgo(days),
       approvals: this.approvals,
       approvalWaitMs: () => Math.max(120_000, this.settings.get().approvalInlineWaitSec * 1000),
     });
@@ -1688,6 +1700,26 @@ export class Hub {
   }
 
   /**
+   * Pinned group chats sit at the top of the Groups list, in the order they were pinned (groups-state.ts): their
+   * places, and with them their numbers for ⌘1–9, do not move when somebody writes elsewhere. The other pinned groups
+   * hear of it too: unpinning one moves those after it up.
+   */
+  pinGroup(id: string, pinned: boolean, actor: string): GroupChat {
+    const conv = this.group(id);
+    const before = this.groupsState.pinned();
+    this.groupsState.pin(id, pinned);
+    const after = this.groupsState.pinned();
+    if (before.join("\n") !== after.join("\n")) {
+      this.audit.append(actor, pinned ? "group.pin" : "group.unpin", id, { title: conv.title });
+      for (const other of new Set([...before, ...after])) {
+        const c = other === id ? conv : this.store.getConversation(other);
+        if (c?.kind === "group") this.bus.emit("group.updated", this.team.groupOf(c));
+      }
+    }
+    return this.team.groupOf(conv);
+  }
+
+  /**
    * The group chat goes for good with its conversation: messages, the tasks started there with their threads,
    * notifications. Asked for by a member in its turn there (`fromTurn`), it goes once that turn has ended.
    */
@@ -1703,8 +1735,16 @@ export class Hub {
     const unread = this.notifier.unreadCount();
     this.runner.stopGroup(id, { close: true });
     this.store.deleteGroupData(id);
-    this.groupsState.set(id, false);
+    const pinned = this.groupsState.pinned();
+    this.groupsState.forget(id);
     this.audit.append(actor, "group.delete", id, { title: conv.title });
+    // The groups pinned after it moved up.
+    if (pinned.includes(id)) {
+      for (const other of this.groupsState.pinned()) {
+        const c = this.store.getConversation(other);
+        if (c?.kind === "group") this.bus.emit("group.updated", this.team.groupOf(c));
+      }
+    }
     this.bus.emit("group.deleted", { conversationId: id });
     this.notifier.inboxChanged(unread);
   }
@@ -1888,20 +1928,37 @@ export class Hub {
 
   /**
    * The person answered from a banner on this computer (the desktop app, over the hub's stdin): yes or no to an
-   * approval, a quick reply, or typed words. The same as the same answer in the chat.
+   * approval, a quick reply, or typed words. The same as the same answer in the chat. An answer that was not taken
+   * (the item is gone or answered already, the hub refused it, it failed) is told to the app, which brings its window
+   * forward on the item and says why (desktop-login.ts desktopUnansweredLine); its words come back from here too.
    */
-  async desktopAnswer(a: DesktopAnswer): Promise<void> {
+  async desktopAnswer(a: DesktopAnswer): Promise<string | undefined> {
+    const failed = await this.takeDesktopAnswer(a);
+    if (failed === undefined) return undefined;
+    console.log(`[piomio] a banner's answer was not taken: ${failed}`);
+    if (this.config.desktopNotify) process.stdout.write(desktopUnansweredLine(a.id, failed));
+    return failed;
+  }
+
+  /** Undefined once the answer is taken, else why it was not, in the hub's language. */
+  private async takeDesktopAnswer(a: DesktopAnswer): Promise<string | undefined> {
     try {
       if (a.ask.kind === "approval") {
-        if (a.action !== "approve" && a.action !== "deny") return;
+        if (a.action !== "approve" && a.action !== "deny") return t("desktop.answer.gone");
         this.approvals.resolve(a.ask.approval, a.action, { via: "web" });
-      } else if (a.action === "choose" && a.ask.kind === "choices" && a.index !== undefined) {
-        await this.runner.choose(a.ask.message, a.index, "web");
-      } else if (a.action === "reply" && a.text?.trim()) {
-        await this.runner.userMessage(a.ask.conversation, a.text.trim().slice(0, 8000), { channel: "web" });
+        return undefined;
       }
+      if (a.action === "choose" && a.ask.kind === "choices" && a.index !== undefined) {
+        // No message: the buttons were tapped elsewhere, or the message is gone.
+        return (await this.runner.choose(a.ask.message, a.index, "web")) ? undefined : t("desktop.answer.gone");
+      }
+      if (a.action === "reply" && a.text?.trim()) {
+        await this.runner.userMessage(a.ask.conversation, a.text.trim().slice(0, 8000), { channel: "web" });
+        return undefined;
+      }
+      return t("desktop.answer.gone");
     } catch (e) {
-      console.log(`[piomio] a banner's answer was not taken: ${(e as Error)?.message ?? e}`);
+      return errorText(e, hubLocale()) || t("desktop.answer.gone");
     }
   }
 
@@ -1923,7 +1980,11 @@ export class Hub {
     this.habits.started();
     this.runner.start();
     this.attention.start();
-    if (cfg.desktopNotify) process.stdout.write(desktopBadgeLine(this.attention.count()));
+    // The app this hub runs in shows its banners and its count from now on (and no longer the page's own: notify.rs).
+    if (cfg.desktopNotify) {
+      process.stdout.write(desktopFeedLine(true));
+      process.stdout.write(desktopBadgeLine(this.attention.count()));
+    }
     this.feeds.start();
     this.goals.start();
     this.streams.start();
@@ -1972,6 +2033,8 @@ export class Hub {
   async standby(o: { stale?: boolean } = {}): Promise<void> {
     if (!this.leading) return;
     this.leading = false;
+    // The leader's banners are not this hub's to show: the app takes them from the page in its window.
+    if (this.config.desktopNotify) process.stdout.write(desktopFeedLine(false));
     this.notifier.stop();
     this.feeds.stop();
     this.goals.stop();
