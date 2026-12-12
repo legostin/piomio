@@ -82,6 +82,8 @@ An agent's empty dialog offers three requests typical for it as buttons; a tap s
 
 Scroll up to read, and the chat stays where you are while replies arrive. A button at the bottom right leads to the latest message and counts what came meanwhile; a **New** line marks where it starts. A dialog you open with unread messages opens at that line.
 
+A message counts as read once it has been whole on screen. Open a chat with thirty new messages, read three and leave: the sidebar still counts the other twenty-seven, on every device. **Mark read** in the chat's menu reads all of it at once.
+
 ### Several messages in a row
 
 You don't have to put everything into one message.
