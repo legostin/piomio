@@ -1,6 +1,6 @@
-// Between the hub's mechanisms and the security section: where it all runs (your computers, your plans), one task of
-// the demo from the request to the merge, three ways of working with the same agents, and the personal side of the
-// team as a grid of small cards.
+// After the hub's mechanisms: where it all runs (your computers, your plans); after the security section: three ways
+// of working with the same agents, and the personal side of the team as a grid of small cards. `Who` is the actor of a
+// timeline's step (the flows, the audience pages).
 
 import type { ReactNode } from "react";
 import { useI18n, type MessageKey } from "../i18n";
@@ -21,7 +21,7 @@ export function Machines() {
     ["home", ["Apache-2.0", "Markdown", "vault://"]],
   ];
   return (
-    <Section id="machines" tone="canvas">
+    <Section id="machines">
       <div className="grid items-center gap-10 lg:grid-cols-12 lg:gap-14">
         <div className="lg:col-span-5">
           <Heading eyebrow={t("machines.eyebrow")} title={t("machines.title")} lead={t("machines.lead")} />
@@ -54,32 +54,6 @@ export function Machines() {
 
 type Actor = "person" | "hub" | "leo" | "bit";
 
-/** One step of the task: when, who, what, and what the app showed for it (a command, a pick, a button). */
-interface Step {
-  time: string;
-  who: Actor;
-  text: MessageKey;
-  code?: string[];
-  pick?: boolean;
-  presses?: MessageKey[];
-}
-
-/**
- * The task of the demo's "project" chapter (packages/web/src/demo/projects.ts), minute by minute: 36 minutes of code
- * with the choice left 14 minutes in, 9 of screens, 4 at the person's decision with the checks running behind it,
- * then delivery.
- */
-const STEPS: Step[] = [
-  { time: "14:11", who: "person", text: "task.r1" },
-  { time: "14:11", who: "hub", text: "task.r2", code: ["piomio/catering-page"] },
-  { time: "14:25", who: "leo", text: "task.r3", pick: true },
-  { time: "14:45", who: "hub", text: "task.r4", code: ["npm test -- catering", "exit 0"] },
-  { time: "14:47", who: "bit", text: "task.r5" },
-  { time: "14:56", who: "hub", text: "task.r6", code: ["lint", "test", "build"] },
-  { time: "15:00", who: "person", text: "task.r7", presses: ["task.keep", "task.approve"] },
-  { time: "15:01", who: "hub", text: "task.r8", code: ["PR #42"] },
-];
-
 /** Who acted in a step of a timeline: the person as a dark tag, the hub with its mark, a teammate with its face. */
 export function Who({ who }: { who: Actor | "pio" }) {
   const { t } = useI18n();
@@ -99,67 +73,6 @@ export function Who({ who }: { who: Actor | "pio" }) {
   );
 }
 
-/** One task from the request to the merge: what the hub did by itself and the moments it needed the person. */
-export function TaskDay() {
-  const { t } = useI18n();
-  const ledger: Array<[string, MessageKey]> = [
-    ["45", "task.ledger.work"],
-    ["4", "task.ledger.person"],
-    ["31", "task.ledger.ahead"],
-  ];
-  return (
-    <Section id="task">
-      <div className="grid items-start gap-10 lg:grid-cols-12 lg:gap-14">
-        <div className="lg:sticky lg:top-24 lg:col-span-4">
-          <Heading eyebrow={t("task.eyebrow")} title={t("task.title")} lead={t("task.lead")} />
-          <dl className="reveal mt-8 flex flex-col gap-3">
-            {ledger.map(([n, label]) => (
-              <div key={label} className="flex items-baseline gap-3">
-                <dt className="order-2 text-[14.5px] leading-snug text-fg-2">{t(label)}</dt>
-                <dd className="order-1 w-[5.5rem] shrink-0 font-mono text-[15px] font-medium tabular-nums">{t("diagram.min", { n })}</dd>
-              </div>
-            ))}
-          </dl>
-          <div className="reveal mt-7">
-            <SeeAlso demo={["project"]} docs="workflows" />
-          </div>
-        </div>
-        <ol className="reveal rounded-2xl bg-canvas p-2 edge sm:p-3 lg:col-span-8">
-          {STEPS.map((s, i) => (
-            <li key={i} className={`flex gap-3 rounded-xl px-3 py-3.5 sm:gap-5 sm:px-4 ${s.who === "person" ? "bg-surface shadow-[0_0_0_1px_var(--fg)]" : ""} ${i > 0 && s.who !== "person" && STEPS[i - 1].who !== "person" ? "border-t border-hairline" : ""}`}>
-              <time className="w-11 shrink-0 pt-0.5 font-mono text-[12.5px] text-muted tabular-nums">{s.time}</time>
-              <div className="min-w-0 flex-1">
-                <Who who={s.who} />
-                <p className="mt-1.5 text-[14.5px] leading-relaxed text-fg-2 text-pretty">{t(s.text)}</p>
-                {(s.code || s.pick || s.presses) && (
-                  <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
-                    {s.code?.map((c) => (
-                      <span key={c} className="rounded-md bg-surface px-1.5 py-0.5 font-mono text-[11.5px] text-fg-2 edge">
-                        {c}
-                      </span>
-                    ))}
-                    {s.pick && (
-                      <span className="inline-flex items-baseline gap-2 rounded-lg bg-surface px-3 py-1.5 text-[13px] font-medium shadow-[0_0_0_1px_var(--fg)]">
-                        {t("diagram.decision.optA")}
-                        <span className="font-mono text-[11px] font-normal text-fg-2">{t("diagram.decision.going")}</span>
-                      </span>
-                    )}
-                    {s.presses?.map((p, n) => (
-                      <span key={p} className={`inline-flex items-center rounded-lg px-3 py-1.5 text-[13px] font-medium ${n === s.presses!.length - 1 ? "bg-fg text-bg" : "bg-surface edge"}`}>
-                        {t(p)}
-                      </span>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </li>
-          ))}
-        </ol>
-      </div>
-    </Section>
-  );
-}
-
 /**
  * Three ways of working with the same agents: a chat tab, an agent in a terminal, a task in Piomio. A table on a wide
  * screen, one card per question on a phone.
@@ -169,7 +82,7 @@ export function Ways() {
   const rows = ["moves", "done", "asks", "spend", "parallel"] as const;
   const cols = ["chat", "terminal", "piomio"] as const;
   return (
-    <Section id="ways" tone="canvas">
+    <Section id="ways">
       <Heading eyebrow={t("ways.eyebrow")} title={t("ways.title")} lead={t("ways.lead")} center />
       <div className="reveal mx-auto mt-10 hidden max-w-[1120px] overflow-hidden rounded-2xl bg-surface edge md:block">
         <table className="w-full table-fixed border-collapse text-left">
@@ -269,7 +182,7 @@ function ScrapLine({ id, scrap }: { id: ChoreId; scrap: Scrap }) {
 export function Personal() {
   const { t } = useI18n();
   return (
-    <Section id="personal">
+    <Section id="personal" tone="canvas">
       <Heading eyebrow={t("personal.eyebrow")} title={t("personal.title")} lead={t("personal.lead")} />
       <div className="mt-10 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         {CHORES.map(({ id, demo, docs, scrap }) => (

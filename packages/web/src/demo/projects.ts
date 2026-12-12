@@ -4,8 +4,9 @@
 // queued — plus the triggers that start tasks there. Kept apart from the chapters' tasks and conversations, so the
 // chapters' lists stay as they are.
 
-import type { Conversation, Message, Project, ProjectSession, Task } from "@piomio/shared";
+import type { Conversation, EvidenceContent, Message, Project, ProjectSession, Review, Task } from "@piomio/shared";
 import type { JobRun, ProjectStats, Workflow, WorkflowRun } from "@piomio/shared/workflows";
+import type { TriggerRun, TriggerView } from "../lib/triggers";
 import type { Content, Line } from "./content/types";
 import { HOUR, iso, message, MIN } from "./world";
 
@@ -24,12 +25,39 @@ export interface ProjectTrigger {
   workflow?: string;
 }
 
+/** How a task's delivery goes when the demo plays it (hub/flows.ts): the pull requests it opens, a repository each. */
+export interface ShipPlan {
+  /** One repository: its pull request. */
+  pr?: { number: number; url: string };
+  /** A project of many: a pull request per repository, merged in this order. */
+  prs?: Array<{ repo: string; number: number; url: string }>;
+}
+
+/** What the hub leaves on a task a chapter plays, where the words are the story's (the gate task has the project's own). */
+export interface FlowWords {
+  /** The delivery's result, and the task's. */
+  shipped: string;
+}
+
 export interface DemoProjects {
   project: Project;
   tasks: Task[];
   conversations: Conversation[];
   messages: Record<string, Message[]>;
   triggers: ProjectTrigger[];
+  /** The pages the person checks work on (a gate's review), and what each item's evidence shows (`<review>:<item>:<n>`). */
+  reviews: Review[];
+  evidence: Record<string, EvidenceContent>;
+  /**
+   * The tasks whose waits are on the "Waiting for you" list. The project's own tasks are not (they would stand in the
+   * corner of every chapter); a chapter that plays a task puts it here.
+   */
+  watched: string[];
+  ship: Record<string, ShipPlan>;
+  words: Record<string, FlowWords>;
+  /** Triggers a chapter makes (the Triggers section lists them with the project's own), and their runs, newest first. */
+  made: TriggerView[];
+  runs: Record<string, TriggerRun[]>;
 }
 
 const RUN = { dev: "npm run dev", lint: "npm run lint", typecheck: "npm run typecheck", test: "npm test", build: "npm run build" };
@@ -309,6 +337,13 @@ export function makeProjects(content: Content): DemoProjects {
     conversations,
     messages,
     triggers: c.triggers.map((x, i) => ({ id: `trg_shop_${i}`, name: x.name, kind: i === 0 ? "signal" : "schedule", when: x.when, enabled: i === 0, ...(i === 1 ? { workflow: "i-decide" } : {}) })),
+    reviews: [],
+    evidence: {},
+    watched: [],
+    ship: {},
+    words: {},
+    made: [],
+    runs: {},
   };
 }
 

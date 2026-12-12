@@ -29,11 +29,11 @@ describe("the worked examples", () => {
 
   it("have their words in the catalog", () => {
     for (const f of FLOWS) {
-      for (const part of ["title", "card", "lead", "ask", "math", "limit"]) expect(en, f.id).toHaveProperty(`flows.${f.id}.${part}`);
+      for (const part of ["title", "card", "short", "gain", "lead", "ask", "math", "limit"]) expect(en, f.id).toHaveProperty(`flows.${f.id}.${part}`);
       const keys = [...f.steps.flatMap((s) => [s.text, ...(s.day ? [s.day] : []), ...(s.presses ?? [])]), ...f.ledger.map(([, label]) => label), ...f.stops, ...f.gets, ...f.rows.flat()];
       for (const k of keys) expect(en, `${f.id}: ${k}`).toHaveProperty(k);
       // Nothing written for a flow is left unused.
-      const own = Object.keys(en).filter((k) => k.startsWith(`flows.${f.id}.`) && !/\.(title|card|lead|ask|math|limit)$/.test(k));
+      const own = Object.keys(en).filter((k) => k.startsWith(`flows.${f.id}.`) && !/\.(title|card|short|gain|lead|ask|math|limit)$/.test(k));
       expect(own.filter((k) => !(keys as string[]).includes(k)), f.id).toEqual([]);
     }
   });

@@ -1,69 +1,34 @@
-// The worked examples (src/flows.ts): their cards on the landing page, and the page that goes through each one
-// (/<lang>/flows/): what the person types, the steps by the clock, where the hub stops for them, what they get, the
-// arithmetic, the same work by hand, what the flow does not do, and the docs sections that describe each mechanism.
+// The worked examples (src/flows.ts) as the page that goes through each one (/<lang>/flows/): what the person types,
+// the steps by the clock, where the hub stops for them, what they get, the arithmetic, the same work by hand, what the
+// flow does not do, and the docs sections that describe each mechanism. The landing page shows the same flows in short
+// (FlowExplorer.tsx) with the pieces exported here.
 
+import { useEffect, useRef, useState } from "react";
 import { data } from "../data";
 import { useI18n, type MessageKey, type T } from "../i18n";
-import { ArrowRight, Check, OwlMark } from "../components/icons";
+import { ArrowRight, Check, Close, OwlMark, Play } from "../components/icons";
 import { Rich } from "../components/Rich";
-import { Heading } from "../components/Section";
-import { DOCS, FLOWS, type DocKey, type Flow, type FlowAmount, type FlowStep } from "../flows";
+import { DemoWindow } from "../demo/DemoWindow";
+import { Story } from "../demo/Story";
+import { FLOW_CHAPTERS, FLOW_STORIES } from "../demo/order";
+import type { ChapterId } from "../demo/protocol";
+import { DOCS, FLOWS, type DocRef, type Flow, type FlowAmount, type FlowId, type FlowStep } from "../flows";
 import { Who } from "./Work";
 
 const num = (i: number) => String(i + 1).padStart(2, "0");
 
 /** A number of the ledger in the page's language: "45 min", "1 h 4 min", "8 s", "2". */
-function amount(t: T, a: FlowAmount): string {
+export function amount(t: T, a: FlowAmount): string {
   if ("h" in a) return `${t("flows.h", { n: a.h })} ${t("diagram.min", { n: a.min })}`;
   if ("min" in a) return t("diagram.min", { n: a.min });
   if ("sec" in a) return t("flows.sec", { n: a.sec });
   return String(a.n);
 }
 
-const Chip = ({ children }: { children: string }) => <span className="rounded-md bg-surface-2 px-2 py-1 font-mono text-[11.5px] text-fg-2">{children}</span>;
+export const Chip = ({ children }: { children: string }) => <span className="rounded-md bg-surface-2 px-2 py-1 font-mono text-[11.5px] text-fg-2">{children}</span>;
 
-/** On the landing page: one card per flow and a last one for the page with all of them. */
-export function FlowsTeaser() {
-  const { lang, t } = useI18n();
-  const page = `${data.base}${lang}/flows/`;
-  return (
-    <section id="flows" className="relative border-t border-hairline py-16 sm:py-24">
-      <div className="relative mx-auto max-w-[1320px] px-4 sm:px-6 lg:px-10">
-        <Heading eyebrow={t("flows.home.eyebrow")} title={t("flows.home.title")} lead={t("flows.home.lead")} />
-        <div className="mt-10 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          {FLOWS.map((f, i) => (
-            <a key={f.id} href={`${page}#${f.id}`} className="reveal group flex flex-col rounded-2xl bg-surface p-5 edge transition-colors hover:bg-surface-2">
-              <span className="flex flex-wrap items-center gap-1.5">
-                <span className="mr-1 font-mono text-[12.5px] text-muted tabular-nums">{num(i)}</span>
-                {f.marks.map((m) => (
-                  <Chip key={m}>{m}</Chip>
-                ))}
-              </span>
-              <h3 className="mt-4 text-[16.5px] leading-tight font-semibold tracking-[-0.015em] text-balance">{t(`flows.${f.id}.title`)}</h3>
-              <p className="mt-2 text-[14.5px] leading-relaxed text-fg-2">{t(`flows.${f.id}.card`)}</p>
-              <span className="mt-auto inline-flex items-center gap-1.5 pt-5 text-[13px] font-medium text-fg-2 transition-colors group-hover:text-fg">
-                {t("flows.home.open")}
-                <ArrowRight size={13} className="text-muted transition-transform group-hover:translate-x-0.5" />
-              </span>
-            </a>
-          ))}
-          <a href={page} className="reveal group flex flex-col rounded-2xl bg-fg p-5 text-bg transition-opacity hover:opacity-90">
-            <OwlMark size={24} inverse />
-            <h3 className="mt-4 text-[16.5px] leading-tight font-semibold tracking-[-0.015em] text-balance">{t("flows.home.all")}</h3>
-            <p className="mt-2 text-[14.5px] leading-relaxed opacity-75">{t("flows.home.allText")}</p>
-            <span className="mt-auto inline-flex items-center gap-1.5 pt-5 text-[13px] font-medium">
-              {t("flows.home.open")}
-              <ArrowRight size={13} className="transition-transform group-hover:translate-x-0.5" />
-            </span>
-          </a>
-        </div>
-      </div>
-    </section>
-  );
-}
-
-/** The steps by the clock, in the look of the landing page's task: the person's rows stand out, the rest is the hub's. */
-function Timeline({ steps }: { steps: FlowStep[] }) {
+/** The steps by the clock: the person's rows stand out, the rest is the hub's. */
+export function Timeline({ steps }: { steps: FlowStep[] }) {
   const { t } = useI18n();
   // A flow that runs over days has a day before the time, so its first column is wider.
   const days = steps.some((s) => s.day);
@@ -106,7 +71,7 @@ function Timeline({ steps }: { steps: FlowStep[] }) {
   );
 }
 
-function Points({ title, items, check }: { title: string; items: MessageKey[]; check?: boolean }) {
+export function Points({ title, items, check }: { title: string; items: MessageKey[]; check?: boolean }) {
   const { t } = useI18n();
   return (
     <section className="reveal rounded-2xl bg-surface p-5 edge">
@@ -191,9 +156,8 @@ function Compare({ rows }: { rows: Flow["rows"] }) {
 }
 
 /** A section of the docs, at its heading. A language that has no docs of its own reads the English pages. */
-function DocLink({ id }: { id: DocKey }) {
+export function DocLink({ doc: d }: { doc: DocRef }) {
   const { lang, t } = useI18n();
-  const d = DOCS[id];
   const anchor = lang === "ru" ? d.anchor.ru : d.anchor.en;
   return (
     <a href={`${data.base}${lang}/docs/${d.slug}/#${anchor}`} className="inline-flex items-center gap-1.5 rounded-lg bg-surface px-2.5 py-1.5 text-[13px] font-medium text-fg-2 edge transition-colors hover:bg-surface-2 hover:text-fg">
@@ -203,9 +167,50 @@ function DocLink({ id }: { id: DocKey }) {
   );
 }
 
-function FlowPart({ flow, index }: { flow: Flow; index: number }) {
+/** Where the page lays the demo's window out in the flow itself; narrower, the flow plays full screen (as on the landing page). */
+const WIDE = "(min-width: 1024px)";
+
+/**
+ * A flow in the live demo: a button until the reader asks, then the landing page's window with the flow's chapter in
+ * it, right under what the person types. Nothing of the demo is loaded before the press.
+ */
+function FlowPlay({ chapter, note, open, onOpen, onClose }: { chapter: ChapterId; note?: MessageKey; open: boolean; onOpen: () => void; onClose: () => void }) {
+  const { t } = useI18n();
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (open) box.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }, [open]);
+  if (!open)
+    return (
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-1">
+        <button type="button" data-flow-play={chapter} onClick={onOpen} className="candy inline-flex h-10 shrink-0 items-center gap-2 rounded-lg px-4 text-[14.5px] font-medium">
+          <Play size={15} />
+          {t("flows.play.watch")}
+        </button>
+        <p className="min-w-0 flex-1 basis-[16rem] text-[13.5px] leading-snug text-muted text-pretty">{t("flows.play.note")}</p>
+      </div>
+    );
+  return (
+    <div ref={box} data-flow-demo={chapter} className="scroll-mt-20">
+      <DemoWindow chapter={chapter} className="h-[min(72svh,600px)] min-h-[440px]" />
+      <div className="mt-3 flex items-start gap-4 px-1">
+        <p className="min-w-0 flex-1 text-[14px] leading-relaxed text-fg-2 text-pretty">
+          {t(`chapter.${chapter}.text`)}
+          {note && <span className="text-muted"> {t(note)}</span>}
+        </p>
+        <button type="button" onClick={onClose} className="ghost inline-flex h-9 shrink-0 items-center gap-2 rounded-lg px-3 text-[13.5px] font-medium">
+          <Close size={15} />
+          {t("flows.play.close")}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function FlowPart({ flow, index, playing, onPlay }: { flow: Flow; index: number; playing: boolean; onPlay: (id: FlowId | null) => void }) {
   const { t } = useI18n();
   const k = (name: string) => `flows.${flow.id}.${name}` as MessageKey;
+  const demo = FLOW_CHAPTERS[flow.id];
   return (
     <section id={flow.id} data-flow className="scroll-mt-14 border-t border-hairline py-14 sm:py-20">
       <div className="mx-auto grid max-w-[1320px] items-start gap-8 px-4 sm:px-6 lg:grid-cols-12 lg:gap-14 lg:px-10">
@@ -231,6 +236,7 @@ function FlowPart({ flow, index }: { flow: Flow; index: number }) {
             <figcaption className="eyebrow">{t("flows.ask")}</figcaption>
             <blockquote className="mt-3 text-[15.5px] leading-relaxed whitespace-pre-line text-fg">{t(k("ask"))}</blockquote>
           </figure>
+          {demo && <FlowPlay chapter={demo.chapter} note={demo.note} open={playing} onOpen={() => onPlay(flow.id)} onClose={() => onPlay(null)} />}
           <div>
             <p className="mb-2.5 flex items-baseline gap-2 px-1 text-[13px] text-muted">
               <span className="font-medium text-fg-2">{t("flows.clock")}</span>
@@ -256,7 +262,7 @@ function FlowPart({ flow, index }: { flow: Flow; index: number }) {
           <div className="reveal flex flex-wrap items-center gap-2">
             <span className="mr-1 px-1 text-[13px] text-muted">{t("flows.docs")}</span>
             {flow.docs.map((id) => (
-              <DocLink key={id} id={id} />
+              <DocLink key={id} doc={DOCS[id]} />
             ))}
           </div>
         </div>
@@ -268,6 +274,14 @@ function FlowPart({ flow, index }: { flow: Flow; index: number }) {
 /** The page: what it is and how to read its clock, the list of flows, each flow, then where to start. */
 export function FlowsPage() {
   const { lang, t } = useI18n();
+  // One demo on the page at a time: the flow that plays in its own part (a wide screen), or the one open full screen.
+  const [playing, setPlaying] = useState<FlowId | null>(null);
+  const [story, setStory] = useState<ChapterId | null>(null);
+  const play = (id: FlowId | null) => {
+    const chapter = id && FLOW_CHAPTERS[id]?.chapter;
+    if (chapter && !window.matchMedia(WIDE).matches) return setStory(chapter);
+    setPlaying(id);
+  };
   return (
     <article>
       <header className="mx-auto max-w-[1320px] px-4 pt-10 pb-12 sm:px-6 sm:pt-14 sm:pb-16 lg:px-10">
@@ -289,7 +303,7 @@ export function FlowsPage() {
         </nav>
       </header>
       {FLOWS.map((f, i) => (
-        <FlowPart key={f.id} flow={f} index={i} />
+        <FlowPart key={f.id} flow={f} index={i} playing={playing === f.id} onPlay={play} />
       ))}
       <footer className="border-t border-hairline bg-canvas py-14 sm:py-20">
         <div className="mx-auto flex max-w-[1320px] flex-col items-start gap-6 px-4 sm:px-6 md:flex-row md:items-center lg:px-10">
@@ -308,6 +322,7 @@ export function FlowsPage() {
           </div>
         </div>
       </footer>
+      {story && <Story start={story} chapters={FLOW_STORIES} onClose={() => setStory(null)} />}
     </article>
   );
 }

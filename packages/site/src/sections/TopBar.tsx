@@ -6,18 +6,18 @@ import { data } from "../data";
 import { useI18n } from "../i18n";
 import { Book, GitHub, OwlMark, Star } from "../components/icons";
 import { DownloadButton } from "../components/Download";
-import { pagePath, type Page } from "../pages";
+import { pagePath, type HomePart, type Page } from "../pages";
 
 /** `hrefFor`: this page in another language, when it is not a fixed page (a docs page). */
 export function TopBar({ page = "home", hrefFor }: { page?: Page; hrefFor?: (lang: Lang) => string }) {
   const { lang, t } = useI18n();
   // On another page the landing page's parts are links back to it.
   const home = page === "home" ? "" : `${data.base}${lang}/`;
-  const links: Array<[string, string]> = [
-    [`${home}#demo`, t("nav.demo")],
-    [`${home}#features`, t("nav.features")],
-    [`${home}#security`, t("nav.security")],
-    [`${home}#faq`, t("nav.faq")],
+  const links: Array<[HomePart, string]> = [
+    ["demo", t("nav.demo")],
+    ["features", t("nav.features")],
+    ["security", t("nav.security")],
+    ["faq", t("nav.faq")],
   ];
   const docs = `${data.base}${lang}/docs/`;
   return (
@@ -28,8 +28,8 @@ export function TopBar({ page = "home", hrefFor }: { page?: Page; hrefFor?: (lan
           <span className="text-[15.5px] font-semibold tracking-[-0.02em]">Piomio</span>
         </a>
         <div className="ml-5 hidden items-center gap-0.5 lg:flex">
-          {links.map(([href, label]) => (
-            <a key={href} href={href} className="rounded-md px-2.5 py-1.5 text-[14px] text-muted transition-colors hover:text-fg">
+          {links.map(([part, label]) => (
+            <a key={part} href={`${home}#${part}`} className="rounded-md px-2.5 py-1.5 text-[14px] text-muted transition-colors hover:text-fg">
               {label}
             </a>
           ))}
