@@ -1,11 +1,11 @@
-// Renders the demo's made-up water shop (src/demo/assets/shop/shop.mjs) into the frames its browser chapter shows:
-// src/demo/static/frames/<locale>/<page>.jpg, and map.json with where the parts the person points at are, in 0…1 of
-// the picture. Run it after changing the shop: `node packages/web/scripts/render-shop.mjs`.
+// Renders the demo's made-up registrar panel (src/demo/assets/registrar/registrar.mjs) into the frames its browser
+// chapter shows: src/demo/static/frames/<locale>/<page>.jpg, and map.json with where the parts the person points at
+// are, in 0…1 of the picture. Run it after changing the panel: `node packages/web/scripts/render-registrar.mjs`.
 
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { chromium } from "@playwright/test";
-import { PAGES, render } from "../src/demo/assets/shop/shop.mjs";
+import { PAGES, render } from "../src/demo/assets/registrar/registrar.mjs";
 
 const OUT = resolve(import.meta.dirname, "../src/demo/static/frames");
 const W = 1280;
