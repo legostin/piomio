@@ -39,7 +39,8 @@ export function Choices({ part, messageId }: { part: Extract<MessagePart, { type
           disabled={done || busy !== undefined}
           onClick={() => void choose(i)}
           className={cx(
-            "press inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-[13.5px] font-medium select-none",
+            // A long option wraps: the button grows with its lines, its text starts at the left like a sentence.
+            "press inline-flex min-h-8 max-w-full items-center gap-1.5 rounded-lg px-3 py-1.5 text-left text-[13.5px] leading-snug font-medium select-none",
             part.chosen === i
               ? "candy"
               : done
@@ -47,8 +48,8 @@ export function Choices({ part, messageId }: { part: Extract<MessagePart, { type
                 : "border border-border bg-surface text-fg hover:border-muted/60 hover:bg-row-hover",
           )}
         >
-          {busy === i ? <Spinner size={14} className="text-current" /> : part.chosen === i ? <Check className="animate-pop size-4" strokeWidth={2.6} /> : null}
-          {o}
+          {busy === i ? <Spinner size={14} className="shrink-0 text-current" /> : part.chosen === i ? <Check className="animate-pop size-4 shrink-0" strokeWidth={2.6} /> : null}
+          <span className="min-w-0 [overflow-wrap:anywhere]">{o}</span>
         </button>
       ))}
     </div>
