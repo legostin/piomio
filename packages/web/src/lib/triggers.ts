@@ -47,6 +47,8 @@ export interface TriggerView {
   machine?: string;
   machineName?: string;
   skill?: string;
+  /** Each run starts a task in this project, through this workflow (its default when none). */
+  project?: { id: string; workflow?: string };
   /** Each run is the skill's script, run by the hub with no model. */
   scriptRun?: { input: Record<string, unknown> };
   report?: boolean;

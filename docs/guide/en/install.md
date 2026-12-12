@@ -10,7 +10,7 @@ Want Piomio on a server that stays on instead? See [On a Linux server](server.md
 
 ## What you need
 
-- **macOS 13.5 or later**, on Apple silicon or Intel (one app for both).
+- **macOS 13.5 or later** on Apple silicon (M1 and later). Intel Macs are no longer supported: the app there stays on the last release that ran on them and gets no updates. An Intel Mac can still join your Piomio as a computer with `piomio-node` and its own Node.js (the invite page shows the command).
 - **Windows 10 or 11**, 64-bit (x64).
 - An account with at least one of **Claude Code**, **Codex** or **Kimi Code**. Agents think with these official CLIs, signed in with your own plan. If the CLI isn't on the computer yet, Piomio can install it for you (see [Claude Code, Codex and Kimi Code](#claude-code-codex-and-kimi-code)).
 
@@ -79,6 +79,33 @@ Piomio keeps an icon in the menu bar (macOS) or the system tray (Windows). On a 
 | **Quit Piomio** | Stops the app and the hub. |
 
 The hub's **Settings** page has the same **Quit Piomio** and **Reset Piomio…** under **This app**, when it runs in the desktop app.
+
+## Notifications you can answer
+
+While you are not looking at Piomio's window, the app shows what your agents write to you as the computer's own notifications. What waits for your answer can be answered from the banner:
+
+- an approval has **Allow** and **Deny**;
+- a question takes a typed reply (**Reply**), and one with buttons offers its first three options too;
+- a click on the banner opens the window at that chat (the chat's own window, if it has one).
+
+When you answer somewhere else (the window, the phone, Telegram), the banner goes away by itself. The Dock icon carries the number of things waiting for you, and the menu bar icon's menu says **Waiting for you: 3**.
+
+On a Mac none of this shows until macOS lets Piomio notify, and macOS itself says nothing when it does not. While something waits for you, the **Inbox** says so in one line under **Waiting for you**: **Turn on** brings up the system's own question if it was never asked, and **Open settings** takes you to **System Settings** → **Notifications** → **Piomio** if the answer was no. Allow notifications there, and leave **Badge application icon** on for the number on the Dock icon. **Hide** puts the line away for good.
+
+On Windows the banner opens the chat and an approval has **Allow** and **Deny**; replies are typed in the window, and a red dot on the taskbar icon says something waits.
+
+## Windows and the menu
+
+- **File** → **New Window** (⌘N) opens the page you are on in a window of its own; see [A chat in a window of its own](chat.md#a-chat-in-a-window-of-its-own).
+- **Go** → **Back** (⌘[) and **Forward** (⌘]) walk through the pages you opened.
+- **View** has zoom (⌘=, ⌘-, ⌘0) and **Reload**; the zoom level is remembered.
+- **View** → **Appearance** makes the app light or dark whatever the Mac shows; **Match System** follows the Mac again. The choice is remembered.
+- **Help** → **Keyboard Shortcuts** (⌘/) lists the keys.
+- The window opens where you left it, at the size you left it.
+
+The menu is a Mac's. On Windows the same things are in the search (Ctrl+K).
+
+The app signs its own window in again when the session runs out, so its window does not stop at the password form after a month.
 
 ## It keeps running in the background
 

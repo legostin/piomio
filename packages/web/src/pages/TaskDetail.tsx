@@ -64,7 +64,7 @@ export function TaskDetailPage({ id }: { id: string }) {
   if (!current) return <Loading />;
 
   const thread = current.kind === "message";
-  const st = thread ? threadStatus(current.status) : taskStatus(current.status);
+  const st = thread ? threadStatus(current.status) : taskStatus(current.status, current.question);
   const active = ACTIVE_STATUSES.includes(current.status);
   // A thread goes on when its sender writes again; only one that broke off can be retried.
   const canRetry = (thread ? ["failed", "interrupted"] : ["failed", "cancelled", "interrupted", "paused", "done"]).includes(current.status);
@@ -207,7 +207,7 @@ export function TaskDetailPage({ id }: { id: string }) {
         )}
       </TopBar>
       <div className="min-h-0 flex-1">
-        <ChatView conversationId={current.conversationId} header={false} top={thread ? hint : summary} emptyHint={t("task.notStarted")} placeholder={over ? t("task.writeToContinue") : undefined} />
+        <ChatView key={current.conversationId} conversationId={current.conversationId} header={false} top={thread ? hint : summary} emptyHint={t("task.notStarted")} placeholder={over ? t("task.writeToContinue") : undefined} />
       </div>
     </div>
   );

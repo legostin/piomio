@@ -12,10 +12,11 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 use tauri::{AppHandle, Manager};
 
-use super::act::{self, How};
+use super::act::{self, How, Secret};
 use super::apps::{self, Running};
 use super::ax::{self, El};
-use super::person::{Activity, Queue, Tracker};
+use super::limits::{self, Limits};
+use super::person::{self, Activity, Queue, Tracker};
 use super::picture::{self, Frames, Geometry};
 use super::rpc::{self, Backend};
 use super::teach::{self, Teaching};
@@ -78,8 +79,10 @@ pub struct Computer {
   spots: Mutex<HashMap<String, Spot>>,
   pub(super) tracker: Mutex<Tracker>,
   pub(super) activity: Queue,
-  /// The demonstration the person gives, and what they do in the agents' apps.
+  /// The demonstration the person gives, an agent's request for their hands, and what they do in the agents' apps.
   pub(super) teach: Teaching,
+  /// The kinds of closed apps the person opened on this Mac.
+  pub(super) limits: Limits,
   /// Where the window to draw a frame in is, while it is up.
   pub(super) overlay: Mutex<Option<Rect>>,
 }
@@ -144,7 +147,7 @@ impl Live {
   fn target(&self, p: &Value, change: bool) -> Result<(Running, El), String> {
     let id = str_of(p, "app").ok_or("refused: the call names no app")?;
     let st = self.state();
-    guard::check(id, &apps::name_of(id), &st.own, change)?;
+    guard::check(id, &apps::name_of(id), &st.own, change, &st.limits.get())?;
     if locked() {
       return Err("locked: the Mac is locked".into());
     }
@@ -298,6 +301,14 @@ impl Live {
     };
     let window = target.as_ref().map(|t| t.1).or_else(|| self.window_of_last_tree(&r.id)).or_else(|| apps::window(&el, None).map(|w| w.0.id));
     let point = self.point(&r.id, p, "x", "y")?;
+    // One of the five kinds, opened by the person (`target` refused it otherwise): Return there is `send`'s.
+    let of_kind = guard::kind_of(&r.id, &st.own);
+    if of_kind == Some(guard::Kind::Browsers) && own_page_shown(&el, window) {
+      return Err(guard::OWN_PAGE.into());
+    }
+    // The person's own hand, through the live view: their Return is theirs to press.
+    let of_kind = of_kind.filter(|_| !by_person(p));
+    let secure_focus = || el.element("AXFocusedUIElement").is_some_and(|f| tree::secure(&f.role(), &f.subrole()));
     // Keys, menus and typing with no field named go to the app's main window: it has to be this session's.
     let to_front = || -> Result<(), String> {
       let Some(id) = window else { return Ok(()) };
@@ -307,12 +318,26 @@ impl Live {
     let mut spot = target.as_ref().and_then(|t| t.0.frame()).map(|(x, y, w, h)| (x + w / 2.0, y + h / 2.0)).or(point);
     let how = match kind {
       "press" => act::press(r.pid, &target.as_ref().ok_or("refused: press takes a ref")?.0, window)?,
-      "set" => act::set(&target.as_ref().ok_or("refused: set takes a ref")?.0, str_of(p, "text").unwrap_or(""))?,
+      "set" => {
+        let t = &target.as_ref().ok_or("refused: set takes a ref")?.0;
+        let text = str_of(p, "text").unwrap_or("");
+        if tree::secure(&t.role(), &t.subrole()) {
+          return Err(PASSWORD.into());
+        }
+        if of_kind.is_some() && guard::text_refused(text) {
+          return Err(guard::TEXT_CONTROL.into());
+        }
+        act::set(t, text)?
+      }
       "focus" => act::focus(r.pid, &target.as_ref().ok_or("refused: focus takes a ref")?.0, window)?,
       "menu" => {
         let path: Vec<String> = p.get("path").and_then(Value::as_array).map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()).unwrap_or_default();
         spot = None;
         to_front()?;
+        // Pasting is typing: not into a password field.
+        if path.last().is_some_and(|t| guard::paste_title(t)) && secure_focus() {
+          return Err(PASSWORD.into());
+        }
         act::menu(&el, &path)?
       }
       "click" => {
@@ -347,11 +372,23 @@ impl Live {
             return Err("refused: no field of this window has the keyboard; name the field (ref)".into());
           }
         }
-        act::type_text(r.pid, &el, target.as_ref().map(|t| &t.0), window, p.get("text").and_then(Value::as_str).unwrap_or(""))?
+        let text = p.get("text").and_then(Value::as_str).unwrap_or("");
+        if of_kind.is_some() && guard::text_refused(text) {
+          return Err(guard::TEXT_CONTROL.into());
+        }
+        act::type_text(r.pid, &el, target.as_ref().map(|t| &t.0), window, text)?
       }
       "key" => {
-        let combo = control::parse_keys(str_of(p, "keys").ok_or("refused: key takes keys")?).map_err(|e| format!("refused: {e}"))?;
+        let keys = str_of(p, "keys").ok_or("refused: key takes keys")?;
+        let combo = control::parse_keys(keys).map_err(|e| format!("refused: {e}"))?;
+        if let Some(why) = of_kind.and_then(|k| guard::key_refused(k, &combo)) {
+          return Err(why.into());
+        }
         to_front()?;
+        // A character with Shift or Option, or a paste, is typing too: not into a password field.
+        if guard::typing_refused("key", Some(keys), secure_focus(), false) {
+          return Err(PASSWORD.into());
+        }
         if let Some(c) = act::plain_char(&combo) {
           act::type_text(r.pid, &el, None, window, &c.to_string())?
         } else if act::shortcut(&el, &combo)? {
@@ -368,6 +405,9 @@ impl Live {
         How::Event
       }
       "drag" => {
+        if of_kind.is_some_and(guard::strict) {
+          return Err(guard::NO_DRAG.into());
+        }
         let from = point.ok_or("refused: drag takes x, y, toX and toY")?;
         let to = self.point(&r.id, p, "toX", "toY")?.ok_or("refused: drag takes x, y, toX and toY")?;
         act::drag(r.pid, from, to, window);
@@ -388,6 +428,52 @@ impl Live {
     Ok(json!({ "how": how.as_str() }))
   }
 
+  /// `send`: Return in an app of the five kinds, the one way a line is sent there. The line the person approved
+  /// (`text`) is compared here, in one step with the key, with what the field that has the keyboard holds: all of it,
+  /// or in a terminal its whole last line (the field is read whole, however long the scrollback). A difference
+  /// presses nothing and says what the field holds.
+  fn send(&self, p: &Value) -> Result<Value, String> {
+    let (r, el) = self.target(p, true)?;
+    let st = self.state();
+    let kind = guard::kind_of(&r.id, &st.own).ok_or_else(|| format!("refused: {} is no app where Return is sent this way", r.name))?;
+    let text = p.get("text").and_then(Value::as_str).unwrap_or("");
+    if text.trim().is_empty() || text != text.trim() || text.contains(['\n', '\r']) && kind == guard::Kind::Terminals {
+      return Err("refused: send takes the line as the field holds it, with no space around it".into());
+    }
+    if st.tracker.lock().unwrap().busy(&r.id, Instant::now()) {
+      return Err(format!("person: the person is using {} now", r.name));
+    }
+    ensure_tap(&self.app);
+    let window = self.window_of_last_tree(&r.id).or_else(|| apps::window(&el, None).map(|w| w.0.id));
+    if kind == guard::Kind::Browsers && own_page_shown(&el, window) {
+      return Err(guard::OWN_PAGE.into());
+    }
+    if let Some(id) = window {
+      let (_, win) = apps::window(&el, Some(id)).ok_or_else(|| format!("no-window: that window of {} is gone", r.name))?;
+      act::front(&el, &win, id)?;
+      if !act::focus_in(&el, id) {
+        return Err("refused: no field of this window has the keyboard".into());
+      }
+    }
+    let field = el.element("AXFocusedUIElement").ok_or("refused: no field has the keyboard")?;
+    if tree::secure(&field.role(), &field.subrole()) {
+      return Err(PASSWORD.into());
+    }
+    let held = field.text("AXValue").and_then(|v| guard::line_to_send(&v, kind == guard::Kind::Terminals));
+    if held.as_deref() != Some(text) {
+      // What the field holds, for the agent to ask again with: cut, never the whole scrollback.
+      let held = held.map(|h| h.chars().take(500).collect::<String>());
+      return Ok(strip_nulls(json!({ "sent": false, "held": held })));
+    }
+    let enter = control::parse_keys("enter").map_err(|e| e.to_string())?;
+    if !act::key(r.pid, &enter) {
+      return Err("refused: there is no such key on this keyboard".into());
+    }
+    st.tracker.lock().unwrap().acted(&r.id, Instant::now());
+    watch::agent_acted();
+    Ok(json!({ "sent": true }))
+  }
+
   fn key_info(&self, p: &Value) -> Result<Value, String> {
     let (r, el) = self.target(p, false)?;
     let combo = control::parse_keys(str_of(p, "keys").ok_or("refused: key.info takes keys")?).map_err(|e| format!("refused: {e}"))?;
@@ -405,6 +491,9 @@ impl Live {
     let path = str_of(p, "path").ok_or("refused: panel.file takes a path")?;
     if !path.starts_with('/') && !path.starts_with("~/") {
       return Err("refused: the path must start at / or ~/".into());
+    }
+    if guard::kind_of(&r.id, &self.state().own) == Some(guard::Kind::Browsers) && own_page_shown(&el, None) {
+      return Err(guard::OWN_PAGE.into());
     }
     let focused = el.element("AXFocusedUIElement");
     if !focused.as_ref().is_some_and(act::in_file_panel) {
@@ -459,33 +548,186 @@ impl Live {
     if action == "open" {
       return Err("refused: start an app with apps.open".into());
     }
-    let under = |pt: (f64, f64)| El::system().and_then(|s| s.at(pt.0, pt.1)).and_then(|e| e.pid()).and_then(apps::of_pid);
-    let targets: Vec<(String, String)> = match (at, to) {
+    let under = |pt: (f64, f64)| El::system().and_then(|s| s.at(pt.0, pt.1)).and_then(|e| e.pid()).and_then(|pid| apps::of_pid(pid).map(|(id, name)| (pid, id, name)));
+    let targets: Vec<(i32, String, String)> = match (at, to) {
       (Some(a), Some(b)) => [under(a), under(b)].into_iter().flatten().collect(),
       (Some(a), None) => under(a).into_iter().collect(),
-      _ => apps::frontmost().into_iter().collect(),
+      _ => apps::frontmost_pid().and_then(|(pid, id)| apps::of_pid(pid).map(|(_, name)| (pid, id, name))).into_iter().collect(),
     };
     // Looking moves nothing: the pointer may pass over anything.
     if action != "move" {
-      for (id, name) in &targets {
-        guard::check(id, name, &st.own, true)?;
+      let open = st.limits.get();
+      for (pid, id, name) in &targets {
+        guard::check(id, name, &st.own, true, &open)?;
+        // In an app of the five kinds the person opened, the real keyboard is held to the same rules as a key sent
+        // to the app: Return is `send`'s (which needs the screen given back), and Piomio's own pages are looked at.
+        let Some(kind) = guard::kind_of(id, &st.own) else { continue };
+        if kind == guard::Kind::Browsers && El::app(*pid).is_some_and(|el| own_page_shown(&el, None)) {
+          return Err(guard::OWN_PAGE.into());
+        }
+        if by_person(p) {
+          continue;
+        }
+        match action {
+          "key" => {
+            let combo = control::parse_keys(str_of(p, "keys").ok_or("refused: key takes keys")?).map_err(|e| format!("refused: {e}"))?;
+            if let Some(why) = guard::key_refused(kind, &combo) {
+              return Err(why.into());
+            }
+          }
+          "type" if guard::text_refused(p.get("text").and_then(Value::as_str).unwrap_or("")) => return Err(guard::TEXT_CONTROL.into()),
+          "drag" if guard::strict(kind) => return Err(guard::NO_DRAG.into()),
+          _ => {}
+        }
       }
     }
-    let a = control::Act {
-      action: action.to_string(),
-      x: at.map(|a| a.0),
-      y: at.map(|a| a.1),
-      to_x: to.map(|a| a.0),
-      to_y: to.map(|a| a.1),
-      text: p.get("text").and_then(Value::as_str).map(str::to_string),
-      keys: str_of(p, "keys").map(str::to_string),
-      dx: num(p, "dx"),
-      dy: num(p, "dy"),
-      target: None,
+    // The keyboard itself never types into a password field: that is the person's, or the vault's (secret.type).
+    let secure = |action: &str| guard::typing_refused(action, str_of(p, "keys"), focused_secure(), person::secure_input());
+    if matches!(action, "type" | "key") && secure(action) {
+      return Err(PASSWORD.into());
+    }
+    let run = |text: Option<&str>| {
+      let a = control::Act {
+        action: action.to_string(),
+        x: at.map(|a| a.0),
+        y: at.map(|a| a.1),
+        to_x: to.map(|a| a.0),
+        to_y: to.map(|a| a.1),
+        text: text.map(str::to_string),
+        keys: str_of(p, "keys").map(str::to_string),
+        dx: num(p, "dx"),
+        dy: num(p, "dy"),
+        target: None,
+      };
+      tauri::async_runtime::block_on(control::act(self.app.clone(), a)).map_err(|e| if e == control::OFF { "control-off: whole-screen control is off".to_string() } else { format!("refused: {e}") })
     };
-    tauri::async_runtime::block_on(control::act(self.app.clone(), a)).map_err(|e| if e == control::OFF { "control-off: whole-screen control is off".to_string() } else { format!("refused: {e}") })?;
+    let text = p.get("text").and_then(Value::as_str);
+    let pieces = text.filter(|_| action == "type").map(act::pieces).unwrap_or_default();
+    if pieces.len() < 2 {
+      run(text)?;
+      return Ok(Value::Null);
+    }
+    // A Tab or Return in the text may carry the keyboard into a password field: where it is then is looked at
+    // before the rest is typed.
+    for (i, piece) in pieces.into_iter().enumerate() {
+      if i > 0 {
+        std::thread::sleep(Duration::from_millis(120));
+        if secure(action) {
+          return Err(PASSWORD.into());
+        }
+      }
+      run(Some(piece))?;
+    }
     Ok(Value::Null)
   }
+
+  /// `secret.type`: a value from the vault into a field of an app. A password only into a password field, a user
+  /// name or a one-time code only into a plain text field; never in an app of the five kinds or a closed one. With
+  /// `screen`, while the person has handed the whole screen over and the app is in front, as keys. Nothing of the
+  /// params is written anywhere, and no refusal repeats the text.
+  fn secret_type(&self, p: &Value) -> Result<Value, String> {
+    let what = str_of(p, "field").and_then(Secret::parse).ok_or("refused: secret.type takes field: password, username or totp")?;
+    let text = p.get("text").and_then(Value::as_str).filter(|t| !t.is_empty()).ok_or("refused: secret.type takes text")?;
+    if text.chars().count() > MAX_SECRET {
+      return Err("refused: the secret is too long to type".into());
+    }
+    let id = str_of(p, "app").ok_or("refused: the call names no app")?;
+    let st = self.state();
+    guard::check_plain(id, &apps::name_of(id), &st.own, &st.limits.get(), "secrets are not typed into")?;
+    let (r, el) = self.target(p, true)?;
+    if st.tracker.lock().unwrap().busy(&r.id, Instant::now()) {
+      return Err(format!("person: the person is using {} now", r.name));
+    }
+    ensure_tap(&self.app);
+    let target = match str_of(p, "ref") {
+      Some(rf) => Some(self.resolve(&r.id, rf)?),
+      None => None,
+    };
+    let window = target.as_ref().map(|t| t.1).or_else(|| self.window_of_last_tree(&r.id)).or_else(|| apps::window(&el, None).map(|w| w.0.id));
+    if p.get("screen").and_then(Value::as_bool).unwrap_or(false) {
+      if !control::is_on(&self.app) {
+        return Err("control-off: whole-screen control is off".into());
+      }
+      // The keys go to whatever has the keyboard: it has to be this app, and the right kind of field in it.
+      if apps::frontmost_pid().map(|(pid, _)| pid) != Some(r.pid) {
+        return Err(format!("refused: {} is not in front: the keys would go elsewhere", r.name));
+      }
+      if let Some((t, _)) = &target {
+        act::secret_field(what, Some(t))?;
+        act::focus(r.pid, t, window)?;
+        std::thread::sleep(Duration::from_millis(80));
+      }
+      let focused = el.element("AXFocusedUIElement");
+      act::secret_field(what, focused.as_ref())?;
+      if let (Some((t, _)), Some(f)) = (&target, &focused) {
+        if t != f {
+          return Err("refused: the field did not take the keyboard; click it, then type without a ref".into());
+        }
+      }
+      if !act::stays(text) {
+        return Err(act::MOVES.into());
+      }
+      let a = control::Act { action: "type".into(), text: Some(text.to_string()), ..Default::default() };
+      // The error is not passed on: one about a key that cannot be typed would name the key.
+      tauri::async_runtime::block_on(control::act(self.app.clone(), a)).map_err(|e| if e == control::OFF { "control-off: whole-screen control is off".to_string() } else { "refused: the keys did not go through".to_string() })?;
+    } else {
+      if target.is_none() {
+        // The field with the keyboard has to be in this session's window.
+        if let Some(id) = window {
+          let (_, win) = apps::window(&el, Some(id)).ok_or_else(|| format!("no-window: that window of {} is gone", r.name))?;
+          act::front(&el, &win, id)?;
+          if !act::focus_in(&el, id) {
+            return Err("refused: no field of this window has the keyboard; name the field (ref)".into());
+          }
+        }
+      }
+      act::type_secret(r.pid, &el, target.as_ref().map(|t| &t.0), window, text, what)?;
+    }
+    st.tracker.lock().unwrap().acted(&r.id, Instant::now());
+    watch::agent_acted();
+    let field = target.as_ref().map(|t| t.0.clone()).or_else(|| el.element("AXFocusedUIElement"));
+    if let Some(at) = field.and_then(|f| f.frame()).map(|(x, y, w, h)| (x + w / 2.0, y + h / 2.0)) {
+      st.spots.lock().unwrap().insert(key(&r.id), Spot { at, when: Instant::now() });
+      if El::system().and_then(|s| s.at(at.0, at.1)).and_then(|e| e.pid()) == Some(r.pid) {
+        cursor::show(&self.app, at, str_of(p, "by").unwrap_or(""));
+      }
+    }
+    Ok(json!({}))
+  }
+}
+
+/// The most characters `secret.type` types.
+const MAX_SECRET: usize = 1024;
+
+/// No key and no text of an agent's goes into a password field: that is the person's, or the vault's (`secret.type`).
+const PASSWORD: &str = "refused: a password field is the person's to fill";
+
+/// Is this the person's own click or key, passed on from the live view (`person: true`)? The rules that keep an
+/// agent from sending a line do not bind them; the hub lets only the built-in plugin say so.
+fn by_person(p: &Value) -> bool {
+  p.get("person").and_then(Value::as_bool).unwrap_or(false)
+}
+
+/// Does the browser's window (the named one, else the one with the keyboard) show one of Piomio's own pages?
+fn own_page_shown(app: &El, window: Option<u32>) -> bool {
+  apps::window(app, window).is_some_and(|(w, _)| guard::own_page(&w.title))
+}
+
+/// Is the control that has the keyboard, on the whole Mac, a password field? Asked of the system and of the app in
+/// front: either's yes counts.
+fn focused_secure() -> bool {
+  let secure = |e: El| tree::secure(&e.role(), &e.subrole());
+  let system = El::system().and_then(|s| s.element("AXFocusedUIElement")).is_some_and(secure);
+  system || apps::frontmost_pid().and_then(|(pid, _)| El::app(pid)).and_then(|a| a.element("AXFocusedUIElement")).is_some_and(secure)
+}
+
+/// A refusal of `secret.type` that would say what was to be typed says only that nothing was.
+fn unsaid(e: String, text: &str) -> String {
+  if text.is_empty() || !e.contains(text) {
+    return e;
+  }
+  let code = e.split(':').next().filter(|c| !c.contains(text) && c.len() <= 24).unwrap_or("refused");
+  format!("{code}: the secret was not typed")
 }
 
 impl Live {
@@ -500,10 +742,12 @@ impl Live {
     let Some(sys) = El::system() else { return Ok(json!({})) };
     let Some(pid) = sys.at(at.0, at.1).and_then(|e| e.pid()) else { return Ok(json!({})) };
     let Some((id, name)) = apps::of_pid(pid) else { return Ok(json!({})) };
-    let closed = guard::closed(&id, &st.own);
+    let open = st.limits.get();
+    let closed = guard::closed(&id, &st.own, &open);
     let element = if closed.is_some() { None } else { control_at(&sys, at) };
-    let read_only = guard::read_only(&id).then_some(true);
-    Ok(strip_nulls(json!({ "app": { "id": id, "name": name, "closed": closed, "readOnly": read_only }, "element": element })))
+    let read_only = guard::read_only(&id, &open).then_some(true);
+    let kind = guard::kind_of(&id, &st.own);
+    Ok(strip_nulls(json!({ "app": { "id": id, "name": name, "closed": closed, "readOnly": read_only, "kind": kind }, "element": element })))
   }
 }
 
@@ -554,15 +798,16 @@ impl Backend for Live {
       }
       "apps.list" => {
         let all = p.get("installed").and_then(Value::as_bool).unwrap_or(false);
-        Ok(json!({ "apps": apps::list(all, &st.own) }))
+        Ok(json!({ "apps": apps::list(all, &st.own, &st.limits.get()) }))
       }
       "apps.open" => {
         let id = str_of(&p, "app").ok_or("refused: apps.open takes an app")?;
-        guard::check(id, &apps::name_of(id), &st.own, true)?;
+        let open = st.limits.get();
+        guard::check(id, &apps::name_of(id), &st.own, true, &open)?;
         if locked() {
           return Err("locked: the Mac is locked".into());
         }
-        serde_json::to_value(apps::open(id, &st.own)?).map_err(|e| e.to_string())
+        serde_json::to_value(apps::open(id, &st.own, &open)?).map_err(|e| e.to_string())
       }
       "tree" => self.tree(&p),
       "text" => self.text(&p),
@@ -570,6 +815,7 @@ impl Backend for Live {
       "frame" => self.frame(&p),
       "at" => self.at(&p),
       "act" => self.act(&p),
+      "send" => self.send(&p),
       "key.info" => self.key_info(&p),
       "panel.file" => self.panel_file(&p),
       "control.begin" => self.control_begin(&p),
@@ -590,6 +836,16 @@ impl Backend for Live {
       "teach.end" => teach::end(&self.app, str_of(&p, "how").unwrap_or("")).map(|_| Value::Null),
       "teach.take" => teach::take(&self.app),
       "record.take" => teach::record_take(&self.app, &p),
+      "secret.type" => {
+        let text = p.get("text").and_then(Value::as_str).unwrap_or("");
+        self.secret_type(&p).map_err(|e| unsaid(e, text))
+      }
+      "ask.begin" => teach::ask_begin(&self.app, &p),
+      "ask.poll" => teach::ask_poll(&self.app, &p),
+      "ask.end" => teach::ask_end(&self.app, str_of(&p, "how").unwrap_or("")).map(|_| json!({})),
+      "ask.take" => teach::ask_take(&self.app),
+      "limits.get" => Ok(Limits::json(st.limits.get())),
+      "limits.set" => st.limits.set(Limits::wanted(&p)?).map(Limits::json),
       other => Err(format!("refused: no method {other}")),
     }
   }
@@ -614,6 +870,16 @@ fn sweep(dir: &std::path::Path) {
   }
 }
 
+/// Where this app keeps the kinds the person opened: beside its own settings (app.rs `Paths`: a dev or test run's
+/// are in its data dir).
+fn limits_file(app: &AppHandle) -> Option<std::path::PathBuf> {
+  let dir = match std::env::var_os("PIOMIO_DATA_DIR") {
+    Some(data) => std::path::PathBuf::from(data).join("app"),
+    None => app.path().app_config_dir().ok()?,
+  };
+  Some(dir.join(limits::FILE))
+}
+
 /// Opens the socket and answers it; the path and the token for the supervised process.
 pub fn start(app: &AppHandle) -> Option<(String, String)> {
   let own = app.config().identifier.clone();
@@ -627,6 +893,7 @@ pub fn start(app: &AppHandle) -> Option<(String, String)> {
     tracker: Mutex::new(Tracker::default()),
     activity: Queue::default(),
     teach: Teaching::default(),
+    limits: Limits::load(limits_file(app)),
     overlay: Mutex::new(None),
   });
   let path = std::env::temp_dir().join(format!("piomio-computer-{}.sock", std::process::id()));
@@ -648,4 +915,21 @@ pub fn start(app: &AppHandle) -> Option<(String, String)> {
   let for_thread = token.clone();
   std::thread::Builder::new().name("computer-socket".into()).spawn(move || rpc::listen(listener, for_thread, backend)).ok()?;
   Some((path.to_string_lossy().to_string(), token))
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn a_refusal_never_says_what_was_to_be_typed() {
+    // Its own refusals do not hold the text: they pass as they are.
+    assert_eq!(unsaid("refused: a password goes only into a password field, and this is text field: it could be read back there".into(), "hunter2"), "refused: a password goes only into a password field, and this is text field: it could be read back there");
+    assert_eq!(unsaid("person: the person is using Mail now".into(), "hunter2"), "person: the person is using Mail now");
+    // Anything that would repeat it keeps only its code.
+    assert_eq!(unsaid("refused: error when mapping keys to keycode (hunter2)".into(), "hunter2"), "refused: the secret was not typed");
+    assert_eq!(unsaid("gone: no control e12".into(), "e12"), "gone: the secret was not typed");
+    assert_eq!(unsaid("hunter2 could not be typed".into(), "hunter2"), "refused: the secret was not typed");
+    assert_eq!(unsaid("stale: take a tree".into(), ""), "stale: take a tree");
+  }
 }

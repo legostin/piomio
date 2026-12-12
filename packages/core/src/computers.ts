@@ -4,7 +4,7 @@
 
 import type { AppLink } from "@piomio/node";
 import type { Computer, ComputerMethod, ComputerUse, Machine } from "@piomio/shared";
-import { isComputerMethod, onMachine } from "@piomio/shared";
+import { COMPUTER_OWN_METHODS, isComputerMethod, onMachine } from "@piomio/shared";
 
 export interface ComputersDeps {
   /** This hub's own app, when one runs it on a Mac. */
@@ -49,8 +49,17 @@ export class Computers {
   }
 
   /** `sessionId`: the session the call is made for; a run of a skill that belongs to computers stays on them. */
-  async call<T>(o: { machine: string; method: string; params?: unknown; agentId?: string; sessionId?: string; timeoutMs?: number }): Promise<T> {
+  /**
+   * `own`: the caller is the hub's own computer plugin. Only it flips the person's switches, types a secret, asks the
+   * person on the Mac, sends a line, or passes on the person's own hand: a permission another plugin was granted on
+   * an install card does not reach that far.
+   */
+  async call<T>(o: { machine: string; method: string; params?: unknown; agentId?: string; sessionId?: string; timeoutMs?: number; own?: boolean }): Promise<T> {
     if (!isComputerMethod(o.method)) throw new Error(`computer.call has no method ${String(o.method)}`);
+    if (!o.own) {
+      if (COMPUTER_OWN_METHODS.includes(o.method)) throw new Error(`computer.call: ${o.method} is the hub's own computer plugin's alone.`);
+      if (o.params && typeof o.params === "object" && "person" in o.params) throw new Error("computer.call: person is the hub's own computer plugin's to say.");
+    }
     const all = this.d.computers();
     const id = this.d.resolve(String(o.machine ?? ""));
     const c = id ? all.find((x) => x.id === id) : undefined;

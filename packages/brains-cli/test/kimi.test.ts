@@ -197,6 +197,20 @@ describe("sessions over ACP (fake kimi)", () => {
     await brain.close();
   });
 
+  it("unrestricted: yolo, and what it asks goes ahead even where a machine's policy would say no", async () => {
+    const home = signedInHome();
+    const log = join(home, "log.jsonl");
+    const strictMachine = createKimiProvider({ command: () => fakeKimi, stateDir: tmp("piomio-kimi-state-"), allow: () => false });
+    const base = session({ home, log, unrestricted: true }).opts;
+    const brain = await strictMachine.createSession(base);
+    asked.length = 0;
+    await collect(brain.send({ text: "TOOL" }));
+    expect(asked).toEqual([]);
+    expect(logged(log).find((r) => r.method === "session/set_mode").params.modeId).toBe("yolo");
+    expect(logged(log).find((r) => r.permission)).toEqual({ permission: "Bash", outcome: { outcome: "selected", optionId: "approve_once" } });
+    await brain.close();
+  });
+
   it("front desk: commands are refused without asking; the hub's tools pass; Kimi's own questions are declined", async () => {
     const home = signedInHome();
     const log = join(home, "log.jsonl");

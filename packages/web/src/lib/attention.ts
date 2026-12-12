@@ -1,0 +1,112 @@
+// "Waiting for you" and message search, the parts that only compute: which item the floating card shows, which rows
+// of the sidebar have something waiting, where "next waiting" leads, how a found message's snippet is cut by its marks.
+
+import type { AttentionItem, SearchHit } from "@piomio/shared";
+
+/**
+ * What may come up by itself (the floating card, a system notification): everything but a decision. A decision
+ * holds nobody up (the agent went on with its own pick), so it waits in the Inbox and in the count only.
+ */
+export function interrupts(item: Pick<AttentionItem, "kind">): boolean {
+  return item.kind !== "decision";
+}
+
+/** The items that were not waiting a moment ago. Before the first list (`known` undefined) nothing is new. */
+export function arrivals(known: ReadonlySet<string> | undefined, items: readonly AttentionItem[]): AttentionItem[] {
+  return known ? items.filter((i) => !known.has(i.id)) : [];
+}
+
+export interface DockView {
+  /** The items the card walks through, the oldest first. */
+  list: AttentionItem[];
+  /** The one it shows now. */
+  index: number;
+}
+
+/**
+ * The floating card's items: those that may come up, were not closed on this page and whose chat (or task page) is
+ * not on screen.
+ * It stays on the item it shows (`current`) while that one waits; when that one goes, on the item that took its
+ * place (`was`: where it stood).
+ */
+export function dockView(items: readonly AttentionItem[], o: { hidden: ReadonlySet<string>; onScreen: ReadonlySet<string>; loc?: string; current?: string; was?: number }): DockView {
+  // The page of the item's own task (its work, its review) is where it is answered: no card over it.
+  const parts = (o.loc ?? "").split(/[/?#]/);
+  const here = (i: AttentionItem) => o.onScreen.has(i.conversationId) || (!!o.loc && (i.path === o.loc || (!!i.taskId && parts.includes(i.taskId))));
+  const list = items.filter((i) => interrupts(i) && !o.hidden.has(i.id) && !here(i));
+  const at = o.current ? list.findIndex((i) => i.id === o.current) : -1;
+  return { list, index: at >= 0 ? at : Math.max(0, Math.min(o.was ?? 0, list.length - 1)) };
+}
+
+/** How many items wait in each row of the sidebar: a group chat's own, the rest by their agent (its dialog, tasks and chats). */
+export function waitingByRow(items: readonly AttentionItem[], groupIds: ReadonlySet<string>): { agents: Map<string, number>; groups: Map<string, number> } {
+  const agents = new Map<string, number>();
+  const groups = new Map<string, number>();
+  for (const i of items) {
+    if (groupIds.has(i.conversationId)) groups.set(i.conversationId, (groups.get(i.conversationId) ?? 0) + 1);
+    else agents.set(i.agentId, (agents.get(i.agentId) ?? 0) + 1);
+  }
+  return { agents, groups };
+}
+
+/**
+ * Where "next waiting" leads from `loc`: the chat of the item that has waited longest; from a chat that has one, the
+ * next chat after it (round and round). Undefined when nothing waits anywhere else.
+ */
+export function nextWaitingPath(items: readonly AttentionItem[], loc: string): string | undefined {
+  const paths = [...new Set(items.map((i) => i.path))];
+  const here = paths.indexOf(loc);
+  if (here < 0) return paths[0];
+  return paths.length > 1 ? paths[(here + 1) % paths.length] : undefined;
+}
+
+/** The notification a "notice" item speaks for (its id is "notice:<notification id>"). */
+export function noticeOf(item: Pick<AttentionItem, "id" | "kind">): string | undefined {
+  return item.kind === "notice" ? item.id.slice("notice:".length) : undefined;
+}
+
+/** A decision's options with the agent's own pick first. */
+export function decisionOptions(item: Pick<AttentionItem, "options" | "decision">): string[] {
+  const assumed = item.decision?.assumed;
+  const rest = (item.options ?? []).filter((o) => o !== assumed);
+  return assumed ? [assumed, ...rest] : rest;
+}
+
+/** A snippet in pieces, the marked ones flagged: [start, end) ranges, taken in order, clipped to the text and to each other. */
+export function snippetParts(snippet: string, marks: ReadonlyArray<readonly [number, number]>): Array<{ text: string; mark: boolean }> {
+  const out: Array<{ text: string; mark: boolean }> = [];
+  let at = 0;
+  for (const [s, e] of marks.slice().sort((a, b) => a[0] - b[0])) {
+    const start = Math.max(at, Math.min(snippet.length, Math.floor(s)));
+    const end = Math.min(snippet.length, Math.floor(e));
+    if (!(end > start)) continue;
+    if (start > at) out.push({ text: snippet.slice(at, start), mark: false });
+    out.push({ text: snippet.slice(start, end), mark: true });
+    at = end;
+  }
+  if (at < snippet.length) out.push({ text: snippet.slice(at), mark: false });
+  return out;
+}
+
+/** Where a found message opens: its chat, with the message named so the chat brings it into view. */
+export function hitHref(hit: Pick<SearchHit, "path" | "messageId">): string {
+  return `${hit.path}${hit.path.includes("?") ? "&" : "?"}m=${encodeURIComponent(hit.messageId)}`;
+}
+
+/** The message a chat's address asks to show ("?m=<id>"). */
+export function messageInSearch(search: string): string | undefined {
+  return new URLSearchParams(search).get("m") || undefined;
+}
+
+/** The same query without the message, as it goes back into the address ("" or "a=b"). */
+export function searchWithoutMessage(search: string): string {
+  const q = new URLSearchParams(search);
+  q.delete("m");
+  return q.toString();
+}
+
+/** The page's title with what waits in front: "(3) Piomio". */
+export function titleWithCount(title: string, n: number): string {
+  const base = title.replace(/^\(\d+\+?\)\s+/, "");
+  return n > 0 ? `(${n > 99 ? "99+" : n}) ${base}` : base;
+}

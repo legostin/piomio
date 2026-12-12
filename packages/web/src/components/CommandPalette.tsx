@@ -1,15 +1,20 @@
 // Ctrl/Cmd+K search: the team and group chats first, then quick actions, the settings' sections and plugin commands.
 // Empty, it lists them by kind; typing ranks everything in one list. It also writes to an agent without opening its
 // chat: Tab on an agent (or its name and the words in one line) turns the field into a message for it, Enter sends.
+// Two letters or more also look through the messages themselves (GET /api/search): what is found is listed under the
+// rest, and opens its chat at that message.
 
 import { WindowTitlebar } from "./WindowTitlebar";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useLocation } from "wouter";
-import { ArrowUp, CornerDownLeft, Search } from "lucide-react";
-import type { AgentDef, GroupChat, TeamMember } from "@piomio/shared";
+import { ArrowUp, CornerDownLeft, MessageSquare, Search } from "lucide-react";
+import type { AgentDef, GroupChat, SearchHit, SearchView, TeamMember } from "@piomio/shared";
 import { createStore, useStore } from "../lib/store";
-import { errorText } from "../lib/api";
+import { api, errorText } from "../lib/api";
+import { hitHref, snippetParts } from "../lib/attention";
+import { shortTime } from "../lib/format";
+import { useWaiting } from "../state/attention";
 import { agentMessage, filterItems } from "../lib/palette";
 import { agentPath, companionOf, groupOrder, groupPath, teamOrder } from "../lib/team";
 import { desktopApp } from "../lib/desktop";
@@ -22,8 +27,10 @@ import { AgentAvatar, AvatarPair } from "./AgentAvatar";
 import { Icon } from "./icon";
 import { cx } from "./ui";
 import { SECTIONS, takenBySection } from "./nav";
-import { MOD } from "./shortcuts";
+import { MOD, NEXT_WAITING_KEYS, nextWaiting } from "./shortcuts";
 import { addAgent, openPanel } from "../state/panel";
+import { openOwnWindow, soloWindow } from "../lib/desktop";
+import { showShortcuts } from "./ShortcutsSheet";
 import { t } from "../i18n";
 
 const open = createStore(false);
@@ -46,13 +53,19 @@ interface Item {
   run: () => void | Promise<void>;
 }
 
+/** Messages are looked for once the person has stopped typing for this long, and from this many letters. */
+const SEARCH_WAIT_MS = 200;
+const SEARCH_MIN = 2;
+const SEARCH_LIMIT = 8;
+
 function Key({ children }: { children: React.ReactNode }) {
   return <kbd className="rounded border border-border bg-surface px-1 py-px font-mono text-[10px] leading-4 text-muted">{children}</kbd>;
 }
 
 export function CommandPalette() {
   const isOpen = useStore(open);
-  const [, navigate] = useLocation();
+  const [loc, navigate] = useLocation();
+  const waitingCount = useWaiting();
   const { routes, commands, liveViews } = usePluginRegistry();
   const s = useStore(session);
   const agentList = useStore(agents);
@@ -65,6 +78,9 @@ export function CommandPalette() {
   const [to, setTo] = useState<AgentDef | undefined>(undefined);
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
+  /** The messages found, and the words they were found by. */
+  const [found, setFound] = useState<{ q: string; hits: SearchHit[] } | null>(null);
+  const asked = useRef(0);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -128,6 +144,23 @@ export function CommandPalette() {
     groupOrder((groupList ?? []).filter((g) => !g.archived)).forEach((g, i) =>
       out.push({ id: `group:${g.conversationId}`, title: g.title, group: t("team.groups"), chat: g, keys: keys("groups", i), run: () => navigate(groupPath(g.conversationId)) }),
     );
+    // Only while something waits: the chat of what has waited longest (from there, the next one); the Inbox when it is this chat.
+    if (waitingCount > 0)
+      out.push({
+        id: "next-waiting",
+        title: t("attention.next"),
+        group: actions,
+        icon: "hourglass",
+        keys: NEXT_WAITING_KEYS,
+        run: () => {
+          const to = nextWaiting(loc);
+          if (to) navigate(to);
+          else openPanel("notifications");
+        },
+      });
+    // The page that is open, in a window of its own beside this one (not from such a window, and not the bare start page).
+    if (!soloWindow() && loc !== "/") out.push({ id: "own-window", title: t("shortcuts.ownWindow"), group: actions, icon: "app-window", run: () => openOwnWindow(loc) });
+    out.push({ id: "shortcuts", title: t("shortcuts.title"), group: actions, icon: "keyboard", keys: "?", run: showShortcuts });
     out.push({ id: "add-agent", title: t("team.add"), group: actions, icon: "plus", run: addAgent });
     out.push({ id: "new-task", title: t("tasks.new"), group: actions, icon: "list-todo", run: () => navigate("/tasks?new=1") });
     for (const v of liveViews) out.push({ id: `live:${v.key}`, title: t("liveView.command", { title: v.title }), group: actions, icon: v.icon, run: () => liveWindowActions.expand(v.key) });
@@ -143,17 +176,40 @@ export function CommandPalette() {
       if (!r.path.includes(":") && !takenBySection(r.path)) out.push({ id: `route:${r.key}`, title: r.title, group: t("palette.group.plugins"), icon: r.icon, run: () => navigate(r.path.replace(/\/\*$/, "")) });
     for (const c of commands) out.push({ id: `cmd:${c.key}`, title: c.title, group: t("palette.group.command", { plugin: c.pluginId }), icon: "zap", run: c.run });
     return out;
-  }, [routes, commands, liveViews, s, agentList, members, groupList, tab, navigate]);
+  }, [routes, commands, liveViews, s, agentList, members, groupList, tab, navigate, waitingCount, loc]);
 
   const query = q.trim();
   // A message in the making: after Tab on an agent, or "name words" typed in one go.
   const typed = useMemo(() => (to ? undefined : agentMessage(q, (agentList ?? []).filter((a) => !a.archived))), [to, q, agentList]);
   const message = to ? (query ? { agent: to, text: query } : undefined) : typed;
   const filtered = useMemo(() => (to ? [] : query ? filterItems(items, q) : items.filter((it) => !it.hidden)), [items, q, query, to]);
-  // The rows Enter and the arrows walk: the message first, when there is one.
-  const count = filtered.length + (message ? 1 : 0);
+  // Messages are looked for a moment after the typing stops. An answer to older words never replaces a newer one;
+  // a search that failed just finds nothing.
+  const searchable = isOpen && !to && query.length >= SEARCH_MIN;
+  useEffect(() => {
+    const mine = ++asked.current;
+    if (!searchable) return setFound(null);
+    const timer = setTimeout(() => {
+      api
+        .get<SearchView>(`/api/search?q=${encodeURIComponent(query)}&limit=${SEARCH_LIMIT}`)
+        .then((v) => (Array.isArray(v?.hits) ? v.hits : []))
+        .catch(() => [] as SearchHit[])
+        .then((hits) => {
+          if (mine === asked.current) setFound({ q: query, hits });
+        });
+    }, SEARCH_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [searchable, query]);
+  // What was found by the words before stays until the new answer is in: the list does not blink at every letter.
+  const hits = searchable ? (found?.hits ?? []) : [];
+  const searching = searchable && found?.q !== query;
+
+  // The rows Enter and the arrows walk: the message first, when there is one; the found messages last.
+  const offset = message ? 1 : 0;
+  const count = offset + filtered.length + hits.length;
   const active = Math.min(sel, Math.max(0, count - 1));
-  const picked = message ? (active === 0 ? undefined : filtered[active - 1]) : filtered[active];
+  const picked = active < offset ? undefined : filtered[active - offset];
+  const pickedHit = active < offset + filtered.length ? undefined : hits[active - offset - filtered.length];
 
   useEffect(() => {
     list.current?.querySelector(`[data-idx="${active}"]`)?.scrollIntoView({ block: "nearest" });
@@ -182,6 +238,11 @@ export function CommandPalette() {
     } catch (e) {
       toast(errorText(e), "error");
     }
+  };
+
+  const openHit = (hit: SearchHit) => {
+    open.set(false);
+    navigate(hitHref(hit));
   };
 
   const lock = (a: AgentDef | undefined) => {
@@ -230,7 +291,40 @@ export function CommandPalette() {
     );
   };
 
-  const offset = message ? 1 : 0;
+  const hitRow = (hit: SearchHit, i: number) => {
+    const author = hit.agentId ? agentList?.find((a) => a.id === hit.agentId) : undefined;
+    return (
+      <button
+        key={hit.messageId}
+        type="button"
+        data-idx={i}
+        onMouseMove={() => setSel(i)}
+        onClick={() => openHit(hit)}
+        className={cx("flex w-full items-start gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[13.5px]", i === active ? "bg-row-active" : "")}
+      >
+        <span className="flex w-6 shrink-0 justify-center pt-0.5">
+          {author ? <AgentAvatar avatar={author.avatar} id={author.id} name={author.name} size={22} /> : <MessageSquare className="mt-0.5 size-4 text-muted" />}
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="flex items-baseline gap-2 text-[12px] text-muted">
+            <span className="min-w-0 flex-1 truncate">{hit.chat.title}</span>
+            <span className="shrink-0 text-[11px] tabular-nums">{shortTime(hit.createdAt)}</span>
+          </span>
+          <span className="line-clamp-2 text-fg/70 [overflow-wrap:anywhere]">
+            {snippetParts(hit.snippet, hit.marks).map((part, k) =>
+              part.mark ? (
+                <mark key={k} className="bg-transparent font-semibold text-fg">
+                  {part.text}
+                </mark>
+              ) : (
+                <Fragment key={k}>{part.text}</Fragment>
+              ),
+            )}
+          </span>
+        </span>
+      </button>
+    );
+  };
 
   return createPortal(
     <div className="window-modal fixed inset-0 z-50 flex items-start justify-center p-3 pt-[max(14vh,var(--owl-titlebar-height))]">
@@ -275,6 +369,7 @@ export function CommandPalette() {
               } else if (e.key === "Enter") {
                 e.preventDefault();
                 if (message && active === 0) void write(message);
+                else if (pickedHit) openHit(pickedHit);
                 else if (!to) void run(picked);
               }
             }}
@@ -305,7 +400,7 @@ export function CommandPalette() {
             </button>
           )}
           {to && !message && <div className="px-3 py-6 text-center text-[13px] text-muted">{t("palette.messageHint")}</div>}
-          {!to && count === 0 && <div className="px-3 py-6 text-center text-[13px] text-muted">{t("common.nothingFound")}</div>}
+          {!to && count === 0 && !searching && <div className="px-3 py-6 text-center text-[13px] text-muted">{t("common.nothingFound")}</div>}
           {filtered.map((it, i) => (
             <Fragment key={it.id}>
               {/* Empty: by kind, each under its name. Typing: one ranked list, the kind at the row's end. */}
@@ -315,6 +410,8 @@ export function CommandPalette() {
               {row(it, i + offset)}
             </Fragment>
           ))}
+          {hits.length > 0 && <div className={cx("px-2.5 pb-1 text-[11px] font-medium text-muted", offset + filtered.length === 0 ? "pt-1" : "pt-3")}>{t("palette.group.messages")}</div>}
+          {hits.map((hit, i) => hitRow(hit, offset + filtered.length + i))}
         </div>
         <div className="flex h-9 shrink-0 items-center gap-3.5 border-t border-hairline px-3.5 text-[11.5px] text-muted max-sm:hidden">
           {!to && (

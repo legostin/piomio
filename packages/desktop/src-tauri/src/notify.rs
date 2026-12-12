@@ -2,15 +2,40 @@
 //! line per notification on its stdout (packages/core/src/push.ts desktopNotifyLine), the supervisor hands it here.
 //! Nothing leaves the computer. A click opens the hub window on that dialog or task. While the person is looking at
 //! the hub window there is no banner: the message is already in front of them.
+//!
+//! A notification that waits for the person (`ask`) always shows, and answers right on the banner: Allow and Deny for
+//! an approval, a typed reply, an agent's quick replies as buttons. The answer goes back to the hub as an `answer …`
+//! line on its stdin (packages/core/src/desktop-login.ts DesktopAnswer). Two more lines come the same way as the
+//! notifications: `clear` takes banners away once they are answered elsewhere, `badge` says how much waits.
+//!
+//! macOS shows none of it until the person allows the app's notifications, and says nothing when they have not: the
+//! hub's page asks what the system says (`<scheme>://notifications`, deeplink.rs) and shows a line of its own.
 
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, OnceLock};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 
-/// The hub's stdout lines that are notifications, not log (push.ts DESKTOP_NOTIFY_PREFIX).
-pub const PREFIX: &str = "\u{1e}piomio-notify ";
+use crate::deeplink::safe_path;
+
+/// The hub's stdout lines that are for the app, not log: `<this>notify {json}`, `<this>clear {json}`,
+/// `<this>badge {json}` (push.ts DESKTOP_NOTIFY_PREFIX and its neighbours). The supervisor keeps every line that
+/// starts with it out of the log, whatever the word.
+pub const PREFIX: &str = "\u{1e}piomio-";
+
+/// What a banner offers besides the click (packages/core/src/attention.ts AttentionAsk).
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum Ask {
+  /// Allow and Deny.
+  Approval { approval: String },
+  /// A typed answer.
+  Reply { conversation: String },
+  /// The agent's quick replies (the first three as buttons) and a typed answer.
+  Choices { message: String, conversation: String, options: Vec<String> },
+}
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 pub struct Note {
@@ -23,93 +48,457 @@ pub struct Note {
   pub path: String,
   #[serde(default)]
   pub silent: bool,
+  /// An ask the app cannot read leaves a plain notification, not none.
+  #[serde(default, deserialize_with = "lenient_ask")]
+  pub ask: Option<Ask>,
 }
 
-/// A note from one of the hub's lines (the prefix already taken off), or None for anything else.
+fn lenient_ask<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Ask>, D::Error> {
+  let ask: Option<Ask> = serde_json::from_value(serde_json::Value::deserialize(d)?).ok();
+  Ok(ask.filter(|a| !matches!(a, Ask::Choices { options, .. } if options.is_empty())))
+}
+
+/// A note from one of the hub's lines (the prefix and the word already taken off), or None for anything else.
 pub fn parse(json: &str) -> Option<Note> {
   let n: Note = serde_json::from_str(json.trim()).ok()?;
-  let safe = n.path.starts_with('/') && !n.path.starts_with("//") && n.path.chars().all(|c| c.is_ascii_alphanumeric() || "/-_.%~".contains(c));
-  safe.then_some(n)
+  (!n.id.is_empty() && safe_path(&n.path)).then_some(n)
 }
 
-/// What the click opens, by notification id: the newest ones (a restart forgets them; the click then opens the window).
-static PATHS: Mutex<VecDeque<(String, String)>> = Mutex::new(VecDeque::new());
+/// One of the hub's lines for the app.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Line {
+  Notify(Note),
+  /// These banners are answered or gone: out of the Notification Centre.
+  Clear(Vec<String>),
+  /// How much waits for the person.
+  Badge(u32),
+}
+
+/// A line of the hub's without `PREFIX`: its word, then JSON. None for a word or JSON the app does not know.
+pub fn parse_line(rest: &str) -> Option<Line> {
+  let (word, json) = rest.trim().split_once(' ')?;
+  let value = || serde_json::from_str::<serde_json::Value>(json).ok();
+  match word {
+    "notify" => parse(json).map(Line::Notify),
+    "clear" => {
+      let ids: Vec<String> = value()?.get("ids")?.as_array()?.iter().filter_map(|i| i.as_str()).filter(|i| !i.is_empty()).take(KEEP).map(String::from).collect();
+      Some(Line::Clear(ids))
+    }
+    "badge" => Some(Line::Badge(u32::try_from(value()?.get("count")?.as_u64()?).unwrap_or(u32::MAX))),
+    _ => None,
+  }
+}
+
+/// The banner's own click (not one of its buttons).
+const TAP: &str = "tap";
+const APPROVE: &str = "approve";
+const DENY: &str = "deny";
+const REPLY: &str = "reply";
+/// A quick reply's button: `choose:<its index among the ask's options>`.
+const CHOOSE: &str = "choose:";
+/// How many of an agent's quick replies become buttons; the banner has room for few, and the typed reply is the fourth.
+const CHOICE_BUTTONS: usize = 3;
+/// What the hub takes of a typed reply (desktop-login.ts cuts there too).
+const TEXT_MAX: usize = 8000;
+
+/// What the person did on a banner.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Act {
+  Approve,
+  Deny,
+  Reply(String),
+  Choose(usize),
+}
+
+/// A button's identifier (and what was typed, for the reply) as what the person did.
+pub fn act_of(action: &str, text: Option<&str>) -> Option<Act> {
+  match action {
+    APPROVE => Some(Act::Approve),
+    DENY => Some(Act::Deny),
+    REPLY => Some(Act::Reply(text?.to_string())),
+    _ => action.strip_prefix(CHOOSE)?.parse().ok().map(Act::Choose),
+  }
+}
+
+#[derive(Serialize)]
+struct Answer<'a> {
+  id: &'a str,
+  action: &'static str,
+  ask: &'a Ask,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  text: Option<String>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  index: Option<usize>,
+}
+
+/// The line for the hub's stdin: `answer {"id","action","ask",…}`, the ask as the hub sent it. None for what that ask
+/// does not offer (the hub would drop it): a yes to a question, an empty reply, an option that is not there.
+pub fn answer_line(id: &str, ask: &Ask, act: &Act) -> Option<String> {
+  let (action, text, index): (&'static str, Option<String>, Option<usize>) = match (act, ask) {
+    (Act::Approve, Ask::Approval { .. }) => (APPROVE, None, None),
+    (Act::Deny, Ask::Approval { .. }) => (DENY, None, None),
+    (Act::Reply(text), Ask::Reply { .. } | Ask::Choices { .. }) if !text.trim().is_empty() => (REPLY, Some(text.trim().chars().take(TEXT_MAX).collect()), None),
+    (Act::Choose(i), Ask::Choices { options, .. }) if *i < options.len() => ("choose", None, Some(*i)),
+    _ => return None,
+  };
+  // One line: JSON escapes the line breaks of a typed reply, but not the two Unicode ones, which end a line for the
+  // hub's reader all the same.
+  let json = serde_json::to_string(&Answer { id, action, ask, text, index }).ok()?;
+  Some(format!("answer {}", json.replace('\u{2028}', "\\u2028").replace('\u{2029}', "\\u2029")))
+}
+
+/// What a banner needs when the person comes back to it: where its click goes, what its buttons answer. On macOS it
+/// travels in the notification itself, so a banner left in the Notification Centre still answers after a restart.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+struct Meta {
+  path: String,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  ask: Option<Ask>,
+}
+
+/// The newest banners by notification id (a restart forgets them; the click then opens the window).
+static NOTES: Mutex<VecDeque<(String, Meta)>> = Mutex::new(VecDeque::new());
 static APP: OnceLock<AppHandle> = OnceLock::new();
+/// What the last `badge` line said: the Dock icon and the hub window come and go, the number stays.
+static WAITING: AtomicU32 = AtomicU32::new(0);
 const KEEP: usize = 200;
 
-fn remember(id: &str, path: &str) {
-  let mut p = PATHS.lock().unwrap();
-  p.push_back((id.to_string(), path.to_string()));
+fn remember(id: &str, meta: Meta) {
+  let mut p = NOTES.lock().unwrap();
+  p.retain(|(i, _)| i != id);
+  p.push_back((id.to_string(), meta));
   while p.len() > KEEP {
     p.pop_front();
   }
 }
 
-// Clicks come back only on macOS for now (the notification plugin elsewhere does not report them).
+fn meta_of(id: &str) -> Option<Meta> {
+  NOTES.lock().unwrap().iter().rev().find(|(i, _)| i == id).map(|(_, m)| m.clone())
+}
+
+/// What the system says about this app's notifications. Without a yes there is no banner and no number on the Dock
+/// icon.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Permission {
+  Allowed,
+  Denied,
+  /// The system has not asked the person yet.
+  Unasked,
+}
+
+impl Permission {
+  /// From macOS's UNAuthorizationStatus: 0 not determined, 1 denied, 2 authorized, 3 provisional, 4 ephemeral. A
+  /// status this app does not know counts as allowed: the page then says nothing.
+  #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+  pub fn of_status(status: isize) -> Self {
+    match status {
+      0 => Self::Unasked,
+      1 => Self::Denied,
+      _ => Self::Allowed,
+    }
+  }
+
+  fn word(self) -> &'static str {
+    match self {
+      Self::Allowed => "allowed",
+      Self::Denied => "denied",
+      Self::Unasked => "unasked",
+    }
+  }
+}
+
+/// The script that tells a hub page what the system says (web state/attention-notify.ts hears it).
+pub fn page_event(p: Permission) -> String {
+  let detail = serde_json::json!({ "type": "notifications", "state": p.word() });
+  format!("window.dispatchEvent(new CustomEvent('piomio-desktop', {{ detail: {detail} }}))")
+}
+
+/// The app can say whether the system lets it notify: macOS, from its bundle.
+pub fn tells_permission() -> bool {
+  #[cfg(target_os = "macos")]
+  return mac::bundled();
+  #[cfg(not(target_os = "macos"))]
+  false
+}
+
+/// The system's settings page for this app's notifications.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-fn path_of(id: &str) -> Option<String> {
-  PATHS.lock().unwrap().iter().rev().find(|(i, _)| i == id).map(|(_, p)| p.clone())
+pub fn settings_url(bundle_id: &str) -> String {
+  format!("x-apple.systempreferences:com.apple.Notifications-Settings.extension?id={bundle_id}")
+}
+
+/// The hub page in the window `from` asks about notifications (deeplink.rs NotifyAsk): it hears what the system says
+/// now; `Ask` has the system put its question first (once: after that it answers at once with what the person chose),
+/// and the answer reaches every hub window; `Settings` opens the system's page, where the person changes it.
+pub fn on_page(app: &AppHandle, from: &str, what: crate::deeplink::NotifyAsk) {
+  #[cfg(target_os = "macos")]
+  {
+    use crate::deeplink::NotifyAsk;
+    if !mac::bundled() {
+      return;
+    }
+    let (handle, from) = (app.clone(), from.to_string());
+    match what {
+      NotifyAsk::State => mac::permission(move |p| {
+        if let Some(w) = handle.get_webview_window(&from) {
+          let _ = w.eval(page_event(p));
+        }
+      }),
+      NotifyAsk::Ask => mac::ask(move |p| {
+        for w in crate::window::hub_windows(&handle) {
+          let _ = w.eval(page_event(p));
+        }
+        // The Dock icon's number shows only once the system allows it.
+        show_badge(&handle);
+      }),
+      NotifyAsk::Settings => {
+        use tauri_plugin_opener::OpenerExt;
+        let _ = app.opener().open_url(settings_url(&app.config().identifier), None::<&str>);
+      }
+    }
+  }
+  #[cfg(not(target_os = "macos"))]
+  let _ = (app, from, what);
 }
 
 pub fn init(app: &AppHandle) {
   let _ = APP.set(app.clone());
   #[cfg(target_os = "macos")]
   mac::init();
+  #[cfg(not(target_os = "macos"))]
+  other::init(app);
 }
 
-/// A line from the hub: shown unless the person is looking at the hub window.
-pub fn on_line(json: &str) {
-  let (Some(app), Some(note)) = (APP.get(), parse(json)) else { return };
-  if let Some(w) = app.get_webview_window(crate::window::MAIN) {
-    if w.is_visible().unwrap_or(false) && w.is_focused().unwrap_or(false) {
-      return;
-    }
-  }
-  remember(&note.id, &note.path);
-  show(app, &note);
-}
-
-/// The person clicked a notification.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-fn clicked(id: &str) {
+/// A line from the hub (without `PREFIX`). A notification shows unless the person is looking at it in a hub window;
+/// one that waits for an answer always shows.
+pub fn on_line(rest: &str) {
   let Some(app) = APP.get() else { return };
-  crate::app::open_ui_at(app, path_of(id));
+  match parse_line(rest) {
+    Some(Line::Notify(note)) => {
+      if note.ask.is_none() && crate::window::in_front(app, &note.path) {
+        return;
+      }
+      let meta = Meta { path: note.path.clone(), ask: note.ask.clone() };
+      remember(&note.id, meta.clone());
+      show(app, &note, &meta);
+    }
+    Some(Line::Clear(ids)) => clear(&ids),
+    Some(Line::Badge(count)) => {
+      WAITING.store(count, Ordering::SeqCst);
+      crate::tray::set_waiting(app, count);
+      show_badge(app);
+    }
+    None => {}
+  }
+}
+
+/// The person clicked a banner (`TAP`) or one of its buttons. `carried`: what the banner itself kept (macOS). An
+/// answer goes to the hub; a click, or an answer that cannot be sent (the hub is not running, the banner is too old to
+/// know its ask), opens the hub window there instead.
+fn responded(id: &str, action: &str, text: Option<&str>, carried: Option<Meta>) {
+  let Some(app) = APP.get() else { return };
+  let meta = carried.filter(|m| safe_path(&m.path)).or_else(|| meta_of(id));
+  let line = match (action, meta.as_ref().and_then(|m| m.ask.as_ref())) {
+    (TAP, _) | (_, None) => None,
+    (_, Some(ask)) => act_of(action, text).and_then(|act| answer_line(id, ask, &act)),
+  };
+  let sent = line.is_some_and(|l| app.try_state::<crate::app::AppState>().is_some_and(|st| st.supervisor.send_line(&l)));
+  if !sent {
+    crate::app::open_ui_at(app, meta.map(|m| m.path));
+  }
+}
+
+/// The Dock icon's badge on macOS, the taskbar button's red dot on Windows: again whenever the icon or the hub window
+/// comes back.
+pub fn show_badge(app: &AppHandle) {
+  let count = WAITING.load(Ordering::SeqCst);
+  #[cfg(target_os = "macos")]
+  {
+    let label = (count > 0).then(|| count.to_string());
+    let _ = app.run_on_main_thread(move || mac::dock_badge(label));
+  }
+  #[cfg(windows)]
+  if let Some(w) = app.get_webview_window(crate::window::MAIN) {
+    let _ = w.set_overlay_icon((count > 0).then(other::dot));
+  }
+  #[cfg(not(any(target_os = "macos", windows)))]
+  let _ = (app, count);
+}
+
+/// A category of its own for every list of quick replies in use: the system knows a banner's buttons by its category,
+/// and the set it is given replaces the one before, so the lists still on screen stay in it.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[derive(Default)]
+struct Choices {
+  /// (category id, button titles), the most recently used last.
+  lists: VecDeque<(String, Vec<String>)>,
+}
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+impl Choices {
+  /// Older lists go: their banners keep the click and lose the buttons.
+  const KEEP: usize = 24;
+
+  /// The category for these options; true when the set changed and has to be registered again.
+  fn category(&mut self, options: &[String]) -> (String, bool) {
+    let titles = button_titles(options);
+    let id = category_id(&titles);
+    if let Some(at) = self.lists.iter().position(|(i, _)| *i == id) {
+      let list = self.lists.remove(at).expect("in range");
+      self.lists.push_back(list);
+      return (id, false);
+    }
+    self.lists.push_back((id.clone(), titles));
+    while self.lists.len() > Self::KEEP {
+      self.lists.pop_front();
+    }
+    (id, true)
+  }
+}
+
+/// The first quick replies as button titles: one line each, cut to what a button shows.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn button_titles(options: &[String]) -> Vec<String> {
+  const MAX: usize = 40;
+  options
+    .iter()
+    .take(CHOICE_BUTTONS)
+    .map(|o| {
+      let line = o.split_whitespace().collect::<Vec<_>>().join(" ");
+      if line.chars().count() > MAX {
+        format!("{}…", line.chars().take(MAX - 1).collect::<String>().trim_end())
+      } else {
+        line
+      }
+    })
+    .collect()
+}
+
+/// The same titles give the same category (FNV-1a over them), so a repeated question registers nothing new.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn category_id(titles: &[String]) -> String {
+  let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+  for b in titles.iter().flat_map(|t| t.bytes().chain([0x1f])) {
+    h = (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3);
+  }
+  format!("piomio.choices.{h:016x}")
 }
 
 #[cfg(target_os = "macos")]
-fn show(_app: &AppHandle, note: &Note) {
-  mac::show(note);
+fn show(_app: &AppHandle, note: &Note, meta: &Meta) {
+  mac::show(note, meta);
 }
 
 #[cfg(not(target_os = "macos"))]
-fn show(app: &AppHandle, note: &Note) {
-  use tauri_plugin_notification::NotificationExt;
-  let title = match &note.agent {
-    Some(a) if !a.is_empty() => format!("{a}: {}", note.title),
-    _ => note.title.clone(),
-  };
-  let mut b = app.notification().builder().title(title).body(&note.body);
-  if !note.silent {
-    b = b.sound("Default");
+fn show(app: &AppHandle, note: &Note, _meta: &Meta) {
+  other::show(app, note);
+}
+
+#[cfg(target_os = "macos")]
+fn clear(ids: &[String]) {
+  mac::clear(ids);
+}
+
+/// Windows and Linux: the notification plugin cannot take a shown banner back.
+#[cfg(not(target_os = "macos"))]
+fn clear(_ids: &[String]) {}
+
+#[cfg(not(target_os = "macos"))]
+mod other {
+  //! Windows and Linux, through the notification plugin: a click opens the hub window there (on Windows only while
+  //! the banner is on screen, not from the Action Center), an approval has its two buttons. No typed reply.
+
+  use tauri::AppHandle;
+  use tauri_plugin_notification::{Action, ActionType, NotificationExt};
+
+  use super::{Ask, Note, APPROVE, DENY};
+  use crate::i18n::texts;
+
+  const APPROVAL: &str = "piomio.approval";
+  /// The notification's own id travels with it: the plugin's ids are numbers.
+  const NOTE: &str = "note";
+
+  pub fn init(app: &AppHandle) {
+    let t = texts();
+    let n = app.notification();
+    let buttons = vec![Action::builder(APPROVE, t.t("notify.allow")).build(), Action::builder(DENY, t.t("notify.deny")).build()];
+    let _ = n.register_action_types(vec![ActionType::builder(APPROVAL).actions(buttons).build()]);
+    // With a handler the plugin reports what the person does with a banner (`TAP` is its word for the banner's own
+    // click too), and shows an action type's buttons.
+    let _ = n.on_action(|performed| {
+      let id = performed.notification().and_then(|n| n.extra().get(NOTE)).and_then(|v| v.as_str());
+      if let Some(id) = id {
+        super::responded(id, performed.action_id(), None, None);
+      }
+    });
   }
-  let _ = b.show();
+
+  pub fn show(app: &AppHandle, note: &Note) {
+    let title = match &note.agent {
+      Some(a) if !a.is_empty() => format!("{a}: {}", note.title),
+      _ => note.title.clone(),
+    };
+    let mut b = app.notification().builder().title(title).body(&note.body).extra(NOTE, &note.id);
+    if matches!(note.ask, Some(Ask::Approval { .. })) {
+      b = b.action_type_id(APPROVAL);
+    }
+    if !note.silent {
+      b = b.sound("Default");
+    }
+    let _ = b.show();
+  }
+
+  /// The taskbar button's mark that something waits: a red dot.
+  #[cfg(windows)]
+  pub fn dot() -> tauri::image::Image<'static> {
+    const SIZE: u32 = 32;
+    let (centre, radius) = ((SIZE as f32 - 1.0) / 2.0, SIZE as f32 / 2.0 - 2.0);
+    let mut rgba = Vec::with_capacity((SIZE * SIZE * 4) as usize);
+    for y in 0..SIZE {
+      for x in 0..SIZE {
+        let distance = ((x as f32 - centre).powi(2) + (y as f32 - centre).powi(2)).sqrt();
+        // One pixel of soft edge.
+        let alpha = ((radius - distance + 0.5).clamp(0.0, 1.0) * 255.0) as u8;
+        rgba.extend_from_slice(&[232, 54, 46, alpha]);
+      }
+    }
+    tauri::image::Image::new_owned(rgba, SIZE, SIZE)
+  }
 }
 
 #[cfg(target_os = "macos")]
 mod mac {
   //! The system's UserNotifications: they need the app's bundle (a dev run from `tauri dev` has none and shows none).
 
+  use std::ptr::NonNull;
+  use std::sync::Mutex;
+
   use block2::RcBlock;
   use objc2::rc::Retained;
-  use objc2::runtime::{Bool, ProtocolObject};
-  use objc2::{define_class, msg_send, AllocAnyThread};
-  use objc2_foundation::{NSError, NSObject, NSObjectProtocol, NSString};
+  use objc2::runtime::{AnyObject, Bool, ProtocolObject};
+  use objc2::{define_class, msg_send, AllocAnyThread, MainThreadMarker};
+  use objc2_app_kit::NSApp;
+  use objc2_foundation::{NSArray, NSDictionary, NSError, NSObject, NSObjectProtocol, NSSet, NSString};
   use objc2_user_notifications::{
-    UNAuthorizationOptions, UNMutableNotificationContent, UNNotification, UNNotificationPresentationOptions, UNNotificationRequest, UNNotificationResponse,
-    UNNotificationSound, UNUserNotificationCenter, UNUserNotificationCenterDelegate,
+    UNAuthorizationOptions, UNMutableNotificationContent, UNNotification, UNNotificationAction, UNNotificationActionOptions, UNNotificationCategory,
+    UNNotificationCategoryOptions, UNNotificationContent, UNNotificationDefaultActionIdentifier, UNNotificationDismissActionIdentifier,
+    UNNotificationPresentationOptions, UNNotificationRequest, UNNotificationResponse, UNNotificationSettings, UNNotificationSound, UNTextInputNotificationAction,
+    UNTextInputNotificationResponse, UNUserNotificationCenter, UNUserNotificationCenterDelegate,
   };
 
-  use super::Note;
+  use super::{Ask, Choices, Meta, Note, Permission, APPROVE, CHOOSE, DENY, REPLY, TAP};
+  use crate::i18n::texts;
+
+  const APPROVAL_CATEGORY: &str = "piomio.approval";
+  const REPLY_CATEGORY: &str = "piomio.reply";
+  /// The notification's userInfo key for its `Meta`, as JSON.
+  const INFO: &str = "piomio";
+
+  static CHOICES: Mutex<Choices> = Mutex::new(Choices { lists: std::collections::VecDeque::new() });
+
+  fn ns(s: &str) -> Retained<NSString> {
+    NSString::from_str(s)
+  }
 
   define_class!(
     #[unsafe(super(NSObject))]
@@ -125,10 +514,19 @@ mod mac {
         done.call((UNNotificationPresentationOptions::Banner | UNNotificationPresentationOptions::List | UNNotificationPresentationOptions::Sound,));
       }
 
+      // A click on the banner, one of its buttons (with the typed text, for the reply), or its dismissal.
       #[unsafe(method(userNotificationCenter:didReceiveNotificationResponse:withCompletionHandler:))]
       fn did_receive(&self, _center: &UNUserNotificationCenter, response: &UNNotificationResponse, done: &block2::DynBlock<dyn Fn()>) {
-        let id = response.notification().request().identifier().to_string();
-        super::clicked(&id);
+        let request = response.notification().request();
+        let id = request.identifier().to_string();
+        let action = response.actionIdentifier();
+        // SAFETY: the framework's own constant strings.
+        let (tap, dismissed) = unsafe { (&*action == UNNotificationDefaultActionIdentifier, &*action == UNNotificationDismissActionIdentifier) };
+        if !dismissed {
+          let action = if tap { TAP.to_string() } else { action.to_string() };
+          let text = response.downcast_ref::<UNTextInputNotificationResponse>().map(|r| r.userText().to_string());
+          super::responded(&id, &action, text.as_deref(), carried(&request.content()));
+        }
         done.call(());
       }
     }
@@ -140,7 +538,7 @@ mod mac {
     }
   }
 
-  fn bundled() -> bool {
+  pub fn bundled() -> bool {
     std::env::current_exe().map(|p| p.to_string_lossy().contains(".app/Contents/MacOS/")).unwrap_or(false)
   }
 
@@ -153,31 +551,142 @@ mod mac {
     let delegate = Delegate::new();
     center.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
     std::mem::forget(delegate);
+    register(&CHOICES.lock().unwrap());
   }
 
-  pub fn show(note: &Note) {
+  fn button(id: &str, title: &str, options: UNNotificationActionOptions) -> Retained<UNNotificationAction> {
+    UNNotificationAction::actionWithIdentifier_title_options(&ns(id), &ns(title), options)
+  }
+
+  /// "Reply": the banner opens a text field with a Send button.
+  fn reply_button() -> Retained<UNNotificationAction> {
+    let t = texts();
+    Retained::into_super(UNTextInputNotificationAction::actionWithIdentifier_title_options_textInputButtonTitle_textInputPlaceholder(
+      &ns(REPLY),
+      &ns(&t.t("notify.reply")),
+      UNNotificationActionOptions::empty(),
+      &ns(&t.t("notify.send")),
+      &ns(&t.t("notify.placeholder")),
+    ))
+  }
+
+  fn category(id: &str, buttons: &[Retained<UNNotificationAction>]) -> Retained<UNNotificationCategory> {
+    UNNotificationCategory::categoryWithIdentifier_actions_intentIdentifiers_options(
+      &ns(id),
+      &NSArray::from_retained_slice(buttons),
+      &NSArray::new(),
+      UNNotificationCategoryOptions::empty(),
+    )
+  }
+
+  /// Tells the system every kind of banner there is: the two fixed ones and the lists of quick replies in use. None of
+  /// the buttons brings the app to the front: the answer goes to the hub in the background.
+  fn register(choices: &Choices) {
+    let t = texts();
+    let plain = UNNotificationActionOptions::empty();
+    let mut all = vec![
+      category(APPROVAL_CATEGORY, &[button(APPROVE, &t.t("notify.allow"), plain), button(DENY, &t.t("notify.deny"), UNNotificationActionOptions::Destructive)]),
+      category(REPLY_CATEGORY, &[reply_button()]),
+    ];
+    for (id, titles) in &choices.lists {
+      let mut buttons: Vec<_> = titles.iter().enumerate().map(|(i, title)| button(&format!("{CHOOSE}{i}"), title, plain)).collect();
+      buttons.push(reply_button());
+      all.push(category(id, &buttons));
+    }
+    UNUserNotificationCenter::currentNotificationCenter().setNotificationCategories(&NSSet::from_retained_slice(&all));
+  }
+
+  /// The category whose buttons this ask needs, registered first when it is a new list of quick replies.
+  fn category_of(ask: &Ask) -> String {
+    match ask {
+      Ask::Approval { .. } => APPROVAL_CATEGORY.into(),
+      Ask::Reply { .. } => REPLY_CATEGORY.into(),
+      Ask::Choices { options, .. } => {
+        let mut choices = CHOICES.lock().unwrap();
+        let (id, changed) = choices.category(options);
+        if changed {
+          register(&choices);
+        }
+        id
+      }
+    }
+  }
+
+  /// What the banner kept for its click and its buttons.
+  fn carried(content: &UNNotificationContent) -> Option<Meta> {
+    let info = content.userInfo();
+    // SAFETY: -[NSDictionary objectForKey:] takes an object and gives an object or nil.
+    let value: Option<Retained<AnyObject>> = unsafe { msg_send![&*info, objectForKey: &*ns(INFO)] };
+    let json = value?.downcast::<NSString>().ok()?.to_string();
+    serde_json::from_str(&json).ok()
+  }
+
+  pub fn show(note: &Note, meta: &Meta) {
     if !bundled() {
       return;
     }
     let content = UNMutableNotificationContent::new();
-    content.setTitle(&NSString::from_str(&note.title));
+    content.setTitle(&ns(&note.title));
     if let Some(agent) = note.agent.as_deref().filter(|a| !a.is_empty()) {
-      content.setSubtitle(&NSString::from_str(agent));
-      content.setThreadIdentifier(&NSString::from_str(agent));
+      content.setSubtitle(&ns(agent));
+      content.setThreadIdentifier(&ns(agent));
     }
-    content.setBody(&NSString::from_str(&note.body));
+    content.setBody(&ns(&note.body));
     if !note.silent {
       content.setSound(Some(&UNNotificationSound::defaultSound()));
     }
-    let request = UNNotificationRequest::requestWithIdentifier_content_trigger(&NSString::from_str(&note.id), &content, None);
-    // The first time macOS asks the person; after that it answers at once with what they chose.
+    if let Some(ask) = &note.ask {
+      content.setCategoryIdentifier(&ns(&category_of(ask)));
+    }
+    if let Ok(json) = serde_json::to_string(meta) {
+      let info = NSDictionary::<NSString, NSString>::from_slices(&[&*ns(INFO)], &[&*ns(&json)]);
+      // SAFETY: a dictionary of strings is a property list, which is what userInfo takes.
+      let _: () = unsafe { msg_send![&*content, setUserInfo: &*info] };
+    }
+    let request = UNNotificationRequest::requestWithIdentifier_content_trigger(&ns(&note.id), &content, None);
+    // The first time macOS asks the person; after that it answers at once with what they chose. The badge is asked
+    // for with the rest: the Dock icon's number is the person's to switch off in the same place.
     let center = UNUserNotificationCenter::currentNotificationCenter();
     let then = RcBlock::new(move |granted: Bool, _err: *mut NSError| {
       if granted.as_bool() {
         UNUserNotificationCenter::currentNotificationCenter().addNotificationRequest_withCompletionHandler(&request, None);
       }
     });
-    center.requestAuthorizationWithOptions_completionHandler(UNAuthorizationOptions::Alert | UNAuthorizationOptions::Sound, &then);
+    center.requestAuthorizationWithOptions_completionHandler(UNAuthorizationOptions::Alert | UNAuthorizationOptions::Sound | UNAuthorizationOptions::Badge, &then);
+  }
+
+  /// What the system says now about the app's notifications. `then` runs on a thread of the system's.
+  pub fn permission(then: impl Fn(Permission) + Send + 'static) {
+    let block = RcBlock::new(move |settings: NonNull<UNNotificationSettings>| {
+      // SAFETY: the system hands a valid settings object for the length of the call.
+      let status = unsafe { settings.as_ref() }.authorizationStatus();
+      then(Permission::of_status(status.0));
+    });
+    UNUserNotificationCenter::currentNotificationCenter().getNotificationSettingsWithCompletionHandler(&block);
+  }
+
+  /// The system's own question (banners, sounds, the Dock icon's number), then what it says. Asked before, it answers
+  /// at once with what the person chose then.
+  pub fn ask(then: impl Fn(Permission) + Send + Clone + 'static) {
+    let block = RcBlock::new(move |_granted: Bool, _err: *mut NSError| permission(then.clone()));
+    UNUserNotificationCenter::currentNotificationCenter()
+      .requestAuthorizationWithOptions_completionHandler(UNAuthorizationOptions::Alert | UNAuthorizationOptions::Sound | UNAuthorizationOptions::Badge, &block);
+  }
+
+  /// Takes these banners out of the Notification Centre (and off the screen).
+  pub fn clear(ids: &[String]) {
+    if !bundled() || ids.is_empty() {
+      return;
+    }
+    let ids: Vec<_> = ids.iter().map(|i| ns(i)).collect();
+    UNUserNotificationCenter::currentNotificationCenter().removeDeliveredNotificationsWithIdentifiers(&NSArray::from_retained_slice(&ids));
+  }
+
+  /// The number on the Dock icon; none for nothing. On the main thread.
+  pub fn dock_badge(label: Option<String>) {
+    let Some(mtm) = MainThreadMarker::new() else { return };
+    let label = label.map(|l| ns(&l));
+    NSApp(mtm).dockTile().setBadgeLabel(label.as_deref());
   }
 }
 
@@ -185,22 +694,165 @@ mod mac {
 mod tests {
   use super::*;
 
+  fn approval() -> Ask {
+    Ask::Approval { approval: "apr_1".into() }
+  }
+
+  fn choices() -> Ask {
+    Ask::Choices { message: "m_1".into(), conversation: "c_1".into(), options: vec!["Yes".into(), "No".into()] }
+  }
+
   #[test]
   fn reads_the_hubs_line() {
     let n = parse(r#"{"id":"n_1","title":"Build is green","body":"All pass.","agent":"Coder","path":"/agent/coder","silent":true}"#).unwrap();
-    assert_eq!(n, Note { id: "n_1".into(), title: "Build is green".into(), body: "All pass.".into(), agent: Some("Coder".into()), path: "/agent/coder".into(), silent: true });
+    assert_eq!(n, Note { id: "n_1".into(), title: "Build is green".into(), body: "All pass.".into(), agent: Some("Coder".into()), path: "/agent/coder".into(), silent: true, ask: None });
     assert!(parse("not json").is_none());
     // The click opens only the hub's own pages.
     assert!(parse(r#"{"id":"n","title":"t","body":"b","path":"//evil.example/x"}"#).is_none());
     assert!(parse(r#"{"id":"n","title":"t","body":"b","path":"javascript:alert(1)"}"#).is_none());
     assert!(parse(r#"{"id":"n","title":"t","body":"b","path":"/tasks/t_1"}"#).is_some());
+    assert!(parse(r#"{"id":"","title":"t","body":"b","path":"/tasks/t_1"}"#).is_none());
   }
 
   #[test]
-  fn remembers_where_a_click_goes() {
-    remember("n_a", "/agent/a");
-    remember("n_b", "/tasks/b");
-    assert_eq!(path_of("n_a").as_deref(), Some("/agent/a"));
-    assert_eq!(path_of("n_zzz"), None);
+  fn reads_what_a_banner_asks() {
+    let note = |ask: &str| parse(&format!(r#"{{"id":"approval:apr_1","title":"t","body":"b","path":"/agent/a","ask":{ask}}}"#)).unwrap();
+    assert_eq!(note(r#"{"kind":"approval","approval":"apr_1"}"#).ask, Some(approval()));
+    assert_eq!(note(r#"{"kind":"reply","conversation":"c_1"}"#).ask, Some(Ask::Reply { conversation: "c_1".into() }));
+    assert_eq!(note(r#"{"kind":"choices","message":"m_1","conversation":"c_1","options":["Yes","No"]}"#).ask, Some(choices()));
+    // An ask the app cannot read leaves a plain notification.
+    for odd in [r#"{"kind":"vote"}"#, r#"{"kind":"approval"}"#, r#""approval""#, "null", "7", r#"{"kind":"choices","message":"m","conversation":"c","options":[]}"#] {
+      let n = note(odd);
+      assert_eq!((n.ask, n.id.as_str()), (None, "approval:apr_1"), "{odd}");
+    }
+  }
+
+  #[test]
+  fn tells_the_hubs_lines_apart() {
+    assert!(matches!(parse_line(r#"notify {"id":"n","title":"t","body":"b","path":"/tasks/t_1"}"#), Some(Line::Notify(n)) if n.id == "n"));
+    assert_eq!(parse_line(r#"clear {"ids":["approval:apr_1","question:m_2",""]}"#), Some(Line::Clear(vec!["approval:apr_1".into(), "question:m_2".into()])));
+    assert_eq!(parse_line(r#"clear {"ids":[]}"#), Some(Line::Clear(vec![])));
+    assert_eq!(parse_line(r#"badge {"count":2}"#), Some(Line::Badge(2)));
+    assert_eq!(parse_line(r#"badge {"count":0}"#), Some(Line::Badge(0)));
+    assert_eq!(parse_line("badge {\"count\":3}\r"), Some(Line::Badge(3)));
+    for odd in ["", "notify", "notify {nope", "clear {}", r#"clear {"ids":"n"}"#, r#"badge {"count":-1}"#, r#"badge {"count":1.5}"#, r#"badge {"count":"2"}"#, r#"other {"count":2}"#] {
+      assert_eq!(parse_line(odd), None, "{odd}");
+    }
+  }
+
+  #[test]
+  fn reads_a_banners_buttons() {
+    assert_eq!(act_of("approve", None), Some(Act::Approve));
+    assert_eq!(act_of("deny", None), Some(Act::Deny));
+    assert_eq!(act_of("reply", Some("Later")), Some(Act::Reply("Later".into())));
+    assert_eq!(act_of("reply", None), None);
+    assert_eq!(act_of("choose:2", None), Some(Act::Choose(2)));
+    for odd in ["choose:", "choose:x", "choose:-1", "tap", "", "com.apple.UNNotificationDismissActionIdentifier"] {
+      assert_eq!(act_of(odd, None), None, "{odd}");
+    }
+  }
+
+  #[test]
+  fn writes_the_answer_for_the_hub() {
+    assert_eq!(
+      answer_line("approval:apr_1", &approval(), &Act::Approve).unwrap(),
+      r#"answer {"id":"approval:apr_1","action":"approve","ask":{"kind":"approval","approval":"apr_1"}}"#
+    );
+    assert_eq!(answer_line("n", &approval(), &Act::Deny).unwrap(), r#"answer {"id":"n","action":"deny","ask":{"kind":"approval","approval":"apr_1"}}"#);
+    assert_eq!(
+      answer_line("question:m_1", &choices(), &Act::Choose(1)).unwrap(),
+      r#"answer {"id":"question:m_1","action":"choose","ask":{"kind":"choices","message":"m_1","conversation":"c_1","options":["Yes","No"]},"index":1}"#
+    );
+    assert_eq!(
+      answer_line("n", &Ask::Reply { conversation: "c_1".into() }, &Act::Reply("  On it.\nTomorrow \"early\"  ".into())).unwrap(),
+      r#"answer {"id":"n","action":"reply","ask":{"kind":"reply","conversation":"c_1"},"text":"On it.\nTomorrow \"early\""}"#
+    );
+    assert!(answer_line("n", &choices(), &Act::Reply("Maybe".into())).unwrap().ends_with(r#""text":"Maybe"}"#));
+    // Whatever is typed, the answer is one line, and no longer than the hub takes.
+    let long = answer_line("n", &Ask::Reply { conversation: "c".into() }, &Act::Reply(format!("a\r\nb\u{2028}{}", "я".repeat(9000)))).unwrap();
+    assert!(!long.contains(['\n', '\r', '\u{2028}', '\u{2029}']));
+    assert!(long.contains("a\\r\\nb\\u2028я"), "{}", &long[..120]);
+    let text = serde_json::from_str::<serde_json::Value>(long.strip_prefix("answer ").unwrap()).unwrap()["text"].as_str().unwrap().to_string();
+    assert_eq!(text.chars().count(), 8000);
+  }
+
+  #[test]
+  fn answers_only_what_the_ask_offers() {
+    let reply = Ask::Reply { conversation: "c_1".into() };
+    assert_eq!(answer_line("n", &reply, &Act::Approve), None);
+    assert_eq!(answer_line("n", &choices(), &Act::Deny), None);
+    assert_eq!(answer_line("n", &approval(), &Act::Reply("yes".into())), None);
+    assert_eq!(answer_line("n", &reply, &Act::Reply("  \n ".into())), None);
+    assert_eq!(answer_line("n", &reply, &Act::Choose(0)), None);
+    assert_eq!(answer_line("n", &choices(), &Act::Choose(2)), None);
+  }
+
+  #[test]
+  fn remembers_where_a_click_goes_and_what_it_answers() {
+    remember("n_a", Meta { path: "/agent/a".into(), ask: None });
+    remember("approval:apr_9", Meta { path: "/tasks/b".into(), ask: Some(approval()) });
+    assert_eq!(meta_of("n_a").map(|m| m.path).as_deref(), Some("/agent/a"));
+    assert_eq!(meta_of("approval:apr_9").and_then(|m| m.ask), Some(approval()));
+    assert_eq!(meta_of("n_zzz"), None);
+    // The newest wins, and takes the older one's place.
+    remember("n_a", Meta { path: "/agent/a2".into(), ask: None });
+    assert_eq!(meta_of("n_a").map(|m| m.path).as_deref(), Some("/agent/a2"));
+    assert_eq!(NOTES.lock().unwrap().iter().filter(|(i, _)| i == "n_a").count(), 1);
+  }
+
+  #[test]
+  fn a_banner_carries_what_its_buttons_answer() {
+    let meta = Meta { path: "/chat/c_1".into(), ask: Some(choices()) };
+    let json = serde_json::to_string(&meta).unwrap();
+    assert_eq!(serde_json::from_str::<Meta>(&json).unwrap(), meta);
+    assert_eq!(serde_json::to_string(&Meta { path: "/agent/a".into(), ask: None }).unwrap(), r#"{"path":"/agent/a"}"#);
+  }
+
+  #[test]
+  fn reads_what_the_system_says_about_notifications() {
+    assert_eq!(Permission::of_status(0), Permission::Unasked);
+    assert_eq!(Permission::of_status(1), Permission::Denied);
+    for allowed in [2, 3, 4, 9] {
+      assert_eq!(Permission::of_status(allowed), Permission::Allowed, "{allowed}");
+    }
+  }
+
+  #[test]
+  fn tells_the_page_what_the_system_says() {
+    assert_eq!(page_event(Permission::Denied), r#"window.dispatchEvent(new CustomEvent('piomio-desktop', { detail: {"state":"denied","type":"notifications"} }))"#);
+    assert!(page_event(Permission::Unasked).contains(r#""state":"unasked""#));
+    assert!(page_event(Permission::Allowed).contains(r#""state":"allowed""#));
+    assert_eq!(settings_url("ai.piomio.app"), "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=ai.piomio.app");
+  }
+
+  #[test]
+  fn quick_replies_become_buttons() {
+    let options: Vec<String> = ["Yes", "  Not\n now ", "Ask me again tomorrow morning when the build has finished running", "Fourth"].iter().map(|s| s.to_string()).collect();
+    let titles = button_titles(&options);
+    assert_eq!(titles.len(), 3);
+    assert_eq!(titles[..2], ["Yes".to_string(), "Not now".to_string()]);
+    assert_eq!(titles[2], "Ask me again tomorrow morning when the…");
+    assert_eq!(button_titles(&["x".repeat(60)])[0].chars().count(), 40);
+  }
+
+  #[test]
+  fn a_list_of_quick_replies_has_one_category() {
+    let list = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    let mut c = Choices::default();
+    let (yes_no, new) = c.category(&list(&["Yes", "No"]));
+    assert!(new && yes_no.starts_with("piomio.choices."), "{yes_no}");
+    assert_eq!(c.category(&list(&["Yes", "No"])), (yes_no.clone(), false));
+    let (other, new) = c.category(&list(&["No", "Yes"]));
+    assert!(new && other != yes_no);
+    // Where one title ends is part of it.
+    assert_ne!(category_id(&list(&["ab", "c"])), category_id(&list(&["a", "bc"])));
+    // The lists in use stay; the oldest go.
+    for i in 0..Choices::KEEP {
+      c.category(&list(&["Yes", "No"]));
+      c.category(&list(&[&format!("Option {i}")]));
+    }
+    assert_eq!(c.lists.len(), Choices::KEEP);
+    assert!(c.lists.iter().any(|(id, _)| *id == yes_no));
+    assert!(!c.lists.iter().any(|(id, _)| *id == other));
   }
 }

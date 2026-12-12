@@ -30,7 +30,7 @@ export interface CoreToolDeps {
   notifier: Notifier;
   agents: AgentRegistry;
   /** A project's task (projects/tools.ts startProjectTask). */
-  projectTask?: (i: { project: string; goal: string; title?: string; agent?: string; thinking?: ThinkingChoice }, ctx: ToolCallContext) => { text: string } | { error: string };
+  projectTask?: (i: { project: string; goal: string; title?: string; agent?: string; workflow?: string; thinking?: ThinkingChoice }, ctx: ToolCallContext) => { text: string } | { error: string };
   createTask: (t: { agentId: string; goal: string; title: string; parentConversationId?: string; parentTaskId?: string; background: boolean; createdBy: "agent"; machineId?: string; tainted?: boolean; thinking?: ThinkingChoice; kind?: "errand" }) => { id: string; title: string };
   /** The live line between tasks and whoever started them (SessionRunner). */
   tasks: TaskLine;
@@ -68,7 +68,8 @@ export type TaskSender = { agentId: string; conversationId: string; taskId?: str
 
 export interface TaskLine {
   place(agentId: string, machine: string): { machineId: string; machineName: string; note?: string; offline?: boolean } | { error: string };
-  ask(taskId: string, question: string): Promise<{ ok: boolean; text: string }>;
+  /** `decision`: the asker's own pick (and options): in a project task the work goes on with it (the workflow's decide). */
+  ask(taskId: string, question: string, decision?: { assume: string; options?: string[]; why?: string }): Promise<{ ok: boolean; text: string }>;
   /** goal_report: a long goal (/goal) is reached, or cannot go on without the person. */
   goal(taskId: string, status: "achieved" | "blocked", summary: string): Promise<{ ok: boolean; text: string }>;
   /** What each agent is busy with now, one line each. */
@@ -397,7 +398,8 @@ export function registerCoreTools(d: CoreToolDeps): void {
           brain: { type: "string", description: "Only to insist on one brain (\"Brains here\" in your instructions); normally leave it to the hub." },
           model: { type: "string", description: "Only when the user named an exact model for this task (\"do it on Opus\"): its id or name. The hub finds the brain that has it; it wins over depth." },
           effort: { type: "string", enum: EFFORT_SCALE, description: "Only when the user said how long to think on this task (\"high effort\"); it wins over depth's effort." },
-          project: { type: "string", description: "A project's name or id (see project_list): the task works on its own branch in its own git worktree of that repository, in parallel with the project's other tasks." },
+          project: { type: "string", description: "A project's name or id (see project_list): the task works on its own branch in its own git worktree of that repository, in parallel with the project's other tasks, and goes through the project's workflow." },
+          workflow: { type: "string", description: "With project: the workflow's name or id (see project_list); default: the project's default. Stages of the task's own (when no saved workflow fits): project_task_create's `stages`." },
           quick: {
             type: "boolean",
             description:
@@ -449,7 +451,18 @@ export function registerCoreTools(d: CoreToolDeps): void {
       };
       if (typeof i.project === "string" && i.project.trim()) {
         if (!d.projectTask) return text("Projects are not available here.", true);
-        const r = d.projectTask({ project: i.project, goal, title: typeof i.title === "string" ? i.title : undefined, agent: agentId, ...(Object.keys(thinking).length ? { thinking } : {}) }, ctx);
+        const r = d.projectTask(
+          {
+            project: i.project,
+            goal,
+            title: typeof i.title === "string" ? i.title : undefined,
+            // No agent named: the workflow's code node's agent, else the caller.
+            ...(i.agent ? { agent: agentId } : {}),
+            ...(typeof i.workflow === "string" && i.workflow.trim() ? { workflow: i.workflow } : {}),
+            ...(Object.keys(thinking).length ? { thinking } : {}),
+          },
+          ctx,
+        );
         return "error" in r ? text(r.error, true) : text(r.text);
       }
       const t = d.createTask({
@@ -636,13 +649,24 @@ export function registerCoreTools(d: CoreToolDeps): void {
     {
       name: "task_ask",
       description:
-        "Inside a task: ask whoever started it something only they (or the user) can answer. Keep working on what does not depend on it; the answer arrives as a message.",
+        "Inside a task: ask whoever started it something only they (or the user) can answer. Keep working on what does not depend on it; the answer arrives as a message. " +
+        "In a project task, when the choice is the person's to make (behaviour they would notice, something costly to undo, taste) and you can name your own pick, pass `assume` (and `options`): the question goes to the person as a decision, and you go on with your pick at once instead of waiting; if they choose otherwise you are told what to rework.",
       effect: "local-write",
-      inputSchema: { type: "object", properties: { question: { type: "string", description: "One clear question, with the options if there are any" } }, required: ["question"] },
+      inputSchema: {
+        type: "object",
+        properties: {
+          question: { type: "string", description: "One clear question, with the options if there are any" },
+          options: { type: "array", items: { type: "string" }, description: "2–4 short answers to pick from (a project task's decision)" },
+          assume: { type: "string", description: "Your own pick: what you go on with while the person decides (a project task's decision)" },
+          why: { type: "string", description: "Why this pick, in one line" },
+        },
+        required: ["question"],
+      },
     },
     async (i, ctx) => {
       if (!ctx.taskId) return text("task_ask works inside a task. In your dialog, ask the user directly.", true);
-      const r = await d.tasks.ask(ctx.taskId, String(i.question).slice(0, 2000));
+      const assume = typeof i.assume === "string" ? i.assume.trim() : "";
+      const r = await d.tasks.ask(ctx.taskId, String(i.question).slice(0, 2000), assume ? { assume, ...(Array.isArray(i.options) ? { options: i.options.map(String) } : {}), ...(typeof i.why === "string" ? { why: i.why } : {}) } : undefined);
       return text(r.text, !r.ok);
     },
   );

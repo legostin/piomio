@@ -1,0 +1,73 @@
+# Keeps the desktop app's compiled Rust dependencies cached on main. Release builds (desktop.yml) run on a tag or a PR
+# ref, and GitHub lets a run restore only its own ref's caches and main's: without this every release compiled all the
+# crates again (on the Mac twice, once per architecture). The builds here match desktop.yml's: same toolchain, same
+# targets, the same `tauri build` without the bundles, and `cargo test`. Nothing is signed, staged or published.
+name: rust cache
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "packages/desktop/src-tauri/Cargo.toml"
+      - "packages/desktop/src-tauri/Cargo.lock"
+      - ".github/workflows/rust-cache.yml"
+  # A PR changing this workflow builds without saving.
+  pull_request:
+    paths:
+      - ".github/workflows/rust-cache.yml"
+  # A new stable Rust changes the cache key, and GitHub drops caches nobody read for 7 days.
+  schedule:
+    - cron: "0 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-cache-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      # The same pinned commits as desktop.yml: the toolchain is part of the cache key.
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable, 2026-11-15
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: packages/desktop/src-tauri
+          shared-key: desktop-windows
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: npm ci
+      - run: npm run build:ui -w @piomio/desktop
+      - run: cargo test --manifest-path packages/desktop/src-tauri/Cargo.toml
+      - run: npm run tauri -w @piomio/desktop -- build --no-bundle
+
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      # The same pinned commits as desktop.yml: the toolchain is part of the cache key.
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable, 2026-11-15
+        with:
+          targets: aarch64-apple-darwin
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: packages/desktop/src-tauri
+          shared-key: desktop-macos
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: npm ci
+      - run: npm run build:ui -w @piomio/desktop
+      - run: cargo test --manifest-path packages/desktop/src-tauri/Cargo.toml
+      - run: npm run tauri -w @piomio/desktop -- build --no-bundle --target aarch64-apple-darwin

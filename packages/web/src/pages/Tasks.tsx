@@ -193,7 +193,7 @@ export function TasksPage() {
       {shown.length > 0 && (
         <div className="overflow-hidden rounded-2xl border border-hairline bg-surface shadow-card">
           {shown.map((task, i) => {
-            const st = taskStatus(task.status);
+            const st = taskStatus(task.status, task.question);
             const by = CREATED_BY[task.createdBy] ?? CREATED_BY.user;
             const agent = agentList?.find((a) => a.id === task.agentId);
             const running = task.status === "running";

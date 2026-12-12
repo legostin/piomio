@@ -5,7 +5,7 @@ import { flattenInput, relativeTime, splitUrls, actorLabel } from "./format.ts";
 import { normalizeLocale, setLocaleForTests, t, tn } from "../i18n/index.ts";
 import { en } from "../i18n/en.ts";
 import { ru } from "../i18n/ru.ts";
-import { buildPayload, emptyDraft, parseList, passphraseStrength, slugify, validateId } from "./vault.ts";
+import { buildPayload, DEFAULT_SCOPE, emptyDraft, keptApps, parseList, passphraseStrength, slugify, validateId } from "./vault.ts";
 
 describe("parseRoute", () => {
   it("defaults to approvals", () => {
@@ -164,6 +164,29 @@ describe("vault form", () => {
     expect(buildPayload(d, { editing: false, existingIds: [] }).ok).toBe(false);
     const ok = buildPayload({ ...d, url: "https://site.example" }, { editing: false, existingIds: [] });
     expect(ok.ok && ok.payload.scope?.plugins).toEqual(["browser"]);
+  });
+  it("buildPayload: a save names a login's apps only when the person took one away, and never adds one", () => {
+    expect(DEFAULT_SCOPE.apps).toEqual([]);
+    const stored = ["com.spotify.client", "com.tinyspeck.slackmacgap"];
+    const d = { ...emptyDraft("login"), name: "Slack", id: "login-slack", url: "https://slack.com", scope: { ...emptyDraft("login").scope, domains: ["slack.com"], apps: [...stored] } };
+    // Untouched: the scope sent has no apps, so the vault keeps the ones it has (also one allowed meanwhile).
+    const same = buildPayload(d, { editing: true, existingIds: ["login-slack"], storedApps: stored });
+    expect(same.ok && same.payload.scope).toEqual({ domains: ["slack.com"], plugins: ["browser"], agents: [], tools: [], mode: "auto", revealToModel: false });
+    expect(same.ok && "apps" in same.payload.scope!).toBe(false);
+    // One removed: the rest are named.
+    const removed = buildPayload({ ...d, scope: { ...d.scope, apps: ["com.tinyspeck.slackmacgap"] } }, { editing: true, existingIds: ["login-slack"], storedApps: stored });
+    expect(removed.ok && removed.payload.scope?.apps).toEqual(["com.tinyspeck.slackmacgap"]);
+    const none = buildPayload({ ...d, scope: { ...d.scope, apps: [] } }, { editing: true, existingIds: ["login-slack"], storedApps: stored });
+    expect(none.ok && none.payload.scope?.apps).toEqual([]);
+    // The form cannot let an app in: one that was not stored is not sent, with or without a removal.
+    const added = buildPayload({ ...d, scope: { ...d.scope, apps: [...stored, "com.apple.Terminal"] } }, { editing: true, existingIds: ["login-slack"], storedApps: stored });
+    expect(added.ok && "apps" in added.payload.scope!).toBe(false);
+    const swapped = buildPayload({ ...d, scope: { ...d.scope, apps: ["com.spotify.client", "com.apple.Terminal"] } }, { editing: true, existingIds: ["login-slack"], storedApps: stored });
+    expect(swapped.ok && swapped.payload.scope?.apps).toEqual(["com.spotify.client"]);
+    expect(keptApps(["b", "x"], ["a", "b"])).toEqual(["b"]);
+    // A new item names none either.
+    const created = buildPayload({ ...d, id: "new-login", password: "p", scope: { ...d.scope, apps: ["com.apple.Terminal"] } }, { editing: false, existingIds: [] });
+    expect(created.ok && "apps" in created.payload.scope!).toBe(false);
   });
   it("buildPayload: identity rows", () => {
     const d = { ...emptyDraft("identity"), name: "Я", identity: [{ key: "email", value: "a@b.c" }, { key: "", value: "" }] };

@@ -1,6 +1,7 @@
 //! The socket's lines: JSON-RPC 2.0, one message a line (what packages/shared/src/rpc.ts speaks). A connection says
 //! `hello` with the token first; anything else, or a wrong token, ends it. Each request is answered on a thread of
-//! its own, so a long poll (`frame`, `activity`) never holds an `act` back.
+//! its own, so a long poll (`frame`, `activity`) never holds an `act` back. Nothing of a request or its answer is
+//! written to this app's log, here or in what answers: `secret.type` carries a value from the vault.
 
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -159,7 +160,7 @@ mod tests {
     let mut s = UnixStream::connect(&path).unwrap();
     let mut r = BufReader::new(s.try_clone().unwrap());
     let a = ask(&mut s, &mut r, r#"{"jsonrpc":"2.0","id":1,"method":"hello","params":{"token":"secret"}}"#).unwrap();
-    assert_eq!(a["result"], json!({ "version": 2, "platform": "darwin" }));
+    assert_eq!(a["result"], json!({ "version": 3, "platform": "darwin" }));
     let a = ask(&mut s, &mut r, r#"{"jsonrpc":"2.0","id":2,"method":"no"}"#).unwrap();
     assert_eq!(a["error"]["message"], "person: the person is using Mail");
     s.write_all(b"{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"slow\"}\n").unwrap();

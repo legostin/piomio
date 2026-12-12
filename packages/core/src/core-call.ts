@@ -85,6 +85,8 @@ export function createCoreCall(hub: Hub) {
         const task = typeof p.taskId === "string" && p.taskId ? hub.store.getTask(p.taskId) : undefined;
         if (task) {
           hub.store.addMessage({ conversationId: task.conversationId, role: "system", parts: [{ type: "text", text }], status: "complete", taskId: task.id });
+          // A task that waited for the person (tasks.waitForPerson) waits no more: this is what they did.
+          hub.runner.personAnswered(task.id);
           if ((await hub.runner.wakeTask(task, text, { taint: true })) !== "cancelled") return { conversationId: task.conversationId, delivered: "task" };
         }
         // A cancelled task's note goes to whoever started it.
@@ -160,6 +162,29 @@ export function createCoreCall(hub: Hub) {
         // trigger engine's alone: a plugin's task is its agent's to do.
         const given = pluginId === "triggers" && skill && p.script && typeof p.script === "object" ? p.script.input : undefined;
         const script = given && typeof given === "object" && !Array.isArray(given) ? { input: given as Record<string, unknown> } : undefined;
+        // project: a trigger's run starts a task of a project (its branch, worktree and workflow) on the project's computer.
+        if (pluginId === "triggers" && p.project && typeof p.project === "object" && typeof p.project.id === "string") {
+          const proj = hub.projects.get(p.project.id);
+          if (!proj || proj.archivedAt) throw new Error(`The project of this trigger is gone or in the archive`);
+          if (!hub.projects.canUse(proj, agentId)) throw new Error(`The agent ${agentId} has no access to the project "${proj.name}"`);
+          const flow = hub.runner.flows.runFor(proj, typeof p.project.workflow === "string" ? p.project.workflow : undefined);
+          if ("error" in flow) throw new Error(flow.error);
+          const code = flow.stages.flatMap((s) => s.nodes).find((n) => n.kind === "code");
+          return hub.runner.createTask({
+            agentId,
+            goal,
+            title: String(p.title ?? goal.slice(0, 60)),
+            background: p.background !== false,
+            createdBy: "trigger",
+            triggerId: p.triggerId,
+            projectId: proj.id,
+            flow,
+            ...(code?.thinking ? { thinking: code.thinking } : {}),
+            ...(p.tainted === true ? { tainted: true } : {}),
+            ...(p.report === true ? { deliver: "report" as const } : {}),
+            ...(skill ? { skill } : {}),
+          });
+        }
         // machine: the computer the task runs on (id or name, see machines.list), like task_delegate's.
         let machineId: string | undefined;
         if (typeof p.machine === "string" && p.machine.trim()) {
@@ -192,6 +217,19 @@ export function createCoreCall(hub: Hub) {
       }
       case "tasks.get":
         return hub.store.getTask(String(p.id)) ?? null;
+      case "tasks.waitForPerson": {
+        // The task waits for the person from the end of its turn on (as after task_ask, with no message to whoever
+        // started it); conversations.tell with its taskId wakes it.
+        if (typeof p.taskId !== "string" || !p.taskId) throw new Error("taskId is required");
+        // over: the plugin took its request back with no note to the task (the agent said the person answered in the
+        // chat): the wait it began is over, so the turn that is running may be the task's last.
+        if (p.over === true) {
+          hub.runner.personAnswered(p.taskId);
+          return {};
+        }
+        hub.runner.waitForPerson(p.taskId, typeof p.question === "string" ? p.question : "");
+        return {};
+      }
       case "tasks.list":
         return hub.store.listTasks({ status: p.status, limit: p.limit ?? 50 });
       case "notify": {
@@ -242,6 +280,7 @@ export function createCoreCall(hub: Hub) {
           agentId: typeof p.agentId === "string" ? p.agentId : undefined,
           sessionId: typeof p.sessionId === "string" ? p.sessionId : undefined,
           timeoutMs: p.timeoutMs,
+          own: pluginId === "computer" && hub.plugins.get(pluginId)?.source === "builtin",
         });
       case "machines.list":
         // The computers tasks run on: the hub's own first (id "local"), then the paired ones.

@@ -1,9 +1,12 @@
 //! Watching the person in one app: what the tap sees (person.rs) becomes steps of a recording (record.rs). Only the
-//! app someone records is looked at: the one the person shows a task in (after the bar's Start), and an app an agent
-//! works in while the person uses it. Whatever else the person does on the Mac is dropped unread.
+//! app someone records is looked at: the one the person shows a task in (after the bar's Start), the one an agent
+//! asked for their hands in (while that bar is up), and an app an agent works in while the person uses it. Whatever
+//! else the person does on the Mac is dropped unread. In an app of the five kinds the person may open (guard.rs)
+//! only clicks and menu items are steps: what is typed into a terminal may be a password.
 //! `rule` decides what an input is, over plain data; the rest here asks Accessibility what was under the pointer and
 //! where the keyboard was, on a thread of its own: the tap only reads the element under a press.
 
+use super::guard::Keeps;
 use super::keys;
 use super::record::{Panel, Target};
 
@@ -157,6 +160,16 @@ pub fn rule(s: &Seen) -> Action {
   }
 }
 
+/// What of an input's action may be kept in an app: everything, only where the person clicked and what they chose
+/// (a click, a menu item, an answered file panel; never typing or keys), or nothing.
+pub fn kept(action: Action, keeps: Keeps) -> Action {
+  match (keeps, &action) {
+    (Keeps::All, _) => action,
+    (Keeps::Clicks, Action::Click { .. } | Action::Menu { .. } | Action::File { .. }) => action,
+    _ => Action::Nothing,
+  }
+}
+
 /// A name for something Accessibility lists by a role `tree` has no word for ("AXScrollArea" → "scroll area"), so a
 /// press there still says where it was.
 pub fn plain_role(ax: &str) -> String {
@@ -171,7 +184,7 @@ pub fn plain_role(ax: &str) -> String {
 }
 
 #[cfg(target_os = "macos")]
-pub use mac::{agent_acted, flush, lesson, start};
+pub use mac::{agent_acted, ask, flush, lesson, start};
 
 #[cfg(target_os = "macos")]
 mod mac {
@@ -203,6 +216,8 @@ mod mac {
 
   /// A demonstration is recording.
   static LESSON: AtomicBool = AtomicBool::new(false);
+  /// A request for the person's hands is up: its own gate, not the ten minutes of an agent's app.
+  static ASK: AtomicBool = AtomicBool::new(false);
   /// Until when (Unix ms) some app counts as an agent's.
   static AGENTS_UNTIL: AtomicU64 = AtomicU64::new(0);
   static LAST_SCROLL: AtomicU64 = AtomicU64::new(0);
@@ -222,12 +237,17 @@ mod mac {
 
   /// Is anyone recording? The tap asks before it reads what a key was.
   fn wanted() -> bool {
-    LESSON.load(SeqCst) || unix_ms() < AGENTS_UNTIL.load(SeqCst)
+    LESSON.load(SeqCst) || ASK.load(SeqCst) || unix_ms() < AGENTS_UNTIL.load(SeqCst)
   }
 
   /// The bar's Start (on) and the demonstration's end (off).
   pub fn lesson(on: bool) {
     LESSON.store(on, SeqCst);
+  }
+
+  /// A request for the person's hands went up (on), or was answered or withdrawn (off).
+  pub fn ask(on: bool) {
+    ASK.store(on, SeqCst);
   }
 
   /// An agent acted in an app: what the person does there counts for as long as the app is the agent's.
@@ -350,17 +370,27 @@ mod mac {
   enum Which {
     /// The demonstration.
     Lesson,
+    /// What the person does in the app an agent asked for their hands in, while the bar is up.
+    Ask,
     /// What the person does in an app an agent works in.
     Takeover,
   }
 
-  /// The recording `app`'s input goes into now: the demonstration's when it is the app shown, an agent's app's
-  /// otherwise. None: the app is not recorded.
+  /// The recording `app`'s input goes into now: the demonstration's when it is the app shown, a request's when it
+  /// is the app that names (told once, with the request's answer, not as a takeover too), an agent's app's
+  /// otherwise. None: the app is not recorded. An app closed to agents never is.
   fn which(st: &Computer, app: &str) -> Option<Which> {
     if st.teach.recording().is_some_and(|a| a.eq_ignore_ascii_case(app)) {
       return Some(Which::Lesson);
     }
-    let agents = guard::closed(app, &st.own).is_none() && !guard::read_only(app) && st.tracker.lock().unwrap().is_working(app, Instant::now());
+    let open = st.limits.get();
+    if guard::closed(app, &st.own, &open).is_some() {
+      return None;
+    }
+    if st.teach.asked_app().is_some_and(|a| a.eq_ignore_ascii_case(app)) {
+      return Some(Which::Ask);
+    }
+    let agents = !guard::read_only(app, &open) && st.tracker.lock().unwrap().is_working(app, Instant::now());
     agents.then_some(Which::Takeover)
   }
 
@@ -559,19 +589,35 @@ mod mac {
       self.ctxs.get_mut(key)
     }
 
+    /// What may be kept of the person's doing in an app, for the recording it goes into. A demonstration is never
+    /// in an app of the five kinds; a request's and a takeover's steps there are clicks only.
+    fn keeps(&self, key: &str, into: Which) -> Keeps {
+      if into == Which::Lesson {
+        return Keeps::All;
+      }
+      let st = self.state();
+      guard::keeps(Some(key), &st.own, &st.limits.get())
+    }
+
     fn record(&self, key: &str, into: Which, f: impl FnOnce(&mut Recorder)) {
       let st = self.state();
+      let keeps = self.keeps(key, into);
+      if keeps == Keeps::Nothing {
+        return;
+      }
       match into {
         Which::Lesson => {
           if let Some(n) = st.teach.record(f) {
             teach::steps(&self.app, n);
           }
         }
-        Which::Takeover => st.teach.took_over(key, Instant::now(), f),
+        Which::Ask => st.teach.ask_record(keeps, f),
+        Which::Takeover => st.teach.took_over(key, Instant::now(), keeps == Keeps::Clicks, f),
       }
     }
 
     fn apply(&self, key: &str, into: Which, action: Action, ms: u64) {
+      let action = kept(action, self.keeps(key, into));
       if action == Action::Nothing {
         return;
       }
@@ -593,8 +639,9 @@ mod mac {
       let Some(ctx) = self.ctxs.get_mut(key) else { return };
       let Some(now) = ctx.app.element("AXFocusedWindow").map(|w| title(&w)).filter(|t| !t.is_empty()) else { return };
       let into = ctx.into;
-      // What the person does in an agent's app starts in the window the agent knows: only a change is a step.
-      let news = into == Which::Lesson || ctx.title.as_ref().is_some_and(|t| *t != now);
+      // What the person does in an agent's app starts in the window the agent knows: only a change is a step. A
+      // demonstration and a request say where they began.
+      let news = into != Which::Takeover || ctx.title.as_ref().is_some_and(|t| *t != now);
       ctx.title = Some(now.clone());
       if news {
         self.record(key, into, |r| r.window(&now, ms));
@@ -605,8 +652,15 @@ mod mac {
     /// And a password field with the keyboard in it: macOS shows a watcher no key typed there, so that the keyboard
     /// was there is all that says a secret was typed.
     fn flush(&mut self, key: &str, ms: u64) {
+      let Some(into) = self.ctxs.get(key).map(|c| c.into) else { return };
+      // Where nothing typed is kept, the fields are not asked what they hold either.
+      if self.keeps(key, into) != Keeps::All {
+        if let Some(ctx) = self.ctxs.get_mut(key) {
+          ctx.typing = None;
+        }
+        return;
+      }
       let Some(ctx) = self.ctxs.get_mut(key) else { return };
-      let into = ctx.into;
       let typing = ctx.typing.take();
       let focused = ctx.app.element("AXFocusedUIElement").filter(|f| tree::secure(&f.role(), &f.subrole()));
       let secret = match focused {
@@ -745,7 +799,7 @@ mod mac {
       if let Some(el) = el.filter(|e| e.pid() == Some(press.pid)) {
         Self::look(&el, &mut seen);
       }
-      match rule(&seen) {
+      match kept(rule(&seen), self.keeps(&press.app, into)) {
         Action::Drag { to } => self.record(&press.app, into, |r| r.drag(press.target, to, press.ms)),
         other => self.apply(&press.app, into, other, unix_ms()),
       }
@@ -817,7 +871,7 @@ mod mac {
           }
         }
       }
-      let action = rule(&seen);
+      let action = kept(rule(&seen), self.keeps(&key, into));
       if let (Action::Text { secure, .. }, Some(ctx)) = (&action, self.ctxs.get_mut(&key)) {
         ctx.typing = if *secure { None } else { focus };
       }
@@ -922,6 +976,39 @@ mod tests {
     // Return there is still Return, and a click into the field is a click.
     assert_eq!(rule(&Seen { secure_input: true, ..Seen { role: "password field".into(), name: "Password".into(), secure: true, ..key("enter", "") } }), Action::Key { keys: "enter".into(), target: Some(password.clone()) });
     assert_eq!(rule(&Seen { role: "password field".into(), name: "Password".into(), secure: true, ..press() }), Action::Click { target: password, right: false });
+  }
+
+  #[test]
+  fn an_app_of_the_five_kinds_keeps_clicks_and_no_typing() {
+    let line = Target::new("text area", "shell");
+    let click = Action::Click { target: line.clone(), right: false };
+    let menu = Action::Menu { path: path(&["Shell", "New Tab"]), keys: Some("cmd+t".into()) };
+    let file = Action::File { panel: Panel::Open, name: Some("notes.txt".into()) };
+    let typed = [
+      Action::Text { chars: "hunter2".into(), target: line.clone(), secure: false },
+      Action::Text { chars: String::new(), target: line.clone(), secure: true },
+      Action::Key { keys: "enter".into(), target: Some(line.clone()) },
+      Action::Key { keys: "ctrl+c".into(), target: None },
+      Action::Scroll,
+      Action::Drag { to: Some(line.clone()) },
+    ];
+    for a in [&click, &menu, &file] {
+      assert_eq!(kept(a.clone(), Keeps::Clicks), *a);
+      assert_eq!(kept(a.clone(), Keeps::All), *a);
+      // A closed app, or a request that names none: nothing at all.
+      assert_eq!(kept(a.clone(), Keeps::Nothing), Action::Nothing);
+    }
+    for a in typed {
+      assert_eq!(kept(a.clone(), Keeps::Clicks), Action::Nothing, "{a:?}");
+      assert_eq!(kept(a.clone(), Keeps::Nothing), Action::Nothing, "{a:?}");
+      assert_eq!(kept(a.clone(), Keeps::All), a);
+    }
+    // What a key typed into a terminal becomes, from the tap to the step: nothing.
+    let typed = Seen { role: "text area".into(), name: "shell".into(), ..key("h", "h") };
+    assert_eq!(rule(&typed), Action::Text { chars: "h".into(), target: line, secure: false });
+    assert_eq!(kept(rule(&typed), Keeps::Clicks), Action::Nothing);
+    assert_eq!(kept(rule(&Seen { role: "text area".into(), ..key("enter", "\r") }), Keeps::Clicks), Action::Nothing);
+    assert_eq!(kept(rule(&press()), Keeps::Clicks), Action::Click { target: Target::new("button", "Save"), right: false });
   }
 
   #[test]

@@ -643,12 +643,13 @@ export class PluginHost {
       return {};
     });
 
-    peer.handle("vault.get", (p: { ref: string; domain?: string; reason?: string }) => {
+    // domain: the site a login is typed into; app: the Mac app (its bundle id). The vault checks either against the item.
+    peer.handle("vault.get", (p: { ref: string; domain?: string; app?: string; reason?: string }) => {
       const itemId = p.ref.replace(/^vault:\/\//, "");
       const meta = this.d.vault.getMeta(itemId);
       const allowed = [...rec.granted.vault, ...rec.extraVault].some((g) => g === itemId || g === "*" || (meta && g === `${meta.type}:*`));
       if (!allowed) deny(`vault item ${itemId} not in permissions.vault`);
-      return this.d.vault.access(p.ref, { actor: `plugin:${id}`, pluginId: id, domain: p.domain });
+      return this.d.vault.access(p.ref, { actor: `plugin:${id}`, pluginId: id, domain: p.domain, ...(p.app !== undefined ? { app: String(p.app) } : {}) });
     });
 
     // A secret the plugin made itself (the session key of an account it signed in to) goes into the vault, not into

@@ -15,7 +15,10 @@ export function BrainPicker({ agent }: { agent: AgentDef }) {
   useEffect(() => {
     if (!open) return;
     const close = (e: MouseEvent | KeyboardEvent) => {
-      if (e instanceof KeyboardEvent ? e.key === "Escape" : !box.current?.contains(e.target as Node)) setOpen(false);
+      if (e instanceof KeyboardEvent ? e.key !== "Escape" : box.current?.contains(e.target as Node)) return;
+      // The key is taken: what is open under the menu (the panel beside the chat) stays.
+      if (e instanceof KeyboardEvent) e.preventDefault();
+      setOpen(false);
     };
     document.addEventListener("mousedown", close);
     document.addEventListener("keydown", close);

@@ -32,7 +32,8 @@ pub struct Spec {
   /// The hub's ports (web UI, console, egress proxy), checked before each start.
   pub ports: Vec<u16>,
   pub restart_delay: Duration,
-  /// Lines on the child's stdout that start with this prefix go to the function (the rest of the line), not the log.
+  /// Lines on the child's stdout that start with this prefix are for the app: they go to the function (the rest of
+  /// the line: a word that says what it is, then its JSON) and never to the log, whatever the word.
   pub notices: Option<(&'static str, fn(&str))>,
 }
 
@@ -333,11 +334,12 @@ mod tests {
 
   #[test]
   fn lines_for_the_app_skip_the_log() {
-    let out = "starting\n\u{1e}note {\"id\":1}\nlistening\n\u{1e}note {\"id\":2}";
+    // Every kind the hub writes (push.ts), one the app does not know yet, and a last line without its line break.
+    let out = "starting\n\u{1e}piomio-notify {\"id\":1}\nlistening\n\u{1e}piomio-clear {\"ids\":[\"a:1\"]}\r\n\u{1e}piomio-later {}\nplain piomio-notify {}\n\u{1e}piomio-badge {\"count\":2}";
     let mut log = Vec::new();
-    split_stdout(out.as_bytes(), &mut log, ("\u{1e}note ", |l| SEEN.lock().unwrap().push(l.to_string())));
-    assert_eq!(String::from_utf8(log).unwrap(), "starting\nlistening\n");
-    assert_eq!(*SEEN.lock().unwrap(), vec!["{\"id\":1}", "{\"id\":2}"]);
+    split_stdout(out.as_bytes(), &mut log, (crate::notify::PREFIX, |l| SEEN.lock().unwrap().push(l.to_string())));
+    assert_eq!(String::from_utf8(log).unwrap(), "starting\nlistening\nplain piomio-notify {}\n");
+    assert_eq!(*SEEN.lock().unwrap(), vec!["notify {\"id\":1}", "clear {\"ids\":[\"a:1\"]}", "later {}", "badge {\"count\":2}"]);
   }
 
   fn recorder() -> (Supervisor, Arc<Mutex<Vec<Status>>>) {

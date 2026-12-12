@@ -24,15 +24,21 @@ export async function jumpToMessage(conversationId: string, messageId: string): 
       }
     }
     await frame();
-    const el = document.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(messageId)}"]`);
-    if (!el) return false;
-    el.scrollIntoView({ behavior: "instant", block: "center" });
-    el.classList.remove("reply-flash");
-    void el.offsetWidth;
-    el.classList.add("reply-flash");
+    if (!flash(messageId)) return false;
     await frame();
     return true;
   } finally {
     messageJumps.emit({ conversationId, active: false });
   }
+}
+
+/** The message's row brought to the middle of the view and lit once; false when it is not on the page. */
+function flash(messageId: string): boolean {
+  const el = document.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(messageId)}"]`);
+  if (!el) return false;
+  el.scrollIntoView({ behavior: "instant", block: "center" });
+  el.classList.remove("reply-flash");
+  void el.offsetWidth;
+  el.classList.add("reply-flash");
+  return true;
 }

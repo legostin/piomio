@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
+  AppWindow,
   Bot,
   ChevronDown,
   Download,
@@ -17,6 +18,7 @@ import {
   Trash2,
   UserRound,
   Wrench,
+  X,
 } from "lucide-react";
 import { api, errorText } from "../api.ts";
 import type { PluginInfo, VaultItem, VaultItemMeta, VaultItemType, VaultScope, VaultView } from "../types.ts";
@@ -560,6 +562,7 @@ function ItemRow({ item, unlocked, onEdit, onChanged }: { item: VaultItemMeta; u
 function ScopeSummary({ scope }: { scope: VaultScope }) {
   const parts: Array<{ icon: ReactNode; label: string; values: string[] }> = [
     { icon: <Globe className="size-3" />, label: t("vault.scope.domains"), values: scope.domains },
+    { icon: <AppWindow className="size-3" />, label: t("vault.scope.apps"), values: scope.apps ?? [] },
     { icon: <Puzzle className="size-3" />, label: t("vault.scope.plugins"), values: scope.plugins },
     { icon: <Bot className="size-3" />, label: t("vault.scope.agents"), values: scope.agents },
     { icon: <Wrench className="size-3" />, label: t("vault.scope.tools"), values: scope.tools },
@@ -637,7 +640,7 @@ function ItemEditor({ state, existingIds, onClose, onSaved }: { state: EditorSta
   }, []);
 
   const save = async () => {
-    const r = buildPayload(draft, { editing, existingIds });
+    const r = buildPayload(draft, { editing, existingIds, ...(state.mode === "edit" ? { storedApps: state.meta.scope.apps ?? [] } : {}) });
     if (!r.ok) {
       setError(r.error);
       return;
@@ -779,6 +782,7 @@ function ItemEditor({ state, existingIds, onClose, onSaved }: { state: EditorSta
 function scopeLine(s: VaultScope): string {
   const parts: string[] = [];
   if (s.domains.length) parts.push(t("vault.scopeLine.domains", { n: s.domains.length }));
+  if (s.apps.length) parts.push(t("vault.scopeLine.apps", { n: s.apps.length }));
   if (s.plugins.length) parts.push(t("vault.scopeLine.plugins", { list: s.plugins.join(", ") }));
   if (s.agents.length) parts.push(t("vault.scopeLine.agents", { n: s.agents.length }));
   if (s.tools.length) parts.push(t("vault.scopeLine.tools", { n: s.tools.length }));
@@ -883,6 +887,20 @@ function ScopeEditor({ scope, type, onChange }: { scope: VaultScope; type: Vault
       {type === "login" && (
         <Field label={t("vault.scopeEditor.domains")} hint={t("vault.scopeEditor.domains.hint")}>
           <ChipsInput value={scope.domains} onChange={(domains) => set({ domains })} placeholder="github.com" />
+        </Field>
+      )}
+      {type === "login" && scope.apps.length > 0 && (
+        <Field label={t("vault.scopeEditor.apps")} hint={t("vault.scopeEditor.apps.hint")}>
+          <div className="flex min-h-10 flex-wrap items-center gap-1.5 rounded-lg border border-line-strong bg-surface px-2 py-1.5">
+            {scope.apps.map((app) => (
+              <span key={app} className="inline-flex max-w-full items-center gap-1 rounded-md bg-inset py-0.5 pr-1 pl-2 font-mono text-[13px] text-fg ring-1 ring-line">
+                <span className="truncate">{app}</span>
+                <button type="button" className="rounded p-0.5 text-faint hover:text-danger" aria-label={t("common.removeItem", { value: app })} onClick={() => set({ apps: scope.apps.filter((x) => x !== app) })}>
+                  <X className="size-3" />
+                </button>
+              </span>
+            ))}
+          </div>
         </Field>
       )}
       <Field

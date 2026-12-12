@@ -13,10 +13,10 @@
 // The one exception is profile_update at the end: every agent may change its own profile when the user asks.
 
 import { isAbsolute, join, relative, resolve } from "node:path";
-import type { AgentDef, AgentDraft, AgentFolder, IntegrationView, JsonSchema, Locale, MachineSettings, SpeechStatus, SpendPeriod, ToolCallContext, ToolDescriptor, ToolResult } from "@piomio/shared";
-import { AVATAR_COLORS, AVATAR_SHAPES, connectionToolPrefix, defaultAvatar, exactStarters, expandBrains, formatBrainRef, KEY_PROVIDERS, keyProvider, onMachines, parseAvatar, parseBrainRef, parseThinking, SPEND_PERIODS, STARTER_MAX_LENGTH, STARTERS_MAX } from "@piomio/shared";
+import type { AgentDef, AgentDraft, AgentFolder, ComputerApp, IntegrationView, JsonSchema, Locale, MachineSettings, SpeechStatus, SpendPeriod, ToolCallContext, ToolDescriptor, ToolResult } from "@piomio/shared";
+import { AVATAR_COLORS, AVATAR_SHAPES, connectionToolPrefix, defaultAvatar, exactStarters, expandBrains, formatBrainRef, KEY_PROVIDERS, keyProvider, onMachines, parseAvatar, parseBrainRef, parseThinking, SPEND_PERIODS, STARTER_MAX_LENGTH, STARTERS_MAX, UNRESTRICTED_PROFILE } from "@piomio/shared";
 import { normalizeSettings, SetupError } from "../machine-setup.ts";
-import { siteDomain } from "../secrets.ts";
+import { siteDomain, withApp } from "../secrets.ts";
 import type { Hub } from "../app.ts";
 import { agentFromMarkdown, agentName, localizedAgent, patchAgent } from "../agents.ts";
 import { draftPatch } from "../agent-drafts.ts";
@@ -24,7 +24,7 @@ import { folderFor, folderLine, readOnly } from "../agent-folders.ts";
 import { hubLocale, t, tFor } from "../i18n.ts";
 import { listIntegrations } from "../integrations.ts";
 import type { InstallPreview } from "../plugins/host.ts";
-import { ruleMatches } from "../policy/engine.ts";
+import { NO_RULE_TOOLS, ruleMatches } from "../policy/engine.ts";
 import { hubName, inviteUrl, machineHubUrl } from "../pairing.ts";
 import { replicaVersionNote, UpdateError } from "../self-update.ts";
 import { isSetupStep, SETUP_STEPS } from "../setup.ts";
@@ -75,16 +75,26 @@ function isHubComputer(hub: Hub, name: string): boolean {
 /** Tools that only put a card in front of the user, who then decides: fine even after outside content was read. */
 const CARDS = new Set(["network_request", "secret_request", "plugin_setup", "agent_draft", "brain_login", "connect_device", "integration_connect"]);
 /** Tools that ask the person on a card of their own (what it installs, what it allows): no second card in front of it. */
-const OWN_CARD = new Set(["plugin_install", "permission_always", "skill_save", "agent_delete", "machine_commands", "agent_folder_add", "brain_connection_set"]);
+const OWN_CARD = new Set(["plugin_install", "permission_always", "skill_save", "agent_delete", "machine_commands", "agent_folder_add", "agent_access", "brain_connection_set", "secret_app"]);
 /** A change that only records the person's own no and gives the agent nothing: it runs after outside content too, with no card. */
 const NO_GUARD = new Set(["habit_dismiss"]);
 /**
  * The same by their full names: auto mode never decides for them (policy/auto.ts), the person always does.
  * group-tools.ts's group_delete, streams/tools.ts's stream_delete and feed-tools.ts's feed_delete too, and what gives
  * another machine all the hub holds: a replica's invite and the vault's key for a replica (their card is the gateway's
- * ordinary one).
+ * ordinary one). So is hub_secret_app's (a login let into an app) and the computer plugin's computer_access.
  */
-export const OWN_CARD_TOOLS: ReadonlySet<string> = new Set([...[...OWN_CARD].map((n) => HUB_TOOL_PREFIX + n), "group_delete", "stream_delete", "feed_delete", ...PROJECT_CARD_TOOLS, HUB_TOOL_PREFIX + "cluster_invite", HUB_TOOL_PREFIX + "replica_unlock"]);
+export const OWN_CARD_TOOLS: ReadonlySet<string> = new Set([
+  ...[...OWN_CARD].map((n) => HUB_TOOL_PREFIX + n),
+  "group_delete",
+  "stream_delete",
+  "feed_delete",
+  ...PROJECT_CARD_TOOLS,
+  HUB_TOOL_PREFIX + "cluster_invite",
+  HUB_TOOL_PREFIX + "replica_unlock",
+  // The computer plugin's: opening a kind of app (the person's own browser, terminals) to agents on a Mac.
+  "computer_access",
+]);
 /** Hub tools every agent sees (ToolGateway.visible): saving what the person taught is for whoever they showed it to. */
 export const HUB_TOOLS_FOR_EVERY_AGENT = [
   "hub_skill_save",
@@ -95,11 +105,15 @@ export const HUB_TOOLS_FOR_EVERY_AGENT = [
   "hub_network_request",
   // A key or token its work needs: any agent asks the person itself, on the card that puts it straight into the vault.
   "hub_secret_request",
+  // A login the person already keeps, for the app an agent works in: the person says yes on a card each time.
+  "hub_secret_app",
   // What an agent can reach and whether it works: every agent asks about its own (and may answer about another's).
   "hub_access",
   // Where the person keeps their projects is said to the agent that works on them.
   "hub_agent_folder_add",
   "hub_agent_folder_remove",
+  // How much it asks first is said to the agent itself; freeing it of limits waits for the person's tap.
+  "hub_agent_access",
 ];
 
 /** The person said "always" (or "don't ask") in their own words. */
@@ -221,6 +235,40 @@ export function registerHubTools(hub: Hub): void {
     );
   };
   const obj = (properties: Record<string, JsonSchema>, required: string[] = []): JsonSchema => ({ type: "object", properties, ...(required.length ? { required } : {}) });
+
+  /**
+   * The app of a Mac a login may be typed into, as that Mac names it (its bundle id and name come from its own list,
+   * never from the agent), or why not, in words for the agent. Never an app closed to agents or one of the five
+   * kinds behind a switch (browsers, code editors, System Settings, terminals, other assistants), open or not.
+   */
+  const loginApp = async (machine: unknown, named: unknown, ctx: ToolCallContext): Promise<{ id: string; name: string } | { refused: string }> => {
+    const want = String(named ?? "").trim();
+    const where = String(machine ?? "").trim();
+    if (!want) return { refused: "Pass the app: its bundle id or name, as computer_apps shows it." };
+    if (!where) return { refused: "Pass machine: the Mac the app is on (computer_apps names the computers)." };
+    let apps: ComputerApp[];
+    try {
+      apps = (await hub.computerUse.call<{ apps: ComputerApp[] }>({ machine: where, method: "apps.list", params: { installed: true }, agentId: ctx.agentId, sessionId: ctx.sessionId })).apps ?? [];
+    } catch (e: any) {
+      return { refused: `Could not ask that Mac for its apps: ${String(e?.message ?? e).replace(/\.$/, "")}.` };
+    }
+    const low = want.toLowerCase();
+    const byId = apps.find((a) => a.id.toLowerCase() === low);
+    const byName = apps.filter((a) => a.name.toLowerCase() === low);
+    // The person's card names the app as it was passed: a name two apps share would not say which gets the login.
+    if (!byId && byName.length > 1) return { refused: `That Mac has ${byName.length} apps named "${want}" (${byName.map((a) => a.id).join(", ")}): pass the bundle id of the one you mean.` };
+    const app = byId ?? byName[0];
+    if (!app || !app.id) return { refused: `That Mac has no app "${want}": pass its bundle id or name as computer_apps shows it.` };
+    if (app.closed) return { refused: `${app.name} is closed to agents (${app.closed}): no login is typed there.` };
+    if (app.kind || app.readOnly) {
+      return {
+        refused:
+          `${app.name} is ${app.kind ? `one of the apps behind a switch (${app.kind})` : "an app agents only look at"}: no login is typed there. ` +
+          "A website's login is typed by browser_fill_secret in the agents' browser; anything else the person types themselves (computer_ask_person).",
+      };
+    }
+    return { id: app.id, name: app.name };
+  };
 
   reg({
     name: "network_request", effect: "read",
@@ -615,6 +663,90 @@ export function registerHubTools(hub: Hub): void {
       return text("The person declined: the folder stays closed. Ask what they want instead, if anything.", true);
     },
     (i) => folderCard(hub.agents.get(String(i.agent ?? "")), i),
+  );
+
+  // ---------- how much an agent asks first (AgentDef.policyProfile) ----------
+
+  /** The access modes, from the most asked to the least: a step down the list widens what the agent does unasked. */
+  const ACCESS_MODES = ["strict", "default", UNRESTRICTED_PROFILE] as const;
+  /** An agent's mode as the list names it: a profile of another name (from its file) reads as "default". */
+  const accessMode = (a: AgentDef): (typeof ACCESS_MODES)[number] => (ACCESS_MODES as readonly string[]).includes(a.policyProfile) ? (a.policyProfile as (typeof ACCESS_MODES)[number]) : "default";
+  const accessCard = (a: AgentDef, mode: string): string =>
+    tFor(hubLocale())(mode === UNRESTRICTED_PROFILE ? "agents.accessUnrestricted" : "agents.accessDefault", { agent: agentName(a, hubLocale()) });
+
+  reg(
+    {
+      name: "agent_access",
+      effect: "local-write",
+      description:
+        "Change how much an agent asks before it acts, when the person asks for it. " +
+        '"strict": every change it makes asks first. "default": changes outside the hub ask, the rest goes ahead; its brains stay in their sandbox. ' +
+        `"${UNRESTRICTED_PROFILE}": nothing limits it, like a CLI's --dangerously-skip-permissions: no approval cards, no sandbox or network filter for its brains on the hub's computers (a paired computer's own policy still decides there); the person's own "never" rules, its initiative and the cards only the person answers (plugins, folders, deleting agents) still stand. ` +
+        "A mode that lets it do more unasked waits for the person's yes on a card; one that asks more takes effect at once. Turning the limits back stops what the agent runs without them. " +
+        "Never offer unrestricted on your own: only when the person asks for it. The default agent may pass agent to change a teammate.",
+      inputSchema: obj(
+        {
+          mode: { type: "string", enum: [...ACCESS_MODES], description: `strict, default or ${UNRESTRICTED_PROFILE}` },
+          agent: { type: "string", description: "Another agent's id (only the default agent); omit for yourself" },
+        },
+        ["mode"],
+      ),
+    },
+    async (i, ctx) => {
+      const agent = folderAgent(i, ctx);
+      if (typeof agent === "string") return text(agent.replace("folders", "access"), true);
+      const mode = String(i.mode ?? "");
+      if (!(ACCESS_MODES as readonly string[]).includes(mode)) return text(`mode is one of ${ACCESS_MODES.join(", ")}.`, true);
+      const was = accessMode(agent);
+      const name = agentName(agent, hubLocale());
+      if (was === mode && agent.policyProfile === mode) return text(`${name} is already ${mode}.`);
+      const save = (via: string): ToolResult => {
+        const now = hub.agents.get(agent.id);
+        if (!now) return text(`No agent ${agent.id}.`, true);
+        hub.saveAgent({ ...now, policyProfile: mode }, `agent:${ctx.agentId}`);
+        hub.audit.append(`agent:${ctx.agentId}`, "agent.access", agent.id, { mode, was, via });
+        const does = mode === UNRESTRICTED_PROFILE
+          ? "nothing limits it from its next turn: no cards, no sandbox on the hub's computers"
+          : mode === "strict" ? "every change it makes asks first" : "changes outside the hub ask; its brains stay in their sandbox";
+        return text(`${name} is ${mode} now: ${does}. Tell the person in a sentence.`);
+      };
+      // Asking more needs nobody's yes.
+      if (ACCESS_MODES.indexOf(mode as (typeof ACCESS_MODES)[number]) < ACCESS_MODES.indexOf(was)) return save("narrowed");
+      if (ctx.approved) return save("approved on its card");
+      const approval = hub.approvals.create({
+        sessionId: ctx.sessionId,
+        conversationId: ctx.conversationId,
+        taskId: ctx.taskId,
+        agentId: ctx.agentId,
+        tool: HUB_TOOL_PREFIX + "agent_access",
+        input: i,
+        summary: accessCard(agent, mode),
+        effect: "external",
+        tainted: ctx.tainted,
+      });
+      const outcome = await hub.approvals.wait(approval.id, hub.settings.get().approvalInlineWaitSec * 1000);
+      if (outcome === "approved") {
+        let r: ToolResult;
+        try {
+          r = save("approved on its card");
+        } catch (e: any) {
+          r = text(e?.message ?? String(e), true);
+        }
+        hub.approvals.markExecuted(approval.id, r);
+        return r;
+      }
+      if (outcome === "timeout") {
+        return text(
+          `The card waits for the person's tap (approvalId=${approval.id}): the mode changes only after it. Do not call again; end your turn ` +
+            "with a sentence that the card is there. When they tap, the hub changes it and tells you.",
+        );
+      }
+      return text(`The person declined: ${name} stays ${was}.`, true);
+    },
+    (i) => {
+      const a = hub.agents.get(String(i.agent ?? ""));
+      return a ? accessCard(a, String(i.mode ?? "")) : String(i.mode ?? "");
+    },
   );
 
   reg(
@@ -1167,22 +1299,15 @@ export function registerHubTools(hub: Hub): void {
       effect: "external",
       approvalSummary: "%machines.commandsOnApproval%",
       description:
-        "Turn commands on or off on one of the person's connected computers (its own policy decides; the person says yes on a card), or on the hub's own computer (\"local\"), where it lets the person open shell tabs in the Projects tab. " +
+        "Turn commands on or off on one of the person's connected computers (its own policy decides; the person says yes on a card). " +
         "With commands on, the agents' brains there run commands (Claude Code's Bash, Kimi's, machine_exec) and auto mode checks each one as it does on this hub; " +
         "a task there that cannot run something it needs (Blender, a build) is the usual reason. Turning them off needs the card too.",
       inputSchema: obj({ machine: { type: "string", description: "Machine id or name" }, on: { type: "boolean", description: "true: allow commands; false: forbid them" } }, ["machine", "on"]),
     },
     async (i) => {
-      const asked = String(i.machine ?? "").trim();
-      const on = i.on !== false;
-      // The hub's own computer: its shell tabs (terminals.ts) follow the hubCommands setting.
-      const found = hub.machines.find(asked);
-      if (isHubComputer(hub, asked) || (found && hub.machines.canonical(found.id) === hub.here())) {
-        hub.updateSettings({ hubCommands: on }, "agent");
-        return text(`Commands on ${hub.machines.localName()} (the hub's own computer) are ${on ? "on: the person may open shell tabs there" : "off"}. Agents there run commands as before, each checked by auto mode.`);
-      }
-      const m = found;
+      const m = hub.machines.find(String(i.machine ?? ""));
       if (!m) return text(`No machine ${i.machine}. See machine_list.`, true);
+      const on = i.on !== false;
       const r = await hub.machines.setCommands(m.id, on);
       if ("commands" in r) return text(`Commands on ${m.name} are ${r.commands ? "on: tasks there may run them now, each checked by auto mode" : "off"}.`);
       const why = {
@@ -1193,8 +1318,7 @@ export function registerHubTools(hub: Hub): void {
       return text(why, true);
     },
     (i) => {
-      const asked = String(i.machine ?? "");
-      const name = isHubComputer(hub, asked) ? hub.machines.localName() : (hub.machines.find(asked)?.name ?? asked);
+      const name = hub.machines.find(String(i.machine ?? ""))?.name ?? String(i.machine ?? "");
       return tFor(hubLocale())(i.on === false ? "machines.commandsOffApproval" : "machines.commandsOnApproval", { machine: name });
     },
   );
@@ -1411,11 +1535,13 @@ export function registerHubTools(hub: Hub): void {
         "Ask the user for a secret (API key, token, password) with a secure input card in this chat. The value goes straight into the vault; " +
         "you only ever get vault://<vault>. Use it whenever something needs a secret: never ask the user to paste secrets as a message or to open another app for it. " +
         "To sign in to a website, ask for its login: pass login { domain, username? }; the card takes the username and the password, keeps them for that site only, " +
-        "and browser_fill_secret types them there. A command that needs the secret takes it by reference (vault_exec). For a plugin's own secrets prefer hub_plugin_setup " +
+        "and browser_fill_secret types them there. To sign in to an app on a Mac, pass login { app, machine, username? } (the app's bundle id or name and its Mac, as computer_apps shows them): " +
+        "the login is kept for that app only and computer_fill_secret types it there; never for a browser, a code editor, System Settings, a terminal or another assistant's app. " +
+        "A command that needs the secret takes it by reference (vault_exec). For a plugin's own secrets prefer hub_plugin_setup " +
         "(plugin and setting are the default agent's to pass). Waits a little for the user; if they take longer you get a system note once it is saved.",
       inputSchema: obj(
         {
-          vault: { type: "string", description: "Vault item id to store it under, e.g. github_token (letters, digits, _ . -); for a login it defaults to login-<domain>" },
+          vault: { type: "string", description: "Vault item id to store it under, e.g. github_token (letters, digits, _ . -); for a login it defaults to login-<domain> or login-<the app's bundle id>" },
           title: { type: "string", description: "What it is, in the user's language, e.g. “GitHub token”" },
           hint: { type: "string", description: "One or two sentences in the user's language: why it is needed and where to get it (markdown)" },
           link: { type: "string", description: "Page where the user creates the secret, if any" },
@@ -1423,19 +1549,33 @@ export function registerHubTools(hub: Hub): void {
           setting: { type: "string", description: "That plugin's setting that should point at vault://<vault>" },
           login: {
             type: "object",
-            description: "A website's login instead of one value: the site's domain (e.g. x.com) and the username if you know it",
-            properties: { domain: { type: "string" }, username: { type: "string" } },
-            required: ["domain"],
+            description: "A login instead of one value: a website's (domain, e.g. x.com) or a Mac app's (app and machine). Exactly one of domain and app; the username if you know it",
+            properties: {
+              domain: { type: "string", description: "The website's domain" },
+              app: { type: "string", description: "The Mac app's bundle id or name (with machine)" },
+              machine: { type: "string", description: "The Mac that app is on: its id or name" },
+              username: { type: "string" },
+            },
           },
         },
         ["title"],
       ),
     },
     async (i, ctx) => {
-      const login = i.login && typeof i.login === "object" && i.login.domain ? { domain: String(i.login.domain), ...(i.login.username ? { username: String(i.login.username) } : {}) } : undefined;
-      const domain = login ? siteDomain(login.domain) : "";
-      if (login && !domain) return text(`"${login.domain}" is not a website's domain: pass one like x.com.`, true);
-      const vaultId = String(i.vault ?? "").trim() || (domain ? `login-${domain}` : "");
+      const asked = i.login && typeof i.login === "object" ? (i.login as { domain?: unknown; app?: unknown; machine?: unknown; username?: unknown }) : undefined;
+      const username = asked?.username ? { username: String(asked.username) } : {};
+      if (asked?.domain && asked.app) return text("A login is kept for a website or for an app: pass login.domain or login.app with login.machine, not both. Nobody was asked.", true);
+      let login: { domain?: string; app?: { id: string; name: string }; username?: string } | undefined;
+      if (asked?.app) {
+        const app = await loginApp(asked.machine, asked.app, ctx);
+        if ("refused" in app) return text(`${app.refused} Nobody was asked.`, true);
+        login = { app: { id: app.id, name: app.name }, ...username };
+      } else if (asked?.domain) {
+        const domain = siteDomain(String(asked.domain));
+        if (!domain) return text(`"${asked.domain}" is not a website's domain: pass one like x.com.`, true);
+        login = { domain, ...username };
+      }
+      const vaultId = String(i.vault ?? "").trim().replace(/^vault:\/\//, "") || (login?.domain ? `login-${login.domain}` : login?.app ? `login-${login.app.id}` : "");
       if (!vaultId) return text("Pass vault: the id to store the secret under.", true);
       // Pointing a plugin's setting at a secret changes the hub's setup: that stays with the default agent.
       if ((i.plugin || i.setting) && ctx.agentId !== hub.settings.get().defaultAgent) {
@@ -1455,7 +1595,13 @@ export function registerHubTools(hub: Hub): void {
       const locked = hub.vault.state() !== "unlocked";
       const r = await hub.secrets.wait(req.id, hub.settings.get().approvalInlineWaitSec * 1000);
       if (r.status === "saved") {
-        const how = r.login ? `; browser_fill_secret types its username and password on ${r.login.domain}` : r.pluginId ? `; plugin ${r.pluginId} uses it now` : "";
+        const how = r.login?.app
+          ? `; computer_fill_secret types its username and password into ${r.login.app.name} (${r.login.app.id}), and into no other app`
+          : r.login
+            ? `; browser_fill_secret types its username and password on ${r.login.domain}`
+            : r.pluginId
+              ? `; plugin ${r.pluginId} uses it now`
+              : "";
         return text(`Saved as vault://${r.vaultId}${how}. Refer to it by this reference; never ask for the value again.`);
       }
       if (r.status === "cancelled") return text("The user dismissed the request.");
@@ -1463,6 +1609,48 @@ export function registerHubTools(hub: Hub): void {
         `A secure input card for ${r.title} is shown in the chat${locked ? " (the vault is locked: the card asks the user to unlock it first)" : ""}. ` +
           "The user has not filled it in yet. Do not ask for the value in a message; tell the user briefly what to enter and where to get it. You will get a system note when it is saved.",
       );
+    },
+  );
+
+  reg(
+    {
+      name: "secret_app",
+      effect: "external",
+      approvalSummary: "%secrets.allowApp%",
+      description:
+        "Ask the person to let a login they already keep in the vault (a website's, say) be typed into an app on a Mac: the service's own app. " +
+        "They answer on a card, each time: no rule and no \"always\" answers for them. After their yes computer_fill_secret types that login into that app, and only there. " +
+        "Never for a browser (browser_fill_secret signs in to sites), a code editor, System Settings, a terminal or another assistant's app. " +
+        "You never see the value. When the person keeps no such login yet, ask for one with hub_secret_request { login: { app, machine } }.",
+      inputSchema: obj(
+        {
+          vault: { type: "string", description: "The login's vault item id or vault:// reference (vault_list)" },
+          app: { type: "string", description: "The Mac app's bundle id or name, as computer_apps shows it" },
+          machine: { type: "string", description: "The Mac that app is on: its id or name" },
+        },
+        ["vault", "app", "machine"],
+      ),
+    },
+    async (i, ctx) => {
+      // Only the person's yes on this very card brings a call here (the gateway asks for every external call; no rule
+      // and no reviewer answers for this tool). Anything else is refused.
+      if (!ctx.approved || ctx.reviewed) return text("Refused: only the person's yes on this call's card lets a login into an app.", true);
+      const id = String(i.vault ?? "").trim().replace(/^vault:\/\//, "");
+      const meta = hub.vault.getMeta(id);
+      if (!meta) return text(`The vault holds no item ${id}. See vault_list; for a new login ask with hub_secret_request { login: { app, machine } }.`, true);
+      if (meta.type !== "login") return text(`vault://${id} is not a login (a username and a password): only a login is typed into an app. Nothing was changed.`, true);
+      const app = await loginApp(i.machine, i.app, ctx);
+      if ("refused" in app) return text(`${app.refused} Nothing was changed.`, true);
+      const plugins = meta.scope.plugins.includes("computer") || meta.scope.plugins.includes("*") ? meta.scope.plugins : [...meta.scope.plugins, "computer"];
+      hub.vault.updateScope(id, { apps: withApp(meta.scope.apps, app.id), plugins });
+      hub.audit.append("user", "vault.scope", id, { via: "chat", app: app.id, agentId: ctx.agentId });
+      return text(`The person allowed it: computer_fill_secret now types vault://${id} into ${app.name} (${app.id}). You never see the value.`);
+    },
+    (i) => {
+      const id = String(i.vault ?? "").trim().replace(/^vault:\/\//, "");
+      // The app and the Mac as the agent wrote them: the app is looked up on that Mac only after the yes, and a name
+      // two apps there share is refused then, so what the card names is one app.
+      return tFor(hubLocale())("secrets.allowApp", { item: hub.vault.getMeta(id)?.name ?? id, app: String(i.app ?? "").trim(), machine: String(i.machine ?? "").trim() });
     },
   );
 
@@ -1562,7 +1750,14 @@ export function registerHubTools(hub: Hub): void {
       const all = hub.tools.list();
       const exact = all.find((d) => d.name.toLowerCase() === want);
       const prefix = sanitizeToolName(want).replace(/_+$/, "");
-      const family = exact ? [exact] : all.filter((d) => d.name.toLowerCase().startsWith(`${prefix}_`) || d.owner === `mcp:${want}` || d.owner === want);
+      // What no rule answers for is asked about each time: never allowed by name, and left out of a whole plugin's rule.
+      if (NO_RULE_TOOLS.has(want) || (exact && NO_RULE_TOOLS.has(exact.name))) {
+        return text(`${exact?.name ?? want} is never allowed for good: the person answers its card each time, and no rule answers for them. Nothing was allowed and nobody was asked.`, true);
+      }
+      const named = exact ? [exact] : all.filter((d) => d.name.toLowerCase().startsWith(`${prefix}_`) || d.owner === `mcp:${want}` || d.owner === want);
+      const asking = named.filter((d) => NO_RULE_TOOLS.has(d.name)).map((d) => d.name);
+      const family = named.filter((d) => !NO_RULE_TOOLS.has(d.name));
+      if (!family.length && asking.length) return text(`${asking.join(", ")}: never allowed for good, the person answers the card each time. Nothing was allowed and nobody was asked.`, true);
       if (!family.length) return text(`No tool or integration "${i.tool}" is here. See your tool list for the names.`, true);
       if (family.some((d) => d.owner === "core" || d.name.startsWith(HUB_TOOL_PREFIX) || d.name === NATIVE_PERMISSION_TOOL)) {
         return text("The hub's own tools and the CLI's commands are not allowed this way: their cards keep an \"Always allow\" button of their own.", true);
@@ -1578,7 +1773,8 @@ export function registerHubTools(hub: Hub): void {
       const make = (via: string) => {
         hub.rules.create({ tool: pattern, ...(agentId ? { agentId } : {}), conditions: [], decision: "allow", note: via, createdVia: "chat" });
         hub.audit.append(`agent:${ctx.agentId}`, "rule.create", pattern, { via, agentId });
-        return text(`Allowed: ${pattern} runs without approval${who ? ` for ${who}` : " for every agent"} from now on. Tell the person in a sentence; they can take it back in the security log.`);
+        const still = asking.length ? ` ${asking.join(" and ")} still ask${asking.length > 1 ? "" : "s"} each time: no rule answers for ${asking.length > 1 ? "them" : "it"}.` : "";
+        return text(`Allowed: ${pattern} runs without approval${who ? ` for ${who}` : " for every agent"} from now on.${still} Tell the person in a sentence; they can take it back in the security log.`);
       };
       // The person's own recent words, not the model's: "always" and the name of what they allow.
       const since = Date.now() - 30 * 60_000;
@@ -1743,7 +1939,7 @@ export function registerHubTools(hub: Hub): void {
         if (/^browser_(?:submit|request_send|request_change)$/.test(a.tool)) return text(`Nothing was saved and nobody was asked: ${a.tool} is pre-approved as a click ({site, label}) or a request ({request}), not as a tool.`, true);
         // The rules of an app hold its id and the computer's: made from {app, label} and `apps`, never from a loose `where`.
         if (/^computer_(?:submit|app)$/.test(a.tool)) return text(`Nothing was saved and nobody was asked: ${a.tool} is pre-approved through apps and machine (working in the skill's apps) and a press there ({app, label}), not as a tool.`, true);
-        if (CODE_CLOSED.test(a.tool) || OWN_CARD_TOOLS.has(a.tool)) return text(`Nothing was saved and nobody was asked: ${a.tool} is never pre-approved: it stays a step the person sees.`, true);
+        if (CODE_CLOSED.test(a.tool) || OWN_CARD_TOOLS.has(a.tool) || NO_RULE_TOOLS.has(a.tool)) return text(`Nothing was saved and nobody was asked: ${a.tool} is never pre-approved: it stays a step the person sees.`, true);
         const props = (tool.inputSchema as { properties?: Record<string, unknown> } | undefined)?.properties;
         const unknown = props && Object.keys(props).length ? (a.where ?? []).map((c) => c.field).filter((f) => !(f.split(".")[0] in props)) : [];
         if (unknown.length) return text(`Nothing was saved and nobody was asked: ${a.tool} has no input field ${unknown.join(", ")} (it has ${Object.keys(props!).join(", ")}).`, true);

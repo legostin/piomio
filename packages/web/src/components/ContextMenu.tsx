@@ -10,6 +10,8 @@ import { cx } from "./ui";
 export interface MenuItem {
   id: string;
   label: string;
+  /** A muted line under the label: what the item does. */
+  hint?: string;
   icon?: ReactNode;
   /** Red: it destroys something. */
   danger?: boolean;
@@ -47,7 +49,11 @@ export function ContextMenu({ anchor, items, label, onClose }: { anchor: MenuAnc
     };
     const close = () => closeRef.current();
     // Escape also when the focus did not come in (Safari does not focus a clicked button).
-    const escape = (e: globalThis.KeyboardEvent) => e.key === "Escape" && close();
+    const escape = (e: globalThis.KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      close();
+    };
     document.addEventListener("pointerdown", outside);
     document.addEventListener("keydown", escape);
     window.addEventListener("scroll", outside, true);
@@ -111,8 +117,15 @@ export function ContextMenu({ anchor, items, label, onClose }: { anchor: MenuAnc
               item.danger ? "text-danger" : "text-fg",
             )}
           >
-            {item.icon && <span className={cx("flex size-4 shrink-0 items-center justify-center", item.danger ? "text-danger" : "text-muted")}>{item.icon}</span>}
-            <span className="min-w-0 flex-1 truncate">{item.label}</span>
+            {item.icon && <span className={cx("flex size-4 shrink-0 items-center justify-center", item.danger ? "text-danger" : "text-muted", item.hint && "self-start mt-0.5")}>{item.icon}</span>}
+            {item.hint ? (
+              <span className="min-w-0 flex-1">
+                <span className="block truncate">{item.label}</span>
+                <span className="block text-[11.5px] leading-snug whitespace-normal text-muted">{item.hint}</span>
+              </span>
+            ) : (
+              <span className="min-w-0 flex-1 truncate">{item.label}</span>
+            )}
           </button>
         </Fragment>
       ))}

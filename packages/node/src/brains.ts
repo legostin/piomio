@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import type { BrainConnection, BrainEvent, BrainSessionOptions, BrainTurn, MachineBrainId, MachineInfo, MachineModel, NodeSetup, ProbeResult } from "@piomio/shared";
 import { brainWire, cheapestModel, keyProvider, profileFrom } from "@piomio/shared";
 import type { BrainProviderImpl, BrainSessionImpl } from "@piomio/plugin-sdk";
-import { claudeInteractiveLaunch, codexChooser, createClaudeCodeProvider, createCodexProvider, createKimiProvider } from "@piomio/brains-cli";
+import { codexChooser, createClaudeCodeProvider, createCodexProvider, createKimiProvider } from "@piomio/brains-cli";
 import type { Policy, PolicyStore } from "./policy.ts";
 import { resolveAllowedPath, resolveWorkspace } from "./guard.ts";
 import { checkCommand } from "./exec.ts";
@@ -78,18 +78,6 @@ export function defaultBridgeCommand(): string[] {
   return [process.execPath, "--disable-warning=ExperimentalWarning", entry];
 }
 
-/** Command that runs piomio-hook (an interactive Claude Code's hooks): the checkout's, or this file's `hook` command in the single-file download. */
-export function defaultHookCommand(): string[] {
-  let entry: string | undefined;
-  try {
-    entry = fileURLToPath(new URL("./hook-bin.ts", import.meta.resolve("@piomio/mcp-bridge/hook")));
-  } catch {
-    entry = fileURLToPath(new URL("../../mcp-bridge/src/hook-bin.ts", import.meta.url));
-  }
-  if (!existsSync(entry)) return [process.execPath, fileURLToPath(import.meta.url), "hook"];
-  return [process.execPath, "--disable-warning=ExperimentalWarning", entry];
-}
-
 /** Hub-provided env is applied only for harmless keys: anything else could redirect credentials or inject code. */
 const SAFE_ENV = /^(TZ|LANG|LANGUAGE|LC_[A-Z]+)$/;
 
@@ -139,6 +127,11 @@ export interface BrainHostOptions {
    * (for a brain, or for every one) leaves the session to this computer's policy alone.
    */
   confine?: (workspace: string, brainId: string) => BrainSessionOptions["confine"];
+  /**
+   * The hub may run a session here with nothing limiting it (BrainSessionOptions.unrestricted): only the hub's own
+   * computer, a replica's own daemon (core own-node.ts). Unset: this computer's policy stands and the flag is dropped.
+   */
+  trustUnrestricted?: boolean;
 }
 
 /** The person's files reach this machine with the hub's file sync, every few seconds: wait for them a little. */
@@ -353,6 +346,8 @@ export class BrainHost {
     let model = safeArg(opts.model, "model");
     if (allowed.length && !allowed.some((m) => m.id === model)) model = cheapestModel(allowed)?.id;
     if (this.keyMode(brainId)) Object.assign(env, this.keyEnv(brainId, opts.sessionId, model));
+    // Nothing limiting the session is the hub's to say only on a computer that trusts it with that.
+    const free = !!this.o.trustUnrestricted && opts.unrestricted === true;
     const local: BrainSessionOptions = {
       ...opts,
       model,
@@ -373,47 +368,15 @@ export class BrainHost {
       connections: this.connectionsAllowed(brainId) && Array.isArray(opts.connections) ? opts.connections.filter((n) => typeof n === "string" && n.length <= 200).slice(0, 100) : undefined,
       env,
       // This computer's own sandbox for the session, when the daemon keeps one (a hub replica's own daemon).
-      ...(this.o.confine ? { confine: this.o.confine(workspace, brainId) } : {}),
+      ...(this.o.confine && !free ? { confine: this.o.confine(workspace, brainId) } : {}),
+      // Elsewhere this computer's policy decides, whatever the hub asked for.
+      unrestricted: free || undefined,
     };
     const old = this.sessions.get(opts.sessionId);
     if (old) await Promise.resolve(old.session.close()).catch(() => {});
     const session = await provider.createSession(local);
     this.sessions.set(opts.sessionId, { brainId, session, workspace, owner });
     return { workspace };
-  }
-
-  /**
-   * A project task's Claude Code in a terminal (pty.openAgent): what `create` gives a headless session (the
-   * workspace under this computer's root, its own MCP bridge, safe arguments, this computer's sandbox), plus the
-   * hub's hooks. Returns the command line the terminal starts.
-   */
-  interactiveLaunch(l: Record<string, any>, hubUrl?: string): { argv: string[]; env: Record<string, string>; cwd: string } {
-    this.provider("claude-code");
-    if (typeof l?.sessionId !== "string" || !/^[\w-]{1,80}$/.test(l.sessionId)) throw new Error("sessionId is required");
-    const policy = this.o.policy.get();
-    const workspace = resolveWorkspace(l.workspace, policy.workspacesRoot);
-    const env: Record<string, string> = {};
-    for (const [k, v] of Object.entries(l.env ?? {})) if (SAFE_ENV.test(k) && typeof v === "string") env[k] = v;
-    const allowed = this.allowed("claude-code");
-    let model = safeArg(l.model, "model");
-    if (allowed.length && !allowed.some((m) => m.id === model)) model = cheapestModel(allowed)?.id;
-    if (this.keyMode("claude-code")) Object.assign(env, this.keyEnv("claude-code", l.sessionId, model));
-    const url = (hubUrl ?? this.o.hubUrl) ? `${(hubUrl ?? this.o.hubUrl)!.replace(/\/$/, "")}/mcp` : String(l.mcp?.url ?? "");
-    return claudeInteractiveLaunch({
-      sessionId: l.sessionId,
-      stateDir: join(this.o.home, "brains", "claude-code"),
-      claudePath: resolveCli(policy.brains["claude-code"].command ?? DEFAULT_COMMANDS["claude-code"]),
-      workspace,
-      mcp: { url, token: String(l.mcp?.token ?? ""), bridgeCommand: this.o.bridgeCommand ?? defaultBridgeCommand() },
-      systemPrompt: typeof l.systemPrompt === "string" ? l.systemPrompt : "",
-      hookCommand: defaultHookCommand(),
-      model,
-      effort: safeArg(l.effort, "effort"),
-      env,
-      ...(this.o.confine ? { confine: this.o.confine(workspace, "claude-code") } : {}),
-      ...(typeof l.firstPrompt === "string" && l.firstPrompt ? { firstPrompt: l.firstPrompt } : {}),
-      ...(l.resumeCliSession ? { resumeCliSession: safeArg(l.resumeCliSession, "resume") } : {}),
-    });
   }
 
   /** The env a key-mode session gets: the gateway and its own token, never a key. */

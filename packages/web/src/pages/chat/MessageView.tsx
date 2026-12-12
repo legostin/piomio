@@ -4,7 +4,7 @@
 import { ApprovalActions } from "./ApprovalActions";
 import { NetworkApprovalCard } from "./NetworkApprovalCard";
 import { memo, useState } from "react";
-import { Check, CircleAlert, CornerUpLeft, FilePen, FileText, Mic, Play, ShieldAlert, SquareTerminal, X } from "lucide-react";
+import { Check, CircleAlert, Copy, CornerUpLeft, FilePen, FileText, Mic, Play, ShieldAlert, SquareTerminal, X } from "lucide-react";
 import type { AgentDef, ApprovalStatus, Message, MessagePart } from "@piomio/shared";
 import { groupParts } from "../../lib/parts";
 import { fileSize, formatDuration, formatTime } from "../../lib/format";
@@ -48,6 +48,7 @@ import { ConnectDeviceCard } from "./ConnectDeviceCard";
 import { WidgetCard } from "./WidgetCard";
 import { t, type MessageKey } from "../../i18n";
 import { mobileMode } from "../../lib/mobile";
+import { ReviewCard } from "../projects/review/ReviewCard";
 
 const APPROVAL: Record<ApprovalStatus, { label: MessageKey; tone: "warning" | "success" | "danger" | "neutral" | "info" }> = {
   pending: { label: "approvalStatus.pending", tone: "warning" },
@@ -160,7 +161,7 @@ function ApprovalCard({ part }: { part: Extract<MessagePart, { type: "approval" 
           <span className={open ? "block" : "line-clamp-3"}>{detail}</span>
         </button>
       )}
-      {stopped ? <AllowStopped approvalId={part.approvalId} /> : pending && <ApprovalActions approvalId={part.approvalId} />}
+      {stopped ? <AllowStopped approvalId={part.approvalId} /> : pending && <ApprovalActions approvalId={part.approvalId} always={!part.once} />}
     </div>
   );
 }
@@ -268,6 +269,27 @@ function ReplyButton({ message, author }: { message: Message; author: string }) 
   return <button type="button" onClick={() => selectReply(message, author)} aria-label={t("message.reply")} title={t("message.reply")}
     className="msg-reply -ml-1.5 inline-flex min-h-6 items-center gap-1 rounded-md px-1.5 text-xs text-muted hover:bg-row-hover hover:text-fg focus-visible:outline-accent mobile:min-h-8">
     <CornerUpLeft className="size-3.5" /><span>{t("message.reply")}</span>
+  </button>;
+}
+
+/** An agent's words as text, for the clipboard: what it wrote, without cards and tool steps. */
+function CopyMessage({ message }: { message: Message }) {
+  const [done, setDone] = useState(false);
+  if (message.role !== "assistant" || message.status === "streaming" || message.quiet) return null;
+  const text = message.parts.flatMap((p) => (p.type === "text" && p.text.trim() ? [p.text.trim()] : [])).join("\n\n");
+  if (!text) return null;
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setDone(true);
+      setTimeout(() => setDone(false), 1500);
+    } catch (e) {
+      toast(errorText(e), "error");
+    }
+  };
+  return <button type="button" onClick={() => void copy()} aria-label={t("common.copy")} title={t("common.copy")}
+    className="msg-reply inline-flex min-h-6 items-center gap-1 rounded-md px-1.5 text-xs text-muted hover:bg-row-hover hover:text-fg focus-visible:outline-accent mobile:min-h-8">
+    {done ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}<span>{done ? t("common.copied") : t("common.copy")}</span>
   </button>;
 }
 
@@ -397,6 +419,8 @@ function Parts({ message }: { message: Message }) {
             return <PageCard key={it.key} pageId={p.pageId} conversationId={message.conversationId} />;
           case "widget":
             return <WidgetCard key={it.key} part={p} message={message} />;
+          case "review":
+            return <ReviewCard key={it.key} reviewId={p.reviewId} />;
           default:
             return null;
         }
@@ -482,7 +506,10 @@ export const DefaultMessage = memo(function DefaultMessage({
         )}
         <div className={cx("msg-parts text-[14px] leading-relaxed mobile:text-[15px]", grouped && "group/msg relative")}>
           <Parts message={message} />
-          <ReplyButton message={message} author={name} />
+          <div className="flex items-center gap-0.5 empty:hidden">
+            <ReplyButton message={message} author={name} />
+            <CopyMessage message={message} />
+          </div>
           {/* A reply after another of the agent's: its mark shows on hover (the first one's is in the header). */}
           {grouped && !streaming && <ModelBadge message={message} className="absolute top-0 -right-1 opacity-0 transition-opacity group-hover/msg:opacity-100 focus-within:opacity-100" />}
         </div>

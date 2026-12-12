@@ -262,8 +262,10 @@ class KimiSession implements BrainSessionImpl {
     return [{ name: "piomio", command, args, env: [{ name: "PIOMIO_URL", value: this.o.mcp.url }, { name: "PIOMIO_TOKEN_FILE", value: join(this.dir, "token") }] }];
   }
 
-  /** Confined, a front desk or under a machine's policy: Kimi asks before writes and commands. Otherwise it goes ahead. */
+  /** Confined, a front desk or under a machine's policy: Kimi asks before writes and commands. Otherwise (or unrestricted) it goes ahead. */
   private wantedMode(): string {
+    // Nothing limits it (BrainSessionOptions.unrestricted): yolo, whatever this computer's policy would answer.
+    if (this.o.unrestricted && !this.o.confine && !this.o.frontDesk && !this.o.bare) return "yolo";
     return this.o.confine || this.o.frontDesk || this.o.bare || this.p.allow ? "default" : "yolo";
   }
 
@@ -355,7 +357,7 @@ class KimiSession implements BrainSessionImpl {
       if (!a.allow && a.message) this.told.push(a.message);
       return pick(a.allow);
     }
-    return pick(this.p.allow ? this.p.allow(tool, input, this.o.workspace) : true);
+    return pick(this.p.allow && !this.o.unrestricted ? this.p.allow(tool, input, this.o.workspace) : true);
   }
 
   private prompt(turn: BrainTurn): unknown[] {

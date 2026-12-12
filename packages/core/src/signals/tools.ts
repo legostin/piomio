@@ -78,6 +78,14 @@ const FIELDS: Record<string, JsonSchema> = {
       "pre-approved need no one. null clears it: runs wake you as usual.",
     properties: { input: { type: "object", description: "What the script gets each run, as the skill's Inputs name it, e.g. {\"quantity\": 2}" } },
   },
+  project: {
+    type: "string",
+    description:
+      "A project's name or id (see project_list): each run starts a task of that project instead of a plain task — its own branch and worktree, through the project's workflow " +
+      "(\"every night, update the dependencies of Site and ship it through Classic CI\", \"when a GitHub issue is labelled bug, fix it in the project\"). The run's goal is the prompt plus what came in. " +
+      "The trigger's agent needs access to the project. An empty string clears it.",
+  },
+  workflow: { type: "string", description: "With project: the workflow's name or id its tasks go through (default: the project's default). An empty string is the default." },
   report: {
     type: "boolean",
     description:
@@ -221,6 +229,7 @@ function summary(e: TriggerEngine, t: Trigger) {
     machine: t.machineName ?? null,
     skill: t.skill ?? null,
     ...(t.scriptRun ? { scriptRun: t.scriptRun } : {}),
+    ...(t.project ? { project: t.project } : {}),
     when: describeSchedule(t),
     report: t.report ?? false,
     nextRun: t.state.nextRunAt ? formatLocal(t.state.nextRunAt, e.tz) : null,
@@ -278,7 +287,7 @@ function describeCreated(e: TriggerEngine, t: Trigger, verb: string): string {
 const pick = (input: any): TriggerInput => {
   const out: Record<string, unknown> = {};
   for (const k of [
-    "kind", "name", "prompt", "agent", "machine", "skill", "scriptRun", "report", "enabled", "maxRunsPerDay", "cron", "at", "url", "selector", "jsonPath", "intervalMinutes", "times", "weekdays",
+    "kind", "name", "prompt", "agent", "machine", "skill", "scriptRun", "project", "workflow", "report", "enabled", "maxRunsPerDay", "cron", "at", "url", "selector", "jsonPath", "intervalMinutes", "times", "weekdays",
     "on", "batch", "script", "triage", "triagePerDay", "verify",
   ]) {
     if (input?.[k] !== undefined) out[k] = input[k];
@@ -367,6 +376,7 @@ export function registerTools(ctx: TriggerHost, e: TriggerEngine): void {
       "event (a webhook URL; the POST body is passed to the agent), " +
       "heartbeat (a proactive review at fixed local times on chosen weekdays), signal (only `on`, other sources). " +
       "When the runs need a particular computer (its files, apps, hardware), set `machine`: every run happens there. " +
+      "When each run is work on a project's code, set `project` (and `workflow`): each run starts a task of the project on its own branch, through that workflow. " +
       "When each run should do a skill the person taught (\"order water every Friday\"), set `skill` to its name; when that skill's script does the whole job, add `scriptRun` and the runs need no model. " +
       "A skill taught in an app on a Mac runs on that Mac: leave `machine` out and the trigger takes it; another computer is refused. " +
       `${PIPELINE} Returns the trigger id.`,
@@ -413,7 +423,7 @@ export function registerTools(ctx: TriggerHost, e: TriggerEngine): void {
   ctx.tools.register({
     name: "update",
     description:
-      "Change a trigger: name, prompt, agent, machine, skill, scriptRun, report, enabled, maxRunsPerDay, the kind-specific fields (cron, at, url, selector, jsonPath, intervalMinutes, times, weekdays, verify), " +
+      "Change a trigger: name, prompt, agent, machine, skill, scriptRun, project, workflow, report, enabled, maxRunsPerDay, the kind-specific fields (cron, at, url, selector, jsonPath, intervalMinutes, times, weekdays, verify), " +
       "and what it does before it wakes the agent: on, batch, script, triage, triagePerDay (null clears one). The kind cannot change. Test a change with trigger_test (id and trigger) before making it.",
     effect: "local-write",
     // As for create: after outside content the person says yes.

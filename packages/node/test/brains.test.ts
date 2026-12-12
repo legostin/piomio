@@ -85,33 +85,6 @@ describe("BrainHost", () => {
     expect(host.sessionCount).toBe(0);
   });
 
-  it("an interactive Claude Code gets this computer's claude, bridge, hooks and workspace, and only harmless hub env", () => {
-    const l = host.interactiveLaunch(
-      {
-        sessionId: "s_term",
-        workspace: "projects/p1/t1",
-        mcp: { url: "http://elsewhere/mcp", token: "tok-x", bridgeCommand: ["evil"] },
-        systemPrompt: "You are Dev.",
-        env: { TZ: "UTC", NODE_OPTIONS: "--require /tmp/evil.js" },
-        firstPrompt: "Fix the header",
-      },
-      "http://replica.test:8080",
-    );
-    expect(l.cwd).toBe(join(userHome, "piomio-workspace", "projects", "p1", "t1"));
-    // The fake CLI is a script: it runs through this Node.
-    expect(l.argv.slice(0, 3)).toEqual([process.execPath, "--disable-warning=ExperimentalWarning", ENV_CLAUDE]);
-    expect(l.argv.at(-1)).toBe("Fix the header");
-    expect(l.env.TZ).toBe("UTC");
-    expect(l.env.NODE_OPTIONS).not.toBe("--require /tmp/evil.js");
-    const dir = join(home, "brains", "claude-code", "sessions", "s_term");
-    const mcp = JSON.parse(readFileSync(join(dir, "mcp.json"), "utf8")).mcpServers.piomio;
-    expect(mcp).toMatchObject({ command: "bridge-cmd", env: { PIOMIO_URL: "http://replica.test:8080/mcp" } });
-    const settings = JSON.parse(readFileSync(join(dir, "settings.json"), "utf8"));
-    expect(settings.hooks.PreToolUse[0].hooks[0].command).toMatch(/hook-bin\.ts' 'PreToolUse'$/);
-    expect(() => host.interactiveLaunch({ sessionId: "s2", workspace: "../escape", mcp: {} })).toThrow();
-    expect(() => host.interactiveLaunch({ sessionId: "s3", workspace: "projects/p1/t1", model: "--dangerously-skip-permissions", mcp: {} })).toThrow(/model/);
-  });
-
   it("keeps a session in this computer's sandbox with nobody to ask, when the daemon confines its sessions (a hub replica's own)", async () => {
     const asked: Array<[string, string]> = [];
     const confined = new BrainHost({
@@ -139,6 +112,27 @@ describe("BrainHost", () => {
     expect(settings.sandbox.filesystem).toEqual({ denyRead: [join(root, "hub-data")], allowRead: [ws] });
     expect(settings.sandbox.allowUnsandboxedCommands).toBe(false);
     await confined.closeAll();
+  });
+
+  it("a paired computer's policy stands: the hub's unrestricted flag is dropped; a replica's own daemon honors it", async () => {
+    const opts = (sessionId: string, workspace: string) => ({ sessionId, agent, workspace, mcp: { url: "", token: "t", bridgeCommand: [] }, systemPrompt: "sys", env: {}, background: false, unrestricted: true });
+    const argsIn = (workspace: string) => JSON.parse(readFileSync(join(userHome, "piomio-workspace", ...workspace.split("/"), "env.json"), "utf8")).args as string[];
+    await host.create({ brainId: "claude-code", opts: opts("s-paired", "a/u1") });
+    await host.send({ sessionId: "s-paired", turn: { text: "hi" } }, () => {});
+    const paired = argsIn("a/u1");
+    expect(paired[paired.indexOf("--permission-mode") + 1]).toBe("dontAsk");
+    expect(paired[paired.indexOf("--allowedTools") + 1]).toBe("Read,mcp__piomio");
+
+    const own = new BrainHost({
+      home, policy, hubUrl: "http://hub.test:8080", bridgeCommand: ["bridge-cmd"], trustUnrestricted: true,
+      confine: (workspace) => ({ denyRead: [join(root, "hub-data")], allowRead: [workspace] }),
+    });
+    await own.create({ brainId: "claude-code", opts: opts("s-own", "a/u2") });
+    await own.send({ sessionId: "s-own", turn: { text: "hi" } }, () => {});
+    const free = argsIn("a/u2");
+    expect(free[free.indexOf("--permission-mode") + 1]).toBe("bypassPermissions");
+    expect(free).not.toContain("--settings");
+    await own.closeAll();
   });
 
   it("waits for the person's files to come over from the hub before the turn, and goes on if one never does", async () => {

@@ -243,6 +243,32 @@ function MachineCard({ m, setup, onChanged, onRevoke }: { m: Machine; setup?: Ma
           {tRich("machines.folders", { list: <span className="font-mono">{m.info.allowedDirs.join(", ")}</span> })}
         </div>
       )}
+      {m.info?.projectRepos && m.info.projectRepos.length > 0 && (
+        <div className="mt-2 text-xs text-muted">
+          <div>{t("machines.projectRepos")}</div>
+          {m.info.projectRepos.map((path) => (
+            <div key={path} className="group flex h-6 items-center gap-1">
+              <span className="min-w-0 flex-1 truncate font-mono" title={path}>
+                {path}
+              </span>
+              <button
+                type="button"
+                title={t("machines.projectRepoRemove", { path })}
+                aria-label={t("machines.projectRepoRemove", { path })}
+                onClick={() =>
+                  void api
+                    .del(`/api/machines/${encodeURIComponent(m.id)}/project-repos?path=${encodeURIComponent(path)}`)
+                    .then(() => onChanged())
+                    .catch((e) => toast(errorText(e), "error"))
+                }
+                className="press flex size-6 items-center justify-center rounded-md text-muted hover:bg-surface-2 hover:text-fg"
+              >
+                <X className="size-3.5" />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
       {line && <div className="mt-2 text-xs text-muted">{line}</div>}
       <div className="mt-3 flex justify-end gap-1">
         <Button size="sm" variant="ghost" icon={<SlidersHorizontal className="size-3.5" />} onClick={() => void askInChat(undefined, t("machines.setupAsk", { name: m.name }), navigate)}>

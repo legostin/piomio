@@ -245,12 +245,14 @@ export interface PluginContext {
   vault: {
     /**
      * Fields of a vault item. Only items allowed by permissions.vault and the item's scope.
+     * `domain`: the site a login is typed into; `app`: the bundle id of the Mac app it is typed into. The vault checks
+     * either against the item (an item that names no app is typed into none).
      * Hub errors (here and in core calls) are English in `message`; `data.text` has the same error in the
      * hub language for showing to people, and `data.key` / `data.params` identify it.
      * An item that does not exist ("vault.notFound") is remembered: asking again gives the same error without a trip to
      * the hub until the vault changes ("vault.updated", "vault.state"), so a plugin may simply ask when it needs the item.
      */
-    get(ref: string, opts?: { domain?: string; reason?: string }): Promise<Record<string, string>>;
+    get(ref: string, opts?: { domain?: string; app?: string; reason?: string }): Promise<Record<string, string>>;
     /**
      * Store a secret the plugin made itself (the session key of an account it signed in to): it never goes into
      * storage or settings. Only an item listed in permissions.vault by its exact id, and only the plugin's own: a new

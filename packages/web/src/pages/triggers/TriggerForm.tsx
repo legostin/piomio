@@ -22,6 +22,8 @@ import {
   type TriggerView,
 } from "../../lib/triggers";
 import { useAsk } from "../../state/ask";
+import { useStore } from "../../lib/store";
+import { ensureProjects, projects as projectList } from "../../state/projects";
 import { toast } from "../../state/toast";
 import { t } from "../../i18n";
 import { Button, cx, ErrorNote, Field, Input, Modal, Select, Textarea, Toggle } from "../../components/ui";
@@ -49,6 +51,13 @@ export function TriggerForm({ initial, list, onClose, onSaved }: { initial: Trig
   const [maxRuns, setMaxRuns] = useState(String(initial?.maxRunsPerDay ?? 24));
   const [skill, setSkill] = useState(initial?.skill ?? "");
   const [noModel, setNoModel] = useState(!!initial?.scriptRun);
+  // A project the runs start tasks in, through one of its workflows (its default when none is named).
+  const allProjects = useStore(projectList);
+  useEffect(() => ensureProjects(), []);
+  const [project, setProject] = useState(initial?.project?.id ?? "");
+  const [workflow, setWorkflow] = useState(initial?.project?.workflow ?? "");
+  const projectOptions = (allProjects ?? []).filter((p) => !p.archivedAt || p.id === project);
+  const chosenProject = projectOptions.find((p) => p.id === project);
   // The taught skills (shown by the person, or a script the agent kept): the ones a trigger's runs follow. Not loaded:
   // the form goes without the choice.
   const [skills, setSkills] = useState<FormSkill[]>([]);
@@ -68,6 +77,10 @@ export function TriggerForm({ initial, list, onClose, onSaved }: { initial: Trig
     if (!editing) body.kind = kind;
     if (machine !== (initial?.machine ?? "")) body.machine = machine;
     Object.assign(body, skillPatch(initial, skill, noModel && !noScript));
+    if (project) {
+      body.project = project;
+      body.workflow = workflow || null;
+    } else if (initial?.project) body.project = null;
     if (kind === "schedule") body.cron = cron;
     // Resend the time only when it changed: a fired one-off keeps its past time on rename.
     if (kind === "once" && (!editing || at !== toLocalInput(initial?.at, tz))) body.at = at;
@@ -166,6 +179,39 @@ export function TriggerForm({ initial, list, onClose, onSaved }: { initial: Trig
                   {c.name}
                 </option>
               ))}
+            </Select>
+          </Field>
+        )}
+        {/* Only when there is a project to start tasks in. */}
+        {(projectOptions.length > 0 || project) && (
+          <Field label={t("triggers.form.project")} hint={t("triggers.form.projectHint")}>
+            <Select
+              value={project}
+              onChange={(e) => {
+                setProject(e.target.value);
+                setWorkflow("");
+              }}
+            >
+              <option value="">{t("triggers.form.projectNone")}</option>
+              {projectOptions.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+              {project && !chosenProject && <option value={project}>{project}</option>}
+            </Select>
+          </Field>
+        )}
+        {project && (
+          <Field label={t("triggers.form.workflow")}>
+            <Select value={workflow} onChange={(e) => setWorkflow(e.target.value)}>
+              <option value="">{t("triggers.form.workflowDefault")}</option>
+              {(chosenProject?.workflows ?? []).map((w) => (
+                <option key={w.id} value={w.id}>
+                  {w.name}
+                </option>
+              ))}
+              {workflow && !chosenProject?.workflows?.some((w) => w.id === workflow) && <option value={workflow}>{workflow}</option>}
             </Select>
           </Field>
         )}

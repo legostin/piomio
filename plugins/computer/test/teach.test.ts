@@ -32,7 +32,7 @@ describe("the stand-in for the Mac's app", () => {
     await expect(call("teach.begin", { app: "com.apple.Numbers", goal: "x" })).rejects.toThrow(/^not-running:/);
     await expect(call("teach.take")).rejects.toThrow(/refused: nothing to take/);
     expect(await call("teach.begin", { app: "com.apple.mail", goal: "x", who: "Clerk", speech: true })).toEqual({ id: "lesson-1" });
-    await expect(call("teach.begin", { app: "com.apple.Notes", goal: "y" })).rejects.toThrow(/refused: a demonstration is already going on/);
+    await expect(call("teach.begin", { app: "com.apple.Notes", goal: "y" })).rejects.toThrow(/refused: busy: a demonstration is going on/);
     expect(await call("teach.poll")).toMatchObject({ state: "ask", steps: 0 });
     r.fake.show(shown());
     const piece = r.fake.speak({ at: 5 });

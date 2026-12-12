@@ -9,6 +9,8 @@ Every agent on your team has one long dialog with you. You write as you would to
 
 Choose **Reply** on your message or an agent’s message: on a computer it shows when the pointer is over the message, on a phone it is always there. The composer shows the author and a quote; the cross cancels the selection. Send text or an attachment: the quote stays in the chat and reaches the agent as context. Click the quote to open the original, loading older history when needed.
 
+**Copy**, beside it on an agent’s message, puts what the agent wrote on the clipboard as text, without its cards and steps.
+
 In a group, the quoted agent answers if they are still a member, unless you explicitly `@mention` someone else. Replying to your own message goes to the group lead.
 
 ## The sidebar
@@ -25,7 +27,9 @@ The strip of icons along the left edge holds **Inbox**, **Tasks** (with a dot wh
 
 ### Search and keys
 
-**Search** above the team list (⌘K on a Mac, Ctrl+K elsewhere) finds agents, groups, settings sections and actions. It also writes to an agent without opening its chat:
+**Search** above the team list (⌘K on a Mac, Ctrl+K elsewhere) finds agents, groups, settings sections and actions. From two letters on it also looks through the messages of every chat: what it finds is listed under **Messages** with the words marked, and Enter opens the chat at that message. In Russian, "е" finds "ё" too.
+
+It also writes to an agent without opening its chat:
 
 - press Tab on an agent's row, type the request and press Enter;
 - or type the agent's name and the request in one line, "Researcher find last week's papers", and press Enter. The start of the name is enough when only one agent is called so.
@@ -36,10 +40,16 @@ The message goes to that agent's dialog, you stay where you are, and the reply w
 | --- | --- |
 | ⌘1–⌘9 | Open that chat of the sidebar's open tab, counting from the top |
 | ⌘↑ and ⌘↓ | The chat above and below the open one |
+| ⌘⇧U | The chat where something has waited for you longest, then the next one |
+| ? | The list of keys (outside a text field) |
 | Esc | Closes the panel on the right: the settings, a live view, a plugin's pane |
 | ↑ in an empty field | Brings your last message back to correct and send again |
 
 On Windows and Linux hold Ctrl instead of ⌘. The number keys work in the desktop app; a browser keeps them for its own tabs. While the field has text, ⌘↑ and ⌘↓ move the caret as usual.
+
+### A chat in a window of its own
+
+**Open this page in its own window** in the search puts the chat or task you are looking at into a second window, without the sidebar, so two conversations stay side by side. In the desktop app on a Mac it is also **File** → **New Window** (⌘N); asking again for a page that already has a window brings that window forward. A browser opens a small window of its own.
 
 ## Talking to an agent
 

@@ -1,15 +1,17 @@
-// The first screen: the headline, what Piomio is in one sentence and the download over the live app in the middle of the
-// screen, and the day's chapters under it to pick from. A chapter that ends hands over to the next one, like a showreel;
-// the rest of the page can ask for a chapter too (demo/watch.ts). On a phone the window lets touches
-// through to the page (it scrolls freely) and a tap opens the day full screen as stories.
+// The first screen: the headline, what Piomio is in a few sentences and the download over the live app in the middle of
+// the screen, and the demo's chapters under it to pick from: the work an engineer hands off first, the day's chores
+// after a divider (demo/order.ts). A chapter that ends hands over to the next one, like a showreel; the rest of the page
+// can ask for a chapter too (demo/watch.ts). On a phone the window lets touches through to the page (it scrolls
+// freely) and a tap opens the chapters full screen as stories.
 
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { useI18n } from "../i18n";
 import { Play } from "../components/icons";
 import { DownloadButton } from "../components/Download";
 import { DemoWindow } from "../demo/DemoWindow";
 import { Story } from "../demo/Story";
-import { CHAPTERS, type ChapterId } from "../demo/protocol";
+import { SHOWN, WORK } from "../demo/order";
+import type { ChapterId } from "../demo/protocol";
 import { WATCH_EVENT } from "../demo/watch";
 
 const WIDE = "(min-width: 1024px)";
@@ -45,23 +47,25 @@ function Picker({ active, onPick }: { active: ChapterId; onPick: (id: ChapterId)
       aria-label={t("demo.chapters")}
       className="no-scrollbar -mx-4 flex gap-2 overflow-x-auto px-4 py-1 sm:mx-0 sm:flex-wrap sm:justify-center sm:overflow-visible sm:px-0"
     >
-      {CHAPTERS.map((id) => {
+      {SHOWN.map((id, n) => {
         const on = id === active;
         return (
-          <button
-            key={id}
-            type="button"
-            role="tab"
-            data-chip={id}
-            aria-selected={on}
-            onClick={() => onPick(id)}
-            className={`flex shrink-0 items-baseline gap-2 rounded-lg px-3 py-1.5 text-[13.5px] font-medium whitespace-nowrap transition-colors duration-200 ${
-              on ? "bg-fg text-bg" : "bg-surface text-fg-2 edge hover:text-fg"
-            }`}
-          >
-            <span className={`font-mono text-[11.5px] ${on ? "opacity-60" : "text-muted"}`}>{t(`chapter.${id}.time`)}</span>
-            {t(`chapter.${id}.chip`)}
-          </button>
+          <Fragment key={id}>
+            {/* Between the work and the chores: a hairline, not a label. */}
+            {n === WORK.length && <span aria-hidden="true" className="mx-1 h-5 w-px shrink-0 self-center bg-border" />}
+            <button
+              type="button"
+              role="tab"
+              data-chip={id}
+              aria-selected={on}
+              onClick={() => onPick(id)}
+              className={`shrink-0 rounded-lg px-3 py-1.5 text-[13.5px] font-medium whitespace-nowrap transition-colors duration-200 ${
+                on ? "bg-fg text-bg" : "bg-surface text-fg-2 edge hover:text-fg"
+              }`}
+            >
+              {t(`chapter.${id}.chip`)}
+            </button>
+          </Fragment>
         );
       })}
     </div>
@@ -71,7 +75,7 @@ function Picker({ active, onPick }: { active: ChapterId; onPick: (id: ChapterId)
 export function Stage() {
   const { t } = useI18n();
   const wide = useWide();
-  const [chapter, setChapter] = useState<ChapterId>(CHAPTERS[0]);
+  const [chapter, setChapter] = useState<ChapterId>(SHOWN[0]);
   const [story, setStory] = useState<ChapterId | null>(null);
   const [ended, setEnded] = useState<{ id: ChapterId; at: number } | null>(null);
   const [run, setRun] = useState(0);
@@ -96,9 +100,9 @@ export function Stage() {
   // The showreel: when a chapter ends, the next one plays, unless the visitor picked another meanwhile.
   useEffect(() => {
     if (!ended) return;
-    const n = CHAPTERS.indexOf(ended.id);
-    if (n >= CHAPTERS.length - 1) return;
-    const timer = setTimeout(() => setChapter((c) => (c === ended.id ? CHAPTERS[n + 1] : c)), NEXT_MS);
+    const n = SHOWN.indexOf(ended.id);
+    if (n >= SHOWN.length - 1) return;
+    const timer = setTimeout(() => setChapter((c) => (c === ended.id ? SHOWN[n + 1] : c)), NEXT_MS);
     return () => clearTimeout(timer);
   }, [ended]);
 
@@ -108,9 +112,9 @@ export function Stage() {
         <header className="mx-auto flex max-w-[72rem] flex-col items-center text-center">
           <h1 className="text-[clamp(1.8rem,3.4vw,2.9rem)] leading-[1.06] font-semibold tracking-[-0.035em] text-balance">
             {/* The second half of the headline steps back to grey. */}
-            {t("hero.titleLead")} <span className="whitespace-nowrap text-muted">{t("hero.titleMarker")}</span>
+            {t("hero.titleLead")} <span className="block text-muted">{t("hero.titleMarker")}</span>
           </h1>
-          <p className="mt-3 max-w-[60rem] text-[clamp(0.97rem,1.2vw,1.08rem)] leading-relaxed text-fg-2 text-pretty">{t("hero.lead")}</p>
+          <p className="mt-3 max-w-[52rem] text-[clamp(0.97rem,1.2vw,1.08rem)] leading-relaxed text-fg-2 text-pretty">{t("hero.lead")}</p>
           <div className="mt-5 flex flex-wrap items-center justify-center gap-x-3 gap-y-2">
             <DownloadButton />
             <a href="#install" className="ghost hidden h-11 items-center gap-2 rounded-lg px-5 text-[15px] font-medium sm:inline-flex">

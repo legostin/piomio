@@ -1,8 +1,9 @@
 // Policy decisions for tool calls. Pure functions: easy to test, no I/O.
 
 import type { PolicyDecision, Rule, RuleCondition, ToolDescriptor } from "@piomio/shared";
-import { globToRegExp, hostMatches, hostOf } from "@piomio/shared";
+import { globToRegExp, hostMatches, hostOf, UNRESTRICTED_PROFILE } from "@piomio/shared";
 import { t } from "../i18n.ts";
+import { moneyIn } from "./asked.ts";
 import { commandRule, simpleCommand } from "../native-permissions.ts";
 
 export interface PolicyInput {
@@ -65,7 +66,18 @@ export function skillRunAllows(rules: Rule[], skill: string | undefined, tool: s
 // memory_remember, memory_write: the nightly reflection is a background task; a remembered or updated fact is local,
 // shown and undoable.
 // stream_write: a scheduled run that fills a data stream is what streams are for; it changes nothing outside the hub.
-export const BACKGROUND_ALWAYS_ALLOWED = ["notify", "task_status", "task_tell", "skill_load", "vault_list", "memory_search", "memory_read", "memory_list", "memory_remember", "memory_write", "feed_post", "feed_sources", "feed_update", "page_create", "page_update", "stream_write", "project_commit"];
+// computer_ask_person: a run that cannot go on without the person (their password, a second factor) says so on that
+// Mac; it changes nothing by itself.
+export const BACKGROUND_ALWAYS_ALLOWED = ["notify", "task_status", "task_tell", "skill_load", "vault_list", "memory_search", "memory_read", "memory_list", "memory_remember", "memory_write", "feed_post", "feed_sources", "feed_update", "page_create", "page_update", "stream_write", "project_commit", "computer_ask_person"];
+
+/**
+ * Tools no rule answers for: the person says yes to each call, whatever made the rule (a card's "always", a skill's
+ * pre-approval, the console, hub_permission_always, a glob like `computer_*` or `*`), and their words in the chat are
+ * not a yes either. Opening a kind of app to agents on a Mac (computer_access), letting a login into an app
+ * (hub_secret_app), and Return in a terminal, a browser or an assistant's app (computer_send), where a rule would be
+ * one for every later command.
+ */
+export const NO_RULE_TOOLS: ReadonlySet<string> = new Set(["computer_access", "hub_secret_app", "computer_send"]);
 
 function getField(input: unknown, path: string): unknown {
   let v: any = input;
@@ -156,6 +168,18 @@ export function extractTargets(input: unknown): string[] {
   return [...out];
 }
 
+/**
+ * A call that pays, orders, books or signs up: an amount, or a control (label) or menu item (path) with such words.
+ * Not a command line or typed text: `git checkout` is no purchase.
+ */
+export function spendsMoney(input: unknown): boolean {
+  if (!input || typeof input !== "object") return false;
+  const i = input as Record<string, unknown>;
+  if (i.amount !== undefined && i.amount !== null) return true;
+  const path = Array.isArray(i.path) ? i.path.filter((x): x is string => typeof x === "string") : [];
+  return [typeof i.label === "string" ? i.label : "", path.at(-1) ?? ""].some((l) => !!l && moneyIn(l));
+}
+
 export function decide(p: PolicyInput, rules: Rule[], isKnownTarget: (t: string) => boolean): PolicyResult {
   const { tool, input, agentId } = p;
 
@@ -167,6 +191,13 @@ export function decide(p: PolicyInput, rules: Rule[], isKnownTarget: (t: string)
 
   if (p.background && p.initiative < 2 && !(p.skillRun && skillRunAllows(rules, p.skill, tool.name, agentId, input)) && tool.effect !== "read" && !BACKGROUND_ALWAYS_ALLOWED.includes(tool.name)) {
     return { decision: "deny", reason: t("policy.backgroundReadOnly") };
+  }
+
+  // Nothing limits it (the person's choice on its page or card): no card, no outside-content check, no review. Money
+  // still asks: a payment, an order or a sign-up is the person's own step, whatever the agent's mode.
+  if (p.profile === UNRESTRICTED_PROFILE) {
+    if (tool.effect === "external" && spendsMoney(input)) return allowedByRule() ?? { decision: "ask", reason: t("policy.unrestrictedMoney") };
+    return { decision: "allow", reason: t("policy.unrestricted") };
   }
 
   // After outside content, a read that opens an address which may carry data out is reviewed like an action.
@@ -182,10 +213,12 @@ export function decide(p: PolicyInput, rules: Rule[], isKnownTarget: (t: string)
   }
 
   // external
-  return allowedByRule() ?? (p.asked ? { decision: "allow", reason: t("policy.askedByPerson"), asked: true } : { decision: "ask", reason: t("policy.externalNeedsApproval") });
+  return allowedByRule() ?? (p.asked && !NO_RULE_TOOLS.has(tool.name) ? { decision: "allow", reason: t("policy.askedByPerson"), asked: true } : { decision: "ask", reason: t("policy.externalNeedsApproval") });
 
   /** The person's "always allow" for this kind of call; after outside content it still asks for a target it never saw. */
   function allowedByRule(): PolicyResult | undefined {
+    // Never for a tool no rule answers for, whatever its effect is said to be and wherever this is asked from.
+    if (NO_RULE_TOOLS.has(tool.name)) return undefined;
     for (const r of rules) {
       if (r.decision === "allow" && allowRuleMatches(r, tool.name, agentId, input)) {
         if (p.tainted) {

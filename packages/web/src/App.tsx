@@ -28,6 +28,8 @@ import { MobileApp, useMobileReadyOnError } from "./pages/MobileApp";
 import { LibrarySheet } from "./components/LibrarySheet";
 import { mobileMode } from "./lib/mobile";
 import { desktopApp, desktopInvoke } from "./lib/desktop";
+import { titleWithCount } from "./lib/attention";
+import { useWaiting } from "./state/attention";
 import { t } from "./i18n";
 
 export function App() {
@@ -36,6 +38,11 @@ export function App() {
     void init();
   }, []);
   useMobileReadyOnError(p.kind === "error");
+  // The tab says how many things wait for the person: "(2) Piomio".
+  const waitingCount = useWaiting();
+  useEffect(() => {
+    if (!mobileMode) document.title = titleWithCount(document.title, waitingCount);
+  }, [waitingCount]);
 
   return (
     <>
@@ -170,6 +177,7 @@ function Routes() {
       <Route path="/tasks/:id">{(params) => <TaskDetailPage id={params.id} />}</Route>
       <Route path="/projects">{() => <ProjectsHome />}</Route>
       <Route path="/projects/:id">{(params) => <ProjectPage key={params.id} id={params.id} />}</Route>
+      <Route path="/projects/:id/:taskId/review/:reviewId?">{(params) => <ProjectTaskPage projectId={params.id} taskId={params.taskId} review={params.reviewId ?? true} />}</Route>
       <Route path="/projects/:id/:taskId">{(params) => <ProjectTaskPage projectId={params.id} taskId={params.taskId} />}</Route>
       <Route path="/channels/:id">{(params) => <ChannelPage key={params.id} id={params.id} />}</Route>
       <Route>

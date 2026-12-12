@@ -1,6 +1,6 @@
 // In-process event bus. Web clients and plugin subscribers are attached by the server and plugin host.
 
-import type { Project, TerminalInfo } from "@piomio/shared";
+import type { Project, Review } from "@piomio/shared";
 import type { AgentDraft, BrainLoginState, DeviceNetwork, Feed, FeedPost, GroupChat, InviteUsed, MachineActivity, PageView, RemoteView, ReplicaState, SpeechStatus, Stream, TeamMember, UiEvent } from "@piomio/shared";
 
 /** A hub's launch or wake, as the leading hub tells its triggers. */
@@ -41,14 +41,20 @@ export type BusEvents = {
   "stream.points": { id: string; points: Array<[number, number]> };
   "stream.items": { id: string };
   "task.updated": any;
-  /** A terminal opened, exited, lost or found its computer again (terminals.ts). */
-  "terminal.updated": TerminalInfo;
+  /** A review was made, marked or answered (projects/reviews.ts): the whole review. */
+  "review.updated": Review;
   /** A project was made or changed (projects/). */
   "project.updated": Project;
+  /** A project was deleted for good (it was in the archive). */
+  "project.removed": { id: string };
   "notification.created": any;
   "notification.feedback": any;
   /** The Inbox's unread count changed (something came in, or the person read it). */
   "inbox.changed": { unread: number };
+  /** Something that waits for the person may have come or gone without another event saying so (a held question). */
+  "attention.touched": Record<string, never>;
+  /** The list of what waits for the person changed (attention.ts). */
+  "attention.changed": { count: number };
   "approval.created": any;
   /** An action the person asked for in their own words ran without a card (ToolSpec.asked). */
   "approval.asked": any;
@@ -159,10 +165,12 @@ export function toUiEvent(name: string, payload: any): UiEvent | null {
     case "stream.points":
     case "stream.items":
     case "task.updated":
-    case "terminal.updated":
+    case "review.updated":
     case "project.updated":
+    case "project.removed":
     case "notification.created":
     case "inbox.changed":
+    case "attention.changed":
     case "plugins.updated":
     case "brains.updated":
     case "agents.updated":

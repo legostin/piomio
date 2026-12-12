@@ -81,6 +81,8 @@ export interface CoreTriggersDeps {
   skillScript?: (name: string) => string | undefined;
   /** The computers a skill belongs to, as triggers name computers (TriggerHost.skillMachines); unset: no skill is bound. */
   skillMachines?: (name: string) => string[];
+  /** A project a trigger's runs start tasks on (TriggerHost.project); unset: triggers take no project. */
+  project?: TriggerHost["project"];
   /** The engine's boot ended (its catch-ups ran) and it still runs: once for each start that got that far. */
   onBooted?: () => void;
 }
@@ -404,6 +406,7 @@ export class CoreTriggers {
       ...(fetch ? { fetch: (url, init) => open(() => fetch(url, init)) } : {}),
       ...(d.skillScript ? { skillScript: d.skillScript } : {}),
       ...(d.skillMachines ? { skillMachines: d.skillMachines } : {}),
+      ...(d.project ? { project: d.project } : {}),
       pipeline,
       // Listed in the hub language (trigger_sources is for the model); a sync once the session closed does nothing.
       ...(d.sources

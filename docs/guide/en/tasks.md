@@ -43,7 +43,7 @@ The task line sits inside the agent's message. It shows the agent's face (pulsin
 | **queued** | Waits for its agent's brain to be free, or for a brain or computer to come online (**waiting for LEGOSTIN-PC to come online, then it starts**) |
 | **running** | Working |
 | **awaiting approval** | An action needs your yes (see [Approvals and auto mode](approvals.md)) |
-| **awaiting reply** | It asked a question and waits for the answer |
+| **awaiting reply** | It asked a question and waits for the answer; a project task also waits like this for [your check of its work](workflows.md#checking-the-work) (**Ready to check · 3 items**) |
 | **paused** | The brain hit its plan's limit and the task carries on at the reset (**resumes 14:30**), or you paused a goal |
 | **done** | Finished |
 | **failed** | It didn't work out |
@@ -136,6 +136,8 @@ You never write the cron line yourself: the agent turns your words into it. Time
 A schedule can name a computer. If that computer is offline when it is due, the run doesn't start and you get **“…” did not run**. A schedule can also follow a skill you taught (see [The browser and teach mode](browser.md)), and when that skill has a script that does the whole job, run it with no model at all (see [Runs with no model](agents.md#runs-with-no-model)).
 
 An agent may offer a schedule itself. After it saved a skill from a job you kept asking for (see [A skill for what you ask again](agents.md#a-skill-for-what-you-ask-again)), and you asked for that job at about the same time of day on three different days, it asks once, with buttons in its message, whether to send it by itself at that time, on weekdays or every day. Yes makes an ordinary schedule that wakes the agent with the skill: change, pause or delete it like any other. After a no it does not ask again.
+
+A schedule, or any trigger, can also start tasks of a project: "every night, update the dependencies of the site project through Classic CI". Each run gets its own branch and goes through that workflow (see [Workflows](workflows.md#schedules-and-triggers-that-start-project-tasks)).
 
 Limits: each schedule runs at most 24 times a day unless you raise it; a run is skipped while the previous one is still going; runs missed while the hub was off catch up once; addresses on your local network can't be watched unless you turn on **Allow watching local network addresses** (open **Settings** at the bottom of the **Triggers** section, see [Triggers](settings.md#triggers)). A watched page that takes more than 10 seconds to read (very large or very deeply nested) is not compared: its check ends with an error on the card.
 
@@ -245,13 +247,39 @@ Below the **Acts** initiative, a background run can only read and suggest (see [
 **Inbox** in the strip of icons along the left edge, with the number of unread items, collects what came in for you: reports, notifications, questions and digests.
 
 - At the top: **Digest at 19:00 · 3 items** and **Collect now**, which has the assistant write the digest right away.
-- **Waiting for you**: unread questions, and approvals waiting in the security console.
+- **Waiting for you**: everything your agents wait for, each answered right there (see [Waiting for you](#waiting-for-you)).
 - Then everything by day. Click a row to read it; **Open in chat** jumps to the card, and **task →** to the task behind it.
 - **Behind the scenes** holds what didn't reach you directly, each with why: went into a digest, silent, a duplicate, quiet hours, the rate limit, a muted schedule.
 
 Opening the Inbox marks what you see as read, and reading the chat it came to counts too.
 
 Notifications and questions also come as cards in the dialog of the agent that raised them, and to Telegram when it is connected (see [Telegram](telegram.md)). The app shows a short toast for each one. The desktop app that runs your hub shows them, and every message an agent writes to you in a chat, as the computer's own notifications while you're not looking at its window; a connected iPhone gets them as pushes ([The iPhone app](phone.md#notifications)).
+
+### Waiting for you
+
+One list holds everything an agent cannot go on without: an approval card, a question with buttons, a task that asked you something or stopped at a **You decide** stage, a secret an agent asked for, a notification that ends with a question. It is the same list on every device, oldest first, and an item leaves it everywhere the moment it is answered anywhere.
+
+You answer where you see it, without opening the chat:
+
+- an approval has **Allow** and **Deny**, with a warning when the agent has read outside content;
+- a question has its buttons and a field for your own words;
+- a **You decide** stage has **Approve** and a field to say what to change, with the results of what already ran after it;
+- a choice a project task's coder left to you shows its options with the coder's pick marked **going with this** (see [Workflows](workflows.md#questions-that-do-not-stop-the-work)); these never interrupt, they only wait in the list;
+- a secret is typed only into its card in the chat: **Open** takes you there.
+
+Where it shows:
+
+- **The Inbox**, under **Waiting for you**. The number on the Inbox icon and in the top bar counts these items, and the browser tab's title carries it too.
+- **A card in the corner** of whatever you are looking at, when something waits in a chat that is not on screen: one at a time, **1 of 3** when several wait. **Hide for now** puts it away until you reload; it stays in the Inbox.
+- **A mark on the agent's row** in the sidebar.
+- ⌘⇧U (Ctrl+Shift+U) opens the chat where something has waited longest, then the next one. **Next waiting** in the search does the same.
+- **The desktop app** shows a banner you can answer without opening the window (see [Install on a Mac or PC](install.md#notifications-you-can-answer)).
+- **The iPhone** gets a push for a new approval or question ([The iPhone app](phone.md#notifications)), and Telegram gets approval cards ([Telegram](telegram.md)).
+- **A browser tab in the background** can show the browser's own notification: the Inbox offers **Turn on** once.
+
+Nothing is announced for a chat you are looking at in a window that has focus: the card is in front of you already.
+
+In the chat: "what is waiting for me?".
 
 ## The digest
 

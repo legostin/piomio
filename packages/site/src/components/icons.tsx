@@ -65,11 +65,6 @@ export const Star = (p: P) => (
     <path d="M12 3.5 14.6 9l6 .6-4.5 4 1.3 5.9L12 16.6l-5.4 2.9L7.9 13.6 3.4 9.6l6-.6z" />
   </Stroke>
 );
-export const ArrowDown = (p: P) => (
-  <Stroke {...p}>
-    <path d="M12 5v14M6 13l6 6 6-6" />
-  </Stroke>
-);
 export const ArrowRight = (p: P) => (
   <Stroke {...p}>
     <path d="M5 12h14M13 6l6 6-6 6" />
@@ -96,11 +91,6 @@ export const Lock = (p: P) => (
   <Stroke {...p}>
     <rect x="4" y="10.5" width="16" height="10.5" rx="2.5" />
     <path d="M8 10.5V7.5a4 4 0 0 1 8 0v3" />
-  </Stroke>
-);
-export const ThumbUp = (p: P) => (
-  <Stroke {...p}>
-    <path d="M7 10v11M15 5.9 14 10h5.8a2 2 0 0 1 2 2.3l-1.4 7A2 2 0 0 1 18.4 21H7V10l4-8a3 3 0 0 1 4 3.9z" />
   </Stroke>
 );
 export const Box = (p: P) => (
@@ -190,36 +180,9 @@ export const ChevronRight = (p: P) => (
   </Stroke>
 );
 
-export const Sun = (p: P) => (
-  <Stroke {...p}>
-    <circle cx="12" cy="12" r="4" />
-    <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
-  </Stroke>
-);
-
-export const Plug = (p: P) => (
-  <Stroke {...p}>
-    <path d="M12 22v-5M9 8V2M15 8V2M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8z" />
-  </Stroke>
-);
-
 export const Book = (p: P) => (
   <Stroke {...p}>
     <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20" />
-  </Stroke>
-);
-
-export const Layout = (p: P) => (
-  <Stroke {...p}>
-    <rect width="18" height="18" x="3" y="3" rx="2" />
-    <path d="M3 9h18M9 21V9" />
-  </Stroke>
-);
-
-export const Rss = (p: P) => (
-  <Stroke {...p}>
-    <path d="M4 11a9 9 0 0 1 9 9M4 4a16 16 0 0 1 16 16" />
-    <circle cx="5" cy="19" r="1" />
   </Stroke>
 );
 
@@ -239,11 +202,5 @@ export const Share = (p: P) => (
 export const ChevronDown = (p: P) => (
   <Stroke {...p}>
     <path d="m6 9 6 6 6-6" />
-  </Stroke>
-);
-
-export const Pointer = (p: P) => (
-  <Stroke {...p}>
-    <path d="m4 4 7.07 17 2.51-7.39L21 11.07z" />
   </Stroke>
 );

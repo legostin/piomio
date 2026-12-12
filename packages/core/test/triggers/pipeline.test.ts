@@ -1077,9 +1077,11 @@ describe("the trigger pipeline", () => {
 });
 
 describe("a trigger script's data streams (pio.streams)", () => {
-  const streamsOf = () => {
-    const streams = new Streams({ db: openDb(":memory:"), bus: new EventBus(), pluginIds: () => ["uptime"] });
-    return { streams, services: pipelineStreams(streams) };
+  const streamsOf = (now: () => number = () => START) => {
+    // The streams keep the engine's clock: a point dated by the engine is never "older than the stream keeps" just
+    // because the real date moved on.
+    const streams = new Streams({ db: openDb(":memory:"), bus: new EventBus(), pluginIds: () => ["uptime"], now });
+    return { streams, services: pipelineStreams(streams, now) };
   };
   const clean = (n: number): Signal => sig(n);
 
@@ -1143,7 +1145,7 @@ describe("a trigger script's data streams (pio.streams)", () => {
   });
 
   it("reads a series and a set; outside items make the run one that read outside content", async () => {
-    const { streams, services } = streamsOf();
+    const { streams, services } = streamsOf(Date.now);
     const me = { owner: "agent:assistant", external: false };
     const t0 = Date.now() - 10_000;
     streams.write("m", { points: [0, 1, 2].map((i) => ({ at: new Date(t0 + i * 1000).toISOString(), value: i * 10 })), unit: "ms" }, me);

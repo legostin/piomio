@@ -79,7 +79,7 @@ export function registerJoinPage(app: FastifyInstance, hub: Hub, o: { remote: bo
 }
 
 function desktopSection(t: (k: string, p?: Record<string, string | number>) => string, appLink: string, oses: ("windows" | "macos")[]): string {
-  const name = { windows: "Windows", macos: "macOS" };
+  const name = { windows: "Windows", macos: "macOS (Apple silicon)" };
   const downloads = oses.map((os) => `<a class="secondary" href="/download/desktop/${os}" rel="noreferrer">${esc(t("join.desktop.download", { os: name[os] }))}</a>`).join("");
   return (
     `<section><h2>${esc(t("join.desktop.title"))}</h2><a class="button" href="${esc(appLink)}">${esc(t("join.desktop.open"))}</a>` +

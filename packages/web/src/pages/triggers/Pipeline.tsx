@@ -2,8 +2,10 @@
 // filters, a batch window), its script and quick check, then what the agent does.
 
 import { useState, type ReactNode } from "react";
-import { Bot, ChevronRight, Code, Radio, ShieldCheck, Sparkles, type LucideIcon } from "lucide-react";
+import { Bot, ChevronRight, Code, FolderGit2, Radio, ShieldCheck, Sparkles, type LucideIcon } from "lucide-react";
 import { builtinSource, configLines, describeMatch, formatAt, idleLine, sourceLabel, webhookCheck, type TriggerView } from "../../lib/triggers";
+import { useStore } from "../../lib/store";
+import { projects } from "../../state/projects";
 import { t } from "../../i18n";
 import { CopyButton, cx } from "../../components/ui";
 import { Mono, Muted, Section } from "./parts";
@@ -140,6 +142,7 @@ export function Pipeline({ tr, tz, agentName }: { tr: TriggerView; tz: string; a
         )}
         <Step icon={Bot} title={t("triggers.pipeline.does", { agent: agentName })} last>
           <p className="whitespace-pre-wrap break-words">{tr.prompt}</p>
+          {tr.project && <ProjectLine target={tr.project} />}
           <Muted>{[tr.report ? t("triggers.pipeline.report") : "", t("triggers.pipeline.maxRuns", { n: tr.maxRunsPerDay })].filter(Boolean).join(" · ")}</Muted>
         </Step>
       </ol>
@@ -147,3 +150,16 @@ export function Pipeline({ tr, tz, agentName }: { tr: TriggerView; tz: string; a
   );
 }
 
+
+/** A trigger that starts project tasks: which project, through which workflow. */
+function ProjectLine({ target }: { target: { id: string; workflow?: string } }) {
+  const p = useStore(projects)?.find((x) => x.id === target.id);
+  const flow = target.workflow ? p?.workflows?.find((w) => w.id === target.workflow)?.name : undefined;
+  const project = p?.name ?? t("triggers.list.project");
+  return (
+    <p className="flex items-center gap-1.5 text-sm">
+      <FolderGit2 className="size-3.5 shrink-0 text-muted" />
+      {flow ? t("triggers.pipeline.projectFlow", { project, workflow: flow }) : t("triggers.pipeline.project", { project })}
+    </p>
+  );
+}

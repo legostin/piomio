@@ -302,3 +302,13 @@ describe("stickAfterScroll", () => {
     expect(stickAfterScroll(false, 500, view(700, 3000))).toBe(false);
   });
 });
+
+describe("a task's status label", () => {
+  it("a task waiting with a question awaits a reply; one waiting with none is the person's turn", async () => {
+    const { taskStatus } = await import("./format");
+    const { t } = await import("../i18n");
+    expect(taskStatus("waiting_input", "Which color?").label).toBe(t("taskStatus.waitingInput"));
+    expect(taskStatus("waiting_input").label).toBe(t("taskStatus.yourTurn"));
+    expect(taskStatus("running").label).toBe(t("taskStatus.running"));
+  });
+});

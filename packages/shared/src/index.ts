@@ -16,4 +16,7 @@ export * from "./commands.ts";
 export * from "./replies.ts";
 export * from "./action-words.ts";
 export * from "./computer.ts";
+export * from "./workflows.ts";
+export * from "./reviews.ts";
+export * from "./workflow-templates.ts";
 export * from "./stems.ts";

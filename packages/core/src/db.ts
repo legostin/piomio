@@ -208,8 +208,8 @@ const MIGRATIONS: string[] = [
   // What an invite is for (invites.ts): a device (a computer or a phone) or a replica of the hub, which gets all the
   // hub holds. Invites from before were all for devices.
   `alter table invites add column kind text not null default 'device';`,
-  // Terminals (terminals.ts): PTYs kept by piomio-pty on a computer, an agent's CLI session for a project task or a
-  // person's shell tab. Local to this replica: the hub that opened one relays it.
+  // Terminals of project tasks' CLI sessions and shell tabs, kept by a helper on a computer. Unused since project tasks
+  // run headless; the table stays (as tasks.terminal_id does) so the migrations below keep their numbers.
   `create table terminals(id text primary key, machine text not null, kind text not null, task_id text,
     project_id text, title text not null, status text not null, exit_code integer, cli_session text,
     created_at text not null, updated_at text not null);
@@ -239,6 +239,21 @@ const MIGRATIONS: string[] = [
   create table habits(id text primary key, agent_id text not null, conversation_id text not null, status text not null,
     skill text, approval_id text, offered_at text not null, schedule_asked integer not null default 0, sample text not null default '[]');
   create table skill_use(skill text primary key, uses integer not null default 0, last_at text, last_failed integer not null default 0);`,
+  // An archived project (projects/): out of the list, back on Restore.
+  `alter table projects add column archived_at text;`,
+  // Project workflows (projects/workflow.ts): a project's pipelines, what it is and its detected/set facts (JSON), and
+  // each task's way through its workflow (JSON).
+  `alter table projects add column workflows text;
+  alter table projects add column description text;
+  alter table projects add column meta text;
+  alter table tasks add column flow text;`,
+  // Projects of many repositories: a project's repositories in merge order (JSON), and the ones a task has (JSON).
+  `alter table projects add column repos text;
+  alter table tasks add column repos text;`,
+  // Reviews (projects/reviews.ts): what the person checks at a gate or a task's end; the rest of a review is JSON in data.
+  `create table reviews(id text primary key, task_id text not null, node_id text, round integer not null, status text not null,
+    data text not null, created_at text not null, answered_at text);
+  create index reviews_task on reviews(task_id);`,
 ];
 
 /**

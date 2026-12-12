@@ -16,7 +16,7 @@ import { execRun, killTree } from "./exec.ts";
 import { fsList, fsRead, fsWrite } from "./fsops.ts";
 import { t as tLocal } from "./messages.ts";
 import { applyUpdate, launchApp, type NodeUpdate } from "./self-update.ts";
-import type { NodeTerminals } from "./terminals.ts";
+import type { NodeRepo } from "./repo.ts";
 import { KeepAwake } from "@piomio/shared/keep-awake";
 
 const short = (s: unknown, max = 160): string => {
@@ -84,8 +84,8 @@ export class NodeService {
 
   /** The desktop app that runs this daemon, when it lets agents work in this computer's apps (a Mac). */
   readonly computer: AppLink | undefined;
-  /** This computer's terminals (pty.*), kept by piomio-pty. */
-  terminals?: NodeTerminals;
+  /** Projects on this computer: their repositories, worktrees and setup commands (repo.*, sandbox.run). */
+  repo?: NodeRepo;
 
   constructor(o: { policy: PolicyStore; brains: BrainHost; log: Logger; guard?: GuardOptions; computer?: AppLink }) {
     this.computer = o.computer;
@@ -164,7 +164,10 @@ export class NodeService {
     peer.handle(
       "node.policy",
       this.wrap("node.policy", (p: any) => {
-        if (typeof p?.commands !== "boolean") throw new Error("node.policy takes { commands: true | false }");
+        // A repository the person allowed for the hub's projects (their tap on the hub), or took back.
+        if (p?.projectRepo && typeof p.projectRepo.path === "string" && typeof p.projectRepo.on === "boolean")
+          return { projectRepos: this.policy.setProjectRepo(p.projectRepo.path, p.projectRepo.on).projectRepos };
+        if (typeof p?.commands !== "boolean") throw new Error("node.policy takes { commands: true | false } or { projectRepo: { path, on } }");
         return { commands: this.policy.setCommands(p.commands).exec.enabled };
       }),
     );
@@ -176,7 +179,7 @@ export class NodeService {
       if (p.method === "act" || p.method === "screen.act" || p.method === "panel.file" || p.method === "control.begin") this.log(`computer.${p.method} ${String(p.params?.app ?? "")} ${String(p.params?.kind ?? p.params?.action ?? "")}`.trimEnd());
       return this.computer.call(p.method, p.params, ms);
     });
-    this.terminals?.register(peer, hubUrl);
+    this.repo?.register(peer);
     peer.handle("exec.run", this.wrap("exec.run", (p: any) => execRun(p ?? {}, policy(), this.guard, this.children)));
     peer.handle("workspace.owns", (p: { agentId: string; keys: string[]; paths: string[]; write: boolean; copies?: [string, string][] }) => {
       const pol = policy();
@@ -241,7 +244,6 @@ export class NodeService {
   /** One of several hub connections went away: only the sessions it opened stop. */
   async detach(peer: RpcPeer): Promise<void> {
     if (this.setupFrom === peer) this.setupFrom = undefined;
-    this.terminals?.drop(peer);
     await this.brains.closeAll(peer);
   }
 }

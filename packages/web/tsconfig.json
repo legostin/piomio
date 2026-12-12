@@ -16,6 +16,7 @@
     "types": ["vite/client"],
     "paths": {
       "@piomio/shared": ["./src/shared-types.ts"],
+      "@piomio/shared/types": ["../shared/src/types.ts"],
       "@piomio/shared/i18n": ["../shared/src/i18n.ts"],
       "@piomio/shared/avatar": ["../shared/src/avatar.ts"],
       "@piomio/shared/group": ["../shared/src/group.ts"],
@@ -24,6 +25,9 @@
       "@piomio/shared/replies": ["../shared/src/replies.ts"],
       "@piomio/shared/models": ["../shared/src/models.ts"],
       "@piomio/shared/streams": ["../shared/src/streams.ts"],
+      "@piomio/shared/workflows": ["../shared/src/workflows.ts"],
+      "@piomio/shared/workflow-templates": ["../shared/src/workflow-templates.ts"],
+      "@piomio/shared/reviews": ["../shared/src/reviews.ts"],
       "@piomio/ui": ["../ui-sdk/src/index.ts"]
     }
   },

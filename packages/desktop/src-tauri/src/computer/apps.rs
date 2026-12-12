@@ -16,7 +16,7 @@ use objc2_core_graphics::{CGWindowListCopyWindowInfo, CGWindowListOption};
 use serde::Serialize;
 
 use super::ax::El;
-use super::guard;
+use super::guard::{self, Open};
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Window {
@@ -25,7 +25,8 @@ pub struct Window {
   pub minimized: bool,
 }
 
-/// `apps.list`'s and `apps.open`'s app.
+/// `apps.list`'s and `apps.open`'s app. `kind`: the switch it belongs to, open or not; an open kind's apps carry
+/// neither `closed` nor `read_only`.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct App {
@@ -38,6 +39,8 @@ pub struct App {
   pub closed: Option<guard::Closed>,
   #[serde(skip_serializing_if = "std::ops::Not::not")]
   pub read_only: bool,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub kind: Option<guard::Kind>,
   pub windows: Vec<Window>,
 }
 
@@ -210,39 +213,41 @@ fn installed() -> Vec<Installed> {
   list
 }
 
-fn describe(id: &str, name: &str, version: Option<String>, running: bool, windows: Vec<Window>, own: &str) -> App {
-  App { id: id.to_string(), name: name.to_string(), version, running, closed: guard::closed(id, own), read_only: guard::read_only(id), windows }
+fn describe(id: &str, name: &str, version: Option<String>, running: bool, windows: Vec<Window>, own: &str, open: &Open) -> App {
+  App { id: id.to_string(), name: name.to_string(), version, running, closed: guard::closed(id, own, open), read_only: guard::read_only(id, open), kind: guard::kind_of(id, own), windows }
 }
 
-/// Running apps first, by name; with `all`, the installed ones that do not run after them.
-pub fn list(all: bool, own: &str) -> Vec<App> {
+/// Running apps first, by name; with `all`, the installed ones that do not run after them. `open`: the kinds the
+/// person opened on this Mac.
+pub fn list(all: bool, own: &str, open: &Open) -> Vec<App> {
   let known: HashMap<String, Installed> = installed().into_iter().map(|i| (i.id.to_lowercase(), i)).collect();
   let live = running();
   let mut out: Vec<App> = live
     .iter()
     .map(|r| {
       // A closed app's windows are not looked at either.
-      let wins = if guard::closed(&r.id, own).is_some() { vec![] } else { El::app(r.pid).map(|e| windows(&e).into_iter().map(|(w, _)| w).collect()).unwrap_or_default() };
-      describe(&r.id, &r.name, known.get(&r.id.to_lowercase()).and_then(|i| i.version.clone()), true, wins, own)
+      let wins = if guard::closed(&r.id, own, open).is_some() { vec![] } else { El::app(r.pid).map(|e| windows(&e).into_iter().map(|(w, _)| w).collect()).unwrap_or_default() };
+      describe(&r.id, &r.name, known.get(&r.id.to_lowercase()).and_then(|i| i.version.clone()), true, wins, own, open)
     })
     .collect();
   if all {
     let have: HashSet<String> = live.iter().map(|r| r.id.to_lowercase()).collect();
     let mut rest: Vec<&Installed> = known.values().filter(|i| !have.contains(&i.id.to_lowercase())).collect();
     rest.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
-    out.extend(rest.into_iter().map(|i| describe(&i.id, &i.name, i.version.clone(), false, vec![], own)));
+    out.extend(rest.into_iter().map(|i| describe(&i.id, &i.name, i.version.clone(), false, vec![], own, open)));
   }
   out
 }
 
 /// One app as `list` gives it; none when it neither runs nor is installed.
-pub fn one(bundle_id: &str, own: &str) -> Option<App> {
+pub fn one(bundle_id: &str, own: &str, open: &Open) -> Option<App> {
   if let Some(r) = find(bundle_id) {
     let version = installed().into_iter().find(|i| i.id.eq_ignore_ascii_case(&r.id)).and_then(|i| i.version);
-    let wins = El::app(r.pid).map(|e| windows(&e).into_iter().map(|(w, _)| w).collect()).unwrap_or_default();
-    return Some(describe(&r.id, &r.name, version, true, wins, own));
+    // A closed app's windows are not looked at.
+    let wins = if guard::closed(&r.id, own, open).is_some() { vec![] } else { El::app(r.pid).map(|e| windows(&e).into_iter().map(|(w, _)| w).collect()).unwrap_or_default() };
+    return Some(describe(&r.id, &r.name, version, true, wins, own, open));
   }
-  installed().into_iter().find(|i| i.id.eq_ignore_ascii_case(bundle_id)).map(|i| describe(&i.id, &i.name, i.version, false, vec![], own))
+  installed().into_iter().find(|i| i.id.eq_ignore_ascii_case(bundle_id)).map(|i| describe(&i.id, &i.name, i.version, false, vec![], own, open))
 }
 
 /// A name for a refusal about an app that may not even run.
@@ -251,14 +256,14 @@ pub fn name_of(bundle_id: &str) -> String {
 }
 
 /// Starts the app behind what the person is doing (`open -g`), and waits for it to show a window.
-pub fn open(bundle_id: &str, own: &str) -> Result<App, String> {
+pub fn open(bundle_id: &str, own: &str, limits: &Open) -> Result<App, String> {
   let out = Command::new("/usr/bin/open").args(["-g", "-b", bundle_id]).output().map_err(|e| format!("refused: {e}"))?;
   if !out.status.success() {
     return Err(format!("not-running: no app {bundle_id} on this Mac"));
   }
   let end = Instant::now() + Duration::from_secs(10);
   loop {
-    if let Some(app) = one(bundle_id, own).filter(|a| a.running) {
+    if let Some(app) = one(bundle_id, own, limits).filter(|a| a.running) {
       if !app.windows.is_empty() || !super::ax::trusted() || Instant::now() >= end {
         return Ok(app);
       }

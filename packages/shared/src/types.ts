@@ -34,7 +34,8 @@ export interface ToolSpec {
   source?: boolean;
   /**
    * Template for approval cards, e.g. "Send an email to {to}: {subject}" or a "%key%" from the plugin's locales.
-   * "{url|host}" shows only the host of a URL field.
+   * "{url|host}" shows only the host of a URL field. A "%key%" may hold "{field}" too ("%approval.access.{open}.{on}%"):
+   * it is filled from the input (short words, booleans, numbers) before the catalog is asked, for a sentence per choice.
    */
   approvalSummary?: string;
   /**
@@ -231,8 +232,11 @@ export interface SecretRequest {
   /** Plugin that uses the secret; its `setting` receives "vault://<vaultId>". */
   pluginId?: string;
   setting?: string;
-  /** A site's login instead of one value: the card asks for a username and a password, kept for this domain only. */
-  login?: { domain: string; username?: string };
+  /**
+   * A login instead of one value: the card asks for a username and a password, kept for this site (`domain`) or for
+   * this app of a Mac (`app`, its bundle id and name) only. Exactly one of the two.
+   */
+  login?: { domain?: string; app?: { id: string; name: string }; username?: string };
   conversationId?: string;
   status: SecretRequestStatus;
   /** Whether the vault already holds an item with this id (saving replaces it). */
@@ -287,9 +291,10 @@ export type MessagePart =
   | { type: "tool_result"; id: string; output: string; isError?: boolean }
   /**
    * `asked`: the person asked for it in their own words (ToolSpec.asked): a quiet line, not a card. `auto`: auto mode
-   * stopped it: a quiet line with its reason and "Allow", not a card.
+   * stopped it: a quiet line with its reason and "Allow", not a card. `once`: its yes is for this one call (a switch
+   * for what is closed to agents, a line sent from a terminal, a skill's card): there is no "always" to offer.
    */
-  | { type: "approval"; approvalId: string; summary: string; status: ApprovalStatus; ask?: ApprovalAsk; asked?: boolean; auto?: AutoBlock }
+  | { type: "approval"; approvalId: string; summary: string; status: ApprovalStatus; ask?: ApprovalAsk; asked?: boolean; auto?: AutoBlock; once?: true }
   /**
    * Something an agent or the hub tells the person. `kind` says how it reads: a report or a digest is the agent
    * speaking (with `caption`, and `sources` under a digest), an alert or a question a card (`feedbackable`: a check's,
@@ -362,6 +367,8 @@ export type MessagePart =
   | { type: "agent_archive"; agentId: string }
   /** A page the agent made (page_create, page_show): its card, which opens the page full screen. */
   | { type: "page"; pageId: string }
+  /** A review the person checks (projects): the card with Open the review and Accept all. */
+  | { type: "review"; reviewId: string }
   /**
    * A plugin's own card (its tool called PluginContext.widgets.show): the plugin's UI module draws `data` with the
    * component it registered for `kind` (ui.widgets.add). Without that module the part shows nothing.
@@ -667,7 +674,7 @@ export interface Task {
   result?: string;
   error?: string;
   resumeAt?: ISODate;
-  /** A question the task asked whoever started it (task_ask), until it gets an answer. */
+  /** A question the task asked whoever started it (task_ask) or the person (core tasks.waitForPerson), until it gets an answer. */
   question?: string;
   /** What the task last told whoever started it (task_tell): the person sees it under the task's line. */
   progress?: { text: string; at: ISODate };
@@ -680,13 +687,22 @@ export interface Task {
    * it, not a task; it stays out of the task list, and its thread goes a day after it finished. One still going after
    * ERRAND_MINUTES or asking a question becomes an ordinary task (the kind is cleared).
    */
-  kind?: "message" | "goal" | "errand";
+  kind?: "message" | "goal" | "errand" | "stage";
   /** A project's task (core/src/projects/): it works on `branch` in `worktree` on the project's computer. */
   projectId?: string;
+  /**
+   * A project task's way through its workflow (projects/workflow.ts). A "stage" task (a review or agent node run as
+   * a child of a project task) has none: it reports to the workflow engine, not to a chat, and stays out of task lists.
+   */
+  flow?: import("./workflows.ts").WorkflowRun;
   branch?: string;
+  /**
+   * Its worktree; for a project of many repositories, its workspace: one worktree per repository at the repository's
+   * path inside it, all on `branch`.
+   */
   worktree?: string;
-  /** Its CLI's terminal, when its brain runs interactively there (terminals.ts). */
-  terminalId?: string;
+  /** A multi-repository project's task: the repository paths it has (fixed when it started). */
+  repos?: string[];
   /** A goal's rounds so far (kind "goal"): it pauses every GOAL_ROUNDS of them. */
   rounds?: number;
   /** A thread's other side (kind "message"): the teammate who wrote. `agentId` is the one answering. */
@@ -794,6 +810,11 @@ export interface AgentDef {
   /** Tool name globs. ["*"] = all. */
   tools: string[];
   skills: string[];
+  /**
+   * How much the agent asks first: "default"; "strict" (every change asks); "unrestricted" (UNRESTRICTED_PROFILE: like
+   * a CLI's --dangerously-skip-permissions, nothing asks and nothing is sandboxed). Another name, from the agent's file,
+   * reads as "default".
+   */
   policyProfile: string;
   budget: { backgroundRunsPerDay: number; tokensPerDay?: number };
   prompt: string;
@@ -827,6 +848,15 @@ export interface AgentDef {
   /** Tool name globs that stay on the list at codeMode "first"; unset: browser_* and memory_*. */
   codeKeep?: string[];
 }
+
+/**
+ * The policy profile (AgentDef.policyProfile) of an agent nothing limits, the hub's --dangerously-skip-permissions: no
+ * approval card, no outside-content check or auto mode review for its tools, and on the hub's own computers its brains
+ * run with no sandbox, proxy or permission questions (BrainSessionOptions.unrestricted). The person's own "deny" rules,
+ * the agent's initiative, the cards that only the person answers (plugins, folders, deleting agents) and a paired
+ * computer's own policy still stand. Only the person turns it on: on the agent's page, or with a tap on a card.
+ */
+export const UNRESTRICTED_PROFILE = "unrestricted";
 
 /** One of an agent's project folders (AgentDef.folders). */
 export interface AgentFolder {
@@ -1062,6 +1092,14 @@ export interface BrainSessionOptions {
     network?: { allowedDomains: string[] };
   };
   /**
+   * Nothing limits the brain (an agent with UNRESTRICTED_PROFILE): no sandbox (`confine` is unset), its own tools run
+   * without asking (Claude Code's bypassPermissions, Codex's danger-full-access with approvals never, Kimi's yolo).
+   * `askTool`, when set, still gets what is for the person (Claude Code's questions and plans). A dialog's front desk
+   * stays one. Only computers that trust the hub with it honor it: the hub's own and a replica's own daemon; a paired
+   * computer's policy drops it (node brains.ts).
+   */
+  unrestricted?: boolean;
+  /**
    * The hub's MCP tool a brain on a paired computer asks about what that computer's policy does not let it do by
    * itself, when the policy allows commands there (a node's Claude Code: Bash); auto mode or the person answers.
    */
@@ -1228,6 +1266,91 @@ export interface BehindEntry {
   supersededBy?: string;
 }
 
+// ---------- Attention: what waits for the person ----------
+
+/**
+ * What an item waits for: a yes or no (an approval card), an answer to a question a turn is held on ("question": the
+ * brain's own question with quick replies), an answer a task waits for ("task": task_ask to the person, a plugin's
+ * "need your hands", a workflow's gate), a secret to type into its card, a question a notification asked ("notice"),
+ * or a choice a project task's coder left to the person and went on with its own pick ("decision").
+ */
+export type AttentionKind = "approval" | "question" | "task" | "secret" | "notice" | "decision";
+
+/**
+ * One thing that waits for the person, wherever it was asked: the hub lists them all (GET /api/attention), every
+ * client shows the same list and answers in place with the routes that already answer each kind. Derived from what
+ * is open right now (pending approvals, held questions, waiting tasks), not stored: an item is gone once answered,
+ * from any device.
+ */
+export interface AttentionItem {
+  /** "<kind>:<id of what waits>": the same for as long as it waits. */
+  id: string;
+  kind: AttentionKind;
+  agentId: string;
+  /** The chat that shows its card or question: where a typed answer goes, and what "Open" opens. */
+  conversationId: string;
+  taskId?: string;
+  /** The message that carries it (quick replies are chosen by it: POST /api/messages/:id/choose). */
+  messageId?: string;
+  /** What is asked, short: the approval's summary, the question's first line, the task's title. */
+  title: string;
+  /** The rest of the question, as plain text. */
+  body?: string;
+  createdAt: ISODate;
+  /** Where the hub's UI shows it: "/agent/<id>", "/chat/<id>", "/tasks/<id>" or "/projects/<id>/<taskId>". */
+  path: string;
+  /** An approval: answered with POST /api/approvals/:id. `once`: there is no "always" to offer. */
+  approval?: { id: string; ask?: ApprovalAsk; once?: boolean; tainted?: boolean };
+  /** Quick replies to tap (a "question"). */
+  options?: string[];
+  /** A typed answer is taken: it goes to `conversationId` as the person's message. */
+  reply?: boolean;
+  /** A workflow's gate (a "task"): passed with POST /api/tasks/:id/flow {action: "approve"}; words typed instead send the work back. */
+  gate?: boolean;
+  /**
+   * A "decision": answered with POST /api/tasks/:taskId/decisions/:id {answer} (no answer: as assumed). The work goes
+   * on with `assumed` meanwhile; the same answer confirms it, another one sends the work back.
+   */
+  decision?: { id: string; assumed: string; why?: string };
+  /** The work is done up to delivery and holds for the task's open decisions (a "task"): "Confirm all" is POST /api/tasks/:taskId/decisions/all. */
+  held?: boolean;
+  /** The task stopped at its budget (a "task"): POST /api/tasks/:taskId/budget {action: "extend"} lets it go on with `step` more, {action: "stop"} keeps it stopped. */
+  budget?: { spent: number; cap: number; step: number; declined?: boolean };
+  /** What already ran ahead of a gate, a line each: the evidence to decide on. */
+  evidence?: Array<{ label: string; status: "pending" | "running" | "passed" | "failed" | "skipped" | "waiting"; summary?: string }>;
+}
+
+export interface AttentionView {
+  /** The oldest first: what has waited longest is on top. */
+  items: AttentionItem[];
+}
+
+// ---------- Search ----------
+
+/** A message found by its words (GET /api/search?q=). */
+export interface SearchHit {
+  messageId: string;
+  conversationId: string;
+  role: MessageRole;
+  /** Who wrote it (an agent's message), or whose chat it is. */
+  agentId?: string;
+  taskId?: string;
+  /** The words around the match, as plain text; `marks` are the matched ranges in it ([start, end) pairs). */
+  snippet: string;
+  marks: Array<[number, number]>;
+  createdAt: ISODate;
+  /** The chat it is in: its kind and title (a task's title, a group's name; an agent's dialog has the agent's name). */
+  chat: { kind: Conversation["kind"]; title: string };
+  /** Where the hub's UI shows the chat: "/agent/<id>", "/chat/<id>", "/tasks/<id>" or "/projects/<id>/<taskId>". */
+  path: string;
+}
+
+export interface SearchView {
+  hits: SearchHit[];
+  /** More than `hits` matched. */
+  more: boolean;
+}
+
 // ---------- Channels ----------
 
 export interface OutboundMessage {
@@ -1277,6 +1400,8 @@ export interface MachineInfo {
   arch: string;
   clis: Array<{ brainId: string } & ProbeResult>;
   allowedDirs: string[];
+  /** Repositories outside allowedDirs the person allowed for the hub's projects (git only); older daemons don't say. */
+  projectRepos?: string[];
   nodeVersion: string;
   /** Piomio's version of the machine's daemon (piomio-node.mjs); older daemons don't say. */
   version?: string;
@@ -1292,9 +1417,27 @@ export interface MachineInfo {
   desktopApp?: boolean;
   /** Its desktop app lets agents work in its apps (computer use; a Mac). */
   computerUse?: ComputerUse;
-  /** It keeps terminals for project tasks and shell tabs (pty.*, piomio-pty); older daemons and Windows don't. */
-  terminals?: boolean;
 }
+
+/**
+ * What adding a folder as a project would do (Projects.check), shown before anything changes: a repository as it is,
+ * a plain folder made one (`git init` and a first commit of `preview`), or why not. `needsAllow`: the folder is outside
+ * what that paired computer lets Piomio use, and only the person's yes adds it there. `project`: it is (inside) one
+ * already.
+ */
+export type FolderCheck = {
+  machine: string;
+  path: string;
+  name: string;
+  project?: { id: string; name: string };
+  needsAllow?: { computer: string; allowed: string[] };
+} & (
+  | { kind: "repo"; root: string; baseBranch: string }
+  | { kind: "init"; preview: { files: number; bytes: number; capped: boolean } }
+  /** A folder holding several repositories (the folder itself may be one of them, as "."): one project of all. */
+  | { kind: "repos"; repos: Array<{ path: string; baseBranch: string; remote: boolean }>; loose: string[] }
+  | { kind: "refused"; reason: string }
+);
 
 /**
  * A project (core/src/projects/): a git repository on one computer that agents work on in parallel, each task on its
@@ -1318,31 +1461,41 @@ export interface Project {
   run: Record<string, string>;
   /** What every task of the project is told (conventions, how to check work). */
   instructions?: string;
+  /** What the project is, in a few lines (the Info panel, and every task's prompt). */
+  description?: string;
+  /** Version, repository, stack, links and notes: detected from the repository, or set by the person. */
+  meta?: import("./workflows.ts").ProjectMeta;
+  /**
+   * The repositories in the project's folder, in merge order (one is merged before those after it). Absent: the folder
+   * is one repository (path, baseBranch, remote above), as before. Read them through `reposOf`.
+   */
+  repos?: import("./workflows.ts").ProjectRepo[];
+  /** Its workflows (pipelines its tasks go through); none: the built-in Quick. */
+  workflows?: import("./workflows.ts").Workflow[];
   /** The agent that splits the project's goals into tasks. */
   lead?: string;
-  /** The agents that take its tasks (left out: anyone on the team). */
+  /**
+   * The agents with access: they see the project, its tasks and their stages, start tasks and change its workflows
+   * (a new project: the default agent and the one that created it). Left out (older projects): anyone on the team.
+   */
   agents?: string[];
   /** How many of its tasks run at once. */
   maxParallel: number;
   createdAt: ISODate;
   updatedAt: ISODate;
+  /** In the archive since then: out of the list, no new tasks; Restore brings it back. */
+  archivedAt?: ISODate;
 }
 
-/** A terminal kept by piomio-pty on one of the person's computers (core/src/terminals.ts). */
-export interface TerminalInfo {
+/** A project's open task as the side column lists it, with the brain it thinks with ("claude-code", "codex", "kimi"…). */
+export interface ProjectSession {
   id: string;
-  /** The computer as agents name it (the hub's own id, or a machine id). */
-  machine: string;
-  /** "agent": a project task's CLI session; "shell": a person's shell tab. */
-  kind: "agent" | "shell";
-  taskId?: string;
-  projectId?: string;
+  projectId: string;
   title: string;
-  /** "unreachable": its computer is offline now; the terminal may still run there. */
-  status: "running" | "exited" | "unreachable";
-  exitCode?: number;
-  createdAt: ISODate;
-  updatedAt: ISODate;
+  status: TaskStatus;
+  brain?: string;
+  /** Its current workflow stage and how that stage stands (red: a node failed and it waits for the person). */
+  stage?: { title: string; status: import("./workflows.ts").JobStatus };
 }
 
 export interface Machine {
@@ -1700,6 +1853,8 @@ export type VaultItemType = "login" | "secret" | "identity" | "note";
 
 export interface VaultScope {
   domains: string[];
+  /** Bundle ids of the Mac apps a login may be typed into (computer_fill_secret). Empty: none. */
+  apps: string[];
   plugins: string[];
   agents: string[];
   tools: string[];
@@ -1853,6 +2008,7 @@ export type UiEvent =
   | { type: "feed.deleted"; data: { id: string } }
   | { type: "feed.post"; data: FeedPost }
   | { type: "page.updated"; data: PageView }
+  | { type: "review.updated"; data: import("./reviews.ts").Review }
   | { type: "page.deleted"; data: { id: string } }
   | { type: "stream.updated"; data: Stream }
   | { type: "stream.deleted"; data: { id: string } }
@@ -1861,11 +2017,13 @@ export type UiEvent =
   /** A set's items changed: re-read them. */
   | { type: "stream.items"; data: { id: string } }
   | { type: "task.updated"; data: Task }
-  | { type: "terminal.updated"; data: TerminalInfo }
   | { type: "project.updated"; data: Project }
+  | { type: "project.removed"; data: { id: string } }
   | { type: "notification.created"; data: Notification }
   | { type: "inbox.changed"; data: { unread: number } }
   | { type: "approval.pending"; data: { count: number } }
+  /** What waits for the person changed (an item came, was answered, or went): `count` of them now; the list is GET /api/attention. */
+  | { type: "attention.changed"; data: { count: number } }
   | { type: "brains.updated"; data: Record<string, never> }
   | { type: "plugins.updated"; data: Record<string, never> }
   | { type: "agents.updated"; data: Record<string, never> }

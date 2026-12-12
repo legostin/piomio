@@ -12,19 +12,67 @@ export interface DesktopApp {
   overlayTitleBar: boolean;
   /** The app's Pio window (the always-on companion floating over every app): it shows only bare plugin routes. */
   pio: boolean;
+  /** A conversation's own window: it shows that page alone, without the sidebar. */
+  solo?: boolean;
+  /** `<scheme>://reauth` signs this window in again (the app runs the hub): no password form when the session ran out. */
+  reauth?: boolean;
+  /** The app shows this hub's banners and answers `<scheme>://notifications` with what the system says about them
+   * (state/attention-notify.ts). */
+  notifications?: boolean;
 }
 
 /** The desktop app whose window shows this page, if any. */
 export function desktopApp(w: unknown = globalThis): DesktopApp | undefined {
   const d = (w as { piomioDesktop?: Partial<DesktopApp> }).piomioDesktop;
   return d && typeof d.scheme === "string" && /^piomio(-test)?$/.test(d.scheme)
-    ? { scheme: d.scheme, test: d.test === true, overlayTitleBar: d.overlayTitleBar === true, pio: d.pio === true, ...(typeof d.version === "string" && d.version ? { version: d.version } : {}) }
+    ? { scheme: d.scheme, test: d.test === true, overlayTitleBar: d.overlayTitleBar === true, pio: d.pio === true, ...(d.solo === true ? { solo: true } : {}), ...(d.reauth === true ? { reauth: true } : {}), ...(d.notifications === true ? { notifications: true } : {}), ...(typeof d.version === "string" && d.version ? { version: d.version } : {}) }
     : undefined;
+}
+
+/**
+ * A page shown alone, without the sidebar (the `solo:` variant, `<html class="owl-solo">`): a conversation's own window
+ * of the desktop app, or a browser window opened with `?solo=1` (kept for the window's life: the page moves on to
+ * other addresses without it).
+ */
+export function soloWindow(w: { location: { search: string }; sessionStorage?: Storage } = globalThis as never, app = desktopApp(w)): boolean {
+  if (app?.solo) return true;
+  try {
+    if (new URLSearchParams(w.location.search).get("solo") === "1") w.sessionStorage?.setItem("ob.solo", "1");
+    return w.sessionStorage?.getItem("ob.solo") === "1";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Opens `path` (a chat, a task) in a window of its own, beside this one: the desktop app makes it (or brings the one
+ * that already shows that page forward); a browser opens a small window without the sidebar.
+ */
+export function openOwnWindow(path: string, app = desktopApp()): void {
+  const clean = path.split(/[?#]/)[0];
+  if (app) location.href = `${app.scheme}://window?path=${encodeURIComponent(clean)}`;
+  else window.open(`${clean}?solo=1`, "_blank", "popup=yes,width=560,height=780");
+}
+
+/** The session ran out in the desktop app's own window: asks the app to sign the page in again. At most once a minute
+ * (the app may be unable to: the sign-in form then stays). True when asked. */
+export function desktopReauth(app = desktopApp(), now = Date.now()): boolean {
+  if (!app?.reauth) return false;
+  try {
+    const last = Number(sessionStorage.getItem("ob.reauth") ?? 0);
+    if (now - last < 60_000) return false;
+    sessionStorage.setItem("ob.reauth", String(now));
+  } catch {
+    return false;
+  }
+  location.href = `${app.scheme}://reauth`;
+  return true;
 }
 
 /** In a window without a title bar: `<html class="owl-titlebar">` (the `titlebar:` variant) while the window's buttons
  * show, that is, not in full screen. */
 export function applyDesktopDocument(app = desktopApp()): void {
+  if (soloWindow()) document.documentElement.classList.add("owl-solo");
   if (!app?.overlayTitleBar) return;
   const update = () => document.documentElement.classList.toggle("owl-titlebar", outerWidth < screen.width || outerHeight < screen.height);
   update();

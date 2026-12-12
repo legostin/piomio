@@ -1,7 +1,7 @@
 // Builds the Piomio desktop app (packages/desktop, Tauri) and its installers on this OS:
 //   npm run package:desktop [-- --skip-build] [-- --skip-stage] [-- --test]
 // macOS:   dist/desktop/piomio-<version>.dmg (drag to Applications) and piomio-<version>.pkg (silent installs).
-//          Universal: needs the aarch64-apple-darwin and x86_64-apple-darwin Rust targets.
+//          Apple silicon only (aarch64-apple-darwin; an Intel Mac building it needs that Rust target).
 // Windows: dist/desktop/piomio-setup-<version>-x64.exe (NSIS, per user; /S silent, /NOSTART).
 // Updates (the app installs them from the latest GitHub release, src-tauri/src/update.rs): with the project's signing
 // key (TAURI_SIGNING_PRIVATE_KEY, or ~/.tauri/piomio.key on a release machine) also piomio-<version>-mac.app.tar.gz
@@ -74,13 +74,13 @@ if (!test && !signingKey) console.log("no update signing key: building without u
 const configFile = join(build, "tauri.build.json");
 writeFileSync(configFile, JSON.stringify(config, null, 2));
 
-const triple = mac ? "universal-apple-darwin" : undefined;
+const triple = mac ? "aarch64-apple-darwin" : undefined;
 npm(["run", "tauri", "-w", "@piomio/desktop", "--", "build", "--config", configFile, "--bundles", mac ? "app,dmg" : "nsis", ...(triple ? ["--target", triple] : [])], { cwd: ROOT, env });
 
 const bundle = join(TAURI, "target", ...(triple ? [triple] : []), "release", "bundle");
 if (mac) {
   const dmg = join(OUT, `${file}-${VERSION}.dmg`);
-  copyFileSync(join(bundle, "dmg", `${product}_${VERSION}_universal.dmg`), dmg);
+  copyFileSync(join(bundle, "dmg", `${product}_${VERSION}_aarch64.dmg`), dmg);
   if (identity) {
     run("codesign", ["--force", "--timestamp", "--sign", identity, dmg]);
     notarize(dmg);

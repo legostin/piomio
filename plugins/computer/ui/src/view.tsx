@@ -1,13 +1,14 @@
 // The computer's live view: the window of the app an agent works in, as pictures, with the agent's cursor and the
 // line of what it does now. The person pauses or stops the work, and takes the app over from here: their clicks and
 // keys go to the app on the Mac, in the background. "Teach the agent" in the menu asks the Mac to record them showing
-// a task in that app; the showing happens at the Mac (its own bar), and here one line says how it goes.
+// a task in that app; the showing happens at the Mac (its own bar), and here one line says how it goes. When an agent
+// asks for the person's hands on a Mac, its request shows as a line with the bar's own Done and Can't.
 
 import { useEffect, useRef, useState } from "react";
-import { AppWindow, GraduationCap, Hand, Keyboard as KeyboardIcon, Monitor, MoreHorizontal, Pause, Play, Square } from "lucide-react";
+import { AppWindow, GraduationCap, Hand, HandHelping, Keyboard as KeyboardIcon, Monitor, MoreHorizontal, Pause, Play, Square } from "lucide-react";
 import { Badge, Button, EmptyState, Spinner } from "@piomio/ui";
 import type { LiveViewProps } from "@piomio/ui";
-import { errorText, host, lessonFor, lessonLine, send, shownIn, statusOf, t, touchScreen, viewerId, type Frame, type SessionView, type TeachView, type ViewError, type ViewState } from "./host.ts";
+import { askFor, askLine, errorText, host, lessonFor, lessonLine, send, shownIn, statusOf, t, touchScreen, viewerId, type AskView, type Frame, type SessionView, type TeachView, type ViewError, type ViewState } from "./host.ts";
 import { Screen } from "./screen.tsx";
 import { addStyles } from "./styles.ts";
 
@@ -28,6 +29,36 @@ function TeachLine({ lesson }: { lesson: TeachView }) {
       )}
       <Button variant="ghost" size="sm" onClick={() => end("cancel")}>
         {t("ui.teach.cancel")}
+      </Button>
+    </div>
+  );
+}
+
+/** An agent's request for the person's hands on a Mac, with what the bar there offers: Done and Can't. */
+function AskLine({ ask }: { ask: AskView }) {
+  const [busy, setBusy] = useState(false);
+  const end = async (how: "done" | "cannot") => {
+    setBusy(true);
+    try {
+      await host.plugin.http("POST", "/ask", { machine: ask.machine, how });
+    } catch {
+      host.toast(t("ui.ask.failed"), "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+  const line = askLine(ask);
+  return (
+    <div className="occ-ask" role="status">
+      <HandHelping aria-hidden />
+      <span className="occ-ask-text occ-trunc" title={line}>
+        {line}
+      </span>
+      <Button variant="primary" size="sm" disabled={busy} onClick={() => end("done")}>
+        {t("ui.ask.done")}
+      </Button>
+      <Button variant="ghost" size="sm" disabled={busy} onClick={() => end("cannot")}>
+        {t("ui.ask.cannot")}
       </Button>
     </div>
   );
@@ -146,12 +177,15 @@ export function ComputerView({ mode }: LiveViewProps) {
 
   // The person may be showing a task with no agent at work (computer_teach before any app was opened).
   const lesson = lessonFor(state?.teach, session);
+  // An agent may ask with no app of its own (a prompt of the system it cannot see).
+  const ask = askFor(state?.asks, session);
 
   if (!session) {
     return (
       <div className="occ" style={expanded ? undefined : { fontSize: 12 }}>
         {expanded ? (
           <>
+            {ask && <AskLine ask={ask} />}
             {lesson && <TeachLine lesson={lesson} />}
             {error && <div className="occ-error">{error}</div>}
             <div className="occ-area">
@@ -160,7 +194,7 @@ export function ComputerView({ mode }: LiveViewProps) {
           </>
         ) : (
           <div className="occ-mini">
-            <span className="occ-muted">{t("ui.idle.title")}</span>
+            <span className="occ-muted">{ask ? askLine(ask) : t("ui.idle.title")}</span>
           </div>
         )}
       </div>
@@ -183,7 +217,7 @@ export function ComputerView({ mode }: LiveViewProps) {
   }
 
   const status = statusOf(session, "status", teaching)!;
-  const held = teaching || session.stopped || session.paused || session.control || session.person || session.screen;
+  const held = teaching || session.stopped || session.paused || session.control || session.person || session.screen || !!session.asking;
   // The lesson is for the agent whose chat is open under the view (the backend falls back to the one working here).
   const onTeach = () => send({ type: "teach", on: true, session: session.id, chatAgent: host.chat.current()?.agentId });
   return (
@@ -240,8 +274,9 @@ export function ComputerView({ mode }: LiveViewProps) {
               <span>{session.control ? t("ui.control.return") : t("ui.control.take")}</span>
             </button>
           )}
-          {session.canTeach && !session.stopped && !lesson && <MoreMenu onTeach={onTeach} />}
+          {session.canTeach && !session.stopped && !lesson && !ask && <MoreMenu onTeach={onTeach} />}
         </div>
+        {ask && <AskLine ask={ask} />}
         {lesson && <TeachLine lesson={lesson} />}
         {error && <div className="occ-error">{error}</div>}
         <div className="occ-body">

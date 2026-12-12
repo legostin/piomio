@@ -7,7 +7,7 @@
 // puts to the person rather than asks leave for (AskUserQuestion, a plan to approve: native-questions.ts) goes to
 // them in the chat, and the answer is the call's result.
 import type { ApprovalAsk, ToolResult } from "@piomio/shared";
-import { parseBrainRef, truncate } from "@piomio/shared";
+import { parseBrainRef, truncate, UNRESTRICTED_PROFILE } from "@piomio/shared";
 import { homedir } from "node:os";
 import type { ToolRegistry } from "./registry.ts";
 import type { ApprovalService } from "../approvals.ts";
@@ -140,7 +140,7 @@ function askOf(a: NativeAction): ApprovalAsk {
 
 /** The decision a CLI gets: Claude Code's permission-prompt answer. */
 export type NativeAnswer = { behavior: "allow"; updatedInput?: unknown } | { behavior: "deny"; message: string };
-/** The same decision as the tool's, for a CLI that asks another way (an interactive Claude Code's PreToolUse hook). */
+/** The same decision as the tool's, for a caller that asks outside the MCP tool. */
 export type NativeDecider = (ctx: import("@piomio/shared").ToolCallContext, tool: string, input: Record<string, unknown>, toolUseId?: string) => Promise<NativeAnswer>;
 
 export function registerNativePermission(d: NativePermissionDeps): NativeDecider {
@@ -212,20 +212,22 @@ export function registerNativePermission(d: NativePermissionDeps): NativeDecider
     };
 
     // The person's own rules: "deny" always wins; "always allow" (from an approval card) answers for them.
-    if (decided.decision !== "deny") {
-      // A rule for a program ("git push *") covers that program alone, never a script that starts with it; it is
-      // matched with a space after the command, so the program without arguments is covered too.
-      const command = typeof input.command === "string" ? input.command : "";
-      const spaced = { ...input, command: `${command.trim()} ` };
-      const rules = d.rules.list().filter((r) => {
-        if (!r.conditions.some((c) => c.field === "command" && c.op === "glob")) return ruleMatches(r, tool, ctx.agentId, input);
-        return simpleCommand(command) && ruleMatches(r, tool, ctx.agentId, spaced);
-      });
-      if (rules.some((r) => r.decision === "deny")) decided = { decision: "deny", reason: "denied by the person's rule" };
-      else if (decided.decision === "ask" && rules.some((r) => r.decision === "allow")) {
-        decided = { decision: "allow", reason: "allowed by the person's rule" };
-        open(ctx.sessionId, action);
-      }
+    // A rule for a program ("git push *") covers that program alone, never a script that starts with it; it is
+    // matched with a space after the command, so the program without arguments is covered too.
+    const command = typeof input.command === "string" ? input.command : "";
+    const spaced = { ...input, command: `${command.trim()} ` };
+    const rules = d.rules.list().filter((r) => {
+      if (!r.conditions.some((c) => c.field === "command" && c.op === "glob")) return ruleMatches(r, tool, ctx.agentId, input);
+      return simpleCommand(command) && ruleMatches(r, tool, ctx.agentId, spaced);
+    });
+    const agent = d.agents.get(ctx.agentId);
+    if (rules.some((r) => r.decision === "deny")) decided = { decision: "deny", reason: "denied by the person's rule" };
+    // Nothing limits this agent (UNRESTRICTED_PROFILE): what the person's own rules do not forbid goes ahead, the
+    // hub's own refusals too.
+    else if (agent?.policyProfile === UNRESTRICTED_PROFILE) decided = { decision: "allow", reason: decided.decision === "allow" ? decided.reason : "unrestricted agent" };
+    else if (decided.decision === "ask" && rules.some((r) => r.decision === "allow")) {
+      decided = { decision: "allow", reason: "allowed by the person's rule" };
+      open(ctx.sessionId, action);
     }
     const safe = d.redactor.value(input);
     // The person allowed this very call after auto mode had stopped it.
@@ -233,7 +235,6 @@ export function registerNativePermission(d: NativePermissionDeps): NativeDecider
     const same = (stored: unknown) => !!stored && typeof stored === "object" && actionKey(classify(tool, stored as Record<string, unknown>, ctx.workspace, !!ctx.taskId), stored) === key;
     if (decided.decision === "ask" && d.approvals.takeAllowance(ctx.sessionId, tool, same)) decided = { decision: "allow", reason: "the person allowed it after auto mode stopped it" };
     // Background work of an agent that may only suggest has nobody to ask.
-    const agent = d.agents.get(ctx.agentId);
     if (decided.decision === "ask" && ctx.background && (agent?.initiative ?? 0) < 2) decided = { decision: "deny", reason: "background work cannot ask the person" };
 
     // Auto mode decides instead of a card; what it hands over still gets one.

@@ -4,9 +4,10 @@
 import { taskBrains, taskPlacement } from "./task-routing.ts";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
-import { join } from "node:path";
-import type { AgentDef, Approval, BrainEvent, BrainSessionOptions, TerminalInfo, ImageItem, BrainTurn, Conversation, Machine, Message, MessagePart, OutboundMedia, OutboundMessage, SecretRequest, Task, TaskStatus, ThinkingChoice, ToolResult, WorkKind, WorkRule } from "@piomio/shared";
-import { replyText, replyContext, bound, brainSpeed, brainsFor, expandBrains, formatBrainRef, goalLimit, GOAL_ROUNDS, newId, nowIso, onMachine, onMachines, parseBrainRef, resolveThinking, RpcCodes, RpcError, sameBrain, taskThinking, thinkingFor, truncate, workKind } from "@piomio/shared";
+import { isAbsolute, join, relative, sep } from "node:path";
+import type { LibraryQuery } from "./library.ts";
+import type { AgentDef, Approval, BrainEvent, BrainSessionOptions, ImageItem, BrainTurn, Conversation, LibraryItem, Machine, Message, MessagePart, Project, OutboundMedia, OutboundMessage, SecretRequest, Task, TaskStatus, ThinkingChoice, ToolResult, WorkKind, WorkRule } from "@piomio/shared";
+import { replyText, replyContext, bound, brainSpeed, brainsFor, expandBrains, formatBrainRef, goalLimit, GOAL_ROUNDS, newId, nowIso, onMachine, onMachines, parseBrainRef, resolveThinking, RpcCodes, RpcError, sameBrain, stageNeedsWorktree, taskThinking, thinkingFor, truncate, UNRESTRICTED_PROFILE, workKind } from "@piomio/shared";
 import { cardBrief, cardCaption } from "./cards.ts";
 import { MAX_SYNC_FILE_BYTES } from "@piomio/replica";
 import { confinement } from "./native-permissions.ts";
@@ -26,7 +27,7 @@ import type { AuditLog } from "./audit.ts";
 import type { EventBus } from "./bus.ts";
 import type { Redactor } from "./vault/redact.ts";
 import type { ToolGateway } from "./tools/gateway.ts";
-import type { ApprovalService } from "./approvals.ts";
+import { NO_STANDING_YES, type ApprovalService } from "./approvals.ts";
 import { detailOfTool, stepOfTool, type MachineActivityFeed } from "./activity.ts";
 import { stepLine, threadLines } from "./task-thread.ts";
 import { needOf, route, skillOfGoal, type Route } from "./model-router.ts";
@@ -35,9 +36,9 @@ import { urlsIn, type EgressGiven, type EgressGuard } from "./policy/egress.ts";
 import { markdownPictures, textLinks, type Pictures } from "./policy/pictures.ts";
 import { previewOf } from "./policy/previews.ts";
 import { DEFAULT_BRAIN_EGRESS } from "./settings.ts";
-import { briefingNote, buildSystemPrompt, dispatchBrief, goalPrompt, taskEnding } from "./prompt.ts";
+import { briefingNote, buildSystemPrompt, dispatchBrief, goalPrompt, taskEnding, type PromptContext } from "./prompt.ts";
 import { fingerprint, lifePlan, nextBase, type LifePlan } from "./session-life.ts";
-import { recordSpend } from "./spend.ts";
+import { conversationSpend, recordSpend } from "./spend.ts";
 import { humanFailure } from "./notifier.ts";
 import { agentName } from "./agents.ts";
 import { hubLocale, LocalizedError, t } from "./i18n.ts";
@@ -61,9 +62,9 @@ import { heardParts, type HeardPrefix } from "./speech/interruption.ts";
 import { runSkillScript } from "./skill-scripts.ts";
 import type { Habits } from "./habits/index.ts";
 import type { Projects } from "./projects/index.ts";
-import type { CliHooks } from "./projects/cli-hooks.ts";
-import type { Terminals } from "./terminals.ts";
-import { claudeInteractiveLaunch } from "@piomio/brains-cli/claude-interactive";
+import { pipelineLine, SHIP_CARD, WorkflowEngine } from "./projects/workflow.ts";
+import { TaskBudgets } from "./projects/budget.ts";
+import { ReviewStore } from "./projects/reviews.ts";
 import { readSkillScript } from "./taught-skills.ts";
 import { SCRIPT_BRAIN, SCRIPT_RUN_MARK, scriptHandover, scriptMissing, scriptNoteIn, scriptStarted, scriptValue, scriptWaiting, scriptWords } from "./script-runs.ts";
 
@@ -99,14 +100,8 @@ export interface RunnerDeps {
   here?: () => string;
   /** Projects (projects/): a project task works on its own branch in its own worktree on the project's computer. */
   projects?: () => Projects | undefined;
-  /** Terminals (terminals.ts): a project task on Claude Code runs the real CLI in one, in its worktree. */
-  terminals?: () => Terminals | undefined;
-  /** What an interactive CLI's hooks report (projects/cli-hooks.ts): told what the hub types, so its echo is not shown twice. */
-  cliHooks?: () => CliHooks | undefined;
-  /** How the hub's own computer runs Claude Code (the brain plugin's command setting). */
-  claudeCommand?: () => string;
-  /** HOME and PATH for a CLI the hub starts itself: the brain plugin's (its login's home, the user's and the hub's CLI folders). */
-  cliEnv?: () => Record<string, string>;
+  /** The agents' libraries (library.ts): what a review's attachments point at. */
+  library?: (q?: LibraryQuery) => { items: LibraryItem[] };
   /** The quick model that says which of the team's work rules a task falls under, before its first run (work-rules.ts). */
   quick?: QuickModel;
   /** The journal of the person's requests (habits/index.ts): told when a dialog's turn is over and when a script ran with no model. */
@@ -217,6 +212,8 @@ interface Live {
   /** The model and effort it thinks with now (the router's choice for its last turn). */
   model?: string;
   effort?: string;
+  /** Opened with nothing limiting its brain (BrainSessionOptions.unrestricted): see Runner.limitsBack. */
+  unrestricted?: boolean;
 }
 
 /** Before a message in a live session that the hub moved to another model (model-router.ts). */
@@ -240,6 +237,8 @@ export interface TurnResult {
   messageId?: string;
   /** Channels whose messages joined the turn: they get the reply too. */
   channels?: string[];
+  /** It did not start: its project task is over its budget, and the turn is kept for the person's go (projects/budget.ts). */
+  overBudget?: boolean;
 }
 
 /** A turn streaming in a conversation: more input can join it. */
@@ -340,7 +339,7 @@ export class SessionRunner {
   private queues = new Map<string, Promise<unknown>>();
   private activeTurns = new Map<string, ActiveTurn>();
   /** By conversation: the question a brain's CLI put to the person and waits on (askPerson). */
-  private questions = new Map<string, { messageId?: string; options: string[]; settle: (a: PersonAnswer | Unanswered) => void; done: Promise<void> }>();
+  private questions = new Map<string, { messageId?: string; text: string; askedAt: string; options: string[]; settle: (a: PersonAnswer | Unanswered) => void; done: Promise<void> }>();
   private voiceContext = new Map<string, string>();
   private runningTasks = new Set<string>();
   private brainLoad = new Map<string, number>();
@@ -379,6 +378,12 @@ export class SessionRunner {
    * task's line among its open tasks and with the new result. In memory: after a restart the result comes plain.
    */
   private added = new Map<string, string[]>();
+  /**
+   * Tasks whose open question went to whoever started them (task_ask, a blocked goal). A question of any other task
+   * is for the person themselves (waitForPerson). In memory: after a restart every open question counts as the
+   * person's, so what they did or wrote ends the wait.
+   */
+  private starterAsked = new Set<string>();
   /** Tasks that could not run for now (brains not connected, a broken turn): since when, and how many broken turns. */
   private waiting = new Map<string, { since: number; broken: number }>();
   waits: TaskWaits = { brainMs: 30 * 60_000, machineMs: 24 * 60 * 60_000, everyMs: 60_000, dialogMs: 30 * 60_000 };
@@ -386,17 +391,85 @@ export class SessionRunner {
   private brainWaits = new Map<string, BrainWait>();
   /** Stopped (the hub stops, or another replica leads): turns end without writing why, the leader carries on. */
   private stopped = false;
-  /** start() ran: terminals seen gone before it (reconciled at the hub's start) are the start's to take up again. */
-  private started = false;
   /** The team's rules for where work goes: in every dialog's instructions. */
   readonly rules: WorkRules;
   /** Timers that look at the tasks again when one waiting is due (cleared on stop, like the others). */
   private wakes = new Set<NodeJS.Timeout>();
-  /** How long a CLI just opened in a terminal may stay silent (no hook) before its task goes to the person. */
-  cliStartWaitMs = 20_000;
+
+  /** Project tasks' workflows (projects/workflow.ts): the stages after and around a task's own turns. */
+  readonly flows: WorkflowEngine;
+  /** What project tasks may spend, and their stop at that cap (projects/budget.ts). */
+  readonly budget: TaskBudgets;
+  /** What the person checks on project tasks (projects/reviews.ts). */
+  readonly reviews: ReviewStore;
 
   constructor(deps: RunnerDeps) {
     this.d = deps;
+    this.reviews = new ReviewStore(deps.store.db, deps.bus);
+    this.flows = new WorkflowEngine({
+      store: deps.store,
+      projects: () => deps.projects?.(),
+      approvals: deps.approvals,
+      audit: deps.audit,
+      agentName: (id) => this.agentLabel(id),
+      hasAgent: (id) => !!deps.agents.get(id) && !deps.agents.isArchived(id),
+      computerName: (id) => this.computerName(id),
+      codeTurn: (task, text) => this.flowTurn(task, text),
+      stageTask: (parent, o) =>
+        this.createTask({
+          agentId: o.agentId,
+          goal: o.goal,
+          title: o.title,
+          parentTaskId: parent.id,
+          background: false,
+          createdBy: "agent",
+          kind: "stage",
+          projectId: parent.projectId,
+          branch: parent.branch,
+          // A node on another computer than the project's: that computer, the task's worktree there.
+          worktree: o.worktree ?? parent.worktree,
+          ...(o.machineId ? { machineId: o.machineId } : {}),
+          ...(o.thinking ? { thinking: o.thinking } : {}),
+          ...(parent.tainted ? { tainted: true } : {}),
+        }),
+      cancelTask: (id) => void this.cancelTask(id),
+      prepareWorkspace: (task) => this.prepareFlowWorkspace(task),
+      reviews: this.reviews,
+      quick: () => this.d.quick,
+      // The worker's turn that prepares a gate's review: written into its conversation, run after what runs there now.
+      // The gate's question waits until the page is there: the turn's end is the engine's, not a question to the person.
+      reviewTurn: (writer, text) => this.flowTurn(writer.flow ? (this.d.store.updateTask(writer.id, { question: undefined }) ?? writer) : writer, text),
+      evidence: () => {
+        const projects = deps.projects?.();
+        return projects ? { store: deps.store, projects, library: (q) => deps.library?.(q) ?? { items: [] } } : undefined;
+      },
+      reportDone: (task) => this.reportTaskDone(task),
+      reportReviewing: (task) => this.reportReviewing(task),
+      notifyStopped: async (task, question) =>
+        void await this.d.notifier.notify({ level: "notify", title: t("workflow.stoppedTitle", { title: task.title }), body: question, agentId: task.agentId, taskId: task.id }),
+      spent: (conversationId, since) => conversationSpend(this.d.store.db, conversationId, since),
+      tainted: (task) => this.flowTainted(task),
+    });
+    // The engine's own queue for a task's flow (private there): what the budget and the overlaps write goes through it too.
+    const flowLock = <T,>(id: string, fn: () => T): Promise<T> => this.flows.locked(id, fn);
+    this.budget = new TaskBudgets({
+      store: deps.store,
+      bus: deps.bus,
+      audit: deps.audit,
+      project: (id) => deps.projects?.()?.get(id),
+      lock: flowLock,
+      codeEnded: (id, r) => this.flows.codeTurnEnded(id, r),
+      stageEnded: (id, r) => this.flows.stageTaskEnded(id, r),
+      startTurn: (task, prompt, opts) => this.keptTurn(task, prompt, opts as TurnOpts | undefined),
+      requeue: (id) => {
+        const now = this.d.store.getTask(id);
+        if (now?.status !== "running" || this.flows.owns(now) || !now.flow || now.flow.at >= now.flow.stages.length || this.isRunning(now.conversationId) || this.runningTasks.has(id)) return;
+        this.d.store.updateTask(id, { status: "queued" });
+        setImmediate(() => this.scheduleTasks());
+      },
+      notify: (task, question) => void this.d.notifier.notify({ level: "notify", title: t("workflow.stoppedTitle", { title: task.title }), body: question, agentId: task.agentId, taskId: task.id }).catch(() => {}),
+    });
+    deps.projects?.()?.overlap.attach({ store: deps.store, lock: flowLock, steer: (task, text) => this.steerInto(task.conversationId, text) });
     this.rules = new WorkRules(deps.settings, () => deps.bus.emit("settings.updated", { keys: ["workRules"] }));
     deps.approvals.onDeferredApproved = (a) => this.onDeferredApproved(a);
     deps.approvals.onBlockedAllowed = (a) => this.onBlockedAllowed(a);
@@ -407,34 +480,23 @@ export class SessionRunner {
     deps.secrets.onResolved = (r, how) => this.onSecretResolved(r, how);
     // Brains or computers came (or went): the dialogs waiting for them look again.
     for (const ev of ["brains.updated", "machine.updated"] as const) deps.bus.on(ev, () => this.wakeBrainWaits());
-    deps.bus.on("terminal.updated", (term: TerminalInfo) => this.terminalChanged(term));
   }
 
   // ---------- lifecycle ----------
 
   start(): void {
     this.stopped = false;
-    this.started = true;
-    // A project task's CLI in its terminal outlives the hub: the turn it is in goes on, its next steps in a new message.
-    const live = (t: Task) => {
-      const term = t.terminalId ? this.d.terminals?.()?.get(t.terminalId) : undefined;
-      return !!term && term.status !== "exited";
-    };
-    const goesOn = new Set(this.d.store.listTasks({ status: ["running", "waiting_approval", "interrupted"] }).filter(live).map((t) => t.id));
-    this.d.store.failStreamingMessages((m) => !!m.taskId && goesOn.has(m.taskId));
+    this.d.store.failStreamingMessages();
+    this.endTerminalLeftovers();
     // A card that never got into a chat (asked outside a turn by an older hub, or on another replica) gets one now.
     for (const a of this.d.approvals.list(["pending"], 200)) if (!this.hasApprovalPart(a)) this.attachApprovalPart(a);
-    for (const t of this.d.store.listTasks({ status: ["running", "waiting_approval", "interrupted"] })) {
-      // A project task's CLI in its terminal outlives the hub: it goes on there, and its hooks report here again (a
-      // card it waited on was answered "no" when the hub went, so it is working).
-      if (goesOn.has(t.id)) {
-        if (t.status !== "running") this.d.store.updateTask(t.id, { status: "running" });
-        continue;
-      }
-      this.d.store.updateTask(t.id, { status: "queued" });
-    }
+    // A project task whose workflow is past its own turn (a review, a script, shipping) goes on in the engine instead.
+    for (const t of this.d.store.listTasks({ status: ["running", "waiting_approval", "interrupted"], limit: 1000 })) if (!this.flows.owns(t)) this.d.store.updateTask(t.id, { status: "queued" });
+    this.flows.start();
+    this.flows.resume();
     this.timer = setInterval(() => {
       this.scheduleTasks();
+      this.d.projects?.()?.overlap.sweep();
       this.tidyErrands();
       const s = this.d.settings.get();
       const { remind } = this.d.approvals.sweep(s.approvalExpireHours);
@@ -446,6 +508,17 @@ export class SessionRunner {
     this.kickoff = setTimeout(() => this.scheduleTasks(), 1000).unref();
   }
 
+  /**
+   * Project tasks of the old terminal sessions (tasks.terminal_id, unused since) that waited after their CLI's turn with
+   * nothing asked: the hub could not tell finished from asked, so they hung. They end done with what they had.
+   */
+  private endTerminalLeftovers(): void {
+    const rows = this.d.store.db
+      .prepare("select id, result from tasks where project_id is not null and terminal_id is not null and status = 'waiting_input' and (question is null or question = '')")
+      .all() as Array<{ id: string; result: string | null }>;
+    for (const r of rows) this.d.store.updateTask(r.id, { status: "done", result: r.result || t("projects.endedWithoutTerminal") });
+  }
+
   /** Turns running now (a replica hands the lead over once they are done). */
   busyTurns(): number {
     return this.activeTurns.size;
@@ -453,6 +526,7 @@ export class SessionRunner {
 
   async stop(): Promise<void> {
     this.stopped = true;
+    this.flows.stop();
     this.wakeBrainWaits();
     // Both timers go before the hub closes the database: a hub stopped within a second of starting would otherwise query a closed db.
     clearInterval(this.timer);
@@ -460,6 +534,22 @@ export class SessionRunner {
     for (const w of this.wakes) clearTimeout(w);
     this.wakes.clear();
     await Promise.all([...this.live.keys()].map((id) => this.closeLive(id)));
+  }
+
+  /**
+   * The agent has limits again (it left UNRESTRICTED_PROFILE): its brains that run with none stop now. A turn in one is
+   * stopped as by the person's stop; an idle one closes. Their next turn opens a session with the limits (its stamp
+   * changed with the agent).
+   */
+  limitsBack(agentId: string): void {
+    for (const [id, l] of [...this.live]) {
+      if (!l.unrestricted) continue;
+      const row = this.d.store.getSession(id);
+      if (row && row.agentId !== agentId) continue;
+      const turn = row ? this.activeTurns.get(row.conversationId) : undefined;
+      if (turn && turn.row.id === id) this.interrupt(row!.conversationId);
+      else void this.closeLive(id);
+    }
   }
 
   /** Close a live brain session and revoke its egress grant. */
@@ -550,7 +640,9 @@ export class SessionRunner {
     const task = conv.taskId ? this.d.store.getTask(conv.taskId) : undefined;
     // A turn is running here: the message joins it and the brain takes it at its next step (voice notes become words
     // first). A brain that cannot take it, or a turn that ended meanwhile, gets it as the next turn.
-    if (task?.kind === "goal" && task.question) this.d.store.updateTask(task.id, { question: undefined });
+    // The person's own words in the thread answer what was asked of them: a goal's question, a wait for the person.
+    // A workflow's gate (or red stage) keeps its question: the engine reads those words and decides.
+    if (task?.question && (task.kind === "goal" || !this.starterAsked.has(task.id)) && !this.flows.takesWords(task)) this.answered(task);
     if (task || this.activeTurns.has(conversationId) || this.isRunning(conversationId) || this.inputs.has(conversationId)) {
       this.inputStatus(msg.id, "sending");
       const previous = this.inputs.get(conversationId) ?? Promise.resolve();
@@ -867,19 +959,38 @@ export class SessionRunner {
     timer.unref?.();
     const entry = {
       messageId: this.streamingMessage.get(conversationId),
+      text,
+      askedAt: nowIso(),
       options,
       settle: (r: PersonAnswer | Unanswered) => {
         clearTimeout(timer);
         if (this.questions.get(conversationId) === entry) this.questions.delete(conversationId);
         settle(r);
+        this.d.bus.emit("attention.touched", {});
       },
       done: result.then(() => {}),
     };
     this.questions.set(conversationId, entry);
+    this.d.bus.emit("attention.touched", {});
     // The channels (the phone) get the question now: the reply itself goes there only when the turn ends.
     const conv = this.d.store.getConversation(conversationId);
     if (conv && conv.kind !== "group" && !a.quiet) void this.deliver(conv, [text, ...options.map((o) => `• ${o}`)].join("\n"), { replyChannel: a.replyChannel }, undefined, a.row).catch(() => {});
     return result;
+  }
+
+  /** The questions turns are held on right now (askPerson), for the list of what waits for the person (attention.ts). */
+  heldQuestions(): Array<{ conversationId: string; messageId?: string; text: string; askedAt: string; options: string[] }> {
+    return [...this.questions].map(([conversationId, q]) => ({ conversationId, ...(q.messageId ? { messageId: q.messageId } : {}), text: q.text, askedAt: q.askedAt, options: q.options }));
+  }
+
+  /** A task's open question is the person's to answer, not its starter's (task_ask goes to whoever started the task). */
+  asksPerson(task: Pick<Task, "id" | "question" | "kind">): boolean {
+    return !!task.question && (task.kind === "goal" || !this.starterAsked.has(task.id));
+  }
+
+  /** The dialog a task was started from, through its parent tasks: where the person hears of it. */
+  dialogOf(taskId: string | undefined): Conversation | undefined {
+    return this.starterDialog(taskId);
   }
 
   /** What the brain passed to one of its own tools in the reply being written: its CLI may hand the hub less of it. */
@@ -1082,10 +1193,17 @@ export class SessionRunner {
     thinking?: Task["thinking"];
     /** A project's task: it runs on the project's computer, on its own branch in its own worktree. */
     projectId?: string;
+    /** A workflow node's child task (kind "stage"): the parent's branch and worktree, no new ones. */
+    branch?: string;
+    worktree?: string;
+    /** A project task's way through its workflow (projects/workflow.ts). */
+    flow?: Task["flow"];
   }): Task {
     const project = t.projectId ? this.d.projects?.()?.get(t.projectId) : undefined;
     if (t.projectId && !project) throw new LocalizedError("projects.notFound", undefined, 404);
-    const task = this.d.store.createTask({ ...t, ...(t.tainted ? { tainted: true } : {}), ...(project ? { machineId: project.machine } : {}) });
+    if (project) this.d.projects!()!.assertActive(project);
+    // A project's task runs on the project's computer; a workflow node's may run on the one the node names.
+    const task = this.d.store.createTask({ ...t, ...(t.tainted ? { tainted: true } : {}), ...(project ? { machineId: t.kind === "stage" && t.machineId ? t.machineId : project.machine } : {}) });
     this.d.store.addMessage({ conversationId: task.conversationId, role: "user", parts: [{ type: "text", text: t.goal }], status: "complete", ...(t.from ? { agentId: t.from } : {}) });
     this.d.audit.append(t.createdBy === "user" ? "user" : `agent:${t.agentId}`, "task.create", task.id, { title: t.title, background: t.background, triggerId: t.triggerId });
     setImmediate(() => this.scheduleTasks());
@@ -1121,12 +1239,94 @@ export class SessionRunner {
   }
 
   cancelTask(id: string): Task | undefined {
+    return this.cancel(id).task;
+  }
+
+  /** Cancels the task; `stopped` settles once its turn ended (and its worktree went, unless kept). */
+  private cancel(id: string, o: { keepWorktree?: boolean } = {}): { task?: Task; stopped: Promise<void> } {
     const t = this.d.store.getTask(id);
-    if (!t) return undefined;
+    if (!t) return { stopped: Promise.resolve() };
+    // Nobody is waited for any more: a task taken up again later does not go back to waiting for the person.
+    this.personAnswered(id);
     this.interrupt(t.conversationId);
     const r = this.d.store.updateTask(id, { status: "cancelled" });
-    if (t.projectId && t.worktree) void this.dropWorktree(t);
-    return r;
+    // A workflow's node tasks go with their task; a node task cancelled on its own turns its node red.
+    const nodes = t.flow ? this.stageTasks(t.id).map((c) => this.cancel(c.id, { keepWorktree: true }).stopped) : [];
+    if (t.kind === "stage") {
+      this.flows.stageTaskCancelled(t.id);
+      return { task: r, stopped: this.stopWork(t) };
+    }
+    const own = !t.projectId ? Promise.resolve() : o.keepWorktree || !t.worktree ? this.stopWork(t) : this.dropWorktree(t);
+    // Its worktrees on other computers go once nothing works in them (workflow nodes there).
+    const stopped = !t.flow ? own : Promise.all([own, ...nodes]).then(() => this.leaveFlow(t.id));
+    return { task: r, stopped };
+  }
+
+  /**
+   * A cancelled task leaves its workflow. Callers need not wait for it (cancelTask), so a hub that stopped meanwhile,
+   * its database closed, is no error here: the next start finds the task cancelled.
+   */
+  private async leaveFlow(taskId: string): Promise<void> {
+    if (this.stopped) return;
+    try {
+      await this.flows.leave(taskId);
+    } catch (e) {
+      if (!this.stopped) throw e;
+    }
+  }
+
+  /**
+   * A project going to the archive: its unfinished tasks are cancelled, their worktrees kept; resolves once their
+   * turns ended, so nothing writes there while the project's files are removed. How many stopped.
+   */
+  async stopProjectTasks(projectId: string): Promise<number> {
+    const open = this.d.store.db
+      .prepare("select id from tasks where project_id = ? and status in ('queued', 'running', 'paused', 'waiting_approval', 'waiting_input', 'interrupted')")
+      .all(projectId) as Array<{ id: string }>;
+    await Promise.all(open.map((t) => this.cancel(t.id, { keepWorktree: true }).stopped));
+    return open.length;
+  }
+
+  /** A project task's open node tasks (review and agent nodes of its workflow). */
+  private stageTasks(taskId: string): Array<{ id: string }> {
+    return this.d.store.db
+      .prepare("select id from tasks where parent_task_id = ? and kind = 'stage' and status in ('queued', 'running', 'paused', 'waiting_approval', 'waiting_input', 'interrupted')")
+      .all(taskId) as Array<{ id: string }>;
+  }
+
+  /**
+   * A turn of a project task's own agent that its workflow asks for (the code node: a new stage, a rework with what
+   * failed): written into the task's conversation, then run after whatever runs there now.
+   */
+  private flowTurn(task: Task, text: string): void {
+    const conv = this.d.store.getConversation(task.conversationId);
+    if (!conv) return;
+    this.d.store.addMessage({ conversationId: conv.id, role: "system", parts: [{ type: "text", text }], status: "complete", taskId: task.id });
+    void this.enqueue(conv.id, async () => {
+      const now = this.d.store.getTask(task.id);
+      if (!now || now.status === "cancelled" || this.stopped) return;
+      this.d.store.updateTask(now.id, { status: "running", resumeAt: undefined, error: undefined });
+      const r = await this.runTurn(conv, text, { task: now });
+      await this.afterTaskTurn(now.id, r);
+    });
+  }
+
+  /** A turn a project task's budget kept from starting runs now (the person said go on), after whatever runs in its conversation. */
+  private keptTurn(task: Task, prompt: string, opts: TurnOpts = {}): void {
+    const conv = this.d.store.getConversation(task.conversationId);
+    if (!conv) return;
+    void this.enqueue(conv.id, async () => {
+      const now = this.d.store.getTask(task.id);
+      if (!now || now.status === "cancelled" || this.stopped) return;
+      this.d.store.updateTask(now.id, { status: "running", resumeAt: undefined, error: undefined });
+      const r = await this.runTurn(conv, prompt, { ...opts, task: now });
+      await this.afterTaskTurn(now.id, r);
+    });
+  }
+
+  /** The task's turn ends: nothing writes in its worktree after this. */
+  private async stopWork(t: Task): Promise<void> {
+    await this.enqueue(t.conversationId, async () => {});
   }
 
   /**
@@ -1136,16 +1336,27 @@ export class SessionRunner {
   private async dropWorktree(t: Task): Promise<void> {
     const projects = this.d.projects?.();
     if (!projects) return;
-    // Its CLI goes first: nothing writes in the worktree while it is removed.
-    const term = t.terminalId ? this.d.terminals?.()?.get(t.terminalId) : undefined;
-    if (term && term.status !== "exited") await this.d.terminals!()!.kill(term.id).catch(() => {});
-    await this.enqueue(t.conversationId, async () => {});
+    // Its turn ends first: nothing writes in the worktree while it is removed.
+    await this.stopWork(t);
     try {
       await projects.removeWorktree(t, { deleteBranch: true });
+      // The hub stopped meanwhile: its database is closed, and the next start finds the task as it is.
+      if (this.stopped) return;
       this.d.store.updateTask(t.id, { worktree: undefined });
     } catch (e) {
+      if (this.stopped) return;
       this.d.audit.append("core", "project.worktree.keep", t.id, { error: (e as Error).message });
     }
+  }
+
+  /**
+   * Where a project task works now: its computer and worktree there. The project's, unless a workflow node runs it on
+   * another computer (a node task's own machine and worktree; the task's own turns in its worktree there, flow.away).
+   */
+  private placeOf(task: Task, p: Project): { machine: string; worktree: string } {
+    const machine = task.machineId ?? p.machine;
+    const away = task.kind !== "stage" && machine !== p.machine ? task.flow?.away?.[machine] : undefined;
+    return { machine, worktree: away ?? task.worktree! };
   }
 
   /** The project a task's session works in, when its worktree is on the computer the session's brain runs on. */
@@ -1154,8 +1365,108 @@ export class SessionRunner {
     const projects = this.d.projects?.();
     const p = projects?.get(task.projectId);
     if (!projects || !p) return undefined;
-    const here = brainMachine === "local" ? projects.isLocal(p) : (this.d.canonicalMachine?.(brainMachine) ?? brainMachine) === p.machine;
+    const at = this.placeOf(task, p).machine;
+    const here = brainMachine === "local" ? projects.isLocal({ machine: at }) : (this.d.canonicalMachine?.(brainMachine) ?? brainMachine) === at;
     return here ? p : undefined;
+  }
+
+  /**
+   * A project task's branch and worktree on the project's computer, then its setup (its output for the agent). Throws
+   * when they cannot be made.
+   */
+  private makeWorkspace(task: Task): Promise<{ made: Pick<Task, "branch" | "worktree" | "repos">; setupNote?: string }> {
+    // Asked again while it is made (a stage skipped meanwhile, the next one needs it too): the same make, not a second
+    // `git worktree add` racing the first for the branch.
+    const going = this.making.get(task.id);
+    if (going) return going;
+    const make = this.makeWorkspaceNow(task).finally(() => this.making.delete(task.id));
+    this.making.set(task.id, make);
+    return make;
+  }
+
+  private readonly making = new Map<string, Promise<{ made: Pick<Task, "branch" | "worktree" | "repos">; setupNote?: string }>>();
+
+  private async makeWorkspaceNow(task: Task): Promise<{ made: Pick<Task, "branch" | "worktree" | "repos">; setupNote?: string }> {
+    const projects = this.d.projects?.();
+    const project = task.projectId ? projects?.get(task.projectId) : undefined;
+    if (!projects || !project) throw new LocalizedError("projects.notFound");
+    projects.assertActive(project);
+    // A project of many repositories as its folder is now: a repository added since joins this task.
+    const w = await projects.prepareWorktree(task, await projects.refreshRepos(project));
+    // A project of many repositories: the ones the task has a worktree of (its later steps go by these).
+    const made = { branch: w.branch, worktree: w.worktree, ...(w.repos ? { repos: w.repos } : {}) };
+    this.d.store.updateTask(task.id, made);
+    // The project's computer cannot run the setup at all: the person reads why, and what to change there.
+    if (w.setupProblem) this.d.store.addMessage({ conversationId: task.conversationId, role: "system", parts: [{ type: "error", message: w.setupProblem }], status: "complete", taskId: task.id });
+    return { made, ...(w.setupOutput ? { setupNote: w.setupOutput } : {}) };
+  }
+
+  /**
+   * A workflow's first stage that writes: the task's worktree now (kept already when the hub stopped halfway), and its
+   * setup's note for whoever works in it first. The task's sessions so far worked in its own folder with the project's
+   * read only: they end, after a turn of theirs still going (whose end is then not the coder's), so its next turn opens
+   * afresh in the worktree, with the recap when it talked already.
+   */
+  private async prepareFlowWorkspace(task: Task): Promise<{ task: Task; setupNote?: string }> {
+    const kept = this.d.store.getTask(task.id)?.worktree;
+    const w = kept ? undefined : await this.makeWorkspace(task);
+    const now = this.d.store.getTask(task.id);
+    // Ended while it was made: that worktree goes too.
+    if (!now || !["running", "waiting_input", "waiting_approval", "queued", "paused"].includes(now.status)) {
+      if (w) void this.dropWorktree({ ...task, ...w.made });
+      throw new Error("the task ended while its worktree was made");
+    }
+    await this.enqueue(task.conversationId, async () => {
+      const rows = this.d.store.db.prepare("select id from sessions where conversation_id = ? and status != 'closed'").all(task.conversationId) as Array<{ id: string }>;
+      for (const row of rows) {
+        this.d.store.updateSession(row.id, { resumeToken: null });
+        await this.closeLive(row.id);
+      }
+    });
+    return { task: this.d.store.getTask(task.id) ?? now, ...(w?.setupNote ? { setupNote: w.setupNote } : {}) };
+  }
+
+  /** A project task (or a node of one) with no worktree, when the project's own folder is where the session's brain runs. */
+  private readingProjectOf(task: Task | undefined, brainMachine: string) {
+    if (!task?.projectId || task.worktree) return undefined;
+    const projects = this.d.projects?.();
+    const p = projects?.get(task.projectId);
+    if (!projects || !p) return undefined;
+    const here = brainMachine === "local" ? projects.isLocal({ machine: p.machine }) : (this.d.canonicalMachine?.(brainMachine) ?? brainMachine) === p.machine;
+    return here ? p : undefined;
+  }
+
+  /** A project task's worktree on a paired computer as the node knows it: under its workspaces root. */
+  private nodeWorkspace(task: Task, p: Project): string {
+    const at = this.placeOf(task, p);
+    const root = this.d.machines?.().find((m) => m.id === at.machine)?.info?.workspacesRoot;
+    const rel = root ? relative(root, at.worktree) : "";
+    return rel && !rel.startsWith("..") && !isAbsolute(rel) ? rel.split(sep).join("/") : `projects/${p.id}/${task.id}`;
+  }
+
+  /** A project task's (or a workflow node's) "## Project" block. */
+  private projectPrompt(project: Project, task: Task): NonNullable<PromptContext["project"]> {
+    const flowOf = task.kind === "stage" && task.parentTaskId ? this.d.store.getTask(task.parentTaskId)?.flow : task.flow;
+    const name = (id: string) => this.d.agents.get(id)?.name ?? id;
+    return {
+      name: project.name,
+      computer: this.computerName(task.worktree ? this.placeOf(task, project).machine : project.machine),
+      branch: task.branch ?? "",
+      base: project.baseBranch,
+      worktree: task.worktree ? this.placeOf(task, project).worktree : "",
+      ...(project.instructions ? { instructions: project.instructions } : {}),
+      ...(project.description ? { description: project.description } : {}),
+      ...(flowOf && flowOf.workflowId !== "quick"
+        ? { workflow: { name: flowOf.name, line: pipelineLine(flowOf.stages, { remote: project.remote, agentName: name }), ships: flowOf.stages.some((s) => s.nodes.some((n) => n.kind === "ship")) } }
+        : {}),
+      ...(task.kind === "stage" ? { node: true } : {}),
+      ...(project.repos?.length
+        ? {
+            repos: this.d.projects!()!.perRepo(task, project).map((x) => ({ path: x.r.path, base: x.r.baseBranch })),
+            ...(this.d.projects!()!.loose(project.id)?.length ? { loose: this.d.projects!()!.loose(project.id) } : {}),
+          }
+        : {}),
+    };
   }
 
   private projectList(): Array<{ name: string; computer: string; base: string }> {
@@ -1164,11 +1475,15 @@ export class SessionRunner {
 
   /** A project with as many tasks at work as it allows: its next queued task waits (with a line saying why). */
   private projectFull(task: Task): boolean {
-    if (!task.projectId) return false;
+    // A workflow's node task works in its task's slot.
+    if (!task.projectId || task.kind === "stage") return false;
     const p = this.d.projects?.()?.get(task.projectId);
     if (!p) return false;
-    const busy = new Set(this.d.store.projectTasks(p.id, ["running"]).map((x) => x.id));
-    for (const id of this.runningTasks) if (this.d.store.getTask(id)?.projectId === p.id) busy.add(id);
+    const busy = new Set(this.d.store.projectTasks(p.id, ["running"]).filter((x) => x.kind !== "stage").map((x) => x.id));
+    for (const id of this.runningTasks) {
+      const x = this.d.store.getTask(id);
+      if (x?.projectId === p.id && x.kind !== "stage") busy.add(id);
+    }
     busy.delete(task.id);
     const running = busy.size;
     if (running < p.maxParallel) return false;
@@ -1181,6 +1496,8 @@ export class SessionRunner {
   retryTask(id: string): Task | undefined {
     const t = this.d.store.getTask(id);
     if (!t) return undefined;
+    const project = t.projectId ? this.d.projects?.()?.get(t.projectId) : undefined;
+    if (project) this.d.projects!()!.assertActive(project);
     this.waiting.delete(id);
     const r = this.d.store.updateTask(id, { status: "queued", error: undefined, resumeAt: undefined });
     setImmediate(() => this.scheduleTasks());
@@ -1360,27 +1677,42 @@ export class SessionRunner {
     for (const ref of taskBrains(pool, agent, fresh, this.here(), this.d.canonicalMachine)) this.d.brains.invalidate(ref);
     this.d.store.updateTask(fresh.id, { status: "running", resumeAt: undefined, error: undefined, ...(this.waitingSlot.delete(fresh.id) ? { progress: undefined } : {}) });
     // A project's task: its branch and worktree on the project's computer before its first turn, then the setup.
+    // A workflow whose first stage only reads starts without them: the worktree comes with the first stage that writes.
+    // A workflow's node task never makes its own: it works in its task's.
     let setupNote: string | undefined;
-    if (fresh.projectId && !fresh.worktree) {
+    if (fresh.projectId && !fresh.worktree && fresh.kind !== "stage") {
       const projects = this.d.projects?.();
       const project = projects?.get(fresh.projectId);
       try {
         if (!projects || !project) throw new LocalizedError("projects.notFound");
-        const w = await projects.prepareWorktree(fresh, project);
-        Object.assign(fresh, { branch: w.branch, worktree: w.worktree });
-        this.d.store.updateTask(fresh.id, { branch: w.branch, worktree: w.worktree });
-        setupNote = w.setupOutput;
-        // The project's computer cannot run the setup at all: the person reads why, and what to change there.
-        if (w.setupProblem) this.d.store.addMessage({ conversationId: fresh.conversationId, role: "system", parts: [{ type: "error", message: w.setupProblem }], status: "complete", taskId: fresh.id });
+        projects.assertActive(project);
+      } catch (e) {
+        this.d.store.updateTask(fresh.id, { status: "failed", error: (e as Error).message });
+        return;
+      }
+      const stage = fresh.flow?.stages[fresh.flow.at];
+      if (!stage || stageNeedsWorktree(stage, (n) => projects.nodeMachine(project, n.machine) !== project.machine)) try {
+        const w = await this.makeWorkspace(fresh);
+        Object.assign(fresh, w.made);
+        setupNote = w.setupNote;
       } catch (e) {
         this.d.store.updateTask(fresh.id, { status: "failed", error: (e as Error).message });
         return;
       }
       // Cancelled while its worktree was made: that worktree goes too.
       if (this.d.store.getTask(fresh.id)?.status !== "running") {
-        void this.dropWorktree({ ...fresh });
+        if (fresh.worktree) void this.dropWorktree({ ...fresh });
         return;
       }
+    }
+    // A project task's workflow: its first stage starts with the worktree; the task's own turn is its code node.
+    let stageNote: string | undefined;
+    if (fresh.flow && fresh.kind !== "stage") {
+      const go = await this.flows.enter(fresh.id);
+      if (!go.turn) return;
+      stageNote = go.extra;
+      const now = this.d.store.getTask(fresh.id);
+      if (now?.thinking) fresh.thinking = now.thinking;
     }
 
     const history = this.d.store.listMessages(conv.id, { limit: 50 });
@@ -1411,16 +1743,11 @@ export class SessionRunner {
             ...(handover !== undefined ? ["", handover] : []),
             ...(setupNote ? ["", setupNote] : []),
             ...(notes.length ? ["", "Messages that came after the task was created:", ...notes] : []),
+            ...(stageNote ? ["", stageNote] : []),
             "",
             taskEnding(fresh),
           ].join("\n");
 
-    // Claude Code on a computer with terminals: the real CLI in the task's terminal; its hooks say how it goes.
-    const terminalRef = this.terminalBrain(fresh, agent);
-    if (terminalRef && (await this.runTerminalTask(fresh, agent, conv, terminalRef, prompt))) {
-      for (const m of pendingInputs) this.inputStatus(m.id, "steered");
-      return;
-    }
     const attachments = pendingInputs.flatMap((m) => m.parts.filter((p): p is AttachmentPart => p.type === "attachment"));
     const r = await this.runTurn(conv, prompt, { task: fresh, inputMessageIds: pendingInputs.map((m) => m.id), ...(attachments.length ? { attachments } : {}) });
     // A run counts against the day's budget once it really ran, not for each look at whether its brains are back.
@@ -1566,8 +1893,14 @@ export class SessionRunner {
       this.added.delete(taskId);
       return;
     }
+    // Over its budget, the turn did not start: it is kept, and the task waits for the person (projects/budget.ts).
+    if (r.overBudget) return;
+    // What its turn changed in its worktree: which of the project's other tasks change the same files (projects/overlap.ts).
+    if (cur.projectId) void this.d.projects?.()?.overlap.touch(cur.id, { force: true });
     // A goal the person paused stays paused, also when the pause cut its turn off.
     if (cur.kind === "goal" && cur.status === "paused" && !cur.resumeAt) return;
+    // A project task's review turn that hit a limit: the review goes on without it (the facts page), the task waits for the person.
+    if (r.limited && cur.flow?.writing && cur.kind !== "stage") return this.flows.reviewTurnStopped(cur.id);
     if (r.limited) {
       this.d.store.updateTask(cur.id, {
         status: "paused",
@@ -1591,6 +1924,9 @@ export class SessionRunner {
       // It waited for its brains (or tried again after they broke off) quietly: the chat says why it stopped now.
       if (r.errorCode === "brain-offline" || r.broken) this.d.store.addMessage({ conversationId: cur.conversationId, role: "system", parts: [{ type: "error", message: r.error }], status: "complete", taskId: cur.id });
       this.d.store.updateTask(cur.id, { status: "failed", error: r.error });
+      // A workflow's node task: its node is red (the engine decides what next); its task's code node: red too.
+      if (cur.kind === "stage") return this.flows.stageTaskEnded(cur.id, { text: r.text, error: r.error });
+      if (cur.flow) await this.flows.codeTurnFailed(cur.id, r.error);
       // A teammate who cannot answer tells the sender, not the user.
       if (cur.kind === "message") {
         await this.tellStarter(cur, `[System] ${this.agentLabel(cur.agentId)} could not answer your message (thread ${cur.id}): ${r.error}`);
@@ -1614,8 +1950,11 @@ export class SessionRunner {
       this.d.store.updateTask(cur.id, { status: "waiting_approval", result: r.text });
       return;
     }
+    // Over its budget: the turn's end is kept from the workflow (nothing new starts from it) until the person says go on.
+    if (cur.projectId && (await this.budget.holdEnd(cur, r))) return;
     if (cur.question) {
-      this.d.store.updateTask(cur.id, { status: "waiting_input", result: r.text || cur.result, error: undefined });
+      // A project task's result is its workflow's (the coder's answer, then the report): talk at a gate does not replace it.
+      this.d.store.updateTask(cur.id, { status: "waiting_input", result: cur.flow ? cur.result : r.text || cur.result, error: undefined });
       return;
     }
     if (cur.kind === "goal") {
@@ -1626,6 +1965,12 @@ export class SessionRunner {
       await this.reportTaskDone(this.d.store.getTask(cur.id)!);
       return;
     }
+    // A workflow's node task reports to the engine, not to a chat; a project task's turn goes on in its workflow.
+    if (cur.kind === "stage") {
+      this.d.store.updateTask(cur.id, { status: "done", result: r.answer || r.text, error: undefined });
+      return this.flows.stageTaskEnded(cur.id, { text: r.text, answer: r.answer });
+    }
+    if (cur.flow) return this.flows.codeTurnEnded(cur.id, { text: r.text, answer: r.answer });
     // A thread's reply, a report and the digest are what the person reads: the final answer, without the narration.
     this.d.store.updateTask(cur.id, { status: "done", result: cur.kind === "message" || cur.deliver ? r.answer || r.text : r.text, error: undefined });
     await this.reportTaskDone(this.d.store.getTask(cur.id)!);
@@ -1683,8 +2028,20 @@ export class SessionRunner {
    * take a finished task up again, a cancelled one too (an agent starts a new task instead), and its starter hears.
    */
   async wakeTask(task: Task, text: string, opts: Pick<TurnOpts, "replyChannel" | "quote" | "attachments" | "speech" | "taint" | "fromUser" | "inputMessageIds"> = {}): Promise<"steered" | "queued" | "started" | "cancelled"> {
+    // The task waits on its budget: the person's words are their answer. A plain yes or no is all of it; anything else
+    // is a yes too, and their words go on to the task as ever.
+    if (opts.fromUser && task.projectId && this.budget.paused(task) && (await this.budget.answer(task, opts.quote ?? text)) !== "more") {
+      for (const id of opts.inputMessageIds ?? []) this.inputStatus(id, "steered");
+      return "started";
+    }
     const cur = this.d.store.getTask(task.id) ?? task;
     const words = truncate((opts.quote ?? text).trim(), ADDED_CHARS);
+    // The person writing to a task stopped on a red stage (or at a gate): back to rework with their words.
+    // At an open review only what decides goes to the flow; a question is an ordinary message to the task's agent.
+    if (opts.fromUser && this.flows.takesWords(cur) && (await this.flows.personWrote(cur.id, words)) === "handled") {
+      for (const id of opts.inputMessageIds ?? []) this.inputStatus(id, "steered");
+      return "started";
+    }
     if (cur.status === "cancelled") {
       if (!opts.fromUser) return "cancelled";
       const thread = this.d.store.getConversation(cur.conversationId);
@@ -1702,8 +2059,6 @@ export class SessionRunner {
     }
     // Outside content stays marked in every session of the task from now on.
     if (opts.taint && !cur.tainted) this.d.store.updateTask(cur.id, { tainted: true });
-    // Its CLI runs in a terminal (or did): the words are typed there.
-    if (cur.terminalId && this.d.terminals?.() && cur.status !== "queued") return this.wakeTerminal(cur, text, opts);
     if (await this.steerInto(cur.conversationId, text, opts)) {
       for (const id of opts.inputMessageIds ?? []) this.inputStatus(id, "steered");
       if (opts.fromUser) this.added.get(cur.id)?.push(words);
@@ -1799,6 +2154,16 @@ export class SessionRunner {
   }
 
   /** The task (or thread) was started or messaged with outside content, or read some itself. */
+  /** A workflow task's work read outside content: the task or its session, or one of its stage tasks or theirs. */
+  private flowTainted(task: Task): boolean {
+    if (this.carriesTaint(task)) return true;
+    const kids = this.d.store.db.prepare("select id from tasks where parent_task_id = ? and kind = 'stage'").all(task.id) as Array<{ id: string }>;
+    return kids.some((k) => {
+      const c = this.d.store.getTask(k.id);
+      return !!c && this.carriesTaint(c);
+    });
+  }
+
   private carriesTaint(task: Task): boolean {
     return !!(this.d.store.getTask(task.id) ?? task).tainted || !!this.d.store.activeSession(task.conversationId, task.agentId)?.tainted;
   }
@@ -1875,7 +2240,7 @@ export class SessionRunner {
     let taskId: string;
     if (thread) {
       this.d.store.addMessage({ conversationId: thread.conversationId, role: "user", agentId: from.agentId, parts: [{ type: "text", text }], status: "complete", taskId: thread.id });
-      if (thread.question) this.d.store.updateTask(thread.id, { question: undefined });
+      if (thread.question) this.answered(thread);
       const how = await this.wakeTask(thread, `${this.agentLabel(from.agentId)} (your teammate) writes:\n${text}`, from.tainted ? { taint: true } : {});
       if (how === "cancelled") return { ok: false, text: `Your thread with ${name} was cancelled meanwhile. Write again to start a new one.` };
       taskId = thread.id;
@@ -1919,9 +2284,12 @@ export class SessionRunner {
   async askStarter(taskId: string, question: string): Promise<{ ok: boolean; text: string }> {
     const task = this.d.store.getTask(taskId);
     if (!task) return { ok: false, text: "This task no longer exists." };
+    if (task.kind === "stage")
+      return { ok: false, text: 'You run one node of a workflow on your own: nobody answers questions here. Decide yourself; if the job cannot be done, call workflow_verdict with "fail" (or "changes" for the coder) and say why.' };
     const parent = this.starterOf(task);
     if (!parent) return { ok: false, text: "Nobody to ask: the conversation that started this task is gone. Decide yourself, or say what you need in your result." };
     this.d.store.updateTask(task.id, { question });
+    this.starterAsked.add(task.id);
     const agent = this.d.agents.get(task.agentId);
     const who = agent ? agentName(agent, hubLocale()) : task.agentId;
     await this.tellStarter(
@@ -1936,6 +2304,42 @@ export class SessionRunner {
       ok: true,
       text: `Asked ${starter}. Go on with anything that does not depend on the answer; if nothing is left, end your turn: the answer arrives as a message and you continue then.`,
     };
+  }
+
+  /**
+   * A task waits for the person (core `tasks.waitForPerson`: a plugin asked them for what only they can do, on their
+   * Mac): it gets the open question task_ask gives it, with no message to whoever started it. As after task_ask, the
+   * wait begins when the turn that is running ends: the task is then waiting_input, which is no finish and no report,
+   * and a goal gets no next round. A task with no turn running keeps its state and waits after its next turn.
+   * What the person did (conversations.tell with the task's id), their own words in its thread, or its starter's
+   * task_message end the wait. A task that is unknown, done, failed or cancelled waits for nobody: an error.
+   */
+  waitForPerson(taskId: string, question: string): Task {
+    const q = question.trim();
+    if (!q) throw new Error("question is required: what the task waits for the person to do");
+    const task = this.d.store.getTask(taskId);
+    if (!task) throw new Error(`No task ${taskId}.`);
+    if (task.status === "done" || task.status === "failed" || task.status === "cancelled") throw new Error(`Task ${taskId} is ${task.status}: it waits for nobody.`);
+    this.starterAsked.delete(task.id);
+    return this.d.store.updateTask(task.id, { question: truncate(q, 2000) }) ?? task;
+  }
+
+  /**
+   * The person did, or answered, what a task waited for them with (waitForPerson): the wait is over, and the task's
+   * next turn may be its last. Not for a question asked of whoever started the task (task_ask): their answer ends
+   * that one. True when a wait ended.
+   */
+  personAnswered(taskId: string): boolean {
+    const task = this.d.store.getTask(taskId);
+    if (!task?.question || task.status === "cancelled" || this.starterAsked.has(task.id)) return false;
+    this.answered(task);
+    return true;
+  }
+
+  /** A task's open question got its answer. */
+  private answered(task: Pick<Task, "id">): void {
+    this.starterAsked.delete(task.id);
+    this.d.store.updateTask(task.id, { question: undefined });
   }
 
   /** task_message / task_cancel are for whoever started the task (a dialog, a parent task) and for the task's own agent. */
@@ -1954,7 +2358,8 @@ export class SessionRunner {
     const mayAsk = !task.question && task.kind !== "message";
     const note = `[System] ${this.agentLabel(from.agentId)}, who started this task, writes: ${text}${mayAsk ? "\n(If they ask you something, answer with task_tell — it reaches them at once — and go on with the work.)" : ""}`;
     this.d.store.addMessage({ conversationId: task.conversationId, role: "system", parts: [{ type: "text", text: note }], status: "complete", taskId: task.id });
-    if (task.question || mayAsk) this.d.store.updateTask(task.id, { ...(task.question ? { question: undefined } : {}), ...(mayAsk ? { owesReply: true } : {}) });
+    if (task.question) this.answered(task);
+    if (mayAsk) this.d.store.updateTask(task.id, { owesReply: true });
     const how = await this.wakeTask(task, note, from.tainted ? { taint: true } : {});
     const said = {
       steered: "Delivered: the task is working and takes it at its next step.",
@@ -2241,9 +2646,29 @@ export class SessionRunner {
     // Trigger tasks report through the agent's own notify() call.
   }
 
+  /**
+   * A project task's work is done and the person checks it now (its end review): its starter hears the result at once
+   * (an agent goes on with it; nothing waits on the check), the person who started it gets "ready to check".
+   */
+  private async reportReviewing(task: Task): Promise<void> {
+    if (task.owesReply) this.d.store.updateTask(task.id, { owesReply: false });
+    const result = taskResult(task);
+    if (task.createdBy === "agent" && task.parentConversationId) {
+      await this.tellStarter(task, `[System] Task ${task.id} “${task.title}” is done. The person is checking it now (a review); nothing waits on that for you.\nResult:\n${result}`);
+      return;
+    }
+    if (task.createdBy === "user") await this.d.notifier.notify({ level: "notify", title: t("notify.taskChecking", { title: task.title }), body: result, agentId: task.agentId, taskId: task.id });
+  }
+
   // ---------- deferred approvals ----------
 
   private async onDeferredApproved(a: Approval): Promise<void> {
+    // A ship node's card (a tainted task's delivery): the engine ships on the yes.
+    if (a.tool === SHIP_CARD) {
+      await this.flows.cardAnswered(a, true);
+      this.d.approvals.markExecuted(a.id, { content: [{ type: "text", text: "Shipping." }] });
+      return;
+    }
     const result = await this.d.gateway.executeApproved(a);
     const conv = this.d.store.getConversation(a.conversationId);
     if (!conv) return;
@@ -2286,6 +2711,7 @@ export class SessionRunner {
   }
 
   private async onDeferredDenied(a: Approval): Promise<void> {
+    if (a.tool === SHIP_CARD) return this.flows.cardAnswered(a, false);
     const conv = this.d.store.getConversation(a.conversationId);
     if (!conv) return;
     const note = `[System] The user declined the action “${a.summary}”.`;
@@ -2307,6 +2733,7 @@ export class SessionRunner {
       ...(a.ask ? { ask: a.ask } : {}),
       ...(asked ? { asked: true } : {}),
       ...(a.auto ? { auto: a.auto } : {}),
+      ...(NO_STANDING_YES.has(a.tool) ? { once: true as const } : {}),
     };
     const msgId = this.streamingMessage.get(a.conversationId);
     const m = msgId ? this.d.store.getMessage(msgId) : undefined;
@@ -2362,7 +2789,8 @@ export class SessionRunner {
   sessionWorkspace(s: { agentId: string; taskId?: string; conversationId: string; brainRef?: string }): string {
     const task = s.taskId ? this.d.store.getTask(s.taskId) : undefined;
     const ref = s.brainRef ? parseBrainRef(s.brainRef).machineId : "local";
-    if (task?.worktree && this.projectOf(task, ref)) return task.worktree;
+    const p = this.projectOf(task, ref);
+    if (task?.worktree && p) return this.placeOf(task, p).worktree;
     return this.workspacePath(s);
   }
 
@@ -2538,186 +2966,6 @@ export class SessionRunner {
   }
 
   /** `fresh`: the session replaces one that cannot be resumed (another brain, no token): its first turn needs the recap. */
-  /** A task's CLI ended in its terminal while the task was open: it waits for the person, whose words start it again. */
-  private async cliSilent(taskId: string, terminalId: string, sessionId: string): Promise<void> {
-    if (this.stopped || this.d.cliHooks?.()?.heard(sessionId)) return;
-    const task = this.d.store.getTask(taskId);
-    if (!task || task.status !== "running" || task.terminalId !== terminalId) return;
-    if (this.d.terminals?.()?.get(terminalId)?.status !== "running") return;
-    const question = t("project.cliWaits");
-    this.d.store.updateTask(task.id, { status: "waiting_input", question });
-    await this.d.notifier.notify({ level: "notify", title: t("notify.turnEnded", { title: task.title }), body: question, agentId: task.agentId, taskId: task.id });
-  }
-
-  /** Words for a CLI whose computer is out of reach: typed once its terminal runs again. */
-  private untyped = new Map<string, Array<{ text: string; ids: string[] }>>();
-
-  private terminalChanged(term: TerminalInfo): void {
-    if (term.status === "running" && this.untyped.has(term.id)) {
-      const waiting = this.untyped.get(term.id)!;
-      this.untyped.delete(term.id);
-      const task = term.taskId ? this.d.store.getTask(term.taskId) : undefined;
-      if (task && task.terminalId === term.id && task.status !== "cancelled") {
-        void (async () => {
-          for (const w of waiting) await this.wakeTerminal(this.d.store.getTask(task.id)!, w.text, { inputMessageIds: w.ids });
-        })().catch(() => {});
-      }
-      return;
-    }
-    if (term.status === "exited" && this.untyped.has(term.id)) {
-      // The CLI is gone: its words start it again (with --resume) as words for an exited CLI do.
-      const waiting = this.untyped.get(term.id)!;
-      this.untyped.delete(term.id);
-      const task = term.taskId ? this.d.store.getTask(term.taskId) : undefined;
-      if (task && task.status !== "cancelled") void this.wakeTerminal(task, waiting.map((w) => w.text).join("\n\n"), { inputMessageIds: waiting.flatMap((w) => w.ids) }).catch(() => {});
-    }
-    if (!this.started || this.stopped || term.status !== "exited" || !term.taskId) return;
-    const task = this.d.store.getTask(term.taskId);
-    if (!task || task.terminalId !== term.id || !["running", "waiting_approval", "waiting_input"].includes(task.status)) return;
-    this.d.store.updateTask(task.id, { status: "waiting_input", question: t("project.cliExited") });
-  }
-
-  /**
-   * The brain a project task runs in a terminal: Claude Code first among its brains, on a computer with terminals.
-   * Others (and Claude Code where there are none) run headless in the worktree.
-   */
-  private terminalBrain(task: Task, agent: AgentDef): string | undefined {
-    if (!task.projectId || !this.d.terminals?.()) return undefined;
-    const kind = workKind(task);
-    const refs = taskBrains(this.ownBrains(agent, kind, taskThinking(agent, kind, task.thinking)), agent, task, this.here(), this.d.canonicalMachine);
-    const first = refs.find((r) => this.d.brains.has(r));
-    if (!first) return undefined;
-    const r = parseBrainRef(first);
-    if (r.brainId !== "claude-code") return undefined;
-    const canonical = (id: string) => this.d.canonicalMachine?.(id) ?? id;
-    if (r.machineId === "local" || canonical(r.machineId) === canonical(this.here())) return process.platform === "win32" ? undefined : first;
-    return this.d.machines?.().find((m) => canonical(m.id) === canonical(r.machineId))?.info?.terminals ? first : undefined;
-  }
-
-  /**
-   * A project task's turn in its terminal: the CLI starts there with the prompt (or goes on from its own session after
-   * its terminal was gone), and its hooks report the rest (cli-hooks.ts). A terminal still running (the hub restarted,
-   * its computer came back) is the task's as it is. False when no terminal could be opened: the task runs headless.
-   */
-  private async runTerminalTask(task: Task, agent: AgentDef, conv: Conversation, ref: string, prompt: string): Promise<boolean> {
-    const terms = this.d.terminals?.();
-    if (!terms) return false;
-    const was = task.terminalId ? terms.get(task.terminalId) : undefined;
-    if (was && was.status !== "exited") return true;
-    const resume = was ? terms.cliSession(was.id) : undefined;
-    const prior = this.d.store.activeSession(conv.id, agent.id);
-    try {
-      await this.openSession(conv, agent, ref, task, prior, undefined, undefined, { prompt, ...(resume ? { resume } : {}) });
-      return true;
-    } catch (e) {
-      this.d.audit.append("core", "project.terminal.failed", task.id, { error: (e as Error).message });
-      return false;
-    }
-  }
-
-  /** Opens the task's terminal with its CLI (claude-interactive.ts): built here on the hub's own computer, by the node elsewhere. */
-  private async openTerminal(row: SessionRow, task: Task, ref: ReturnType<typeof parseBrainRef>, o: BrainSessionOptions, terminal: { prompt: string; resume?: string }): Promise<BrainHandle> {
-    const terms = this.d.terminals!()!;
-    const launch = {
-      sessionId: row.id,
-      workspace: o.workspace,
-      mcp: o.mcp,
-      systemPrompt: o.systemPrompt,
-      ...(o.model ? { model: o.model } : {}),
-      ...(o.effort ? { effort: o.effort } : {}),
-      env: o.env ?? {},
-      firstPrompt: terminal.prompt,
-      ...(terminal.resume ? { resumeCliSession: terminal.resume } : {}),
-    };
-    // Its echo in the transcript is the task's prompt, not a new message.
-    this.d.cliHooks?.()?.typed(task.id, terminal.prompt);
-    const common = { machine: ref.machineId, kind: "agent" as const, title: task.title, taskId: task.id, ...(task.projectId ? { projectId: task.projectId } : {}) };
-    let info;
-    if (ref.machineId === "local") {
-      const l = claudeInteractiveLaunch({
-        ...launch,
-        env: { ...launch.env, ...(this.d.cliEnv?.() ?? {}) },
-        ...(o.confine ? { confine: o.confine } : {}),
-        stateDir: join(this.d.config.dataDir, "terminals", "claude-code"),
-        claudePath: this.d.claudeCommand?.() || "claude",
-        hookCommand: [process.execPath, "--disable-warning=ExperimentalWarning", join(this.d.config.appRoot, "packages", "mcp-bridge", "src", "hook-bin.ts")],
-      });
-      info = await terms.open({ ...common, argv: l.argv, cwd: l.cwd, env: l.env });
-    } else {
-      // The node fills in its own CLI, bridge, hooks and sandbox (node brains.ts interactiveLaunch).
-      info = await terms.open({ ...common, argv: [], cwd: "", env: {}, launch: { ...launch, mcp: { url: o.mcp.url, token: o.mcp.token, bridgeCommand: [] } } });
-    }
-    if (terminal.resume) terms.setCliSession(info.id, terminal.resume);
-    this.d.store.updateTask(task.id, { terminalId: info.id });
-    const id = info.id;
-    // A CLI that never calls a hook waits on its screen (a folder to trust, a sign-in): the person is the one to answer.
-    const watch = setTimeout(() => {
-      this.wakes.delete(watch);
-      void this.cliSilent(task.id, id, row.id).catch(() => {});
-    }, this.cliStartWaitMs);
-    watch.unref();
-    this.wakes.add(watch);
-    return {
-      ref: formatBrainRef(ref),
-      send: async () => {
-        throw new Error("This task's CLI runs in its terminal.");
-      },
-      // Words for it are typed into the terminal (wakeTask), not steered.
-      steer: async () => false,
-      warm: async () => {},
-      // Esc stops Claude Code's turn.
-      interrupt: async () => {
-        await terms.write(id, new Uint8Array([0x1b])).catch(() => {});
-      },
-      // The CLI outlives the hub's session handle; cancelling the task ends it (dropWorktree).
-      close: async () => {},
-    };
-  }
-
-  /**
-   * Words for a project task whose CLI runs in a terminal: typed in as the person would paste them, and the task is
-   * working again. A terminal that is gone starts again from the CLI's own session, with the words as its prompt.
-   */
-  private async wakeTerminal(task: Task, text: string, opts: Pick<TurnOpts, "inputMessageIds">): Promise<"steered" | "started" | "cancelled"> {
-    const terms = this.d.terminals!()!;
-    const info = task.terminalId ? terms.get(task.terminalId) : undefined;
-    if (info && info.status === "running") {
-      this.d.cliHooks?.()?.typed(task.id, text);
-      await terms.type(info.id, text);
-      for (const id of opts.inputMessageIds ?? []) this.inputStatus(id, "steered");
-      if (task.status !== "running") this.d.store.updateTask(task.id, { status: "running", question: undefined, resumeAt: undefined, error: undefined });
-      return "steered";
-    }
-    if (info && info.status === "unreachable") {
-      // Its computer is out of reach, the CLI may well run on there: the words wait for it (terminalChanged).
-      const list = this.untyped.get(info.id) ?? [];
-      list.push({ text, ids: opts.inputMessageIds ?? [] });
-      this.untyped.set(info.id, list);
-      for (const id of opts.inputMessageIds ?? []) this.inputStatus(id, "queued");
-      return "started";
-    }
-    const conv = this.d.store.getConversation(task.conversationId);
-    const agent = this.d.agents.get(task.agentId);
-    if (!conv || !agent) return "cancelled";
-    void this.enqueue(conv.id, async () => {
-      const now = this.d.store.getTask(task.id);
-      if (!now || now.status === "cancelled") {
-        for (const id of opts.inputMessageIds ?? []) this.inputStatus(id, "failed");
-        return;
-      }
-      const ref = this.terminalBrain(now, agent);
-      this.d.store.updateTask(now.id, { status: "running", question: undefined, resumeAt: undefined, error: undefined });
-      if (ref && (await this.runTerminalTask(now, agent, conv, ref, text))) {
-        for (const id of opts.inputMessageIds ?? []) this.inputStatus(id, "steered");
-        return;
-      }
-      // No terminal now: the words go to a headless turn in the worktree.
-      const r = await this.runTurn(conv, text, { task: now, ...opts });
-      await this.afterTaskTurn(now.id, r);
-    });
-    return "started";
-  }
-
   private async openSession(
     conv: Conversation,
     agent: AgentDef,
@@ -2726,8 +2974,6 @@ export class SessionRunner {
     prior?: SessionRow,
     pick?: Pick<Route, "model" | "effort">,
     plan?: LifePlan,
-    /** A project task's Claude Code in a terminal instead of headless: its first prompt, and its CLI session to resume. */
-    terminal?: { prompt: string; resume?: string },
   ): Promise<{ row: SessionRow; handle: BrainHandle; fresh: boolean }> {
     const background = task?.background ?? false;
     const ref = parseBrainRef(brainRef);
@@ -2762,8 +3008,10 @@ export class SessionRunner {
     // A project's task works in its worktree on the project's computer (the node's key for it there); the rest in
     // their own folders.
     const project = this.projectOf(task, ref.machineId);
+    // A project task (or a node of one) at a stage that only reads: no worktree, the project's folder as it is, read only.
+    const reading = project ? undefined : this.readingProjectOf(task, ref.machineId);
     const workspace = project
-      ? local ? task!.worktree! : `projects/${project.id}/${task!.id}`
+      ? local ? this.placeOf(task!, project).worktree : this.nodeWorkspace(task!, project)
       : local ? this.workspacePath(row) : `${agent.id}/${this.workspaceKey(row)}`;
     if (local && !project) mkdirSync(workspace, { recursive: true });
     const skills = this.d.skills.forAgent(agent, task?.skill);
@@ -2775,7 +3023,8 @@ export class SessionRunner {
     if (skillsDir) this.d.skills.materialize(skillsDir, skills);
 
     // The agent's project folders on this computer open in its sandbox; the prompt names them and the ones elsewhere.
-    const folders = foldersOn(agent.folders, ref.machineId, this.here());
+    const projectFolder = reading ? [{ name: reading.name, path: reading.path, machine: reading.machine, access: "read" as const, note: "the project's folder as it is now: read only" }] : [];
+    const folders = foldersOn([...projectFolder, ...(agent.folders ?? [])], ref.machineId, this.here());
     const folderPaths = local ? localFolders(folders, { dataDir: this.d.config.dataDir }) : { read: [], write: [] };
     // In a worktree the agent still reads its own folder (attachments, downloads, earlier work).
     if (local && project) folderPaths.read.push(this.workspacePath(row));
@@ -2810,15 +3059,17 @@ export class SessionRunner {
       group: conv.kind === "group" ? { title: conv.title, members: this.groupMembers(conv) } : undefined,
       dispatch,
       ...(dispatch ? { projects: this.projectList() } : {}),
-      ...(project ? { project: { name: project.name, computer: this.computerName(project.machine), branch: task!.branch ?? "", base: project.baseBranch, worktree: task!.worktree!, ...(project.instructions ? { instructions: project.instructions } : {}) } } : {}),
+      ...(project ? { project: this.projectPrompt(project, task!) } : reading ? { project: { ...this.projectPrompt(reading, task!), worktree: reading.path, reading: true as const } } : {}),
       thread: task?.kind === "message" ? this.threadSender(task) : undefined,
       making: conv.kind === "setup" && conv.purpose ? { purpose: conv.purpose, ...(conv.entity ? { entity: conv.entity } : {}) } : undefined,
       thinking: { brain: this.d.brains.list().find((b) => b.ref === formatBrainRef(ref))?.label ?? formatBrainRef(ref), kind, ...thinking },
     });
 
+    // Nothing limits the agent (UNRESTRICTED_PROFILE): no sandbox, no proxy, nothing its brain asks about.
+    const free = agent.policyProfile === UNRESTRICTED_PROFILE;
     const env: Record<string, string> = {};
-    if (local) {
-      this.d.egress.revokeOwner(`brain:${row.id}`);
+    if (local) this.d.egress.revokeOwner(`brain:${row.id}`);
+    if (local && !free) {
       const proxyToken = this.d.egress.issueToken(`brain:${row.id}`, DEFAULT_BRAIN_EGRESS, { sessionId: row.id, conversationId: conv.id, agentId: agent.id, taskId: task?.id });
       const proxy = `http://${proxyToken}:x@127.0.0.1:${this.d.config.egressPort}`;
       Object.assign(env, { HTTPS_PROXY: proxy, HTTP_PROXY: proxy, https_proxy: proxy, http_proxy: proxy, NO_PROXY: "127.0.0.1,localhost,::1", no_proxy: "127.0.0.1,localhost,::1" });
@@ -2847,23 +3098,26 @@ export class SessionRunner {
       ...(warmable(conv, task) ? { keepWarm: true } : {}),
       ...(!task && !conv.taskId && conv.kind !== "task" ? { frontDesk: true } : {}),
       // The brain's own shell and file tools stay in its folder; the rest it asks for (native-permissions.ts).
-      ...(local && this.d.config.sandboxBrains
+      ...(local && this.d.config.sandboxBrains && !free
         ? { confine: {
             ...confinement(this.d.config.dataDir, workspace, local && ref.brainId === "claude-code" ? this.d.claudePluginDirs() : [], undefined, folderPaths.write, folderPaths.read),
             permissionTool: NATIVE_PERMISSION_TOOL,
             network: { allowedDomains: ["*"] },
           } }
         : {}),
-      // On a paired computer that allows commands, its brain asks the hub about them (auto mode, the person).
-      ...(!local ? { askTool: NATIVE_PERMISSION_TOOL } : {}),
+      // On a paired computer that allows commands, its brain asks the hub about them (auto mode, the person). With
+      // nothing limiting it, what it still asks is for the person (questions, plans), and a paired computer's own
+      // policy drops the flag (node brains.ts).
+      ...(!local || free ? { askTool: NATIVE_PERMISSION_TOOL } : {}),
+      ...(free ? { unrestricted: true } : {}),
       // What the person connected in the CLI itself and turned on for agents here (brain-connections.ts).
       ...(this.d.connections?.(formatBrainRef(ref)).length ? { connections: this.d.connections(formatBrainRef(ref)) } : {}),
       // A task keeps its whole history: its brain compacts it at the person's cap instead of near the model's limit.
       ...(task ? { compactWindow: s.taskContextCap } : {}),
     };
-    const handle = terminal && task ? await this.openTerminal(row, task, ref, sessionOpts, terminal) : await this.d.brains.create(formatBrainRef(ref), sessionOpts);
+    const handle = await this.d.brains.create(formatBrainRef(ref), sessionOpts);
     const stamp = this.stampOf(agent, conv, kind, formatBrainRef(ref));
-    this.live.set(row.id, { handle, brainRef: formatBrainRef(ref), ...(!resume ? { newLife: true } : {}), ...(thinking.model ? { model: thinking.model } : {}), ...(thinking.effort ? { effort: thinking.effort } : {}) });
+    this.live.set(row.id, { handle, brainRef: formatBrainRef(ref), ...(free ? { unrestricted: true } : {}), ...(!resume ? { newLife: true } : {}), ...(thinking.model ? { model: thinking.model } : {}), ...(thinking.effort ? { effort: thinking.effort } : {}) });
     // Its life, kept with it (session-life.ts): the prompt it has from here on, and what it was opened with and told.
     // A conversation that starts here has no size until its brain says.
     if (kept === undefined) {
@@ -3078,6 +3332,11 @@ export class SessionRunner {
   async runTurn(conv: Conversation, prompt: string, opts: TurnOpts): Promise<TurnResult> {
     // A group chat in the archive sleeps: what comes back to it later (a task's report, an answered card) wakes nobody.
     if (conv.kind === "group" && this.d.groupArchived?.(conv.id)) return { text: "", awaitingApproval: false };
+    // A project task over its budget starts no turn: it is kept until the person says go on (projects/budget.ts).
+    if (opts.task?.projectId && (await this.budget.holdTurn(opts.task, prompt, { opts }))) return { text: "", awaitingApproval: false, overBudget: true };
+    // The project's other tasks that change the same files, if its agent has not read of them yet (projects/overlap.ts).
+    const shared = opts.task?.projectId ? await this.d.projects?.()?.overlap.said(opts.task) : undefined;
+    if (shared) prompt = `${prompt}\n\n${shared}`;
     for (const id of opts.inputMessageIds ?? []) this.inputStatus(id, "started", true);
     this.setTurning(conv.id, 1);
     let failed = true;
@@ -3753,6 +4012,8 @@ export class SessionRunner {
           } catch (err: any) {
             console.warn(`[spend] not recorded: ${err?.message ?? err}`);
           }
+          // A project task near its budget: its chat gets a line, once (projects/budget.ts).
+          if (task?.projectId) this.budget.recorded(task);
           break;
         case "context":
           context = e.tokens;

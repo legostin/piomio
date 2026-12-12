@@ -44,16 +44,13 @@ describe("desktop launcher", () => {
     expect(wanted(join(ROOT, "integrations", "_template", "test", "sun.test.ts"))).toBe(true);
   });
 
-  it("stages piomio-pty for every target", () => {
-    // The terminal helper ships like the Tailscale node: binaries per architecture, no Go sources.
-    expect(wanted(join(ROOT, "packages", "pty", "main.go"))).toBe(false);
-    expect(wanted(join(ROOT, "packages", "pty", "bin", "darwin-arm64", "piomio-pty"))).toBe(false);
+  it("stages the Tailscale node for every target, and no other Go helper", () => {
+    // Binaries per architecture, no Go sources.
+    expect(wanted(join(ROOT, "packages", "tailnet", "main.go"))).toBe(false);
+    expect(wanted(join(ROOT, "packages", "tailnet", "bin", "darwin-arm64", "piomio-tailnet"))).toBe(false);
     for (const target of ["win-x64", "darwin", "linux-x64", "linux-arm64"]) {
       const bins: string[] = goBinaries(target);
-      for (const t of TAILNET_TARGETS[target] as string[]) {
-        expect(bins).toContain(`packages/tailnet/bin/${t}`);
-        expect(bins).toContain(`packages/pty/bin/${t}`);
-      }
+      expect(bins).toEqual((TAILNET_TARGETS[target] as string[]).map((t) => `packages/tailnet/bin/${t}`));
     }
   });
 
@@ -203,7 +200,6 @@ describe("desktop updates", () => {
       pub_date: "2026-10-30T12:00:00.000Z",
       platforms: {
         "darwin-aarch64": mac,
-        "darwin-x86_64": mac,
         "windows-x86_64": { signature: "win-signature", url: "https://github.com/legostin/piomio/releases/download/v0.2.0/piomio-setup-0.2.0-x64.exe" },
       },
     });

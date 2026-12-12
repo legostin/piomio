@@ -1,7 +1,7 @@
 // Stages the app tree the desktop installers and the Linux server archives ship: the hub's runtime files, production
 // node_modules and the official Node runtime (checked against the release's SHASUMS256.txt).
 //   node packaging/desktop/stage.mjs --target win-x64|darwin|linux-x64|linux-arm64 [--skip-build]
-// Output: dist/desktop/stage-<target>/app (Windows: runtime/node.exe; macOS: runtime/arm64 and runtime/x64; Linux:
+// Output: dist/desktop/stage-<target>/app (Windows: runtime/node.exe; macOS: runtime/arm64, Apple silicon only; Linux:
 // runtime/bin/node and packaging/linux, see packaging/linux/build.mjs).
 
 import { execFileSync } from "node:child_process";
@@ -16,13 +16,10 @@ export const NODE_VERSION = process.env.NODE_VERSION || "24.16.0";
 export const VERSION = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")).version;
 
 /** The hub's Tailscale node (packages/tailnet, Go) for every architecture the target runs on. */
-export const TAILNET_TARGETS = { "win-x64": ["win32-x64"], darwin: ["darwin-arm64", "darwin-x64"], "linux-x64": ["linux-x64"], "linux-arm64": ["linux-arm64"] };
+export const TAILNET_TARGETS = { "win-x64": ["win32-x64"], darwin: ["darwin-arm64"], "linux-x64": ["linux-x64"], "linux-arm64": ["linux-arm64"] };
 
-/** The Go helpers the app ships, each as `packages/<pkg>/bin/<platform>-<arch>/` (Tailscale node, terminals). */
-const GO_HELPERS = [
-  { pkg: "tailnet", script: "build-tailnet.mjs" },
-  { pkg: "pty", script: "build-pty.mjs" },
-];
+/** The Go helpers the app ships, each as `packages/<pkg>/bin/<platform>-<arch>/` (the Tailscale node). */
+const GO_HELPERS = [{ pkg: "tailnet", script: "build-tailnet.mjs" }];
 
 /** The helper binary folders (relative to the checkout) a target's app carries. */
 export function goBinaries(target) {
@@ -31,10 +28,9 @@ export function goBinaries(target) {
 
 const NODE_DISTS = {
   "win-x64": [{ file: `node-v${NODE_VERSION}-win-x64.zip`, into: "runtime" }],
-  darwin: [
-    { file: `node-v${NODE_VERSION}-darwin-arm64.tar.gz`, into: "runtime/arm64" },
-    { file: `node-v${NODE_VERSION}-darwin-x64.tar.gz`, into: "runtime/x64" },
-  ],
+  // Apple silicon only (src-tauri/src/supervisor.rs looks under runtime/arm64): an Intel runtime next to it doubled the
+  // app for Macs that are no longer supported.
+  darwin: [{ file: `node-v${NODE_VERSION}-darwin-arm64.tar.gz`, into: "runtime/arm64" }],
   "linux-x64": [{ file: `node-v${NODE_VERSION}-linux-x64.tar.gz`, into: "runtime" }],
   "linux-arm64": [{ file: `node-v${NODE_VERSION}-linux-arm64.tar.gz`, into: "runtime" }],
 };

@@ -93,6 +93,19 @@ export class Person {
     return (await this.clock.until(answered)).status;
   }
 
+  /**
+   * Waits for the corner card of what waits for the person (`n` things). Where the view is narrow it is a pill first:
+   * a press opens the card.
+   */
+  async waitingCard(n = 1): Promise<void> {
+    const card = () => document.querySelector(`[role="region"][aria-label="${t("inbox.waiting")}"]`);
+    // The pill has the agent's face before its words.
+    const pill = () => [...document.querySelectorAll("button")].find((b) => b.textContent?.trim().endsWith(t("attention.pill", { n })));
+    await waitFor(this.clock, () => card() ?? pill(), "the card of what waits");
+    if (!card()) await this.press(pill, "the pill of what waits");
+    await waitFor(this.clock, card, "the card of what waits");
+  }
+
   /** Types into a field of a card (a secret, a sign-in), letter by letter, as a person would. */
   async fill(find: () => HTMLInputElement | HTMLTextAreaElement | null | undefined, value: string, what: string): Promise<void> {
     const field = (await waitFor(this.clock, find, what)) as HTMLInputElement;

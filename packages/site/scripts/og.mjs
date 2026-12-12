@@ -53,35 +53,12 @@ p { font-size: 24px; line-height: 1.45; color: #52525b; margin: 28px 0 0; width:
 </body></html>`;
 }
 
-const TEXT = {
-  en: {
-    lead: "Your own AI team",
-    marker: "on your computer",
-    sub: "Free and open source. It uses the Claude Code or Codex plan you already have, and asks before anything leaves.",
-    ask: "Go through my mail",
-    answer: "Done: 47 emails. Three matter, a reply to Anna is drafted.",
-    card: "Send an email to anna@studio-north.example",
-    approve: "Allow",
-  },
-  ru: {
-    lead: "Своя команда ИИ-агентов",
-    marker: "на твоём компьютере",
-    sub: "Бесплатно и с открытым кодом. Думает на твоей подписке Claude Code или Codex и спрашивает, прежде чем что-то отправить.",
-    ask: "Разбери почту",
-    answer: "Готово: 47 писем. Важного три, ответ Анне готов.",
-    card: "Отправить письмо anna@sever-studio.example",
-    approve: "Разрешить",
-  },
-  zh: {
-    lead: "你自己的 AI 团队",
-    marker: "就在你的电脑上",
-    sub: "免费、开源。用你已有的 Claude Code 或 Codex 订阅，对外发出任何东西之前都会先问你。",
-    ask: "整理我的邮件",
-    answer: "好了：47 封邮件。重要的有三封，给 Anna 的回复已经起草。",
-    card: "发送邮件到 anna@studio-north.example",
-    approve: "允许",
-  },
-};
+/** The card's words come from the site's catalogs: the headline as on the page, the rest under `og.*`. */
+function text(lang) {
+  const read = (l) => JSON.parse(readFileSync(resolve(import.meta.dirname, `../src/locales/${l}.json`), "utf8"));
+  const t = { ...read("en"), ...read(lang) };
+  return { lead: t["hero.titleLead"], marker: t["hero.titleMarker"], sub: t["og.sub"], ask: t["og.ask"], answer: t["og.answer"], card: t["og.card"], approve: t["og.approve"] };
+}
 
 /** Writes og-<lang>.png into `dist`; without a browser it says so and leaves them out. */
 export async function ogImages(dist, languages) {
@@ -102,7 +79,7 @@ export async function ogImages(dist, languages) {
   try {
     const page = await browser.newPage({ viewport: { width: 1200, height: 630 }, deviceScaleFactor: 1 });
     for (const lang of languages) {
-      await page.setContent(card(TEXT[lang] ?? TEXT.en), { waitUntil: "load" });
+      await page.setContent(card(text(lang)), { waitUntil: "load" });
       await page.evaluate(() => document.fonts.ready);
       await page.screenshot({ path: join(dist, `og-${lang}.png`), type: "png" });
     }

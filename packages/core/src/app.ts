@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:
 import { userInfo } from "node:os";
 import { join } from "node:path";
 import type { AgentDef, AgentFolder, CatalogEntryState, Computer, ConnectionAccount, CoreMethod, DeviceNetwork, DevicePairing, Feed, GroupChat, Invite, MachineInfo, RuleCondition, SpendPeriod, SpendReport, TaskStatus, ThinkingView, WorkRuleView } from "@piomio/shared";
-import { DEFAULT_LOCALE, catalogLookup, formatBrainRef, localizeValue, modelLabel, normalizeLocale, parseBrainRef, toolPrefixOf } from "@piomio/shared";
+import { workflowFor, DEFAULT_LOCALE, catalogLookup, formatBrainRef, localizeValue, modelLabel, normalizeLocale, parseBrainRef, toolPrefixOf, UNRESTRICTED_PROFILE } from "@piomio/shared";
 import type { Config } from "./config.ts";
 import { hubDbFile, openDb, type Db } from "./db.ts";
 import { EventBus } from "./bus.ts";
@@ -45,7 +45,7 @@ import { thinkingView } from "./thinking.ts";
 import { registerPageTools } from "./tools/page-tools.ts";
 import { registerCardTools } from "./tools/card-tools.ts";
 import { registerGroupTools } from "./tools/group-tools.ts";
-import { registerNativePermission, type NativeDecider } from "./tools/native-permission.ts";
+import { registerNativePermission } from "./tools/native-permission.ts";
 import { registerVaultExec } from "./tools/vault-exec.ts";
 import { ownedWorkspaces, ownsWorkspacePaths } from "@piomio/shared/agent-workspaces";
 import { ordinaryFilePaths } from "./access/owned-files.ts";
@@ -58,17 +58,15 @@ import { Pages } from "./pages.ts";
 import { Streams } from "./streams/store.ts";
 import { registerStreamTools } from "./streams/tools.ts";
 import { readLibrary, type LibraryQuery } from "./library.ts";
+import { MessageSearch } from "./search.ts";
 import { registerCoreTools } from "./tools/core-tools.ts";
 import { McpEndpoint } from "./mcp/server.ts";
 import { McpClientManager } from "./mcp/client.ts";
 import { AuthService } from "./auth.ts";
 import { DesktopTickets } from "./desktop-login.ts";
 import { MachineHub } from "./machines.ts";
-import { Terminals } from "./terminals.ts";
 import { Projects, SETUP_EGRESS } from "./projects/index.ts";
 import { registerProjectTools, startProjectTask } from "./projects/tools.ts";
-import { CliHooks } from "./projects/cli-hooks.ts";
-import { PtyClient, ptySocketPath } from "@piomio/shared/pty";
 import { MachineSetups } from "./machine-setup.ts";
 import { ArrivalWatch, type Arrival } from "./arrival.ts";
 import { Cluster } from "./cluster.ts";
@@ -92,8 +90,7 @@ import { SecretIntake } from "./secrets.ts";
 import { AgentDrafts } from "./agent-drafts.ts";
 import { BrainLogins } from "./brain-login.ts";
 import { BrainConnections } from "./brain-connections.ts";
-import { CliTools, pathKey, withPath } from "./cli-tools.ts";
-import { linkUserKeychains } from "./plugins/keychains.ts";
+import { CliTools } from "./cli-tools.ts";
 import { graphicsCards } from "@piomio/shared/hardware";
 import { UserPath } from "@piomio/shared/user-path";
 import { SetupGuide } from "./setup.ts";
@@ -109,7 +106,9 @@ import { buildMainApp } from "./server/main-app.ts";
 import { buildConsoleApp } from "./server/console-app.ts";
 import { buildDeviceApp } from "./server/device-app.ts";
 import { RealtimeSockets } from "./server/realtime.ts";
-import { DevicePushes, PushRelay, desktopNotifyLine, messageNote, pushNote, watchAgentMessages } from "./push.ts";
+import { DevicePushes, PushRelay, desktopBadgeLine, desktopClearLine, desktopNotifyLine, messageNote, pushNote, watchAgentMessages } from "./push.ts";
+import { Attention, attentionNote, Presence } from "./attention.ts";
+import type { DesktopAnswer } from "./desktop-login.ts";
 import { pageReader } from "./signals/extract.ts";
 import { scriptSandbox } from "./signals/sandbox.ts";
 import { skillSandbox } from "./skill-scripts.ts";
@@ -118,6 +117,7 @@ import { registerCodeTools } from "./tools/code-tools.ts";
 import { codeSandbox } from "./code-mode.ts";
 import { noModelProblem, readSkillScript } from "./taught-skills.ts";
 import { quickModel, type QuickModel } from "./bare-ask.ts";
+import type { ReviewStore } from "./projects/reviews.ts";
 import { recordSpend, spendReport } from "./spend.ts";
 import type { FastifyInstance } from "fastify";
 
@@ -151,6 +151,8 @@ export class Hub {
   private quickToken?: string;
   /** The quick model plugins' tools read with (core method quick.ask): a line of its own, so reading never holds up the triggers' triage. */
   readers: QuickModel;
+  /** The quick model that writes a workflow from the person's words (the builder's draft); tests put a scripted one. */
+  workflowModel: QuickModel;
   agents: AgentRegistry;
   /** Pinned, archived and deleted built-in agents (agents-state.ts). */
   agentsState: AgentsStateStore;
@@ -173,6 +175,8 @@ export class Hub {
   pages: Pages;
   /** Data streams: what agents, scripts, triggers and plugins write for dashboards and triggers on a condition. */
   streams: Streams;
+  /** Search over what was said (search.ts): its own index of the messages' words, kept by this hub. */
+  search: MessageSearch;
   /** An agent's library (library.ts): the files, pictures and pages of its chats, newest first. */
   library(q: LibraryQuery = {}) {
     return readLibrary({ db: this.db, workspacesRoot: join(this.config.dataDir, "workspaces"), pages: this.pages }, q);
@@ -196,12 +200,11 @@ export class Hub {
   /** One-time invites: one link connects a computer or a phone (invites.ts). */
   invites: InviteRegistry;
   machines: MachineHub;
-  /** Terminals on the person's computers: project tasks' CLI sessions and shell tabs (terminals.ts). */
-  terminals: Terminals;
   projects: Projects;
-  /** The headless CLIs' permission decision, for an interactive Claude Code's PreToolUse hook (projects/cli-hooks.ts). */
-  nativeDecide: NativeDecider;
-  cliHooks: CliHooks;
+  /** What the person checks on project tasks (the runner's; projects/reviews.ts). */
+  get reviews(): ReviewStore {
+    return this.runner.reviews;
+  }
   private setupToken?: string;
   setups: MachineSetups;
   /** This hub's place among its replicas (cluster.ts); a hub of one always leads. */
@@ -231,6 +234,9 @@ export class Hub {
   private deviceError?: string;
   private deviceSync: Promise<unknown> = Promise.resolve();
   secrets: SecretIntake;
+  /** What waits for the person, in one list (attention.ts), and which chats they have in front of them. */
+  attention: Attention;
+  presence = new Presence();
   agentDrafts: AgentDrafts;
   brainLogins: BrainLogins;
   brainConnections: BrainConnections;
@@ -344,27 +350,6 @@ export class Hub {
     this.machines.version = config.version;
     this.machines.here = () => ({ id: this.here(), name: this.machines.localName() });
     this.machines.boundTo = (id) => this.agents.get(id)?.machines;
-    // Terminals: the hub's own computer's through its piomio-pty, the others' through their nodes.
-    let pty: Promise<PtyClient> | undefined;
-    this.terminals = new Terminals({
-      db: this.db,
-      bus: this.bus,
-      machines: {
-        here: () => this.here(),
-        canonical: (id) => this.machines.canonical(id),
-        info: (id) => this.machines.get(id)?.info,
-        isOnline: (id) => this.machines.isOnline(id),
-        call: (machine, method, params, timeoutMs) => this.machines.call(machine, method, params, timeoutMs),
-        name: (id) => (this.machines.canonical(id) === this.here() ? this.machines.localName() : this.machines.name(id)),
-      },
-      localPty: async () => {
-        const current = pty && (await pty.catch(() => undefined));
-        if (current && !current.isClosed) return current;
-        pty = PtyClient.connect({ bin: config.ptyBin, socket: ptySocketPath(config.dataDir), tokenFile: join(config.dataDir, "pty.token") });
-        return pty;
-      },
-      hubCommands: () => this.settings.get().hubCommands,
-    });
     this.projects = new Projects({
       db: this.db,
       bus: this.bus,
@@ -374,6 +359,11 @@ export class Hub {
       info: (id) => this.machines.get(id)?.info,
       call: (machine, method, params, timeoutMs) => this.machines.call(machine, method, params, timeoutMs),
       name: (id) => (this.machines.canonical(id) === this.here() ? this.machines.localName() : this.machines.name(id)),
+      online: (id) => this.machines.isOnline(id),
+      stopTasks: (projectId) => this.runner.stopProjectTasks(projectId),
+      setProjectRepo: (machine, path, on) => this.machines.setProjectRepo(machine, path, on),
+      // A forge's token (Bitbucket) is resolved here and used by the hub itself, never sent to a computer.
+      vaultFields: (id) => this.vault.access(id, { actor: "core:projects", domain: "api.bitbucket.org" }),
       // A setup reaches package registries only, through the egress proxy.
       proxy: () => `http://${(this.setupToken ??= this.egress.issueToken("project:setup", SETUP_EGRESS))}:x@127.0.0.1:${this.config.egressPort}`,
       // A hub install.sh put on a Linux server ships packaging/linux/sandbox.sh, which root runs once for its user.
@@ -381,12 +371,6 @@ export class Hub {
         ? { sandboxSetup: `sudo sh ${join(config.installRoot, "current", "packaging", "linux", "sandbox.sh")} ${userInfo().username}` }
         : {}),
     });
-    this.machines.terminalEvents = {
-      data: (id, p) => this.terminals.nodeData(id, p),
-      exit: (id, p) => this.terminals.nodeExit(id, p),
-      online: (id) => void this.terminals.machineOnline(id).catch(() => {}),
-      offline: (id) => this.terminals.machineOffline(id),
-    };
     this.appLink = config.computer ? new AppLink(config.computer.sock, config.computer.token) : undefined;
     this.computerUse = new Computers({
       link: this.appLink,
@@ -453,6 +437,8 @@ export class Hub {
         if (this.cluster && !this.cluster.leads()) return;
         const note = messageNote(m, c, this.notifier.agentName, t("push.file"));
         if (!note) return;
+        // The person is reading that chat right now: nothing to wake them for.
+        if (this.presence.watching(c.id)) return;
         const s = this.settings.get();
         const silent = inQuietHours(s.quietHours, localHHMM(s.timezone));
         void this.pushes.send(note, { silent, badge: this.store.unreadChats() });
@@ -460,6 +446,25 @@ export class Hub {
       },
     });
     this.secrets = new SecretIntake({ db: this.db, bus: this.bus, audit: this.audit, vault: this.vault, plugins: () => this.plugins });
+    this.attention = new Attention({ bus: this.bus, store: this.store, approvals: this.approvals, secrets: this.secrets, notifier: this.notifier, runner: () => this.runner });
+    // A card or a question that starts waiting reaches the person at once, wherever they are: their phone, and a
+    // banner on this computer that takes the answer in place. Not when they have its chat in front of them, and not
+    // for what the notifier already delivered (a task's wait, a notification's question).
+    this.attention.onAdded = (item) => {
+      // A decision stops nobody (the work goes on with the coder's pick): it is in the list, and the person hears
+      // once the task holds for it.
+      if (item.kind === "task" || item.kind === "notice" || item.kind === "decision") return;
+      if (this.presence.watching(item.conversationId) || this.presence.watching(this.runner.dialogOf(item.taskId)?.id)) return;
+      const note = attentionNote(item, this.notifier.agentName);
+      const s = this.settings.get();
+      const silent = inQuietHours(s.quietHours, localHHMM(s.timezone));
+      void this.pushes.send(note, { silent, badge: this.store.unreadChats() });
+      if (config.desktopNotify) process.stdout.write(desktopNotifyLine(note, silent));
+    };
+    this.attention.onRemoved = (items) => {
+      if (config.desktopNotify) process.stdout.write(desktopClearLine(items.map((i) => i.id)));
+    };
+    if (config.desktopNotify) this.bus.on("attention.changed", (e) => process.stdout.write(desktopBadgeLine(e.count)));
     this.agentDrafts = new AgentDrafts({ db: this.db, bus: this.bus });
     this.cliTools = new CliTools(config.dataDir, config.installClis);
     this.brainLogins = new BrainLogins({ brains: this.brains, bus: this.bus, egress: this.egress, audit: this.audit, egressPort: () => this.config.egressPort, tools: this.cliTools });
@@ -541,20 +546,7 @@ export class Hub {
       machines: () => this.machines.list(),
       canonicalMachine: (id) => this.machines.canonical(id),
       projects: () => this.projects,
-      terminals: () => this.terminals,
-      cliHooks: () => this.cliHooks,
-      // The brain plugin's own setting for the CLI, as its headless sessions run it.
-      claudeCommand: () => {
-        const rec = this.plugins.list().find((r) => r.enabled && r.layout?.manifest.contributes?.brains?.includes("claude-code"));
-        return String(rec?.settings?.command || "claude");
-      },
-      cliEnv: () => {
-        const home = this.config.brainHome;
-        mkdirSync(home, { recursive: true });
-        linkUserKeychains(home);
-        const key = pathKey(process.env);
-        return { HOME: home, [key]: withPath(process.env, [], [...this.userPath.dirs(), ...this.cliTools.binDirs()])[key] };
-      },
+      library: (q) => this.library(q),
       connections: (ref) => this.brainConnections.enabled(ref),
       groupArchived: (id) => this.groupsState.isArchived(id),
       here: () => this.here(),
@@ -627,8 +619,17 @@ export class Hub {
     this.pages = new Pages({ db: this.db, bus: this.bus, dir: join(config.dataDir, "pages") });
     // A stream under a plugin's id is that plugin's to write, whether the plugin is on or not.
     this.streams = new Streams({ db: this.db, bus: this.bus, pluginIds: () => this.plugins.list().map((p) => p.id) });
+    this.search = new MessageSearch({
+      db: this.db,
+      agentName: (id, locale) => {
+        const a = this.agents.get(id);
+        return a ? agentName(a, locale ?? hubLocale()) : undefined;
+      },
+      log: (m) => console.error(m),
+    });
     this.mcpClients = new McpClientManager({ config, registry: this.tools, vault: this.vault, audit: this.audit, egress: this.egress });
     this.readers = quickModel({ brains: this.brains, dataDir: config.dataDir, env: () => this.quickEnv(), spend: (e) => recordSpend(this.db, e) }, { maxInFlight: READERS_IN_FLIGHT });
+    this.workflowModel = this.readers;
     const coreCall = createCoreCall(this);
     this.plugins = new PluginHost({
       config,
@@ -695,6 +696,7 @@ export class Hub {
       hubUrl: config.internalUrl,
       skillScript: (name) => noModelProblem(this.skills, name),
       skillMachines: (name) => this.skills.machines!.get(name).map((id) => this.taskMachine(id)),
+      project: (key, o) => this.triggerProject(key, o),
       // Page loads go through the egress proxy, checked and audited like the plugin process's were: a token per start,
       // revoked with its connections when the engine stops (as the plugin's went with its process).
       fetch: () => {
@@ -767,7 +769,11 @@ export class Hub {
       modelBrain: (model, o) => this.runner.modelBrain(model, o),
       tasks: {
         place: (agentId, machine) => this.runner.placeTask(agentId, machine),
-        ask: (taskId, question) => this.runner.askStarter(taskId, question),
+        ask: async (taskId, question, decision) => {
+          // With the asker's own pick, a project task's coder goes on and the person decides meanwhile.
+          const noted = decision ? await this.runner.flows.decide(taskId, { question, ...decision }) : undefined;
+          return noted?.ok ? noted : this.runner.askStarter(taskId, question);
+        },
         goal: (taskId, status, summary) => this.runner.reportGoal(taskId, status, summary),
         message: (taskId, text, from) => this.runner.messageTask(taskId, text, from),
         tell: (taskId, text) => this.runner.tellFromTask(taskId, text),
@@ -867,7 +873,7 @@ export class Hub {
       approvals: this.approvals,
       approvalWaitMs: () => Math.max(120_000, this.settings.get().approvalInlineWaitSec * 1000),
     });
-    this.nativeDecide = registerNativePermission({
+    registerNativePermission({
       registry: this.tools,
       approvals: this.approvals,
       rules: this.rules,
@@ -887,18 +893,6 @@ export class Hub {
       given: (s) => this.gateway.egressGiven(s),
       askPerson: (ctx, text, options, waitMs) => this.runner.askPerson(ctx.conversationId, ctx.sessionId, text, options, waitMs),
       callInput: (ctx, toolUseId) => this.runner.toolCallInput(ctx.conversationId, toolUseId),
-    });
-    this.cliHooks = new CliHooks({
-      store: this.store,
-      context: (s, callId) => this.gateway.contextFor(s, callId),
-      decide: (ctx, tool, input, id) => this.nativeDecide(ctx, tool, input, id),
-      setCliSession: (terminalId, cliSession) => this.terminals.setCliSession(terminalId, cliSession),
-      turnEnded: async (taskId, question, said) => {
-        const task = this.store.getTask(taskId);
-        if (!task) return;
-        await this.notifier.notify({ level: "notify", title: t("notify.turnEnded", { title: task.title }), body: said || question, agentId: task.agentId, taskId });
-      },
-      spend: (e) => recordSpend(this.db, e),
     });
     registerStreamTools({
       registry: this.tools,
@@ -1175,6 +1169,11 @@ export class Hub {
     if (this.agentsState.get().removed.includes(rest.id)) this.agentsState.set("removed", rest.id, false);
     const saved = this.agents.save(machines.length ? { ...rest, machines } : rest);
     if (before && refs(before) !== refs(saved)) this.runner.brainsChanged(saved.id);
+    // Nothing limited it until now: what still runs that way stops (runner.limitsBack).
+    if (before?.policyProfile === UNRESTRICTED_PROFILE && saved.policyProfile !== UNRESTRICTED_PROFILE) this.runner.limitsBack(saved.id);
+    if ((before?.policyProfile === UNRESTRICTED_PROFILE) !== (saved.policyProfile === UNRESTRICTED_PROFILE)) {
+      this.audit.append(actor, "agent.unrestricted", saved.id, { on: saved.policyProfile === UNRESTRICTED_PROFILE });
+    }
     this.audit.append(actor, "agent.save", saved.id);
     this.bus.emit("agents.updated", {});
     return saved;
@@ -1257,6 +1256,17 @@ export class Hub {
   }
 
   /** The quick model's environment (triggers' triage and pio.llm.ask): the egress proxy with the brains' hosts. */
+  /** A project a trigger's runs start tasks on: there, open to the trigger's agent, with that workflow. */
+  private triggerProject(key: string, o: { agentId: string; workflow?: string }): { id: string; name: string; workflow?: string } | { code: string; message: string; params: Record<string, string> } {
+    const p = this.projects.find(key);
+    if (!p || p.archivedAt) return { code: "projectNotFound", message: `No project "${key}"`, params: { project: key } };
+    if (!this.projects.canUse(p, o.agentId)) return { code: "projectNoAccess", message: `The trigger's agent has no access to the project "${p.name}" (project_update agents gives it)`, params: { project: p.name } };
+    if (!o.workflow) return { id: p.id, name: p.name };
+    const w = workflowFor(p.workflows ?? [], o.workflow);
+    if (!w) return { code: "projectNoWorkflow", message: `The project "${p.name}" has no workflow "${o.workflow}". Its workflows: ${(p.workflows ?? []).map((x) => x.name).join(", ") || "none"}`, params: { project: p.name, workflow: o.workflow } };
+    return { id: p.id, name: p.name, workflow: w.id };
+  }
+
   private quickEnv(): Record<string, string> {
     this.quickToken ??= this.egress.issueToken("brain:quick", DEFAULT_BRAIN_EGRESS);
     return this.proxyEnv(this.quickToken);
@@ -1741,6 +1751,25 @@ export class Hub {
   private started = false;
   private leading = false;
 
+  /**
+   * The person answered from a banner on this computer (the desktop app, over the hub's stdin): yes or no to an
+   * approval, a quick reply, or typed words. The same as the same answer in the chat.
+   */
+  async desktopAnswer(a: DesktopAnswer): Promise<void> {
+    try {
+      if (a.ask.kind === "approval") {
+        if (a.action !== "approve" && a.action !== "deny") return;
+        this.approvals.resolve(a.ask.approval, a.action, { via: "web" });
+      } else if (a.action === "choose" && a.ask.kind === "choices" && a.index !== undefined) {
+        await this.runner.choose(a.ask.message, a.index, "web");
+      } else if (a.action === "reply" && a.text?.trim()) {
+        await this.runner.userMessage(a.ask.conversation, a.text.trim().slice(0, 8000), { channel: "web" });
+      }
+    } catch (e) {
+      console.log(`[piomio] a banner's answer was not taken: ${(e as Error)?.message ?? e}`);
+    }
+  }
+
   /** Main-only work: tasks, channels, digests, setup checks, plugins and MCP servers (cluster.ts: on the leader only). */
   async lead(): Promise<void> {
     if (this.leading || this.stopping) return;
@@ -1757,9 +1786,9 @@ export class Hub {
     this.mcpClients.onChange = () => this.bus.emit("plugins.updated", {});
     // Requests whose turn went with the hub that led before are closed: they were not done.
     this.habits.started();
-    // Terminals the helpers kept through the restart run on: a project task's CLI session is found again, not restarted.
-    await this.terminals.reconcile().catch((e) => console.log(`[piomio] terminals: ${e?.message ?? e}`));
     this.runner.start();
+    this.attention.start();
+    if (cfg.desktopNotify) process.stdout.write(desktopBadgeLine(this.attention.count()));
     this.feeds.start();
     this.streams.start();
     this.setupChats.sweep();
@@ -1811,6 +1840,7 @@ export class Hub {
     this.feeds.stop();
     this.triggers.stop();
     this.setup.stop();
+    this.attention.stop();
     await this.runner.stop();
     // Series' points not yet written out: the leader gets them, unless it led while this replica slept: these rows
     // would then win over its newer ones (newest write wins), so they are dropped.
@@ -1917,7 +1947,9 @@ export class Hub {
     this.feeds.stop();
     this.triggers.stop();
     this.setup.stop();
+    this.attention.stop();
     await this.runner.stop();
+    this.attention.stop();
     this.streams.stop();
     this.speech.stop();
     this.media.previews.stop();
@@ -1926,7 +1958,6 @@ export class Hub {
     skillSandbox.stop();
     codeSandbox.stop();
     this.machines.closeAll();
-    this.terminals.close();
     this.activity.close();
     await this.plugins.stopAll();
     await this.mcpClients.closeAll();
@@ -1937,6 +1968,7 @@ export class Hub {
     await this.deviceApp?.close();
     await this.egress.close();
     this.audit.append("core", "hub.stop");
+    this.search.stop();
     this.db.close();
     this.vault.db.close();
   }

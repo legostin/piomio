@@ -1,7 +1,7 @@
 // Host permissions share the hub's cards/audit, but never its external-action rules. In auto mode the reviewer
 // answers instead of a card (policy/auto.ts); what it hands over, and every question in "ask" mode, is a card.
 import { isIP } from "node:net";
-import { parseBrainRef } from "@piomio/shared";
+import { parseBrainRef, UNRESTRICTED_PROFILE } from "@piomio/shared";
 import type { ApprovalService } from "./approvals.ts";
 import { BRAIN_MODEL_EGRESS, type Settings } from "./settings.ts";
 import type { Store } from "./store.ts";
@@ -66,6 +66,11 @@ export function wireNetworkApprovals(d: {
         ...(r.private ? { private: true, addresses: r.private } : {}) },
       effect: "read" as const, tainted: session.tainted,
     };
+    // Nothing limits this agent (UNRESTRICTED_PROFILE): any host, the person's own network too, without a card.
+    if (agent?.policyProfile === UNRESTRICTED_PROFILE) {
+      audit.append(`agent:${r.agentId}`, "egress.decision", r.host, { port: r.port, sessionId: r.sessionId, outcome: "unrestricted" });
+      return;
+    }
     // The person allowed this destination after auto mode had stopped it.
     if (approvals.takeAllowance(r.sessionId, question.tool, (i) => !!i && typeof i === "object" && (i as any).host === r.host && (i as any).port === r.port)) return;
     // The person's own network is theirs to open: no reviewer answers for it.

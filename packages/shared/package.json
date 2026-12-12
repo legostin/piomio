@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./types": "./src/types.ts",
     "./i18n": "./src/i18n.ts",
     "./avatar": "./src/avatar.ts",
     "./group": "./src/group.ts",
@@ -21,9 +22,15 @@
     "./thread-pool": "./src/thread-pool.ts",
     "./minisign": "./src/minisign.ts",
     "./private-dirs": "./src/private-dirs.ts",
-    "./pty": "./src/pty.ts",
     "./sandbox-run": "./src/sandbox-run.ts",
     "./repo": "./src/repo.ts",
+    "./repo-flow": "./src/repo-flow.ts",
+    "./forges": "./src/forges/index.ts",
+    "./workflows": "./src/workflows.ts",
+    "./reviews": "./src/reviews.ts",
+    "./reviews": "./src/reviews.ts",
+    "./workflow-templates": "./src/workflow-templates.ts",
+    "./folders": "./src/folders.ts",
     "./keep-awake": "./src/keep-awake.ts"
   },
   "dependencies": {

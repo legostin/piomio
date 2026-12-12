@@ -146,6 +146,100 @@ export interface ChannelsText {
   issueIntro: string;
 }
 
+/** Answering without leaving: Pio asks for a yes and Ada asks a question while the person talks to Leo. */
+export interface WaitingText {
+  /** Earlier, in Pio's dialog: the ticket was asked for. */
+  ticketAsk: string;
+  ticketOn: string;
+  ask: string;
+  searching: string[];
+  answer: string;
+  ticketSite: string;
+  paySummary: string;
+  paid: string;
+  /** What Ada reads before she asks. */
+  letter: string;
+  /** Its first line is the item's title on the waiting list, the rest its body. */
+  question: string;
+  choices: [string, string];
+  answered: string;
+}
+
+/** A project task through its pipeline: the person asks how it goes, then has their say on the task's page. */
+export interface PipelineText {
+  ask: string;
+  status: string;
+}
+
+/** The demo's project (Projects mode): a shop's website with its workflows, tasks in every state and the triggers that start them. */
+export interface ProjectText {
+  name: string;
+  description: string;
+  instructions: string;
+  notes: Record<string, string>;
+  workflows: { main: string; mainDescription: string; decide: string; decideDescription: string };
+  /** Agent steps' jobs (the person's words in the builder). */
+  prompts: { docs: string; screens: string };
+  /** The docs step's short name, the screens step's, and the checks' behind the gate. */
+  docsName: string;
+  screensName: string;
+  checksName: string;
+  tasks: {
+    signin: { title: string; goal: string };
+    darkMode: { title: string; goal: string };
+    pricing: { title: string; goal: string };
+    rounding: { title: string; goal: string };
+    footer: { title: string; goal: string };
+    search: { title: string; goal: string };
+  };
+  /** The one-line results steps leave on their cards. */
+  summaries: {
+    code: string;
+    /** The other tasks' code steps. */
+    codeOther: string;
+    checks: string;
+    checksFailed: string;
+    review: string;
+    reviewRunning: string;
+    docs: string;
+    screens: string;
+    shipped: string;
+  };
+  /** The coding agent's chat on the running task and the reviewer's notes. */
+  chat: Line[];
+  reviewChat: Line[];
+  /** The docs step's report. */
+  docsDone: string;
+  /** What the gate is waiting for. */
+  question: string;
+  /**
+   * The task at the gate (tasks.pricing): its coder's chat (the request, the start, the report), the choice the coder
+   * left to the person, what done means, and what the hub says of its run.
+   */
+  catering: {
+    chat: [Line, Line, Line];
+    decision: {
+      question: string;
+      /** The coder's own pick first. */
+      options: [string, string];
+      why: string;
+      /** The hub's notes in the task's chat: when the choice was left, and when the person kept the pick. */
+      asked: string;
+      confirmed: string;
+    };
+    /** The first is shown by a command the hub runs itself, the second is the coder's word. */
+    criteria: [{ text: string; how: string }, { text: string; how: string }];
+    /** The checks behind the gate, run while it waited. */
+    ahead: string;
+    approved: string;
+    shipped: string;
+  };
+  stopped: string;
+  triggers: Array<{ name: string; when: string }>;
+  /** What the demo's quick model says about a described change in the builder. */
+  draftSaid: string;
+}
+
 export interface Content {
   locale: Locale;
   cast: Cast;
@@ -162,6 +256,7 @@ export interface Content {
   integrations: IntegrationView[];
   /** The Skills page: the first was made from the person's requests, the last has gone unused (routes.ts gives them their facts). */
   skills: [DemoSkill, DemoSkill, DemoSkill];
+  project: ProjectText;
   chapters: {
     morning: MorningText;
     mail: MailText;
@@ -170,6 +265,8 @@ export interface Content {
     services: ServicesText;
     team: TeamText;
     machines: MachinesText;
+    waiting: WaitingText;
+    project: PipelineText;
     browser: BrowserText;
     pages: PagesText;
     channels: ChannelsText;

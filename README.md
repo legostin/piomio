@@ -69,7 +69,7 @@ They think through the official Claude Code, Codex and Kimi Code CLIs, signed in
 
 **On your Mac or Windows PC.** About two minutes, nothing else to install.
 
-1. Download Piomio from the [latest release](https://github.com/legostin/piomio/releases/latest): `piomio-<version>.dmg` for macOS 13.5 or later (Apple silicon and Intel), `piomio-setup-<version>-x64.exe` for Windows 10 and 11.
+1. Download Piomio from the [latest release](https://github.com/legostin/piomio/releases/latest): `piomio-<version>.dmg` for macOS 13.5 or later on Apple silicon, `piomio-setup-<version>-x64.exe` for Windows 10 and 11.
 2. Open it, choose **A new Piomio on this computer** and pick a password.
 3. In the chat, press **Sign in** on Claude Code, Codex or Kimi Code (your subscription).
 
