@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AttentionItem } from "@piomio/shared";
-import { answerPlan, atItem, bannerAsk, bannerEvent, bannerLinks, bannerNote, handsOver, keptNonce, newNonce, nextHandOver, plainHandOver, plainNote, SEEN_MAX, type Handed } from "./banners";
+import { answerPlan, atItem, bannerAsk, bannerEvent, bannerLinks, bannerNote, handsOver, keptNonce, MISSED_EACH, missedHandOver, missedLeft, newNonce, nextHandOver, plainHandOver, plainNote, SEEN_MAX, type Handed } from "./banners";
 
 const item = (o: Partial<AttentionItem> & { id: string }): AttentionItem => ({ kind: "question", agentId: "desk", conversationId: "c_1", title: "Tea or coffee?", createdAt: "2026-12-12T10:00:00Z", path: "/agent/desk", ...o });
 const approval = item({ id: "approval:apr_1", kind: "approval", title: "Run the tests", approval: { id: "apr_1" } });
@@ -166,6 +166,62 @@ describe("the page hands the app the hub's plain banners", () => {
     expect(JSON.parse(new URL(link).searchParams.get("d")!)).toEqual({ nonce: NONCE, count: 2, show: [{ id: "m_7", title: "Desk", body: "The build is green.", path: "/agent/desk", agent: "Coder", silent: true }] });
     const [back] = bannerLinks({ scheme: "piomio", banners: "k".repeat(43) }, NONCE, { show: [], clear: ["m_7"], count: 2 });
     expect(JSON.parse(new URL(back).searchParams.get("d")!)).toEqual({ nonce: NONCE, count: 2, clear: ["m_7"] });
+  });
+});
+
+describe("the page catches up on the plain banners said while it was away", () => {
+  const said = (id: string, o: object = {}) => ({ id, title: "Desk", body: `About ${id}`, path: "/agent/desk", silent: false, ...o });
+  const note = (id: string, o: object = {}) => ({ id, title: "Desk", body: `About ${id}`, path: "/agent/desk", ...o });
+  const summary = (n: number) => `${n} new notifications`;
+  const away = { looking: false, summary };
+
+  it("hands over what it has not shown, the oldest first, and counts it as seen", () => {
+    const next = missedHandOver(["m_1"], [said("m_1"), said("m_2"), said("n_3", { agent: "Coder", silent: true, path: "/tasks/t_1" })], away);
+    expect(next).toEqual({ seen: ["m_1", "m_2", "n_3"], send: { show: [note("m_2"), note("n_3", { agent: "Coder", silent: true, path: "/tasks/t_1" })], clear: [] } });
+    // The next time it is back (or the hub's event comes after all), none of them again.
+    expect(missedHandOver(next.seen, [said("m_1"), said("m_2"), said("n_3")], away)).toEqual({ seen: next.seen });
+    expect(plainHandOver(next.seen, { type: "banner.show", data: said("m_2") }, away).send).toBeUndefined();
+  });
+
+  it("hands over nothing while the person has the window in front of them, now or later", () => {
+    const here = missedHandOver([], [said("m_1"), said("m_2")], { looking: true, summary });
+    expect(here).toEqual({ seen: ["m_1", "m_2"] });
+    expect(missedHandOver(here.seen, [said("m_1"), said("m_2")], away)).toEqual({ seen: here.seen });
+  });
+
+  it("leaves out what the hub took down while the answer was on its way", () => {
+    expect(missedHandOver([], [said("m_1"), said("m_2")], { ...away, gone: new Set(["m_1"]) })).toEqual({ seen: ["m_2"], send: { show: [note("m_2")], clear: [] } });
+  });
+
+  it("reads only banners, each once, from whatever the hub answers", () => {
+    for (const odd of [undefined, null, {}, "m_1", [], [7, null, { id: "m_1" }]]) expect(missedHandOver(["m_0"], odd, away), JSON.stringify(odd)).toEqual({ seen: ["m_0"] });
+    expect(missedHandOver([], [said("m_1"), { id: "m_2" }, said("m_1")], away).send).toEqual({ show: [note("m_1")], clear: [] });
+  });
+
+  it("shows a few as themselves and more as one banner that says how many", () => {
+    const few = Array.from({ length: MISSED_EACH }, (_, i) => said(`m_${i}`));
+    expect(missedHandOver([], few, away).send!.show.map((n) => n.id)).toEqual(["m_0", "m_1", "m_2"]);
+    expect(missedHandOver([], few, away).group).toBeUndefined();
+    // One more, from two agents in two chats: one banner, to the start page; all of them count as seen.
+    const many = [...few, said("m_9", { title: "Coder", path: "/chat/c_1" })];
+    const next = missedHandOver([], many, away);
+    expect(next.send).toEqual({ show: [{ id: "missed:m_9", title: "4 new notifications", body: "Desk, Coder", path: "/" }], clear: [] });
+    expect(next.group).toEqual({ id: "missed:m_9", ids: ["m_0", "m_1", "m_2", "m_9"] });
+    expect(next.seen).toEqual(["m_0", "m_1", "m_2", "m_9"]);
+    // All from one chat: the banner leads there. All without a sound: so is it.
+    const one = missedHandOver([], [...few, said("m_9")].map((b) => ({ ...b, silent: true })), away);
+    expect(one.send!.show).toEqual([{ id: "missed:m_9", title: "4 new notifications", body: "Desk", path: "/agent/desk", silent: true }]);
+    // What was shown before is not counted again.
+    expect(missedHandOver(["m_0", "m_1"], many, away).send!.show.map((n) => n.id)).toEqual(["m_2", "m_9"]);
+  });
+
+  it("takes the one banner back when the last it stood for is taken down", () => {
+    const groups = [{ id: "missed:m_9", ids: ["m_1", "m_2", "m_9"] }, { id: "missed:n_4", ids: ["n_3", "n_4"] }];
+    const some = missedLeft(groups, ["m_1", "n_3", "n_4", "other", 7]);
+    expect(some).toEqual({ groups: [{ id: "missed:m_9", ids: ["m_2", "m_9"] }], clear: ["missed:n_4"] });
+    expect(missedLeft(some.groups, ["m_2", "m_9"])).toEqual({ groups: [], clear: ["missed:m_9"] });
+    for (const odd of [undefined, [], "m_1", { ids: ["m_1"] }]) expect(missedLeft(groups, odd)).toEqual({ groups, clear: [] });
+    expect(missedLeft([], ["m_1"])).toEqual({ groups: [], clear: [] });
   });
 });
 

@@ -6,11 +6,12 @@
 //! and what XML has no way to carry (control characters) is left out.
 //!
 //! A toast outlives the app that showed it (it stays in the notification centre), so each of its arguments says what
-//! the toast is about beside what was clicked: `approve?i=<the item's id>&p=<its page>&n=<the page's mark>`
-//! (late.rs `Kept`). What a click then answers is decided by the hub or the page that shows the banners, never by
-//! these arguments.
+//! the toast is about beside what was clicked: `approve?i=<the item's id>&p=<its page>&n=<the page's mark>&m=<the
+//! app's seal on those three>` (late.rs `Kept`, `Sealed`). Arguments whose seal is not the app's are not believed
+//! (notify.rs `on_toast`), and what a click then answers is decided by the hub or the page that shows the banners,
+//! never by these arguments.
 
-use super::late::Kept;
+use super::late::{Kept, Sealed, SEAL_LEN};
 use super::{button_titles, Ask, Note, APPROVE, CHOOSE, DENY, REPLY, TAP};
 
 /// The app's own labels on a toast.
@@ -59,27 +60,29 @@ fn action(content: &str, arguments: &str, input: bool) -> String {
 }
 
 /// The text box and its Send button.
-fn reply(t: &Labels, kept: Option<&Kept>) -> (String, String) {
+fn reply(t: &Labels, kept: Option<&Sealed>) -> (String, String) {
   (format!(r#"<input id="{INPUT}" type="text" placeHolderContent="{}"/>"#, escape(&t.placeholder)), action(&t.send, &arguments(REPLY, kept), true))
 }
 
 /// What a toast and its buttons are clicked with: the word for what was clicked (`TAP`, `approve`, `deny`,
-/// `choose:<n>`, `reply`), then what the toast keeps. Nothing is escaped: `Kept` holds only what needs no escaping.
-pub fn arguments(word: &str, kept: Option<&Kept>) -> String {
+/// `choose:<n>`, `reply`), then what the toast keeps and the app's seal on it. Nothing is escaped: `Kept` holds only
+/// what needs no escaping, and a seal is letters, digits, `-` and `_`.
+pub fn arguments(word: &str, kept: Option<&Sealed>) -> String {
   match kept {
-    Some(k) => format!("{word}?i={}&p={}{}", k.id, k.path, k.nonce.as_ref().map(|n| format!("&n={n}")).unwrap_or_default()),
+    Some(Sealed { kept: k, mac }) => format!("{word}?i={}&p={}{}&m={mac}", k.id, k.path, k.nonce.as_ref().map(|n| format!("&n={n}")).unwrap_or_default()),
     None => word.to_string(),
   }
 }
 
-/// A toast's whole XML may be 5 KB. What a toast keeps is in every one of its arguments; when that would take it
-/// near the limit (long words in a wide alphabet), the toast keeps nothing and answers while this app runs, as before.
+/// A toast's whole XML may be 5 KB. What a toast keeps is in every one of its arguments, with the seal; when that
+/// would take it near the limit (long words in a wide alphabet), the toast keeps nothing and answers while this app
+/// runs, as before.
 const XML_MAX: usize = 4096;
 
 /// The toast for `note`. Its own click says `TAP`; each button says what `act_of` reads (`approve`, `deny`,
 /// `choose:<n>`, `reply` with the text box's words), and all of them what the toast keeps (`arguments`). A note
 /// that asks stays on screen longer.
-pub fn xml(note: &Note, kept: Option<&Kept>, t: &Labels) -> String {
+pub fn xml(note: &Note, kept: Option<&Sealed>, t: &Labels) -> String {
   let with = write(note, kept, t);
   if kept.is_some() && with.len() > XML_MAX {
     return write(note, None, t);
@@ -87,7 +90,7 @@ pub fn xml(note: &Note, kept: Option<&Kept>, t: &Labels) -> String {
   with
 }
 
-fn write(note: &Note, kept: Option<&Kept>, t: &Labels) -> String {
+fn write(note: &Note, kept: Option<&Sealed>, t: &Labels) -> String {
   let action = |content: &str, word: &str, input: bool| action(content, &arguments(word, kept), input);
   let title = match note.agent.as_deref().filter(|a| !a.is_empty()) {
     Some(agent) => format!("{agent}: {}", note.title),
@@ -135,20 +138,23 @@ pub struct Clicked {
   pub action: String,
   /// The text box's words, for the reply.
   pub text: Option<String>,
-  /// What the toast kept; None for a toast that kept nothing (an older app's, or one with too many words).
-  pub kept: Option<Kept>,
+  /// What the arguments say the toast kept, with the seal they carry: believed only once the seal opens
+  /// (`Sealed::open`). None for a toast that kept nothing (one with too many words, one shown without a secret).
+  pub kept: Option<Sealed>,
 }
 
 /// What the toast kept, from the part of its arguments after the word. None unless it is all there and all as this
-/// app writes it: these arguments may come from anywhere.
-fn kept(rest: &str) -> Option<Kept> {
-  let (mut id, mut path, mut nonce) = (None, None, None);
+/// app writes it: these arguments may come from anywhere. A toast of the version that put no seal on reads with an
+/// empty one, which opens nothing.
+fn kept(rest: &str) -> Option<Sealed> {
+  let (mut id, mut path, mut nonce, mut mac) = (None, None, None, None);
   for pair in rest.split('&') {
     let (key, value) = pair.split_once('=')?;
     let slot = match key {
       "i" => &mut id,
       "p" => &mut path,
       "n" => &mut nonce,
+      "m" => &mut mac,
       _ => return None,
     };
     // Each once.
@@ -156,7 +162,11 @@ fn kept(rest: &str) -> Option<Kept> {
       return None;
     }
   }
-  Kept::of(id?, path?, nonce)
+  let mac = mac.unwrap_or_default();
+  if !mac.is_empty() && (mac.len() != SEAL_LEN || !mac.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')) {
+    return None;
+  }
+  Some(Sealed { kept: Kept::of(id?, path?, nonce)?, mac: mac.to_string() })
 }
 
 /// What the system hands back for a click (`arguments`: the toast's `launch` or a button's `arguments`; `input`: the
@@ -188,8 +198,15 @@ mod tests {
     Note { id: "approval:apr_1".into(), title: "Coder".into(), body: "Run the tests".into(), agent: None, path: "/agent/coder".into(), silent: false, ask }
   }
 
-  fn kept() -> Kept {
-    Kept::of("approval:apr_1", "/agent/coder", Some("0123456789abcdef0123456789abcdef")).unwrap()
+  /// A seal as it looks; whether it is the app's own is late.rs's to say.
+  const SEAL: &str = "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_AbCdE";
+
+  fn sealed(id: &str, path: &str, nonce: Option<&str>) -> Sealed {
+    Sealed { kept: Kept::of(id, path, nonce).unwrap(), mac: SEAL.into() }
+  }
+
+  fn kept() -> Sealed {
+    sealed("approval:apr_1", "/agent/coder", Some("0123456789abcdef0123456789abcdef"))
   }
 
   #[test]
@@ -293,7 +310,7 @@ mod tests {
   #[test]
   fn a_toast_says_what_it_is_about_in_every_argument() {
     let k = kept();
-    let about = "i=approval:apr_1&amp;p=/agent/coder&amp;n=0123456789abcdef0123456789abcdef";
+    let about = format!("i=approval:apr_1&amp;p=/agent/coder&amp;n=0123456789abcdef0123456789abcdef&amp;m={SEAL}");
     assert_eq!(
       xml(&note(Some(Ask::Approval { approval: "apr_1".into() })), Some(&k), &labels()),
       format!(
@@ -306,8 +323,8 @@ mod tests {
       assert!(choices.contains(&format!(r#""{word}?{about}""#)), "{word}: {choices}");
     }
     // A banner of the app's own hub has no page's mark.
-    let hubs = Kept::of("n_1", "/tasks/t_1", None).unwrap();
-    assert!(xml(&note(None), Some(&hubs), &labels()).starts_with(r#"<toast launch="tap?i=n_1&amp;p=/tasks/t_1">"#));
+    let hubs = sealed("n_1", "/tasks/t_1", None);
+    assert!(xml(&note(None), Some(&hubs), &labels()).starts_with(&format!(r#"<toast launch="tap?i=n_1&amp;p=/tasks/t_1&amp;m={SEAL}">"#)));
     // What an agent wrote is in none of it: neither an ask nor its options travel in the arguments.
     assert!(!choices.contains("m_1") && !choices.contains("c_1"));
   }
@@ -319,8 +336,12 @@ mod tests {
       let c = activation(&arguments(word, Some(&k)), input).unwrap();
       assert_eq!(c, Clicked { action: word.into(), text: text.map(String::from), kept: Some(k.clone()) }, "{word}");
     }
-    let hubs = Kept::of("m_mxkwy27rBF5DQ4g2", "/chat/c_1", None).unwrap();
+    let hubs = sealed("m_mxkwy27rBF5DQ4g2", "/chat/c_1", None);
+    assert_eq!(arguments("approve", Some(&hubs)), format!("approve?i=m_mxkwy27rBF5DQ4g2&p=/chat/c_1&m={SEAL}"));
     assert_eq!(activation(&arguments("approve", Some(&hubs)), None).unwrap().kept, Some(hubs));
+    // A toast of the version before the seal still reads, with no seal on it (so it will open nothing).
+    let unsealed = activation("approve?i=approval:apr_1&p=/agent/coder", None).unwrap().kept.unwrap();
+    assert_eq!((unsealed.kept, unsealed.mac.as_str()), (Kept::of("approval:apr_1", "/agent/coder", None).unwrap(), ""));
     // Through the XML and back, as the system hands an attribute's value.
     let out = xml(&note(Some(Ask::Approval { approval: "apr_1".into() })), Some(&k), &labels());
     let value = out.split(r#"arguments=""#).nth(1).unwrap().split('"').next().unwrap().replace("&amp;", "&");
@@ -333,6 +354,11 @@ mod tests {
       "approve?",
       "approve?i=approval:apr_1",
       "approve?p=/agent/coder",
+      "approve?m=AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_AbCdE",
+      "approve?i=approval:apr_1&p=/agent/coder&m=short",
+      "approve?i=approval:apr_1&p=/agent/coder&m=AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_AbCdEf",
+      "approve?i=approval:apr_1&p=/agent/coder&m=AbCdEfGhIjKlMnOpQrStUvWxYz0123456789+/AbCdE",
+      "approve?i=approval:apr_1&p=/agent/coder&m=AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_AbCdE&m=AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_AbCdE",
       "approve?i=approval:apr_1&p=/agent/coder&x=1",
       "approve?i=approval:apr_1&i=approval:apr_2&p=/agent/coder",
       "approve?i=approval:apr_1&p=https://evil.example",
@@ -353,7 +379,7 @@ mod tests {
 
   #[test]
   fn a_toast_with_too_many_words_keeps_nothing_rather_than_grow_past_the_limit() {
-    let k = Kept::of(&"i".repeat(96), &format!("/agent/{}", "a".repeat(150)), Some(&"n".repeat(128))).unwrap();
+    let k = sealed(&"i".repeat(96), &format!("/agent/{}", "a".repeat(150)), Some(&"n".repeat(128)));
     let options = vec!["😀".repeat(40), "😀".repeat(40), "😀".repeat(40)];
     let big = Note { title: "😀".repeat(500), body: "😀".repeat(5000), ..note(Some(Ask::Choices { message: "m_1".into(), conversation: "c_1".into(), options })) };
     let out = xml(&big, Some(&k), &labels());

@@ -162,8 +162,8 @@ pub fn setup(app: &mut tauri::App, args: Args) -> Result<(), Box<dyn std::error:
   app.manage(crate::pio::Pio::default());
   // Before the hub or the daemon starts: it finds the socket in its environment.
   crate::computer::start(&handle);
-  crate::notify::init(&handle);
   let paths = Paths::resolve(&handle)?;
+  crate::notify::init(&handle, &paths.config_dir);
   // Before any window: WebView2's GPU caches go when the last run did not end cleanly (gpucache.rs). Tauri keeps the
   // webviews' data in the app's local data dir, a dev run's too, so a dev run leaves it to the installed app.
   #[cfg(windows)]

@@ -1348,6 +1348,9 @@ export async function registerApi(api: FastifyInstance, hub: Hub, opts: ApiOptio
   api.get("/api/approvals/pending-count", async () => ({ count: hub.approvals.pendingCount() }));
   // Everything that waits for the person, the oldest first: every client shows it and answers in place.
   api.get("/api/attention", async () => ({ items: hub.attention.list(), later: hub.attention.later() }));
+  // The plain banners of the last minutes that are still news (desk-banners.ts): a desktop app's page asks when its
+  // connection is back, since the "banner.show" events it missed are not said again.
+  api.get("/api/banners/recent", async () => ({ banners: hub.bannersMissed() }));
   // "Later": the item is out of the list and its counts on every device for an hour ("morning": until quiet hours
   // end), then back by itself. What it waits for goes on: a card that runs out meanwhile still runs out.
   api.post("/api/attention/:id/later", async (req) => {

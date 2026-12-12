@@ -1,13 +1,14 @@
 // The desktop app's banners from the page (lib/banners.ts has the why and the parts that only compute): in the app's
 // hub window the page hands the app what starts waiting, takes it back when it goes and says how much waits, unless
 // the app's own hub does that already. The hub's plain banners (an agent's message, a notification) are handed over
-// as the hub says them. What the person answers on a banner comes back here and is answered with the page's own
+// as the hub says them, and the ones said while the page's connection was away are asked for when it is back. What the person answers on a banner comes back here and is answered with the page's own
 // session. An answer that is not taken, from any banner, is said on the page, and the window comes forward on the item.
 
 import { t } from "../i18n";
-import { answerPlan, atItem, bannerEvent, bannerLinks, handsOver, keptNonce, nextHandOver, plainHandOver, SEEN_MAX, type Handed } from "../lib/banners";
+import { api } from "../lib/api";
+import { answerPlan, atItem, bannerEvent, bannerLinks, handsOver, keptNonce, missedHandOver, missedLeft, nextHandOver, plainHandOver, SEEN_MAX, type Handed, type HandOver, type MissedGroup } from "../lib/banners";
 import { desktopApp } from "../lib/desktop";
-import { agents, hubEvents, session } from "./app";
+import { agents, connection, hubEvents, session } from "./app";
 import { answerApproval, answerReply, attention, chooseOption, refreshAttention } from "./attention";
 import { toast } from "./toast";
 
@@ -85,12 +86,55 @@ export function watchBanners(navigate: (path: string) => void): () => void {
 
   /** The hub's word about a plain banner: handed on, unless the app's own hub shows it or the person is here. */
   let seen = readSeen();
+  /** The banners that each stand for several missed ones (`catchUp`). */
+  let groups: readonly MissedGroup[] = [];
+  /** What the hub took down while an answer about the missed banners was on its way. */
+  let goneMeanwhile: Set<string> | undefined;
+  const here = () => document.visibilityState === "visible" && document.hasFocus();
+  // The count goes with every link: the one the app has, as the list last gave it.
+  const send = (part: Pick<HandOver, "show" | "clear">) => {
+    if (!handsOver(app)) return;
+    for (const link of bannerLinks(app, nonce, { ...part, count: handed.count ?? attention.get()?.length ?? 0 })) tell(link);
+  };
   const plain = (e: { type: "banner.show"; data: unknown } | { type: "banner.clear"; data: unknown }) => {
+    const ids = e.type === "banner.clear" ? (e.data as { ids?: unknown } | undefined)?.ids : undefined;
+    if (goneMeanwhile && Array.isArray(ids)) for (const id of ids) if (typeof id === "string") goneMeanwhile.add(id);
     if (quiet || !handsOver(app)) return;
-    const next = plainHandOver(seen, e, { looking: document.visibilityState === "visible" && document.hasFocus() });
+    const next = plainHandOver(seen, e, { looking: here() });
     if (next.seen !== seen) keepSeen((seen = next.seen));
-    // The count goes with every link: the one the app has, as the list last gave it.
-    if (next.send) for (const link of bannerLinks(app, nonce, { ...next.send, count: handed.count ?? attention.get()?.length ?? 0 })) tell(link);
+    if (e.type === "banner.show") {
+      if (next.send) send(next.send);
+      return;
+    }
+    // A banner that stood for several goes with the last of them.
+    const left = missedLeft(groups, ids);
+    groups = left.groups;
+    const clear = [...(next.send?.clear ?? []), ...left.clear];
+    if (clear.length) send({ show: [], clear });
+  };
+
+  /**
+   * The connection to the hub is there (again): the plain banners said meanwhile were not heard, so the hub is asked
+   * for the ones still up. An older hub has no such list, and one that cannot be reached now is asked the next time.
+   */
+  let asking = 0;
+  const catchUp = async () => {
+    if (quiet || !handsOver(app)) return;
+    const mine = ++asking;
+    const gone = (goneMeanwhile = new Set<string>());
+    try {
+      const answer = await api.get<{ banners?: unknown }>("/api/banners/recent");
+      // A newer question is on its way, or the app's own hub shows the banners by now.
+      if (mine !== asking || quiet) return;
+      const next = missedHandOver(seen, answer?.banners, { looking: here(), gone, summary: (n) => t("banner.missed", { n }) });
+      if (next.seen !== seen) keepSeen((seen = next.seen));
+      if (next.group) groups = [...groups, next.group].slice(-20);
+      if (next.send) send(next.send);
+    } catch {
+      /* nothing to catch up on from here */
+    } finally {
+      if (goneMeanwhile === gone) goneMeanwhile = undefined;
+    }
   };
 
   /** The window comes forward on the item: the person answers it there. */
@@ -103,9 +147,12 @@ export function watchBanners(navigate: (path: string) => void): () => void {
     const e = bannerEvent(detail);
     if (!e) return;
     if (e.type === "feed") {
+      const was = quiet;
       quiet = e.from === "hub";
       handed = { ...handed, shown: new Set(), count: undefined };
       look();
+      // The page shows the banners from now on: what its hub said meanwhile was not handed over.
+      if (was && !quiet) void catchUp();
       return;
     }
     if (e.type === "failed") {
@@ -133,9 +180,19 @@ export function watchBanners(navigate: (path: string) => void): () => void {
   const offPlain = hubEvents.on((e) => {
     if (e.type === "banner.show" || e.type === "banner.clear") plain(e);
   });
+  // Once for each time the socket opens: the first, and every time it is back.
+  let open = connection.get() === "open";
+  if (open) void catchUp();
+  const offConnection = connection.subscribe(() => {
+    const now = connection.get() === "open";
+    if (now && !open) void catchUp();
+    open = now;
+  });
   return () => {
     off();
     offPlain();
+    offConnection();
+    asking++;
     clearTimeout(timer);
     if (w.piomioBanner === handler) delete w.piomioBanner;
   };

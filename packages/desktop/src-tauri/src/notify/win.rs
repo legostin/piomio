@@ -21,7 +21,7 @@ use windows::Data::Xml::Dom::XmlDocument;
 use windows::Foundation::{IPropertyValue, TypedEventHandler};
 use windows::UI::Notifications::{ToastActivatedEventArgs, ToastNotification, ToastNotificationManager};
 
-use super::late::Kept;
+use super::late::Sealed;
 use super::toast::{self, Labels};
 use super::{Note, KEEP};
 use crate::i18n::texts;
@@ -83,7 +83,7 @@ fn keep(id: &str, shown: ToastNotification) {
   }
 }
 
-fn try_show(note: &Note, kept: Option<&Kept>) -> windows::core::Result<()> {
+fn try_show(note: &Note, kept: Option<&Sealed>) -> windows::core::Result<()> {
   let doc = XmlDocument::new()?;
   doc.LoadXml(&HSTRING::from(toast::xml(note, kept, &labels())))?;
   let shown = ToastNotification::CreateToastNotification(&doc)?;
@@ -103,8 +103,9 @@ fn try_show(note: &Note, kept: Option<&Kept>) -> windows::core::Result<()> {
   Ok(())
 }
 
-/// `kept`: what the toast says it is about in its arguments, for a click after this run of the app.
-pub fn show(note: &Note, kept: Option<&Kept>) {
+/// `kept`: what the toast says it is about in its arguments, under the app's seal, for a click after this run of the
+/// app.
+pub fn show(note: &Note, kept: Option<&Sealed>) {
   if let Err(e) = try_show(note, kept) {
     eprintln!("[piomio] a notification did not show: {e}");
   }
@@ -145,7 +146,8 @@ mod activator {
   //! arguments and what was typed into it, whether or not the toast's own object is still alive. Registered for the
   //! person alone (HKCU), the way the Windows App SDK registers an app that is not packaged: the class's server is
   //! this executable, and the AppUserModelID names the class as its `CustomActivator`, with the app's name and icon
-  //! beside it. The uninstaller does not know these two keys: they stay behind, pointing at a file that is gone.
+  //! beside it. The two keys are named in registered.rs, from the file the installer's hooks read too: the
+  //! uninstaller deletes them (packaging/windows/generate.mjs).
   //!
   //! Written against the documentation and compiled, never run: this code has not seen Windows.
 
@@ -160,10 +162,8 @@ mod activator {
   use winreg::RegKey;
 
   use super::toast;
+  use crate::notify::registered;
 
-  /// The class ids: the app's and the test build's, which is installed beside it.
-  const APP: GUID = GUID::from_u128(0x6f1d2c5e_8a34_4b0f_9d27_3c1e5a7b9f42);
-  const TEST: GUID = GUID::from_u128(0x6f1d2c5e_8a34_4b0f_9d27_3c1e5a7b9f43);
   /// What the system starts the app with when a toast is clicked and the app is not running. The app starts as
   /// always; the click itself arrives through `Activate` once the class is registered.
   const STARTED: &str = "-ToastActivated";
@@ -230,12 +230,13 @@ mod activator {
   /// does not run. In this order: the system is pointed at the class only once this process answers for it, so a
   /// failure on the way leaves the toasts as they were (their own events, while the app runs).
   pub fn register(aumid: &str, name: &str, data_dir: Option<&Path>) -> Result<(), Box<dyn std::error::Error>> {
-    let class = if aumid.ends_with(".test") { TEST } else { APP };
-    let clsid = format!("{{{class:?}}}");
+    let names = registered::of(aumid).ok_or("this build has no activator class")?;
+    let class = GUID::from_u128(names.class);
+    let clsid = names.clsid;
     let exe = std::env::current_exe()?;
-    let classes = RegKey::predef(HKEY_CURRENT_USER).create_subkey(r"Software\Classes")?.0;
-    classes.create_subkey(format!(r"CLSID\{clsid}\LocalServer32"))?.0.set_value("", &format!("\"{}\" {STARTED}", exe.display()))?;
-    let app = classes.create_subkey(format!(r"AppUserModelId\{aumid}"))?.0;
+    let user = RegKey::predef(HKEY_CURRENT_USER);
+    user.create_subkey(format!(r"{}\LocalServer32", names.class_key))?.0.set_value("", &format!("\"{}\" {STARTED}", exe.display()))?;
+    let app = user.create_subkey(&names.app_key)?.0;
     let registered = (|| -> windows::core::Result<()> {
       // SAFETY: plain COM calls on the app's main thread, which the window toolkit has set up for COM already (the
       // call then says so and changes nothing). The system keeps the factory for the life of the process.

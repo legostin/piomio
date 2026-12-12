@@ -22,6 +22,8 @@ serde_json = "1"
 sys-locale = "0.3"
 getrandom = "0.3"
 base64 = "0.22"
+# The seal on what a Windows toast keeps (notify/late.rs): HMAC-SHA256. Already built for the updater's TLS.
+ring = "0.17"
 dunce = "1"
 # Pio's bubble (pio/): the mouse and keyboard, captures as JPEG.
 enigo = "0.6"

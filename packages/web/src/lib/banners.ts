@@ -9,7 +9,8 @@
 // Plain banners come the same way: an agent's message, a notification the hub delivered now. The hub decides which
 // (not for a chat being read somewhere, not from an agent kept quiet, without a sound in quiet hours) and says so in
 // an event ("banner.show", "banner.clear": core app.ts `banner`), the same words its own app reads on its stdout.
-// The page hands each over once, unless the person has this window in front of them.
+// The page hands each over once, unless the person has this window in front of them. What the hub said while the
+// page's connection was away is asked for when it is back (`missedHandOver`).
 
 import type { AttentionItem, DeskBanner } from "@piomio/shared";
 import { arrivals, interrupts } from "./attention";
@@ -140,6 +141,63 @@ export function plainHandOver(
   if (!note || seen.includes(note.id)) return { seen };
   const now = [...seen, note.id].slice(-SEEN_MAX);
   return o.looking ? { seen: now } : { seen: now, send: { show: [note], clear: [] } };
+}
+
+/** How many banners the page missed come up each by itself; more than that come up as one that says how many. */
+export const MISSED_EACH = 3;
+
+/** One banner that stands for several the page missed, and the banners it stands for: it goes when the last of them does. */
+export interface MissedGroup {
+  id: string;
+  ids: readonly string[];
+}
+
+/**
+ * What to hand the app when the page's connection to its hub is back (the page loaded, the socket came back, the
+ * computer woke up): `banners` is the hub's answer (GET /api/banners/recent), the plain banners it said in the last
+ * minutes that nothing took down since. The events for them are not said again, so this is how the page hears of
+ * what it missed. The rules are the live ones (`plainHandOver`): none the page handed over before, none while the
+ * person has this window in front of them, and each counts as seen from now on. `gone`: what the hub took down while
+ * the answer was on its way. Up to `MISSED_EACH` come up as themselves, the oldest first; more come up as one banner
+ * (`summary` writes its words) that leads to their chat when they share one and to the start page otherwise, so that
+ * a long absence does not end in a row of banners. The hub has no bursts for plain banners to follow (it holds only
+ * approval cards of one task together), hence the page's own rule here.
+ */
+export function missedHandOver(
+  seen: readonly string[],
+  banners: unknown,
+  o: { looking: boolean; gone?: ReadonlySet<string>; summary: (n: number) => string },
+): { seen: readonly string[]; send?: Pick<HandOver, "show" | "clear">; group?: MissedGroup } {
+  const fresh: BannerNote[] = [];
+  for (const b of Array.isArray(banners) ? banners : []) {
+    const note = plainNote(b);
+    if (note && !seen.includes(note.id) && !o.gone?.has(note.id) && !fresh.some((f) => f.id === note.id)) fresh.push(note);
+  }
+  if (!fresh.length) return { seen };
+  const now = [...seen, ...fresh.map((n) => n.id)].slice(-SEEN_MAX);
+  if (o.looking) return { seen: now };
+  if (fresh.length <= MISSED_EACH) return { seen: now, send: { show: fresh, clear: [] } };
+  const newest = fresh[fresh.length - 1]!;
+  const who = [...new Set(fresh.map((n) => n.title))].join(", ");
+  const one: BannerNote = {
+    id: `missed:${newest.id}`,
+    title: o.summary(fresh.length).slice(0, 120),
+    body: who.length > BODY_MAX ? `${who.slice(0, BODY_MAX - 1).trimEnd()}…` : who,
+    path: fresh.every((n) => n.path === newest.path) ? newest.path : "/",
+    ...(fresh.every((n) => n.silent) ? { silent: true } : {}),
+  };
+  return { seen: now, send: { show: [one], clear: [] }, group: { id: one.id, ids: fresh.map((n) => n.id) } };
+}
+
+/**
+ * The hub took `ids` down: the banners that stood for several missed ones lose those, and one with none left is to be
+ * taken back (`clear`).
+ */
+export function missedLeft(groups: readonly MissedGroup[], ids: unknown): { groups: readonly MissedGroup[]; clear: string[] } {
+  const gone = new Set(Array.isArray(ids) ? ids.filter((id): id is string => typeof id === "string") : []);
+  if (!groups.length || !gone.size) return { groups, clear: [] };
+  const next = groups.map((g) => ({ id: g.id, ids: g.ids.filter((id) => !gone.has(id)) }));
+  return { groups: next.filter((g) => g.ids.length), clear: next.filter((g) => !g.ids.length).map((g) => g.id) };
 }
 
 /** Banners per link: the app reads eight at most, and an address has its limits. */
