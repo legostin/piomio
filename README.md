@@ -36,7 +36,7 @@
 
 Piomio is a personal agent platform you run yourself. You get a small team of agents, each with a name, a face, a job and a memory, and you talk to them the way you would to colleagues. Quick things they answer on the spot. Longer work gets passed around as tasks, and they come back to you when it’s done.
 
-They think through the official Claude Code, Codex and Kimi Code CLIs, signed in with the plan you already have, and they run on your Mac, PC or server. Before they send or buy anything, they ask you. Think of it as an open-source alternative to Grok, Meta Muse and OpenAI Dots, except it lives on your own machine.
+They think through the official Claude Code, Codex and Kimi Code CLIs, signed in with the plan you already have, and they run on your Mac, PC or server. Before they send or buy anything, they ask you. Think of it as an open-source alternative to Grok, Meta Muse and OpenAI Dots, except it lives on your own computer.
 
 ## A day with the team
 
@@ -89,11 +89,11 @@ It makes a user `piomio` for the hub and its agents and prints the setup code, t
 Install Piomio on this computer and set it up for me. Follow https://piomio.io/setup.md step by step. You will need the internet: if a download fails, ask me for permission instead of stopping. Ask me whenever a decision is mine, and never ask me for passwords or keys. At the end, tell me how to open the chat.
 ```
 
-It works out what the machine is, installs Piomio and asks you only what is yours to decide ([what it will do](https://piomio.io/setup.md)). On a Mac or PC, Piomio then works with that same Claude Code, Codex or Kimi Code: no second sign-in. Codex says it can't ask before downloading? Choose "Ask for approval" in its `/permissions`.
+It works out what the computer is, installs Piomio and asks you only what is yours to decide ([what it will do](https://piomio.io/setup.md)). On a Mac or PC, Piomio then works with that same Claude Code, Codex or Kimi Code: no second sign-in. Codex says it can't ask before downloading? Choose "Ask for approval" in its `/permissions`.
 
 **On your iPhone.** The app is in beta on [TestFlight](https://testflight.apple.com/join/g4hCfeXA) (iOS 26 or later). It pairs with your hub through a QR code, and approvals need Face ID.
 
-**On more computers.** Each one joins with a one-time code. The agents can then use its files, its own Claude Code or Codex (signed in there with your own account), and its commands if you allow them. See [Machines and other computers](https://piomio.io/en/docs/machines/).
+**On more computers.** Each one joins with a one-time code. The agents can then use its files, its own Claude Code or Codex (signed in there with your own account), and its commands if you allow them. See [Your computers](https://piomio.io/en/docs/machines/).
 
 ## How to work with it
 
@@ -139,7 +139,7 @@ Everything in detail, for the version you run, is on the site: **[piomio.io/en/d
 |---|---|
 | **Getting started** | [Overview](https://piomio.io/en/docs/) · [Install on a Mac or PC](https://piomio.io/en/docs/install/) · [On a Linux server](https://piomio.io/en/docs/server/) · [First run](https://piomio.io/en/docs/first-run/) |
 | **Working with the team** | [The chat](https://piomio.io/en/docs/chat/) · [Agents and the team](https://piomio.io/en/docs/agents/) · [Tasks, schedules, Inbox](https://piomio.io/en/docs/tasks/) · [Channels](https://piomio.io/en/docs/channels/) · [Pages](https://piomio.io/en/docs/pages/) · [Browser and teach mode](https://piomio.io/en/docs/browser/) |
-| **Brains and computers** | [Brains and sign-in](https://piomio.io/en/docs/brains/) · [Machines and other computers](https://piomio.io/en/docs/machines/) · [The iPhone app](https://piomio.io/en/docs/phone/) · [Telegram](https://piomio.io/en/docs/telegram/) · [Access from anywhere](https://piomio.io/en/docs/anywhere/) · [Updates](https://piomio.io/en/docs/updates/) |
+| **Brains and computers** | [Brains and sign-in](https://piomio.io/en/docs/brains/) · [Your computers](https://piomio.io/en/docs/machines/) · [The iPhone app](https://piomio.io/en/docs/phone/) · [Telegram](https://piomio.io/en/docs/telegram/) · [Access from anywhere](https://piomio.io/en/docs/anywhere/) · [Updates](https://piomio.io/en/docs/updates/) |
 | **Safety** | [Approvals and auto mode](https://piomio.io/en/docs/approvals/) · [Security model](https://piomio.io/en/docs/security/) |
 | **Reference** | [Plugins and integrations](https://piomio.io/en/docs/plugins/) · [Settings](https://piomio.io/en/docs/settings/) · [Troubleshooting](https://piomio.io/en/docs/troubleshooting/) |
 
@@ -169,7 +169,7 @@ The app lives in `packages/desktop` (Tauri 2: Rust in `src-tauri`, its setup scr
 
 Silent installs: `piomio-setup-<version>-x64.exe /S` (add `/NOSTART` to leave it stopped) on Windows; `sudo installer -pkg piomio-<version>.pkg -target /` on macOS (over SSH or MDM), and `sudo /Applications/Piomio.app/Contents/Resources/uninstall.sh <uid> <home> [--delete-data]` removes it again. `Piomio --mode hub --background` makes the first-run choice without a window, `Piomio --quit` stops the running app. `.github/workflows/desktop.yml` builds both on clean runners and checks that they install, start the hub, quit and uninstall.
 
-To try a build next to an installed Piomio, add `-- --test`: it makes **Piomio Test** (`piomio-test-<version>.dmg`, `piomio-test-setup-<version>-x64.exe`) with its own data, machine pairing, start-at-login entry and ports right after the app's (41790, console 41791, egress proxy 41799). Its window titles, tray menu and setup screens say it is a test build.
+To try a build next to an installed Piomio, add `-- --test`: it makes **Piomio Test** (`piomio-test-<version>.dmg`, `piomio-test-setup-<version>-x64.exe`) with its own data, pairing with a hub, start-at-login entry and ports right after the app's (41790, console 41791, egress proxy 41799). Its window titles, tray menu and setup screens say it is a test build.
 
 To run the app from source without touching an installed Piomio: stage once (`node packaging/desktop/stage.mjs --skip-build`), then `PIOMIO_APP_ROOT=$PWD/dist/desktop/stage-darwin/app PIOMIO_DATA_DIR=/tmp/owl-data npm run tauri -w @piomio/desktop -- dev` with `{"port":18080}` in `/tmp/owl-data/desktop.json`. With `PIOMIO_DATA_DIR` set the app writes no start-at-login entries.
 

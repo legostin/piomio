@@ -87,11 +87,11 @@ curl -fsSL https://piomio.io/install.sh | sh
 Установи Piomio на этот компьютер и настрой его для меня. Действуй по инструкции https://piomio.io/setup.md шаг за шагом. Тебе понадобится интернет: если загрузка не проходит, попроси у меня разрешение, а не останавливайся. Спрашивай, когда решение за мной, и никогда не проси пароли или ключи. В конце скажи, как открыть чат.
 ```
 
-Он сам поймёт, что это за машина, поставит Piomio и спросит только то, что решать тебе ([что он будет делать](https://piomio.io/setup.md)). На Mac или ПК Piomio потом работает с тем же Claude Code, Codex или Kimi Code, и входить второй раз не нужно. Codex говорит, что не может спросить перед загрузкой? Выбери в его `/permissions` «Ask for approval».
+Он сам поймёт, что это за компьютер, поставит Piomio и спросит только то, что решать тебе ([что он будет делать](https://piomio.io/setup.md)). На Mac или ПК Piomio потом работает с тем же Claude Code, Codex или Kimi Code, и входить второй раз не нужно. Codex говорит, что не может спросить перед загрузкой? Выбери в его `/permissions` «Ask for approval».
 
 **На iPhone.** Приложение в бете в [TestFlight](https://testflight.apple.com/join/g4hCfeXA) (iOS 26 или новее). К хабу оно подключается по QR-коду, а одобрять можно по Face ID.
 
-**На других компьютерах.** Каждый подключается к команде по одноразовому коду. Агентам становятся доступны его файлы, его Claude Code или Codex (с твоим же входом на этом компьютере) и, если разрешишь, команды. Подробнее в разделе [Машины и другие компьютеры](https://piomio.io/ru/docs/machines/).
+**На других компьютерах.** Каждый подключается к команде по одноразовому коду. Агентам становятся доступны его файлы, его Claude Code или Codex (с твоим же входом на этом компьютере) и, если разрешишь, команды. Подробнее в разделе [Твои компьютеры](https://piomio.io/ru/docs/machines/).
 
 ## Как с ним работать
 
@@ -137,7 +137,7 @@ flowchart LR
 |---|---|
 | **Начало** | [Обзор](https://piomio.io/ru/docs/) · [Установка на Mac или ПК](https://piomio.io/ru/docs/install/) · [На сервере с Linux](https://piomio.io/ru/docs/server/) · [Первый запуск](https://piomio.io/ru/docs/first-run/) |
 | **Работа с командой** | [Чат](https://piomio.io/ru/docs/chat/) · [Агенты и команда](https://piomio.io/ru/docs/agents/) · [Задачи, расписания, «Входящие»](https://piomio.io/ru/docs/tasks/) · [Каналы](https://piomio.io/ru/docs/channels/) · [Страницы](https://piomio.io/ru/docs/pages/) · [Браузер и обучение](https://piomio.io/ru/docs/browser/) |
-| **Интеллект и компьютеры** | [Интеллект и вход](https://piomio.io/ru/docs/brains/) · [Машины и другие компьютеры](https://piomio.io/ru/docs/machines/) · [Приложение для iPhone](https://piomio.io/ru/docs/phone/) · [Telegram](https://piomio.io/ru/docs/telegram/) · [Доступ из любого места](https://piomio.io/ru/docs/anywhere/) · [Обновления](https://piomio.io/ru/docs/updates/) |
+| **Интеллект и компьютеры** | [Интеллект и вход](https://piomio.io/ru/docs/brains/) · [Твои компьютеры](https://piomio.io/ru/docs/machines/) · [Приложение для iPhone](https://piomio.io/ru/docs/phone/) · [Telegram](https://piomio.io/ru/docs/telegram/) · [Доступ из любого места](https://piomio.io/ru/docs/anywhere/) · [Обновления](https://piomio.io/ru/docs/updates/) |
 | **Безопасность** | [Подтверждения и автомод](https://piomio.io/ru/docs/approvals/) · [Модель безопасности](https://piomio.io/ru/docs/security/) |
 | **Справочник** | [Плагины и интеграции](https://piomio.io/ru/docs/plugins/) · [Настройки](https://piomio.io/ru/docs/settings/) · [Если что-то не так](https://piomio.io/ru/docs/troubleshooting/) |
 
@@ -167,7 +167,7 @@ npm run package:desktop   # в Windows: dist/desktop/piomio-setup-<version>-x64.
 
 Тихая установка: `piomio-setup-<version>-x64.exe /S` (с `/NOSTART` приложение не запустится) в Windows; `sudo installer -pkg piomio-<version>.pkg -target /` в macOS (по SSH или через MDM), а `sudo /Applications/Piomio.app/Contents/Resources/uninstall.sh <uid> <home> [--delete-data]` удаляет его. `Piomio --mode hub --background` делает выбор первого запуска без окна, `Piomio --quit` останавливает работающее приложение. `.github/workflows/desktop.yml` собирает обе версии на чистых машинах и проверяет, что они ставятся, запускают хаб, выходят и удаляются.
 
-Чтобы попробовать сборку рядом с установленным Piomio, добавь `-- --test`: получится **Piomio Test** (`piomio-test-<version>.dmg`, `piomio-test-setup-<version>-x64.exe`) со своими данными, подключением машины, автозапуском и портами сразу за основными (41790, пульт — 41791, egress-прокси — 41799). В заголовке окна, меню в трее и на экранах настройки видно, что это тестовая сборка.
+Чтобы попробовать сборку рядом с установленным Piomio, добавь `-- --test`: получится **Piomio Test** (`piomio-test-<version>.dmg`, `piomio-test-setup-<version>-x64.exe`) со своими данными, подключением к хабу, автозапуском и портами сразу за основными (41790, пульт — 41791, egress-прокси — 41799). В заголовке окна, меню в трее и на экранах настройки видно, что это тестовая сборка.
 
 Чтобы запустить приложение из исходников, не трогая установленный Piomio: один раз подготовь сборку (`node packaging/desktop/stage.mjs --skip-build`), затем `PIOMIO_APP_ROOT=$PWD/dist/desktop/stage-darwin/app PIOMIO_DATA_DIR=/tmp/owl-data npm run tauri -w @piomio/desktop -- dev`, а в `/tmp/owl-data/desktop.json` положи `{"port":18080}`. С заданным `PIOMIO_DATA_DIR` приложение не прописывает себя в автозапуск.
 

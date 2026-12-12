@@ -36,7 +36,7 @@
 
 Piomio 是你自己运行的个人智能体平台。你有一支不大的智能体团队，每个都有名字、面孔、工作和记忆，你像跟同事说话那样跟他们说话。快的事他们当场答。长一点的工作作为任务传下去，做完再回来找你。
 
-他们通过官方的 Claude Code、Codex 和 Kimi Code CLI 思考，用你已经有的订阅登录，跑在你的 Mac、PC 或服务器上。发送或购买任何东西之前，他们会问你。可以把它看成 Grok、Meta Muse 和 OpenAI Dots 的开源替代，只不过它住在你自己的机器上。
+他们通过官方的 Claude Code、Codex 和 Kimi Code CLI 思考，用你已经有的订阅登录，跑在你的 Mac、PC 或服务器上。发送或购买任何东西之前，他们会问你。可以把它看成 Grok、Meta Muse 和 OpenAI Dots 的开源替代，只不过它住在你自己的电脑上。
 
 ## 和团队过一天
 
@@ -89,11 +89,11 @@ curl -fsSL https://piomio.io/install.sh | sh
 在这台电脑上安装 Piomio 并为我完成设置。请按 https://piomio.io/setup.md 逐步操作。你需要联网：如果下载失败，向我申请权限，不要直接停下来。遇到该由我决定的事就问我，不要向我索要密码或密钥。最后告诉我如何打开聊天。
 ```
 
-它会判断这是什么机器，装上 Piomio，只问该由你决定的事（[它会做什么](https://piomio.io/setup.md)）。在 Mac 或 PC 上，Piomio 随后就用同一份 Claude Code、Codex 或 Kimi Code，不用再登录一次。Codex 说下载前没法问你？在它的 `/permissions` 里选 “Ask for approval”。
+它会判断这是什么电脑，装上 Piomio，只问该由你决定的事（[它会做什么](https://piomio.io/setup.md)）。在 Mac 或 PC 上，Piomio 随后就用同一份 Claude Code、Codex 或 Kimi Code，不用再登录一次。Codex 说下载前没法问你？在它的 `/permissions` 里选 “Ask for approval”。
 
 **在 iPhone 上。** 应用在 [TestFlight](https://testflight.apple.com/join/g4hCfeXA) 上处于 beta（iOS 26 或更高版本）。它通过二维码和你的中枢配对，批准需要 Face ID。
 
-**在更多电脑上。** 每一台用一次性代码加入。智能体然后可以使用它的文件、它自己的 Claude Code 或 Codex（在那边用你自己的账户登录），以及你允许的命令。见 [Machines and other computers](https://piomio.io/zh/docs/machines/)（英文）。
+**在更多电脑上。** 每一台用一次性代码加入。智能体然后可以使用它的文件、它自己的 Claude Code 或 Codex（在那边用你自己的账户登录），以及你允许的命令。见 [Your computers](https://piomio.io/zh/docs/machines/)（英文）。
 
 ## 怎么用
 
@@ -139,7 +139,7 @@ flowchart LR
 |---|---|
 | **入门** | [概览](https://piomio.io/zh/docs/) · [在 Mac 或 PC 上安装](https://piomio.io/zh/docs/install/) · [在 Linux 服务器上](https://piomio.io/zh/docs/server/) · [第一次运行](https://piomio.io/zh/docs/first-run/) |
 | **和团队一起工作** | [聊天](https://piomio.io/zh/docs/chat/) · [智能体和团队](https://piomio.io/zh/docs/agents/) · [任务、日程、收件箱](https://piomio.io/zh/docs/tasks/) · [频道](https://piomio.io/zh/docs/channels/) · [页面](https://piomio.io/zh/docs/pages/) · [浏览器和教学模式](https://piomio.io/zh/docs/browser/) |
-| **大脑和电脑** | [大脑和登录](https://piomio.io/zh/docs/brains/) · [机器和其他电脑](https://piomio.io/zh/docs/machines/) · [iPhone 应用](https://piomio.io/zh/docs/phone/) · [Telegram](https://piomio.io/zh/docs/telegram/) · [从任意位置访问](https://piomio.io/zh/docs/anywhere/) · [更新](https://piomio.io/zh/docs/updates/) |
+| **大脑和电脑** | [大脑和登录](https://piomio.io/zh/docs/brains/) · [你的电脑](https://piomio.io/zh/docs/machines/) · [iPhone 应用](https://piomio.io/zh/docs/phone/) · [Telegram](https://piomio.io/zh/docs/telegram/) · [从任意位置访问](https://piomio.io/zh/docs/anywhere/) · [更新](https://piomio.io/zh/docs/updates/) |
 | **安全** | [批准和自动模式](https://piomio.io/zh/docs/approvals/) · [安全模型](https://piomio.io/zh/docs/security/) |
 | **参考** | [插件和集成](https://piomio.io/zh/docs/plugins/) · [设置](https://piomio.io/zh/docs/settings/) · [故障排除](https://piomio.io/zh/docs/troubleshooting/) |
 
@@ -169,7 +169,7 @@ npm run package:desktop   # 在 Windows 上：dist/desktop/piomio-setup-<version
 
 静默安装：Windows 上 `piomio-setup-<version>-x64.exe /S`（加 `/NOSTART` 则装完不启动）；macOS 上 `sudo installer -pkg piomio-<version>.pkg -target /`（通过 SSH 或 MDM），`sudo /Applications/Piomio.app/Contents/Resources/uninstall.sh <uid> <home> [--delete-data]` 再把它卸掉。`Piomio --mode hub --background` 在没有窗口的情况下做第一次运行的选择，`Piomio --quit` 停掉正在运行的应用。`.github/workflows/desktop.yml` 在干净的运行器上构建两者，并检查它们能安装、启动中枢、退出和卸载。
 
-想在已安装的 Piomio 旁边试一个构建，加上 `-- --test`：会得到 **Piomio Test**（`piomio-test-<version>.dmg`、`piomio-test-setup-<version>-x64.exe`），有自己的数据、机器配对、登录时启动项，以及紧挨应用端口的端口（41790，控制台 41791，出站代理 41799）。窗口标题、托盘菜单和设置屏幕会标明这是测试构建。
+想在已安装的 Piomio 旁边试一个构建，加上 `-- --test`：会得到 **Piomio Test**（`piomio-test-<version>.dmg`、`piomio-test-setup-<version>-x64.exe`），有自己的数据、电脑配对、登录时启动项，以及紧挨应用端口的端口（41790，控制台 41791，出站代理 41799）。窗口标题、托盘菜单和设置屏幕会标明这是测试构建。
 
 想从源码跑应用、又不碰到已安装的 Piomio：先准备一次（`node packaging/desktop/stage.mjs --skip-build`），然后 `PIOMIO_APP_ROOT=$PWD/dist/desktop/stage-darwin/app PIOMIO_DATA_DIR=/tmp/owl-data npm run tauri -w @piomio/desktop -- dev`，并在 `/tmp/owl-data/desktop.json` 里放 `{"port":18080}`。设了 `PIOMIO_DATA_DIR` 时，应用不会写登录时启动项。
 
