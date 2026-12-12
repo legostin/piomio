@@ -51,6 +51,8 @@ On Windows and Linux hold Ctrl instead of ⌘. The number keys work in the deskt
 
 **Open this page in its own window** in the search puts the chat or task you are looking at into a second window, without the sidebar, so two conversations stay side by side. In the desktop app on a Mac it is also **File** → **New Window** (⌘N); asking again for a page that already has a window brings that window forward. A browser opens a small window of its own.
 
+The desktop app remembers these windows: the ones that are open when you quit come back the next time it starts, on their pages and where they stood.
+
 ## Talking to an agent
 
 Type in the field at the bottom and press Enter. Shift+Enter starts a new line. On the phone Return is a new line and the arrow button sends. What you typed but did not send stays in the field when you switch chats.

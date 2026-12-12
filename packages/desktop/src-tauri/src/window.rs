@@ -2,6 +2,10 @@
 //! dragging them on macOS); "setup" shows the app's own screens (ui/). Links that leave the hub's origin open in the
 //! system browser; the hub's own downloads go into the Downloads folder; closing the hub window keeps the app in the
 //! tray, closing a conversation's window drops it. Pio's bubble and its frame are in pio/.
+//!
+//! The app comes back as it was left: the hub window on the page it showed, the conversations' windows that were open
+//! on theirs, each where it stood. The settings keep that (`main_frame`, `main_path`, `windows`), noted as the windows
+//! move and as the person leaves them, and written when something changed (`save_left`).
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Mutex;
@@ -12,7 +16,8 @@ use tauri::{AppHandle, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBui
 use tauri_plugin_opener::OpenerExt;
 
 use crate::app::AppState;
-use crate::settings::{self, Frame, Mode};
+use crate::deeplink::safe_path;
+use crate::settings::{self, Frame, Mode, OwnWindow, Settings};
 
 pub const MAIN: &str = "main";
 pub const SETUP: &str = "setup";
@@ -27,6 +32,8 @@ const CHAT_MIN: (f64, f64) = (380.0, 480.0);
 const CASCADE: f64 = 28.0;
 /// How much of a window's top edge stays on a screen, so the person can get hold of it.
 const GRAB: (f64, f64) = (120.0, 48.0);
+/// No more conversation windows than this come back with the app: the ones opened last.
+const MAX_OWN: usize = 8;
 
 /// The menu's "Clear cache" waits for the hub window's page to load (the window was closed).
 static CLEAR_CACHE: AtomicBool = AtomicBool::new(false);
@@ -35,8 +42,10 @@ static NEXT_CHAT: AtomicU32 = AtomicU32::new(1);
 static CHATS: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
 /// The hub's origin whose pages may drag the windows (macOS).
 static DRAG: Mutex<Option<String>> = Mutex::new(None);
-/// The hub window moved or changed size since its place was last saved.
-static FRAME_MOVED: AtomicBool = AtomicBool::new(false);
+/// What the app comes back to (the windows' places and pages) changed since it was last saved.
+static LEFT_CHANGED: AtomicBool = AtomicBool::new(false);
+/// The app is quitting or starting again: a window that closes now was not closed by the person.
+static LEAVING: AtomicBool = AtomicBool::new(false);
 
 pub fn is_chat(label: &str) -> bool {
   label.strip_prefix(CHAT).is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
@@ -180,40 +189,168 @@ pub fn fit(frame: Frame, screens: &[Frame], min: (f64, f64)) -> Option<Frame> {
   })
 }
 
-/// The hub window's place in points, kept in the settings (written by `save_frame`). Not while it is hidden,
-/// minimized or in full screen: those are not places to come back to.
-fn note_frame(window: &Window) {
+/// A window's place in points. None while it is hidden, minimized or in full screen: those are not places to come
+/// back to.
+fn frame_of(window: &Window) -> Option<Frame> {
   let off = |r: tauri::Result<bool>| r.unwrap_or(true);
   if !window.is_visible().unwrap_or(false) || off(window.is_minimized()) || off(window.is_fullscreen()) {
-    return;
+    return None;
   }
   // Windows: a maximized window reports the whole screen and a corner off it.
   if cfg!(not(target_os = "macos")) && off(window.is_maximized()) {
-    return;
+    return None;
   }
-  let (Ok(at), Ok(size), Ok(scale)) = (window.outer_position(), window.inner_size(), window.scale_factor()) else { return };
+  let (Ok(at), Ok(size), Ok(scale)) = (window.outer_position(), window.inner_size(), window.scale_factor()) else { return None };
   if scale <= 0.0 || size.width == 0 || size.height == 0 {
-    return;
+    return None;
   }
-  let frame = Frame { x: at.x as f64 / scale, y: at.y as f64 / scale, w: size.width as f64 / scale, h: size.height as f64 / scale };
-  let Some(st) = window.app_handle().try_state::<AppState>() else { return };
-  let mut s = st.settings.lock().unwrap();
-  if s.main_frame != Some(frame) {
-    s.main_frame = Some(frame);
-    FRAME_MOVED.store(true, Ordering::SeqCst);
+  Some(Frame { x: at.x as f64 / scale, y: at.y as f64 / scale, w: size.width as f64 / scale, h: size.height as f64 / scale })
+}
+
+/// The place of the hub window `label` as it is kept: the hub window's own, or that of a conversation's window that
+/// is open. True when it changed.
+fn keep_frame(s: &mut Settings, label: &str, frame: Frame) -> bool {
+  let kept = if label == MAIN { Some(&mut s.main_frame) } else { own_mut(s, label).map(|own| &mut own.frame) };
+  match kept {
+    Some(kept) if *kept != Some(frame) => {
+      *kept = Some(frame);
+      true
+    }
+    _ => false,
   }
 }
 
-/// Writes the hub window's place down when it changed: as the window is put away or left, and as the app quits.
-pub fn save_frame(app: &AppHandle) {
+/// The conversation's window `label`, as the settings remember it.
+fn own_mut<'a>(s: &'a mut Settings, label: &str) -> Option<&'a mut OwnWindow> {
+  s.windows.iter_mut().find(|own| own.label.as_deref() == Some(label))
+}
+
+/// A hub window's place, kept in the settings (written by `save_left`).
+fn note_frame(window: &Window) {
+  let Some(frame) = frame_of(window) else { return };
+  let Some(st) = window.app_handle().try_state::<AppState>() else { return };
+  if keep_frame(&mut st.settings.lock().unwrap(), window.label(), frame) {
+    LEFT_CHANGED.store(true, Ordering::SeqCst);
+  }
+}
+
+/// The address a hub window's page shows now, if it shows one. macOS: asked of WebKit itself, since Tauri's `url()`
+/// panics while the view has no page (its first load failed, or its process died).
+#[cfg(target_os = "macos")]
+fn page_url(w: &WebviewWindow) -> Option<Url> {
+  let (tx, rx) = std::sync::mpsc::channel();
+  w.with_webview(move |view| {
+    // SAFETY: the window's own WKWebView, alive for this call on the main thread.
+    let _ = tx.send(unsafe { (view.inner() as *const objc2::runtime::AnyObject).as_ref() }.and_then(address_of));
+  })
+  .ok()?;
+  // Answered at once on the main thread, and from another as soon as the main one gets to it.
+  Url::parse(&rx.recv_timeout(std::time::Duration::from_secs(1)).ok()??).ok()
+}
+
+/// The address an object answers as its `URL` (a web view's page), when it has one.
+#[cfg(target_os = "macos")]
+fn address_of(holder: &objc2::runtime::AnyObject) -> Option<String> {
+  use objc2::rc::Retained;
+  use objc2::runtime::AnyObject;
+  // SAFETY: `URL` answers an NSURL or nil, and its `absoluteString` an NSString or nil.
+  let url: Option<Retained<AnyObject>> = unsafe { objc2::msg_send![holder, URL] };
+  let text: Option<Retained<objc2_foundation::NSString>> = unsafe { objc2::msg_send![&*url?, absoluteString] };
+  text.map(|t| t.to_string())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn page_url(w: &WebviewWindow) -> Option<Url> {
+  w.url().ok()
+}
+
+/// The hub's page an address shows (its path alone), when it is one a window may come back to.
+fn page_path(url: &Url) -> Option<String> {
+  let path = url.path();
+  (matches!(url.scheme(), "http" | "https") && safe_path(path)).then(|| path.to_string())
+}
+
+/// The pages the hub's windows show (`seen`: label and path) as they are kept: the hub window's unless it is the
+/// start page, and each open conversation window's. True when something changed.
+fn keep_pages(s: &mut Settings, seen: &[(String, String)]) -> bool {
+  let mut changed = false;
+  for (label, path) in seen {
+    if label == MAIN {
+      let path = (path != "/").then(|| path.clone());
+      if s.main_path != path {
+        s.main_path = path;
+        changed = true;
+      }
+    } else if let Some(own) = own_mut(s, label).filter(|own| own.path != *path) {
+      own.path = path.clone();
+      changed = true;
+    }
+  }
+  changed
+}
+
+/// The pages the hub's windows show now, kept in the settings (written by `save_left`). The page moves between its
+/// routes without telling the app, so this asks: as the person leaves a window and as the app quits.
+fn note_pages(app: &AppHandle) {
   let Some(st) = app.try_state::<AppState>() else { return };
-  if FRAME_MOVED.swap(false, Ordering::SeqCst) {
+  // Asked before the settings are taken: a window answers on the main thread, which may be waiting for them.
+  let seen: Vec<(String, String)> = hub_windows(app).iter().filter_map(|w| Some((w.label().to_string(), page_path(&page_url(w)?)?))).collect();
+  if keep_pages(&mut st.settings.lock().unwrap(), &seen) {
+    LEFT_CHANGED.store(true, Ordering::SeqCst);
+  }
+}
+
+/// Writes down what the app comes back to when it changed: as a window is opened, put away, closed or left, and as
+/// the app quits.
+pub fn save_left(app: &AppHandle) {
+  let Some(st) = app.try_state::<AppState>() else { return };
+  if LEFT_CHANGED.swap(false, Ordering::SeqCst) {
     let s = st.settings.lock().unwrap();
     // Not after a reset, which deleted the settings and must not bring them back.
     if s.mode.is_some() {
       let _ = settings::save(&st.paths.config_dir, &s);
     }
   }
+}
+
+/// The app is about to quit or to start again (an update): the pages its windows show are noted while they can still
+/// be asked, and the windows that close from here on stay remembered.
+pub fn leave(app: &AppHandle) {
+  LEAVING.store(true, Ordering::SeqCst);
+  note_pages(app);
+  save_left(app);
+}
+
+/// Which of the conversation windows the app remembers come back: those on one of the hub's pages, one for a page,
+/// the newest `MAX_OWN`.
+fn to_restore(left: Vec<OwnWindow>) -> Vec<OwnWindow> {
+  let mut back: Vec<OwnWindow> = Vec::new();
+  for own in left {
+    if safe_path(&own.path) && !back.iter().any(|b| b.path == own.path) {
+      back.push(own);
+    }
+  }
+  let extra = back.len().saturating_sub(MAX_OWN);
+  back.drain(..extra);
+  back
+}
+
+/// The conversation windows that were open when the app last quit and are not back yet, for `restore_chat`: each is
+/// handed out once, and remembered again by the window that opens for it.
+pub fn take_left(app: &AppHandle) -> Vec<OwnWindow> {
+  let st = app.state::<AppState>();
+  let mut s = st.settings.lock().unwrap();
+  let (left, open): (Vec<OwnWindow>, Vec<OwnWindow>) = std::mem::take(&mut s.windows).into_iter().partition(|own| own.label.is_none());
+  s.windows = open;
+  if !left.is_empty() {
+    LEFT_CHANGED.store(true, Ordering::SeqCst);
+  }
+  to_restore(left)
+}
+
+/// The page the hub window opens on when it showed one that is not the start page the last time.
+pub fn left_page(app: &AppHandle) -> Option<String> {
+  app.state::<AppState>().settings.lock().unwrap().main_path.clone().filter(|p| safe_path(p))
 }
 
 /// The page zoom levels of the View menu.
@@ -316,6 +453,8 @@ struct Place {
   at: Option<(f64, f64)>,
   /// A conversation's own window.
   solo: bool,
+  /// It takes the keyboard as it opens. Not the windows that come back with the app: the hub window keeps it.
+  front: bool,
 }
 
 /// A window on the hub's pages at `url`: the hub window and the conversations' are the same but for their place.
@@ -348,6 +487,7 @@ fn open_hub(app: &AppHandle, label: &str, url: Url, place: Place) -> tauri::Resu
     .initialization_script(hello)
     .inner_size(place.size.0, place.size.1)
     .min_inner_size(place.min.0, place.min.1)
+    .focused(place.front)
     // The page handles drags itself: kanban cards between columns, files dropped into the chat. Tauri's own file-drop
     // handler answers WebKit's dragging callbacks instead of passing them on, so the page would hear dragstart and never
     // dragover or drop.
@@ -422,8 +562,8 @@ pub fn open_main(app: &AppHandle, url: Url) -> tauri::Result<()> {
   }
   let left = app.state::<AppState>().settings.lock().unwrap().main_frame;
   let place = match left.and_then(|f| fit(f, &screens(app), MAIN_MIN)) {
-    Some(f) => Place { size: (f.w, f.h), min: MAIN_MIN, at: Some((f.x, f.y)), solo: false },
-    None => Place { size: MAIN_SIZE, min: MAIN_MIN, at: None, solo: false },
+    Some(f) => Place { size: (f.w, f.h), min: MAIN_MIN, at: Some((f.x, f.y)), solo: false, front: true },
+    None => Place { size: MAIN_SIZE, min: MAIN_MIN, at: None, solo: false, front: true },
   };
   open_hub(app, MAIN, url, place)?;
   dock(app, true);
@@ -447,20 +587,43 @@ pub fn open_chat(app: &AppHandle, from: &str, url: Url, path: &str) -> tauri::Re
   if show_chat(app, path) {
     return Ok(());
   }
+  open_own(app, from, url, path, None, true)?;
+  save_left(app);
+  Ok(())
+}
+
+/// A conversation's window that was open when the app last quit (`take_left`), back on its page (which `url` shows)
+/// where it stood, when that place is still on a screen. It does not take the keyboard from the hub window.
+pub fn restore_chat(app: &AppHandle, url: Url, left: &OwnWindow) -> tauri::Result<()> {
+  if CHATS.lock().unwrap().iter().any(|(_, p)| *p == left.path) {
+    return Ok(());
+  }
+  open_own(app, MAIN, url, &left.path, left.frame, false)
+}
+
+/// A window of its own for `path`: at `left` when that is still on a screen, else a step down and right of the window
+/// `from`. The settings remember it from here on, until the person closes it.
+fn open_own(app: &AppHandle, from: &str, url: Url, path: &str, left: Option<Frame>, front: bool) -> tauri::Result<()> {
   let label = format!("{CHAT}{}", NEXT_CHAT.fetch_add(1, Ordering::SeqCst));
   let steps = (1 + CHATS.lock().unwrap().len() % 8) as f64;
-  let beside = app.get_webview_window(from).and_then(|w| {
+  let screens = screens(app);
+  let beside = || {
+    let w = app.get_webview_window(from)?;
     let (at, scale) = (w.outer_position().ok()?, w.scale_factor().ok()?);
     let frame = Frame { x: at.x as f64 / scale + CASCADE * steps, y: at.y as f64 / scale + CASCADE * steps, w: CHAT_SIZE.0, h: CHAT_SIZE.1 };
-    fit(frame, &screens(app), CHAT_MIN)
-  });
-  let place = match beside {
-    Some(f) => Place { size: (f.w, f.h), min: CHAT_MIN, at: Some((f.x, f.y)), solo: true },
-    None => Place { size: CHAT_SIZE, min: CHAT_MIN, at: None, solo: true },
+    fit(frame, &screens, CHAT_MIN)
+  };
+  let frame = left.and_then(|f| fit(f, &screens, CHAT_MIN)).or_else(beside);
+  let place = match frame {
+    Some(f) => Place { size: (f.w, f.h), min: CHAT_MIN, at: Some((f.x, f.y)), solo: true, front },
+    None => Place { size: CHAT_SIZE, min: CHAT_MIN, at: None, solo: true, front },
   };
   CHATS.lock().unwrap().push((label.clone(), path.to_string()));
+  app.state::<AppState>().settings.lock().unwrap().windows.push(OwnWindow { path: path.to_string(), frame, label: Some(label.clone()) });
+  LEFT_CHANGED.store(true, Ordering::SeqCst);
   if let Err(e) = open_hub(app, &label, url, place) {
     forget_chat(&label);
+    forget_own(app, &label);
     return Err(e);
   }
   dock(app, true);
@@ -469,6 +632,17 @@ pub fn open_chat(app: &AppHandle, from: &str, url: Url, path: &str) -> tauri::Re
 
 fn forget_chat(label: &str) {
   CHATS.lock().unwrap().retain(|(l, _)| l != label);
+}
+
+/// The conversation's window `label` does not come back with the app: the person closed it.
+fn forget_own(app: &AppHandle, label: &str) {
+  let Some(st) = app.try_state::<AppState>() else { return };
+  let mut s = st.settings.lock().unwrap();
+  let before = s.windows.len();
+  s.windows.retain(|own| own.label.as_deref() != Some(label));
+  if s.windows.len() != before {
+    LEFT_CHANGED.store(true, Ordering::SeqCst);
+  }
 }
 
 /// The setup window, reloaded when it is already open so it shows the current state.
@@ -496,17 +670,26 @@ pub fn close_setup(app: &AppHandle) {
   }
 }
 
-/// Drops the hub's windows (their pages belong to the previous mode or hub): the hub window and every conversation's.
+/// Drops the hub's windows (their pages belong to the previous mode or hub): the hub window and every conversation's,
+/// and the pages the app would have come back to.
 pub fn close_hub(app: &AppHandle) {
-  save_frame(app);
+  if let Some(st) = app.try_state::<AppState>() {
+    let mut s = st.settings.lock().unwrap();
+    if s.main_path.take().is_some() || !s.windows.is_empty() {
+      s.windows.clear();
+      LEFT_CHANGED.store(true, Ordering::SeqCst);
+    }
+  }
+  save_left(app);
   for w in hub_windows(app) {
     let _ = w.destroy();
   }
   CHATS.lock().unwrap().clear();
 }
 
-/// Closing the hub window only hides it, closing a conversation's window drops it; closing the setup window before
-/// anything was chosen quits. Pio's bubble closes only by its own "hide" or the hub window's page (pio/).
+/// Closing the hub window only hides it, closing a conversation's window drops it (it does not come back with the
+/// app); closing the setup window before anything was chosen quits. Pio's bubble closes only by its own "hide" or the
+/// hub window's page (pio/).
 pub fn on_event(window: &Window, event: &WindowEvent) {
   let app = window.app_handle();
   let label = window.label();
@@ -520,12 +703,21 @@ pub fn on_event(window: &Window, event: &WindowEvent) {
     WindowEvent::CloseRequested { api, .. } if label == MAIN => {
       api.prevent_close();
       note_frame(window);
-      save_frame(app);
+      note_pages(app);
+      save_left(app);
       let _ = window.hide();
       hide_dock_if_idle(app, None);
     }
-    WindowEvent::Moved(_) | WindowEvent::Resized(_) if label == MAIN => note_frame(window),
-    WindowEvent::Focused(false) if label == MAIN => save_frame(app),
+    // The person closed it. As the app quits its windows go without being asked, and stay remembered.
+    WindowEvent::CloseRequested { .. } if is_chat(label) && !LEAVING.load(Ordering::SeqCst) => {
+      forget_own(app, label);
+      save_left(app);
+    }
+    WindowEvent::Moved(_) | WindowEvent::Resized(_) if is_hub(label) => note_frame(window),
+    WindowEvent::Focused(false) if is_hub(label) => {
+      note_pages(app);
+      save_left(app);
+    }
     WindowEvent::Destroyed if is_chat(label) => {
       forget_chat(label);
       hide_dock_if_idle(app, Some(label));
@@ -658,6 +850,91 @@ mod tests {
     let small = Frame { x: 0.0, y: 0.0, w: 300.0, h: 200.0 };
     assert_eq!(fit(Frame { x: 10.0, y: 10.0, w: 500.0, h: 700.0 }, &[small], CHAT_MIN), Some(Frame { x: 10.0, y: 10.0, w: 300.0, h: 200.0 }));
     assert_eq!(fit(Frame { x: 10.0, y: 10.0, w: 500.0, h: 700.0 }, &[Frame { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }], CHAT_MIN), None);
+  }
+
+  fn own(path: &str, label: Option<&str>) -> OwnWindow {
+    OwnWindow { path: path.into(), frame: None, label: label.map(Into::into) }
+  }
+
+  #[test]
+  fn reads_the_page_a_window_shows() {
+    let path = |s: &str| page_path(&Url::parse(s).unwrap());
+    assert_eq!(path("http://127.0.0.1:41780/chat/c_1?solo=1#desktop=abc"), Some("/chat/c_1".into()));
+    assert_eq!(path("https://bot.example.com/agent/my%20agent"), Some("/agent/my%20agent".into()));
+    assert_eq!(path("http://127.0.0.1:41780/"), Some("/".into()));
+    // Letters outside ASCII arrive escaped, as the page's own links have them.
+    assert_eq!(path("http://127.0.0.1:41780/agent/кодер"), Some("/agent/%D0%BA%D0%BE%D0%B4%D0%B5%D1%80".into()));
+    for other in ["about:blank", "blob:http://127.0.0.1:41780/1b2c", "piomio://window?path=/chat/c_1", "http://127.0.0.1:41780//evil.example/x", "http://127.0.0.1:41780/a;b"] {
+      assert_eq!(path(other), None, "{other}");
+    }
+    assert_eq!(path(&format!("http://127.0.0.1:41780/{}", "a".repeat(600))), None);
+  }
+
+  #[cfg(target_os = "macos")]
+  #[test]
+  fn asks_for_an_address_that_may_not_be_there() {
+    use objc2::rc::Retained;
+    use objc2::runtime::AnyObject;
+    use objc2::{class, msg_send};
+    // A request stands in for the web view: both answer `URL` with an NSURL, or with nil when they have none.
+    let text = objc2_foundation::NSString::from_str("http://127.0.0.1:41780/chat/c_1?solo=1");
+    let url: Retained<AnyObject> = unsafe { msg_send![class!(NSURL), URLWithString: &*text] };
+    let request: Retained<AnyObject> = unsafe { msg_send![class!(NSURLRequest), requestWithURL: &*url] };
+    assert_eq!(address_of(&request).as_deref(), Some("http://127.0.0.1:41780/chat/c_1?solo=1"));
+    let empty: Retained<AnyObject> = unsafe { msg_send![class!(NSMutableURLRequest), new] };
+    assert_eq!(address_of(&empty), None);
+  }
+
+  #[test]
+  fn keeps_the_pages_the_windows_show() {
+    let mut s = Settings { windows: vec![own("/chat/c_1", Some("chat-1")), own("/tasks/t_9", None)], ..Settings::default() };
+    let seen = |pairs: &[(&str, &str)]| pairs.iter().map(|(l, p)| (l.to_string(), p.to_string())).collect::<Vec<_>>();
+    assert!(keep_pages(&mut s, &seen(&[("main", "/tasks/t_1"), ("chat-1", "/chat/c_2")])));
+    assert_eq!(s.main_path.as_deref(), Some("/tasks/t_1"));
+    // The window that is open follows its page; the one that is not back yet keeps the page it was left on.
+    assert_eq!(s.windows, vec![own("/chat/c_2", Some("chat-1")), own("/tasks/t_9", None)]);
+    // Nothing moved: nothing to write.
+    assert!(!keep_pages(&mut s, &seen(&[("main", "/tasks/t_1"), ("chat-1", "/chat/c_2")])));
+    // A window that could not be asked keeps what it had; a window nobody remembers adds nothing.
+    assert!(!keep_pages(&mut s, &seen(&[("chat-7", "/chat/c_7")])));
+    assert_eq!((s.main_path.as_deref(), s.windows.len()), (Some("/tasks/t_1"), 2));
+    // The start page is nothing to remember.
+    assert!(keep_pages(&mut s, &seen(&[("main", "/")])));
+    assert_eq!(s.main_path, None);
+    assert!(!keep_pages(&mut s, &seen(&[("main", "/")])));
+  }
+
+  #[test]
+  fn keeps_the_places_of_the_windows_that_are_open() {
+    let mut s = Settings { windows: vec![own("/chat/c_1", Some("chat-1")), own("/chat/c_2", None)], ..Settings::default() };
+    let at = Frame { x: 10.0, y: 40.0, w: 520.0, h: 760.0 };
+    assert!(keep_frame(&mut s, "main", at));
+    assert!(!keep_frame(&mut s, "main", at));
+    assert_eq!(s.main_frame, Some(at));
+    assert!(keep_frame(&mut s, "chat-1", at));
+    assert!(!keep_frame(&mut s, "chat-1", at));
+    assert!(!keep_frame(&mut s, "chat-2", at));
+    assert_eq!(s.windows.iter().map(|o| o.frame).collect::<Vec<_>>(), vec![Some(at), None]);
+  }
+
+  #[test]
+  fn brings_back_the_windows_that_were_open() {
+    let paths = |left: Vec<OwnWindow>| to_restore(left).into_iter().map(|o| o.path).collect::<Vec<_>>();
+    assert_eq!(paths(vec![own("/chat/c_1", None), own("/tasks/t_1", None)]), vec!["/chat/c_1", "/tasks/t_1"]);
+    assert_eq!(paths(vec![]), Vec::<String>::new());
+    // One window for a page, and none for what is not a page of the hub (an edited file).
+    assert_eq!(paths(vec![own("/chat/c_1", None), own("/chat/c_1", None), own("//evil.example/x", None), own("https://evil.example", None), own("", None), own("/chat/c_1?x=1", None)]), vec!["/chat/c_1"]);
+    // No more than a screenful: the ones opened last.
+    let many: Vec<OwnWindow> = (1..=11).map(|n| own(&format!("/chat/c_{n}"), None)).collect();
+    let back = paths(many);
+    assert_eq!(back.len(), MAX_OWN);
+    assert_eq!((back[0].as_str(), back[MAX_OWN - 1].as_str()), ("/chat/c_4", "/chat/c_11"));
+    // Its place comes along, for `fit` to check against the screens there are now.
+    let at = Frame { x: -2000.0, y: 100.0, w: 520.0, h: 760.0 };
+    let back = to_restore(vec![OwnWindow { frame: Some(at), ..own("/chat/c_1", None) }]);
+    assert_eq!(back[0].frame, Some(at));
+    assert_eq!(fit(at, &[LAPTOP], CHAT_MIN), None);
+    assert_eq!(fit(at, &[LAPTOP, LEFT], CHAT_MIN), Some(at));
   }
 
   #[test]

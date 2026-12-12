@@ -411,16 +411,21 @@ pub fn open_ui_at(app: &AppHandle, path: Option<String>) {
       Mode::Node => settings::existing_node(&st.paths.node_home).and_then(|e| Url::parse(&e.hub).ok()),
     }
     .map(|mut u| {
-      if let Some(p) = &path {
-        u.set_path(p);
+      // Where it was asked to open, else where it was left. Not over the form that asks for the hub's first password.
+      if let Some(p) = path.or_else(|| window::left_page(&app).filter(|_| !first_password(&u))) {
+        u.set_path(&p);
       }
       u
     });
     *st.starting.lock().unwrap() = false;
     match url {
       Some(url) => {
-        let _ = window::open_main(&app, url);
+        let fresh = app.get_webview_window(window::MAIN).is_none();
+        let opened = window::open_main(&app, url.clone());
         window::close_setup(&app);
+        if fresh && opened.is_ok() && !first_password(&url) {
+          restore_windows(&app, &url);
+        }
       }
       None => {
         st.error.lock().unwrap().get_or_insert(UiError { key: "app.error.notStarted", port: None });
@@ -428,6 +433,27 @@ pub fn open_ui_at(app: &AppHandle, path: Option<String>) {
       }
     }
   });
+}
+
+/// The hub's address still carries its setup code: its page asks for the first password, and there is nothing to
+/// come back to yet.
+fn first_password(url: &Url) -> bool {
+  url.fragment().is_some_and(|f| f.starts_with("setup="))
+}
+
+/// The conversation windows that were open when the app last quit come back with the hub window (at `main`), each
+/// on its page and where it stood (window.rs). The hub window stays the one in front.
+fn restore_windows(app: &AppHandle, main: &Url) {
+  let left = window::take_left(app);
+  if left.is_empty() {
+    return;
+  }
+  let st = app.state::<AppState>();
+  for own in &left {
+    let _ = window::restore_chat(app, own_url(&st, main, &own.path), own);
+  }
+  window::save_left(app);
+  window::show_main(app);
 }
 
 /// The first-run (or "Set up again…") choice: saved, start at login applied the first time, the mode's process
@@ -522,13 +548,18 @@ pub fn on_window_link(app: &AppHandle, from: &str, url: &Url) {
 /// password form (the windows share their cookies, but the hub window's may have run out).
 fn open_window(app: &AppHandle, from: &str, path: &str) {
   let st = app.state::<AppState>();
-  let Some(mut url) = app.get_webview_window(from).filter(|_| window::is_hub(from)).and_then(|w| w.url().ok()) else { return };
+  let Some(at) = app.get_webview_window(from).filter(|_| window::is_hub(from)).and_then(|w| w.url().ok()) else { return };
+  let _ = window::open_chat(app, from, own_url(&st, &at, path), path);
+}
+
+/// The address of the hub's page `path` for a window of its own, on the hub that `at` (a hub window's address) is on.
+fn own_url(st: &AppState, at: &Url, path: &str) -> Url {
+  let mut url = at.clone();
   url.set_path(path);
   url.set_query(Some("solo=1"));
   url.set_fragment(None);
   let hub = st.settings.lock().unwrap().mode == Some(Mode::Hub);
-  let url = hub.then(|| signed_in(&st, url.as_str())).flatten().unwrap_or(url);
-  let _ = window::open_chat(app, from, url, path);
+  hub.then(|| signed_in(st, url.as_str())).flatten().unwrap_or(url)
 }
 
 /// A window signs in again at most this often: a page that asks over and over (its ticket did not let it in) is
@@ -706,8 +737,10 @@ pub fn on_run_event(app: &AppHandle, event: RunEvent) {
   match event {
     // The last window was closed: the app stays in the tray. Quit and --quit exit with a code.
     RunEvent::ExitRequested { code: None, api, .. } => api.prevent_exit(),
+    // Quit, `--quit` and an update's restart: the windows can still say what they show.
+    RunEvent::ExitRequested { code: Some(_), .. } => window::leave(app),
     RunEvent::Exit => {
-      window::save_frame(app);
+      window::leave(app);
       crate::computer::stop();
       if let Some(st) = app.try_state::<AppState>() {
         st.supervisor.stop();
