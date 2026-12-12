@@ -12,6 +12,7 @@ import { applyDelta, askSince, joinLatest, mergeChanges, newestChange, prependOl
 import { desktopReauth, desktopTicketFrom } from "../lib/desktop";
 import { mobileMode } from "../lib/mobile";
 import { toastWorthy } from "../lib/notifications";
+import { withoutTask } from "../lib/task-list";
 import { atThePage, PRESENCE_CHECK_MS, presenceDue } from "../lib/presence";
 import { native } from "../lib/native";
 import { cacheDelete, cacheGet, cachePut, clearCache } from "../lib/cache";
@@ -601,6 +602,9 @@ function handleEvent(e: UiEvent): void {
       tasks.set((list) => (list ? upsertById(list, e.data) : list));
       if (e.data.projectId) onProjectEvent(e);
       break;
+    case "task.deleted":
+      forgetTask(e.data);
+      break;
     case "project.updated":
     case "project.removed":
       onProjectEvent(e);
@@ -931,6 +935,18 @@ export function forgetGroup(conversationId: string): void {
     const { [conversationId]: _, ...rest } = all;
     return rest;
   });
+}
+
+/** A task was deleted for good: the lists forget it with its conversation; the tasks it started no longer point at it. */
+export function forgetTask(gone: { id: string; conversationId: string; projectId?: string }): void {
+  tasks.set((list) => (list ? withoutTask(list, gone) : list));
+  conversations.set((list) => (list.some((c) => c.id === gone.conversationId) ? list.filter((c) => c.id !== gone.conversationId) : list));
+  messages.set((all) => {
+    if (!all[gone.conversationId]) return all;
+    const { [gone.conversationId]: _, ...rest } = all;
+    return rest;
+  });
+  onProjectEvent({ type: "task.deleted", data: gone });
 }
 
 /** A new group chat with these agents (the first one leads). */

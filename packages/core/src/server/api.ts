@@ -735,6 +735,17 @@ export async function registerApi(api: FastifyInstance, hub: Hub, opts: ApiOptio
     const { id, itemId, n } = req.params as { id: string; itemId: string; n: string };
     return evidenceContent(hub, reviewOf(id), itemId, Number(n));
   });
+  // "Delete" in a task's menu: a task that is over goes for good with its thread (Runner.deleteTask says what else).
+  api.delete("/api/tasks/:id", async (req) => {
+    await hub.runner.deleteTask((req.params as { id: string }).id, "user");
+    return { ok: true };
+  });
+  // The same for many at once (the "Earlier" row): each on its own; the ones that stay come back with the reason.
+  api.post("/api/tasks/delete", async (req) => {
+    const ids = (req.body as { ids?: unknown } | undefined)?.ids;
+    if (!Array.isArray(ids) || ids.length > 500 || ids.some((x) => typeof x !== "string")) throw new HttpError(400, "task.deleteList");
+    return hub.runner.deleteTasks(ids as string[], "user", requestLocale(req));
+  });
   api.post("/api/tasks/:id/cancel", async (req) => hub.runner.cancelTask((req.params as any).id) ?? { error: "not found" });
   api.post("/api/tasks/:id/retry", async (req) => hub.runner.retryTask((req.params as any).id) ?? { error: "not found" });
 

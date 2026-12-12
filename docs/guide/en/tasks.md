@@ -98,7 +98,17 @@ Filter with **All**, **Active**, **Waiting**, **Done** and **Failed**, or search
 
 **New task** opens your default agent's chat with "I have a task for you": say what you need there, and the agent takes it or hands it to a teammate. **Fill in a form** next to it is the second way to the same thing: **What needs doing**, an optional **Title**, the **Agent**, and **Background task** (runs without you, within the agent's initiative). Ctrl+Enter or Cmd+Enter creates it.
 
-A task's page has **Cancel** while it runs and **Retry** once it is over. Its summary shows the **Goal** and the **Result**; **More** opens them in full, and a sub-task links to its parent. Below is the task's own conversation with a field to write in. Turn on **Show steps** in the **⋯** menu to see each tool call. Tasks stay in the list; there is no delete.
+A task's page has **Cancel** while it runs and **Retry** once it is over. Its summary shows the **Goal** and the **Result**; **More** opens them in full, and a sub-task links to its parent. Below is the task's own conversation with a field to write in. Turn on **Show steps** in the **⋯** menu to see each tool call.
+
+### Deleting a task
+
+A task that is over (done, failed or cancelled) can be deleted: **⋯** at the top of its page, then **Delete**, and a confirmation. It goes for good with its conversation, its notifications and its folder of files; a file from that folder that a chat still shows stays. A task that is still going has no **Delete**: cancel it first.
+
+A project's task has the same **Delete** on its page. Its worktree goes with it, so what was not committed there is lost; a branch that is not merged stays in the repository. If the worktree cannot be removed now (the project's computer is off), the task stays and Piomio says why.
+
+The trash button on the **earlier tasks** row deletes all the finished tasks older than a month that the row holds, after one confirmation. A task that still has a worktree is left where it is, and Piomio says how many stayed: delete those from their own pages.
+
+The same works in the chat: ask an agent to "delete that task" or "delete the tasks that finished over a month ago". An agent deletes only after you confirm on a card, every time.
 
 For work you want to plan ahead, with projects, a queue, priorities and cards agents take by themselves, there is the [Kanban board](kanban.md): a card there is the plan, and each of its runs is a task here.
 

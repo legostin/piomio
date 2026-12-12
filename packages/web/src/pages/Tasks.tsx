@@ -1,18 +1,20 @@
 // Task feed in three kinds (work for the person, channel runs, schedules with the configured triggers), status filters,
-// search, create. A trigger is changed in the chat with its agent.
+// search, create. A trigger is changed in the chat with its agent. Finished tasks older than a month wait behind
+// "Earlier", which can also delete them in one go.
 
 import { useEffect, useMemo, useState } from "react";
 import { Link, useLocation, useSearch } from "wouter";
-import { AlarmClock, Bot, ChevronRight, MessageCircleMore, Search, Timer, User, Zap } from "lucide-react";
+import { AlarmClock, Bot, ChevronRight, MessageCircleMore, Search, Timer, Trash2, User, Zap } from "lucide-react";
 import { AgentAvatar } from "../components/AgentAvatar";
 import type { Task, TaskStatus } from "@piomio/shared";
 import { useStore } from "../lib/store";
 import { api, errorText } from "../lib/api";
 import { ACTIVE_STATUSES, formatDateTime, formatTime, relativeTime, taskStatus } from "../lib/format";
 import { TRIGGERS_API } from "../lib/triggers";
-import { splitEarlier } from "../lib/task-list";
+import { manyDeleted, splitEarlier } from "../lib/task-list";
 import { agents, ensureAgents, refreshTasks, session, tasks } from "../state/app";
 import { askInChat, useAsk } from "../state/ask";
+import { deleteTasks } from "../state/taskActions";
 import { toast } from "../state/toast";
 import { t, type MessageKey } from "../i18n";
 import { Badge, Button, EmptyState, ErrorNote, Field, Input, Loading, Modal, Page, Segmented, Select, Textarea, Toggle } from "../components/ui";
@@ -117,6 +119,22 @@ export function TasksPage() {
   const cut = useMemo(() => splitEarlier(shown, ACTIVE_STATUSES), [shown]);
   const rows = earlierOpen || q.trim() ? shown : cut.recent;
   const earlier = shown.length - rows.length;
+  // "Delete them" on the Earlier row: the finished tasks older than a month of this tab and filter.
+  const [clearing, setClearing] = useState(false);
+  const [clearBusy, setClearBusy] = useState(false);
+  const old = q.trim() ? [] : cut.earlier;
+  const clear = async () => {
+    setClearBusy(true);
+    try {
+      const r = manyDeleted(await deleteTasks(old));
+      toast(r.kept ? t("tasks.deletedSome", { n: r.deleted, kept: r.kept, why: r.why ?? "" }) : t("tasks.deletedMany", { n: r.deleted }), r.kept ? "info" : "success");
+      setClearing(false);
+    } catch (e) {
+      toast(errorText(e), "error");
+    } finally {
+      setClearBusy(false);
+    }
+  };
   const setUp = kind === "schedules" ? (triggers ?? []) : [];
   const empty = KIND_EMPTY[kind];
 
@@ -247,11 +265,44 @@ export function TasksPage() {
           })}
         </div>
       )}
-      {earlier > 0 && (
-        <button type="button" onClick={() => setEarlierOpen(true)} className="press mt-3 flex w-full items-center justify-center gap-1.5 rounded-xl px-4 py-2.5 text-[13px] font-medium text-muted hover:bg-surface-2 hover:text-fg">
-          {t("tasks.earlier", { n: earlier })}
-        </button>
+      {(earlier > 0 || old.length > 0) && (
+        <div className="mt-3 flex items-center gap-1">
+          {earlier > 0 && (
+            <button type="button" onClick={() => setEarlierOpen(true)} className="press flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-xl px-4 py-2.5 text-[13px] font-medium text-muted hover:bg-surface-2 hover:text-fg">
+              {t("tasks.earlier", { n: earlier })}
+            </button>
+          )}
+          {old.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setClearing(true)}
+              title={t("tasks.deleteEarlier", { n: old.length })}
+              aria-label={t("tasks.deleteEarlier", { n: old.length })}
+              className={`press flex items-center justify-center gap-1.5 rounded-xl px-3 py-2.5 text-[13px] font-medium text-muted hover:bg-surface-2 hover:text-danger ${earlier > 0 ? "shrink-0" : "w-full"}`}
+            >
+              <Trash2 className="size-4" />
+              {earlier === 0 && t("tasks.deleteEarlier", { n: old.length })}
+            </button>
+          )}
+        </div>
       )}
+      <Modal
+        open={clearing && old.length > 0}
+        onClose={() => setClearing(false)}
+        title={t("tasks.deleteEarlierTitle", { n: old.length })}
+        footer={
+          <>
+            <Button onClick={() => setClearing(false)} disabled={clearBusy}>
+              {t("common.cancel")}
+            </Button>
+            <Button variant="danger" loading={clearBusy} onClick={() => void clear()}>
+              {t("agentMenu.delete")}
+            </Button>
+          </>
+        }
+      >
+        <p className="text-sm">{t("tasks.deleteEarlierText")}</p>
+      </Modal>
 
       <CreateTaskModal open={creating} onClose={closeCreate} />
     </Page>

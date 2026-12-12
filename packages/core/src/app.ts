@@ -48,6 +48,7 @@ import { thinkingView } from "./thinking.ts";
 import { registerPageTools } from "./tools/page-tools.ts";
 import { registerCardTools } from "./tools/card-tools.ts";
 import { registerGroupTools } from "./tools/group-tools.ts";
+import { registerTaskTools } from "./tools/task-tools.ts";
 import { registerNativePermission } from "./tools/native-permission.ts";
 import { registerVaultExec } from "./tools/vault-exec.ts";
 import { ownedWorkspaces, ownsWorkspacePaths } from "@piomio/shared/agent-workspaces";
@@ -940,6 +941,15 @@ export class Hub {
       archive: (id, archived, opts) => this.archiveGroup(id, archived, "agent", opts),
       pin: (id, pinned) => this.pinGroup(id, pinned, "agent"),
       remove: (id, opts) => this.deleteGroup(id, "agent", opts),
+      approvals: this.approvals,
+      approvalWaitMs: () => Math.max(120_000, this.settings.get().approvalInlineWaitSec * 1000),
+    });
+    registerTaskTools({
+      registry: this.tools,
+      task: (id) => this.store.getTask(id),
+      remove: (id) => this.runner.deleteTask(id, "agent"),
+      removeMany: (ids) => this.runner.deleteTasks(ids, "agent"),
+      endedDaysAgo: (days) => this.runner.endedDaysAgo(days),
       approvals: this.approvals,
       approvalWaitMs: () => Math.max(120_000, this.settings.get().approvalInlineWaitSec * 1000),
     });

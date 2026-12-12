@@ -43,6 +43,8 @@ export type BusEvents = {
   "stream.points": { id: string; points: Array<[number, number]> };
   "stream.items": { id: string };
   "task.updated": any;
+  /** A task was deleted for good, with its thread (Runner.deleteTask). */
+  "task.deleted": { id: string; conversationId: string; projectId?: string };
   /** A review was made, marked or answered (projects/reviews.ts): the whole review. */
   "review.updated": Review;
   /** A project was made or changed (projects/). */
@@ -168,6 +170,7 @@ export function toUiEvent(name: string, payload: any): UiEvent | null {
     case "stream.points":
     case "stream.items":
     case "task.updated":
+    case "task.deleted":
     case "review.updated":
     case "project.updated":
     case "project.removed":

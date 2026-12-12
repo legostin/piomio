@@ -1,14 +1,15 @@
 // A project task: its title, branch and state, its way through the project's workflow (a strip of live dots, each
-// node opening its panel) and, as the main way to talk to it, its chat. Finish, Cancel and "Copy link" are in the
-// header's menu.
+// node opening its panel) and, as the main way to talk to it, its chat. Finish, Cancel, "Copy link" and, once the
+// task is over, Delete are in the header's menu.
 
 import { useEffect, useMemo, useState } from "react";
 import { Link, useLocation } from "wouter";
-import { ArrowLeft, CircleStop, Flag, GitBranch, Link2 } from "lucide-react";
+import { ArrowLeft, CircleStop, Flag, GitBranch, Link2, Trash2 } from "lucide-react";
 import { useStore } from "../../lib/store";
 import { errorText } from "../../lib/api";
 import { ACTIVE_STATUSES, taskStatus } from "../../lib/format";
 import type { MenuAnchor } from "../../lib/menu";
+import { canDelete } from "../../lib/task-list";
 import { reconnected } from "../../state/app";
 import { loadProject, projectView } from "../../state/projects";
 import { cancelTask, flowAction } from "../../state/workflows";
@@ -16,6 +17,7 @@ import { loadReviews, reviewHref, reviewsByTask } from "../../state/reviews";
 import { toast } from "../../state/toast";
 import { Badge, Button, EmptyState, ErrorNote, Loading, Modal } from "../../components/ui";
 import { ContextMenu, type MenuItem } from "../../components/ContextMenu";
+import { DeleteTaskDialog } from "../../components/DeleteTaskDialog";
 import { TopBar } from "../../components/Layout";
 import { ChatView } from "../chat/ChatView";
 import { copyLink, MoreButton } from "../chat/AgentMenu";
@@ -39,6 +41,7 @@ export function ProjectTaskPage({ projectId, taskId, review }: { projectId: stri
   const [error, setError] = useState<string>();
   const [menu, setMenu] = useState<MenuAnchor>();
   const [confirmCancel, setConfirmCancel] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     let alive = true;
@@ -70,6 +73,7 @@ export function ProjectTaskPage({ projectId, taskId, review }: { projectId: stri
     ...(task.flow && active ? [{ id: "finish", label: t("flow.finish"), hint: t("flow.finishHint"), icon: <Flag className="size-4" />, onSelect: () => void finish() }] : []),
     { id: "link", label: t("common.copyLink"), icon: <Link2 className="size-4" />, onSelect: () => copyLink(`/projects/${encodeURIComponent(p.id)}/${encodeURIComponent(task.id)}`) },
     ...(active ? [{ id: "cancel", label: t("flow.cancel"), icon: <CircleStop className="size-4" />, danger: true, divider: true, onSelect: () => setConfirmCancel(true) }] : []),
+    ...(canDelete(task, ACTIVE_STATUSES) ? [{ id: "delete", label: t("agentMenu.delete"), icon: <Trash2 className="size-4" />, danger: true, divider: true, onSelect: () => setDeleting(true) }] : []),
   ];
   async function finish() {
     try {
@@ -168,6 +172,7 @@ export function ProjectTaskPage({ projectId, taskId, review }: { projectId: stri
         </div>
       )}
       {menu && <ContextMenu anchor={menu} items={items} label={task.title} onClose={() => setMenu(undefined)} />}
+      <DeleteTaskDialog task={task} open={deleting} onClose={() => setDeleting(false)} onGone={() => navigate(`/projects/${encodeURIComponent(p.id)}`, { replace: true })} />
       <Modal
         open={confirmCancel}
         onClose={() => setConfirmCancel(false)}

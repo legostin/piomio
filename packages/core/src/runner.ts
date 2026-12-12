@@ -41,7 +41,7 @@ import { fingerprint, lifePlan, nextBase, type LifePlan } from "./session-life.t
 import { conversationSpend, recordSpend } from "./spend.ts";
 import { humanFailure } from "./notifier.ts";
 import { agentName } from "./agents.ts";
-import { errorText, hubLocale, LocalizedError, t } from "./i18n.ts";
+import { errorText, hubLocale, LocalizedError, t, type Locale } from "./i18n.ts";
 import { captureNote, type CaptureResult, type SecretIntake } from "./secrets.ts";
 import { imageTypeOf, readWorkspaceImage } from "./media.ts";
 import { BrainImages, saveBrainImage } from "./brain-images.ts";
@@ -1573,6 +1573,122 @@ export class SessionRunner {
       this.d.store.deleteTaskData(t.id);
       if (!shown) rmSync(folder, { recursive: true, force: true });
     }
+  }
+
+  // ---------- deleting tasks ----------
+
+  /** Tasks being deleted now: asked for again meanwhile, nothing more happens. */
+  private deleting = new Set<string>();
+
+  /**
+   * The tasks that go when this one is deleted: itself first, then the hidden work it started (a workflow's steps,
+   * errands, and theirs). Throws what the person is told when it cannot go: it is not there, it is a step of another
+   * task, it is still going, or work started from it is.
+   */
+  private deletable(id: string): Task[] {
+    const t = this.d.store.getTask(id);
+    if (!t) throw new LocalizedError("task.notFound", undefined, 404);
+    if (t.kind === "stage") throw new LocalizedError("task.deletePart", undefined, 409);
+    if (OPEN_TASK.includes(t.status)) throw new LocalizedError("task.deleteOpen", undefined, 409);
+    const family = [t];
+    for (let i = 0; i < family.length; i++) {
+      for (const c of this.d.store.childTasks(family[i])) {
+        if (OPEN_TASK.includes(c.status)) throw new LocalizedError("task.deleteBusy", undefined, 409);
+        if ((c.kind === "stage" || c.kind === "errand") && !family.some((x) => x.id === c.id)) family.push(c);
+      }
+    }
+    return family;
+  }
+
+  /**
+   * A task that is over goes for good with what belongs only to it: its thread (messages, sessions, approvals,
+   * notifications, reviews), its folder unless a chat still shows a file from it, the hidden work it started and, for
+   * a project task, its worktree; a branch that is not merged stays in the repository. Refused (LocalizedError, 409)
+   * while the task or work started from it is still going, and when its worktree cannot be removed now. The tasks it
+   * started that the lists show stay, no longer pointing at it. `keepWorktrees` (asked for among many at once): a task
+   * that still has a worktree is refused instead, so nobody loses uncommitted work without having named the task.
+   */
+  async deleteTask(id: string, actor: string, o: { keepWorktrees?: boolean } = {}): Promise<void> {
+    const t = this.deletable(id)[0];
+    if (this.deleting.has(id)) return;
+    this.deleting.add(id);
+    try {
+      const cleaned = await this.dropProjectWork(t, o);
+      // Its worktree took a while to go: the task may have been taken up again meanwhile.
+      let family: Task[];
+      try {
+        family = this.deletable(id);
+      } catch (e) {
+        if (cleaned && this.d.store.getTask(id)) this.d.store.updateTask(id, { worktree: undefined });
+        throw e;
+      }
+      // A channel's runs share the channel's folder: it is not one run's to remove.
+      const folders = family
+        .filter((x) => !x.feedId)
+        .filter((x) => !this.d.store.filesReferenced(`file:${x.agentId}/${x.id}/`, x.conversationId))
+        .map((x) => this.workspacePath({ agentId: x.agentId, taskId: x.id, conversationId: x.conversationId }));
+      for (const x of family) {
+        for (const r of this.d.store.db.prepare("select id from sessions where conversation_id = ?").all(x.conversationId) as Array<{ id: string }>) void this.closeLive(r.id);
+      }
+      const unread = this.d.notifier.unreadCount();
+      this.d.store.deleteTasks(family.map((x) => x.id));
+      for (const folder of folders) rmSync(folder, { recursive: true, force: true });
+      this.d.audit.append(actor, "task.delete", t.id, { title: t.title, ...(family.length > 1 ? { with: family.length - 1 } : {}) });
+      for (const x of family) {
+        this.waitingSlot.delete(x.id);
+        this.d.bus.emit("task.deleted", { id: x.id, conversationId: x.conversationId, ...(x.projectId ? { projectId: x.projectId } : {}) });
+      }
+      this.d.notifier.inboxChanged(unread);
+      this.d.bus.emit("attention.touched", {});
+    } finally {
+      this.deleting.delete(id);
+    }
+  }
+
+  /**
+   * What a project task leaves outside the hub goes before the task does: its worktrees on other computers (its work
+   * comes home first) and its worktree here. Whether a worktree was removed.
+   */
+  private async dropProjectWork(t: Task, o: { keepWorktrees?: boolean }): Promise<boolean> {
+    const projects = this.d.projects?.();
+    // A deleted project took its tasks' worktrees with it.
+    if (!t.projectId || !projects?.get(t.projectId)) return false;
+    const away = () => Object.keys(this.d.store.getTask(t.id)?.flow?.away ?? {}).length > 0;
+    if (!t.worktree && !away()) return false;
+    if (o.keepWorktrees) throw new LocalizedError("task.deleteHasWorktree", undefined, 409);
+    await this.stopWork(t);
+    if (t.flow) await this.flows.leave(t.id);
+    if (away()) throw new LocalizedError("task.deleteAway", undefined, 409);
+    if (!t.worktree) return false;
+    try {
+      await projects.removeWorktree(t, { deleteBranch: true });
+    } catch (e) {
+      throw new LocalizedError("task.deleteWorktree", { error: (e as Error).message }, 409);
+    }
+    return true;
+  }
+
+  /**
+   * Many tasks deleted in one go (the Tasks page's "Earlier" row, task_delete's `finishedDaysAgo`): each on its own,
+   * so one that cannot go (still going, a worktree with its work) stays and is named with the reason, in `locale`.
+   */
+  async deleteTasks(ids: string[], actor: string, locale: Locale = hubLocale()): Promise<{ deleted: string[]; kept: Array<{ id: string; error: string }> }> {
+    const deleted: string[] = [];
+    const kept: Array<{ id: string; error: string }> = [];
+    for (const id of new Set(ids)) {
+      try {
+        await this.deleteTask(id, actor, { keepWorktrees: true });
+        deleted.push(id);
+      } catch (e) {
+        kept.push({ id, error: errorText(e, locale) });
+      }
+    }
+    return { deleted, kept };
+  }
+
+  /** The tasks the lists show that ended and have not changed for `days` days: what `finishedDaysAgo` deletes. */
+  endedDaysAgo(days: number, now = Date.now()): Task[] {
+    return this.d.store.endedBefore(new Date(now - days * 86_400_000).toISOString());
   }
 
   scheduleTasks(): void {
