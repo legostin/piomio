@@ -117,7 +117,7 @@ export interface Autonomy {
   parallel: number;
 }
 
-export const DEFAULT_AUTONOMY: Autonomy = { mode: "off", dailyUsd: 3, parallel: 2 };
+export const DEFAULT_AUTONOMY: Autonomy = { mode: "off", dailyUsd: 10, parallel: 2 };
 export const MAX_PARALLEL_GOALS = 3;
 export const MAX_DAILY_USD = 500;
 
@@ -125,8 +125,11 @@ export const MAX_DAILY_USD = 500;
 export interface GoalsView {
   agentId: string;
   autonomy: Autonomy;
-  /** Today's spend of its goal sessions and reflections (the person's local day), and when the day ends. */
-  today: { usd: number; resetsAt: ISODate };
+  /**
+   * Today's spend of its goal sessions and reflections (the person's local day), what it may spend today (`cap`: the
+   * daily budget and `extra`, what the person added for today) and when the day ends.
+   */
+  today: { usd: number; cap: number; extra?: number; resetsAt: ISODate };
   goals: Goal[];
   /** The sessions running now: goal sessions and a reflection (goalId unset). */
   now: GoalSession[];

@@ -711,10 +711,11 @@ export class GoalEngine {
       };
     });
     const next = this.nextReflection(agentId, a);
+    const cap = this.cap(a);
     return {
       agentId,
-      autonomy: { mode: a.mode, dailyUsd: this.cap(a), parallel: a.parallel },
-      today: { usd: this.spentToday(agentId), resetsAt: end },
+      autonomy: { mode: a.mode, dailyUsd: a.dailyUsd, parallel: a.parallel },
+      today: { usd: this.spentToday(agentId), cap, ...(cap > a.dailyUsd ? { extra: Math.round((cap - a.dailyUsd) * 100) / 100 } : {}), resetsAt: end },
       goals: this.d.goals.list(agentId, { limit: 100 }),
       now,
       ...(next ? { nextReflection: next } : {}),

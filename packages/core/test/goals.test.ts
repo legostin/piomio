@@ -30,7 +30,7 @@ describe("goal helpers", () => {
 
   it("clamps autonomy and knows when a change gives more room", () => {
     expect(normalizeAutonomy({ mode: "full", dailyUsd: 1e6, parallel: 9 })).toEqual({ mode: "full", dailyUsd: 500, parallel: 3 });
-    expect(normalizeAutonomy({ mode: "sideways" as never, dailyUsd: -1, parallel: 0 })).toEqual({ mode: "off", dailyUsd: 3, parallel: 2 });
+    expect(normalizeAutonomy({ mode: "sideways" as never, dailyUsd: -1, parallel: 0 })).toEqual({ mode: "off", dailyUsd: 10, parallel: 2 });
     const base = { mode: "goals" as const, dailyUsd: 3, parallel: 2 };
     expect(autonomyWidens(base, { ...base, mode: "full" })).toBe(true);
     expect(autonomyWidens(base, { ...base, dailyUsd: 4 })).toBe(true);
@@ -222,7 +222,8 @@ describe("the goals engine", () => {
     const item = engine.attention().find((i) => i.id.startsWith("goal-budget:scout"));
     expect(item?.budget).toMatchObject({ cap: 1, step: 1 });
     engine.addToday("scout", 2);
-    expect(engine.view("scout").autonomy.dailyUsd).toBe(3);
+    expect(engine.view("scout").today).toMatchObject({ cap: 3, extra: 2 });
+    expect(engine.view("scout").autonomy.dailyUsd).toBe(1);
     engine.tick();
     expect(sessions(g.id)).toHaveLength(2);
     expect(goals.get(g.id)!.held).toBeUndefined();
