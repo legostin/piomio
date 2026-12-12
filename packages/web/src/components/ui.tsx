@@ -7,6 +7,7 @@ import { Check, Copy, Loader2, X } from "lucide-react";
 import type { BadgeProps, ButtonProps, CardProps, EmptyStateProps } from "@piomio/ui";
 import { Icon } from "./icon";
 import { mergeClasses } from "../lib/classes";
+import { trapFocus } from "../lib/focus";
 import { t } from "../i18n";
 
 export function cx(...parts: Array<string | false | null | undefined>): string {
@@ -267,7 +268,11 @@ export function Modal({
   wasOpen.current = open;
   useEffect(() => {
     if (!open) return;
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && closeRef.current();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") closeRef.current();
+      // Tab walks the dialog's own controls and comes round: the page behind is not reached from the keyboard.
+      else if (e.key === "Tab") trapFocus(e, panel.current);
+    };
     window.addEventListener("keydown", onKey);
     if (!panel.current?.contains(document.activeElement)) panel.current?.focus();
     return () => {
