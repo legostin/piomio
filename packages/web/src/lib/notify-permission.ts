@@ -24,3 +24,25 @@ export function notifyLine(browser: NotificationPermission | "unsupported", desk
   if (hidden) return undefined;
   return desktop === "unasked" ? "desktop-ask" : desktop === "denied" ? "desktop-off" : undefined;
 }
+
+const ASK_LOOK_MS = 2000;
+const ASK_LOOKS = 30;
+
+/** Bring up the system's question (`tell("ask")`) and wait it out: the app is asked again every couple of seconds
+ * while the question may still be up. A yes ends the wait; after a minute it ends by itself, and the line says what
+ * the system says by then. */
+export function askAndWait(
+  tell: (what?: "ask") => void,
+  state: () => DesktopNotify | undefined,
+  done: () => void,
+  later: (fn: () => void, ms: number) => unknown = setTimeout,
+): void {
+  tell("ask");
+  let left = ASK_LOOKS;
+  const look = () => {
+    if (state() === "allowed" || left-- <= 0) return done();
+    tell();
+    later(look, ASK_LOOK_MS);
+  };
+  later(look, ASK_LOOK_MS);
+}

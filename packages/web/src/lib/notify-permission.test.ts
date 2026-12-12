@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { desktopNotifyLink, desktopNotifyOf, notifyLine } from "./notify-permission";
+import { askAndWait, type DesktopNotify, desktopNotifyLink, desktopNotifyOf, notifyLine } from "./notify-permission";
 
 const app = (over: object = {}) => ({ scheme: "piomio", test: false, overlayTitleBar: true, pio: false, notifications: true, ...over });
 
@@ -36,5 +36,32 @@ describe("the Inbox's line about notifications", () => {
     // Put away, it stays away.
     expect(notifyLine("unsupported", "denied", true)).toBeUndefined();
     expect(notifyLine("unsupported", "unasked", true)).toBeUndefined();
+  });
+
+  it("waits out the system's question: a yes ends the wait, and so does a minute", () => {
+    // A clock turned by hand.
+    const waiting: (() => void)[] = [];
+    const later = (fn: () => void) => void waiting.push(fn);
+    const told: (string | undefined)[] = [];
+    let state: DesktopNotify | undefined = "unasked";
+    let done = 0;
+    askAndWait((what) => void told.push(what), () => state, () => void done++, later);
+    expect(told).toEqual(["ask"]);
+    // macOS says "denied" at once, before the person has answered: the wait goes on, and the app is asked again.
+    state = "denied";
+    waiting.shift()?.();
+    expect([done, told.length]).toEqual([0, 2]);
+    expect(told[1]).toBeUndefined();
+    state = "allowed";
+    waiting.shift()?.();
+    expect([done, waiting.length]).toEqual([1, 0]);
+
+    // No yes: the wait ends by itself after the last look.
+    told.length = 0;
+    done = 0;
+    state = "denied";
+    askAndWait((what) => void told.push(what), () => state, () => void done++, later);
+    for (let i = 0; i < 100 && waiting.length; i++) waiting.shift()?.();
+    expect([done, told.length]).toEqual([1, 31]);
   });
 });
