@@ -1453,7 +1453,7 @@ export function registerHubTools(hub: Hub): void {
       description:
         "Keep a computer from sleeping (like Amphetamine or caffeinate): for some minutes, until turned off, or let it sleep again. " +
         "\"local\" (the default) is the hub's own computer; a paired machine by id or name. The display stays on too. " +
-        "The cup on the machine's row in the machines block does the same and shows the time left. Use it when the person asks, " +
+        "The cup on the computer's row in the Computers list does the same and shows the time left. Use it when the person asks, " +
         "or before long work that must not stop overnight (say so).",
       inputSchema: obj({
         machine: { type: "string", description: '"local" for the hub\'s computer, else a machine\'s id or name' },
@@ -1490,7 +1490,7 @@ export function registerHubTools(hub: Hub): void {
         "(id or name) gets this hub's version of its program and restarts in a few seconds; one inside the Piomio app installs the app's update and is back in a few minutes. " +
         "A hub replica behind this hub (cluster_status; id or name) updates itself to this hub's version: it downloads and checks the release, restarts and is back " +
         "in about a minute on a server, a few minutes in the desktop app; a paired machine of the same name is the same computer, and both are updated. " +
-        "The machines block shows the same Update button.",
+        "The Computers list in the sidebar shows the same Update button.",
       inputSchema: obj({ machine: { type: "string", description: '"local" for this hub, else a machine\'s or a hub replica\'s id or name' } }),
     },
     async (i) => {

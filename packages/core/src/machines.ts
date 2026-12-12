@@ -530,7 +530,7 @@ export class MachineHub {
         const behind = (this.cluster?.states() ?? [])
           .filter((r) => !r.self && this.version && replicaVersionNote(r, this.version))
           .map((r) => `- ${r.name} (${r.id}) — a standby replica of this hub, Piomio ${r.version}${replicaVersionNote(r, this.version!)}`);
-        if (!ms.length) return text([hereLine, "No other machines are paired. The user can connect a computer on the Machines page.", ...behind].filter(Boolean).join("\n"));
+        if (!ms.length) return text([hereLine, "No other computers are paired. The user can connect one on the Computers page.", ...behind].filter(Boolean).join("\n"));
         return text(
           [hereLine, ...ms
             .map((m) => `- ${m.name} (${m.id}) — ${m.status}${m.info ? `, ${m.info.os}/${m.info.arch}${m.info.gpus?.length ? `, GPU: ${m.info.gpus.join(", ")}` : ""}, brains: ${m.info.clis.filter((c) => c.available).map((c) => c.brainId).join(", ") || "none"}, ${commandsOn(m.info)}, folders: ${m.info.allowedDirs.join(", ") || "—"}${m.info.computerUse ? ", apps: agents may work in its apps (computer use)" : ""}${app(m.info)}` : ""}`),
