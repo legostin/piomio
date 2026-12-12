@@ -899,6 +899,8 @@ export class Hub {
       showToPerson: (conversationId, part, taskId) => this.runner.showToPerson(conversationId, part, taskId),
       startedWorkspaces: (conversationId) => this.runner.startedWorkspaces(conversationId),
       workspacesRoot: join(config.dataDir, "workspaces"),
+      worktreesRoot: join(config.dataDir, "worktrees"),
+      sessionFolder: (s) => this.runner.sessionFolder(s),
       transcriber: this.transcriber,
       route: (mode, stops) => roadRoute(config.routerUrl, mode, stops),
       userLocation: () => this.locations.get(),
@@ -1043,6 +1045,8 @@ export class Hub {
       showToPerson: (conversationId, part, taskId) => this.runner.showToPerson(conversationId, part, taskId),
       startedWorkspaces: (conversationId) => this.runner.startedWorkspaces(conversationId),
       workspacesRoot: join(config.dataDir, "workspaces"),
+      worktreesRoot: join(config.dataDir, "worktrees"),
+      sessionFolder: (s) => this.runner.sessionFolder(s),
     });
     // A brain signed in from a card the assistant showed: the assistant hears it and carries on.
     this.brainLogins.onSignedIn = (s, label, conversationId) =>

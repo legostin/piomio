@@ -2,7 +2,7 @@
 // each card opening its position full screen, drawn by the app from what the agent gave, or a page the agent made.
 import type { CardItem, ImageItem, MessagePart, PageView, ToolDescriptor, ToolResult } from "@piomio/shared";
 import type { ToolRegistry } from "./registry.ts";
-import { clip, imageSource } from "./core-tools.ts";
+import { clip, imageSource, type SessionFolder } from "./core-tools.ts";
 
 export interface CardToolDeps {
   registry: ToolRegistry;
@@ -16,6 +16,9 @@ export interface CardToolDeps {
   startedWorkspaces?: (conversationId: string) => string[];
   /** <dataDir>/workspaces: `file:` image sources are relative to it. */
   workspacesRoot: string;
+  /** <dataDir>/worktrees: a project task's pictures are the agent's too. */
+  worktreesRoot?: string;
+  sessionFolder?: SessionFolder;
 }
 
 export const MAX_CARDS = 12;
