@@ -113,6 +113,15 @@ const AWAY_MS = GONE_MS - HEARTBEAT_MS;
 const STALE_MS = 60_000;
 /** A replica back from a sleep asks for the lead only once it has stayed awake this long. */
 const AWAKE_BEFORE_LEAD_MS = 5 * 60_000;
+/**
+ * How long a replica ahead of this one (the primary) has been away before this one takes the lead. A laptop that leads
+ * sleeps for minutes all day: a standby that took over at each nap made the lead flip dozens of times a day, and work
+ * started on one replica went on (or ran again) on the other. While the primary naps nothing main-only runs; it does
+ * when it wakes.
+ */
+const TAKEOVER_AFTER_MS = 30 * 60_000;
+/** A replica away that answers again counts as back only once it has stayed up this long: a dark wake is not. */
+const BACK_AFTER_MS = 2 * 60_000;
 /** A starting replica listens this long before it leads alone. */
 const STARTUP_GRACE_MS = 6_000;
 /** How long a leader waits for its turns before it hands over. */
@@ -164,6 +173,20 @@ interface Peer extends Replica {
   current: Record<DbName, number>;
   filesAt: number;
   filesBusy: boolean;
+  /** Since when it has answered without a gap (0: it does not answer now). */
+  upSince: number;
+  /** Since when it counts as away (0: it is up); a short wake in between does not reset it (awayClock). */
+  awaySince: number;
+}
+
+/**
+ * A peer's away clock at a heartbeat: it goes away when it stops answering (at its last answer, or when this replica
+ * started if it never did), and is back only once it has answered for `backAfter` without a gap.
+ */
+export function awayClock(p: { online: boolean; lastSeen: number; upSince: number; awaySince: number }, now: number, startedAt: number, backAfter = BACK_AFTER_MS): { upSince: number; awaySince: number } {
+  if (!p.online) return { upSince: 0, awaySince: p.awaySince || p.lastSeen || startedAt };
+  const upSince = p.upSince || now;
+  return { upSince, awaySince: p.awaySince && now - upSince >= backAfter ? 0 : p.awaySince };
 }
 
 const localOnly = (url: string): boolean => {
@@ -226,6 +249,10 @@ export interface LeadView {
   /** Since it last came back from a sleep (since it started, if it has not slept). */
   awakeMs: number;
   awakeBeforeLead: number;
+  /** The shortest time a replica ahead of this one that does not answer now has been away (undefined: none). */
+  aheadAwayMs?: number;
+  /** How long such a replica is away before this one leads in its place. */
+  takeoverAfter: number;
   /** The peers that answer now. */
   peers: LeadPeer[];
 }
@@ -256,6 +283,8 @@ export function leadStep(v: LeadView): LeadStep {
     return { do: "stay" };
   }
   if (better.length) return { do: "stay", wantLead: false };
+  // A replica ahead of this one that naps keeps the lead: this one leads only once it has been away a long while.
+  if (!leader && v.aheadAwayMs !== undefined && v.aheadAwayMs < v.takeoverAfter) return { do: "stay" };
   if (!leader) return v.upMs >= STARTUP_GRACE_MS ? { do: "lead", why: v.peers.length ? "no replica leads" : "no other replica answers" } : { do: "stay" };
   // A replica behind this one leads (it took over while this one was away): catch up, then ask for the lead. Back from
   // a sleep, it asks only once it has stayed awake a while: a computer that naps all night leaves the lead with the
@@ -314,6 +343,8 @@ export class Cluster {
   private staleUntil = 0;
   /** How long a replica back from a sleep stays awake before it asks for the lead (tests shorten it). */
   awakeBeforeLead = AWAKE_BEFORE_LEAD_MS;
+  /** How long the replica ahead of this one is away before this one leads in its place (tests shorten it). */
+  takeoverAfter = TAKEOVER_AFTER_MS;
   /** Tells this replica's main app that a call came over a link (replica-link.ts LINK_MARK); it never leaves this process. */
   private readonly mark = randomBytes(32).toString("base64url");
 
@@ -437,7 +468,7 @@ export class Cluster {
       const base = rowToReplica(r);
       const p = this.peers.get(r.id);
       if (p) Object.assign(p, base);
-      else this.peers.set(r.id, { ...base, online: false, lastSeen: 0, helloAt: 0, pulling: { main: false, vault: false }, current: { main: 0, vault: 0 }, filesAt: 0, filesBusy: false });
+      else this.peers.set(r.id, { ...base, online: false, lastSeen: 0, helloAt: 0, pulling: { main: false, vault: false }, current: { main: 0, vault: 0 }, filesAt: 0, filesBusy: false, upSince: 0, awaySince: 0 });
     }
     for (const id of [...this.peers.keys()]) if (!seen.has(id)) this.peers.delete(id);
   }
@@ -509,6 +540,8 @@ export class Cluster {
         }
       }),
     );
+    const beat = Date.now();
+    for (const p of this.peers.values()) Object.assign(p, awayClock(p, beat, this.startedAt));
     for (const p of this.peers.values()) {
       if (!p.online) continue;
       for (const db of ["main", "vault"] as const) if (!p.pulling[db]) void this.pullLoop(p, db);
@@ -744,6 +777,8 @@ export class Cluster {
       upMs: now - this.startedAt,
       awakeMs: now - this.wokeAt,
       awakeBeforeLead: this.awakeBeforeLead,
+      aheadAwayMs: this.aheadAway(me, now),
+      takeoverAfter: this.takeoverAfter,
       peers: [...this.peers.values()]
         .filter((p) => p.online && p.hello)
         .map((p) => ({ id: p.id, priority: p.priority, role: p.hello!.role, stale: !!p.hello!.stale, wantLead: p.hello!.wantLead, caughtUp: fresh(p, "main") && fresh(p, "vault") })),
@@ -752,6 +787,12 @@ export class Cluster {
     else if (step.do === "lead") await this.switchTo("leader", step.why);
     else if (step.do === "handOver") void this.handOver();
     else if (step.wantLead !== undefined) this.wantLead = step.wantLead;
+  }
+
+  /** How long the replicas ahead of this one that do not answer have been away: the shortest of them. */
+  private aheadAway(me: { id: string; priority: number }, now: number): number | undefined {
+    const away = [...this.peers.values()].filter((p) => !p.online && ahead(p, me)).map((p) => now - (p.awaySince || this.startedAt));
+    return away.length ? Math.min(...away) : undefined;
   }
 
   /**
