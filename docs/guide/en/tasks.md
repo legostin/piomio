@@ -68,7 +68,7 @@ The hub doesn't give up on a task either:
 
 Only after that does it fail.
 
-A task you started yourself (with `/task` or **New task**) ends with a notification, **Done: …**, in that agent's dialog. A task that fails sends **Didn't work out: “…”**, saying why; only background checks started by a schedule fail quietly.
+A task you started yourself (with `/task` or **New task**) ends with a notification, **Done: …**, in that agent's dialog. A task that fails sends **Didn't work out: “…”**, saying why. A background check started by a trigger, and an agent's own work on a goal, fail quietly: no banner and no sound, only a row in the Inbox (see [The Inbox](#the-inbox)).
 
 ### Questions both ways
 
@@ -251,6 +251,7 @@ Below the **Acts** initiative, a background run can only read and suggest (see [
 - At the top: **Digest at 19:00 · 3 items** and **Collect now**, which has the assistant write the digest right away.
 - **Waiting for you**: everything your agents wait for, each answered right there (see [Waiting for you](#waiting-for-you)).
 - Then everything by day. Click a row to read it; **Open in chat** jumps to the card, and **task →** to the task behind it.
+- A background run that failed is a row there too: what failed and why, with **task →** and **trigger →**. Nothing announces it. There is one row while the trigger keeps failing, and it goes away by itself once a run goes through. A trigger whose check fails five times in a row is still said aloud, once.
 - **Behind the scenes** holds what didn't reach you directly, each with why: went into a digest, silent, a duplicate, quiet hours, the rate limit, a muted schedule.
 
 Opening the Inbox marks what you see as read, and reading the chat it came to counts too. Read is not answered: a question stays under **Waiting for you** until you answer it or press **Done**.
@@ -268,17 +269,23 @@ You answer where you see it, without opening the chat:
 - a notification that asks something has the field and **Done**; writing in its chat after it answers it too, and only looking at it changes nothing;
 - a **You decide** stage has **Approve** and a field to say what to change, with the results of what already ran after it;
 - a choice a project task's coder left to you shows its options with the coder's pick marked **going with this** (see [Workflows](workflows.md#questions-that-do-not-stop-the-work)); these never interrupt, they only wait in the list;
-- a secret is typed only into its card in the chat: **Open** takes you there.
+- a secret is typed only into its card in the chat: **Open** takes you there;
+- an action auto mode stopped, after which the agent did nothing else, has the reason and **Allow** (see [When auto mode stops something](approvals.md#when-auto-mode-stops-something)). It only stands in the list: no card in the corner, no banner, no push. It leaves when you allow it, press **Done**, write in that chat, or after a day;
+- a task or a reply that has waited more than ten minutes for a brain or a computer that is not connected is a line that says which computer. There is nothing to answer, so it is not counted in the numbers, and it leaves once the work starts.
+
+**Later** on an item puts it off: **In an hour** or **In the morning** (when quiet hours end). It leaves the list and the numbers on every device, and comes back by itself with one notification without a sound. What it waits for goes on meanwhile: an approval that runs out while put off still runs out. Under the list, **Put off: 2 · back at 19:30** with **Bring back** returns everything at once.
 
 Where it shows:
 
 - **The Inbox**, under **Waiting for you**. The number on the Inbox icon and in the top bar counts these items, and the browser tab's title carries it too.
-- **A card in the corner** of whatever you are looking at, when something waits in a chat that is not on screen: one at a time, **1 of 3** when several wait. **Hide for now** puts it away until you reload; it stays in the Inbox.
+- **A card in the corner** of whatever you are looking at, when something waits in a chat that is not on screen: one at a time, **1 of 3** when several wait. Its clock button is **Later**: the item is put off for an hour, on every device.
 - **A mark on the agent's row** in the sidebar.
 - ⌘⇧U (Ctrl+Shift+U) opens the chat where something has waited longest, then the next one. **Next waiting** in the search does the same.
 - **The desktop app** shows a banner you can answer without opening the window (see [Install on a Mac or PC](install.md#notifications-you-can-answer)).
 - **The iPhone** gets a push for a new approval or question ([The iPhone app](phone.md#notifications)), and Telegram gets approval cards ([Telegram](telegram.md)).
-- **A browser tab in the background** can show the browser's own notification: the Inbox offers **Turn on** once.
+- **A browser tab in the background** can show the browser's own notification: the Inbox offers **Turn on**, also while nothing waits.
+
+When a task asks for several approvals in a row, you hear of the first at once and of the rest together: one banner or push, **3 more requests wait for your answer**, some twenty seconds later. The list still shows each card. One hour later the reminder for them is one notification too.
 
 **Earlier**, a folded line under the list in the Inbox, keeps what waited before and how it ended: allowed or denied, answered, put away, expired with no answer, no longer asked, or the agent stopped waiting. It also says where you answered from when the hub knows (the phone, Telegram). It holds the last 50 from the past 30 days and is only for looking: a row opens the chat it was asked in.
 
@@ -288,7 +295,7 @@ A task that stops for you (a **You decide** stage, a review, a spent budget) is 
 
 Nothing is announced for a chat you are looking at in a window that has focus: the card is in front of you already. A chat left open counts as looked at for three minutes after you last moved the pointer, typed, touched or scrolled there; after that banners and pushes come again, until you are back.
 
-In the chat: "what is waiting for me?".
+In the chat: "what is waiting for me?", "remind me of the invoice approval in an hour", "bring back what I put off".
 
 ## The digest
 

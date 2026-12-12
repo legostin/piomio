@@ -40,7 +40,8 @@ A task's card also shows in the dialog you started the task from, under the task
 How long it waits:
 
 - The agent holds its turn for 45 seconds (**Settings** → **General** → **Approvals** → **Wait for a decision, sec**). If you answer later, the hub carries out the action itself and hands the agent the result.
-- After an hour without an answer you get a reminder. When that hour ends in quiet hours, the reminder comes once they are over, if the request still waits.
+- After an hour without an answer you get a reminder. When that hour ends in quiet hours, or the agent has used up its notifications for the hour, the reminder comes once that is over, if the request still waits. Several requests from one task are reminded of together.
+- **Later** in the Inbox puts a card off for an hour or until the morning ([Waiting for you](tasks.md#waiting-for-you)). It does not stop the clock: the request still expires on time.
 - After **Approval lifetime, h** (24 by default) the request expires and nothing is done. It ends like a no: the agent is told the request expired, a task that waited for it ends, and you get a notification saying which request it was.
 - A brain's own request (its commands and files, see below) waits up to 10 minutes; then the brain hears "no" and asks you in its reply.
 
@@ -54,7 +55,7 @@ The card shows the server deadline. If the program closes its connection sooner,
 
 ### Other places to answer
 
-- **Telegram.** If you [connected Telegram](telegram.md), each card also comes there with **✅ Approve** and **❌ Deny**. By default it names only the agent and the tool, with a link to the console; **Show details in Telegram** in **Settings** → **General** → **Approvals** adds the full action. The buttons are signed and work once. There is no "always" in Telegram.
+- **Telegram.** If you [connected Telegram](telegram.md), each card also comes there with **✅ Approve** and **❌ Deny**. When a task asks for several in a row, the first comes at once and the rest some twenty seconds later as one message with a link to the console. By default it names only the agent and the tool, with a link to the console; **Show details in Telegram** in **Settings** → **General** → **Approvals** adds the full action. The buttons are signed and work once. There is no "always" in Telegram.
 - **The iPhone app.** Cards in its chat and in its **Inbox** have the same buttons, and a yes is one tap. With **Ask Face ID for approvals** on in the app, every yes from that phone asks for Face ID and is signed by a key kept in the phone's Secure Enclave. See [The iPhone app](phone.md#approvals-on-the-phone).
 - **The security console** (**Settings** → **Security console**). Its **Approvals** page shows the exact input and warns **The session read external content** when that applies. The buttons are **Allow once**, **Always allow this…** (you can narrow the rule before saving it) and **Deny**. It can play a sound and show system notifications.
 
@@ -113,6 +114,8 @@ It is told to block sending data off the computer that the request doesn't need,
 ### When auto mode stops something
 
 You see a quiet line: what it was · **auto mode stopped it:** and the reason, with an **Allow** button. The agent gets the same reason and is told to find another way or ask you. **Allow** lets that exact call through once; the agent hears it may try again, and the line says **you allowed it**. The console shows such a request as **stopped by auto mode**.
+
+If the agent did nothing else after the stop and its turn ended there, the action also stands under **Waiting for you** in the Inbox, with the reason and **Allow**. It comes with no banner and no push. It leaves the list when you allow it, press **Done**, write in that chat, or after a day.
 
 ### Turning it off and on
 
