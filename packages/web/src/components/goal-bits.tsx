@@ -1,7 +1,8 @@
 // Small pieces a goal is drawn with, in the "Now" pane and in the chat's goal card.
 
 import { Telescope, Wrench } from "lucide-react";
-import type { Goal, GoalKind } from "@piomio/shared";
+import type { Goal, GoalEvent, GoalKind, GoalLogKey } from "@piomio/shared";
+import { GOAL_LOG_KEYS } from "@piomio/shared/goals";
 import { relativeTime } from "../lib/format";
 import { cx } from "./ui";
 import { t } from "../i18n";
@@ -54,4 +55,17 @@ export function goalStatusText(g: Goal, running: boolean, short = false, off = f
   if (g.waiting) return short ? "" : t("goals.status.waiting");
   if (!g.nextAt) return short ? "" : t("goals.status.soon");
   return short ? relativeTime(g.nextAt) : t("goals.status.next", { when: relativeTime(g.nextAt) });
+}
+
+/** A log line: the hub's own words in the person's language (GoalEvent.say), the agent's and the person's as written. */
+export function logText(e: GoalEvent): string {
+  const say = e.say;
+  if (!say || !(GOAL_LOG_KEYS as readonly string[]).includes(say.key)) return e.text;
+  const params: Record<string, string> = {};
+  for (const [k, v] of Object.entries(say.params ?? {})) {
+    // `whyKey: "noReport"` names another of the hub's lines: `why` is that line in the person's language.
+    if (k.endsWith("Key") && (GOAL_LOG_KEYS as readonly string[]).includes(v)) params[k.slice(0, -3)] = t(`goals.logLine.${v as GoalLogKey}`);
+    else params[k] = v;
+  }
+  return t(`goals.logLine.${say.key}`, params);
 }

@@ -6,7 +6,7 @@
 // then looks over its goals for what to take up next (a reflection). The runner holds a session's turn at the budget
 // (overBudget), and the gateway runs an explore goal's sessions read-only (sessionAgent).
 
-import type { AgentDef, AttentionItem, Autonomy, Goal, GoalEvent, GoalHorizon, GoalKind, GoalPriority, GoalSession, GoalsView, MachineActivity, MessagePart, Task, ThinkingChoice } from "@piomio/shared";
+import type { AgentDef, AttentionItem, Autonomy, Goal, GoalEvent, GoalEventKind, GoalHorizon, GoalLogKey, GoalKind, GoalPriority, GoalSession, GoalsView, MachineActivity, MessagePart, Task, ThinkingChoice } from "@piomio/shared";
 import { autonomyWidens, goalOpen, normalizeAutonomy, nowIso, parseDelay, truncate, UNRESTRICTED_PROFILE } from "@piomio/shared";
 import type { Store } from "../store.ts";
 import type { EventBus } from "../bus.ts";
@@ -352,24 +352,28 @@ export class GoalEngine {
     // Over the budget the session was stopped: no miss, it goes on after midnight.
     if (this.budgetStops.delete(taskId)) {
       this.d.goals.update(g.id, { ...base, held: "budget" });
-      this.d.goals.event(g.id, "budget", t("goals.event.budgetStopped"), "hub", { taskId, usd });
+      this.d.goals.event(g.id, "budget", t("goals.event.budgetStopped"), "hub", { taskId, usd, say: { key: "budgetStopped" } });
       return;
     }
     const misses = cur.misses + 1;
-    const why = task?.status === "failed" ? truncate(task.error ?? "", 300) : task?.status === "cancelled" ? t("goals.event.cancelled") : t("goals.event.noReport");
+    const failed = task?.status === "failed";
+    const whyKey: GoalLogKey = task?.status === "cancelled" ? "cancelled" : "noReport";
+    const why = failed ? truncate(task?.error ?? "", 300) : t(`goals.event.${whyKey}`);
+    // A failure's own words stay as they are; the hub's are named for the person's screen.
+    const said = failed ? undefined : { key: whyKey };
     if (task?.status === "cancelled") {
       // Stopped on purpose: the goal waits a day (Work now starts it sooner) instead of starting again at once.
       this.d.goals.update(g.id, { ...base, misses: 0, nextAt: new Date(Date.now() + DEFAULT_NEXT_MS.ongoing).toISOString() });
-      this.d.goals.event(g.id, "note", why, "hub", { taskId, usd });
+      this.d.goals.event(g.id, "note", why, "hub", { taskId, usd, ...(said ? { say: said } : {}) });
       return;
     }
     if (misses > MAX_MISSES) {
       this.d.goals.update(g.id, { ...base, misses, status: "paused" });
-      this.d.goals.event(g.id, "paused", t("goals.event.pausedMisses", { why }), "hub", { taskId, usd });
+      this.d.goals.event(g.id, "paused", t("goals.event.pausedMisses", { why }), "hub", { taskId, usd, say: { key: "pausedMisses", params: failed ? { why } : { whyKey } } });
       return;
     }
     this.d.goals.update(g.id, { ...base, misses, nextAt: new Date(Date.now() + 3600_000).toISOString() });
-    this.d.goals.event(g.id, "missed", why, "hub", { taskId, usd });
+    this.d.goals.event(g.id, "missed", why, "hub", { taskId, usd, ...(said ? { say: said } : {}) });
   }
 
   /** goal_progress: where the goal stands after this session, and when the agent wants to look again. */
@@ -397,7 +401,8 @@ export class GoalEngine {
     };
     this.d.goals.update(g.id, patch);
     this.reported.add(taskId);
-    this.d.goals.event(g.id, done ? "done" : waiting ? "waiting" : "report", state ?? str(i.next, 300) ?? t("goals.event.reported"), "agent", { taskId });
+    const said = state ?? str(i.next, 300);
+    this.d.goals.event(g.id, done ? "done" : waiting ? "waiting" : "report", said ?? t("goals.event.reported"), "agent", { taskId, ...(said ? {} : { say: { key: "reported" as const } }) });
     const tell = str(i.tell, 2000);
     if (tell) this.tell(g.agentId, g.id, tell, tainted || g.tainted ? taskId : undefined);
     this.d.audit.append(`agent:${g.agentId}`, "goal.progress", g.id, { taskId, done, nextAt });
@@ -448,10 +453,12 @@ export class GoalEngine {
     // After outside content a goal that would change things is the person's to start, whatever the autonomy: what a
     // page said must not become work no one looked at.
     const mayTake = asked || (a.mode === "full" && !(c.tainted && kind === "act")) || (a.mode === "goals" && kind === "explore");
+    const first: GoalLogKey = asked ? "asked" : mayTake ? "taken" : "proposed";
     const goal = this.d.goals.create(
       { agentId: c.agentId, title, outcome, why: str(i.why, GOAL_LIMITS.why), kind, horizon, status: mayTake ? "active" : "proposed", origin: asked ? "person" : "agent", priority: priorityOf(i.priority) ?? 2, ...(c.tainted ? { tainted: true } : {}) },
       asked ? "person" : "agent",
-      t(asked ? "goals.event.asked" : mayTake ? "goals.event.taken" : "goals.event.proposed"),
+      t(`goals.event.${first}`),
+      { key: first },
     );
     // The person asked for it in their own words: theirs, as if they had tapped Start.
     if (asked) this.d.goals.update(goal.id, { approvedAt: goal.createdAt });
@@ -508,7 +515,7 @@ export class GoalEngine {
     if (Object.keys(patch).length && c.tainted) Object.assign(patch, { tainted: true });
     if (Object.keys(patch).length) {
       this.d.goals.update(g.id, patch);
-      this.d.goals.event(g.id, "changed", reason ?? t("goals.event.changed"), "agent", { ...(c.taskId ? { taskId: c.taskId } : {}) });
+      this.d.goals.event(g.id, "changed", reason ?? t("goals.event.changed"), "agent", { ...(c.taskId ? { taskId: c.taskId } : {}), ...(reason ? {} : { say: { key: "changed" as const } }) });
     }
     if (action) {
       const r = this.setStatus(g.id, action, "agent", reason, c.taskId);
@@ -528,6 +535,9 @@ export class GoalEngine {
     const stopSession = () => {
       if (g.taskId && g.taskId !== fromTask) this.d.cancelTask(g.taskId);
     };
+    // The caller's reason as it wrote it, or the hub's own words, named for the person's screen.
+    const log = (kind: GoalEventKind, key: GoalLogKey) =>
+      this.d.goals.event(goalId, kind, reason ?? t(`goals.event.${key}`), by, reason ? {} : { say: { key } });
     switch (action) {
       case "active":
       case "approve":
@@ -538,13 +548,13 @@ export class GoalEngine {
         }
         const was = g.status;
         this.d.goals.update(goalId, { status: "active", held: null, misses: 0, nextAt: null, waiting: null, ...(was === "proposed" && by === "person" ? { approvedAt: now } : {}), doneAt: null });
-        this.d.goals.event(goalId, was === "proposed" ? "approved" : "resumed", reason ?? t(was === "proposed" ? "goals.event.approved" : "goals.event.resumed"), by);
+        log(was === "proposed" ? "approved" : "resumed", was === "proposed" ? "approved" : "resumed");
         break;
       }
       case "decline":
         if (g.status !== "proposed") return { ok: false, text: "Only a proposed goal is declined." };
         this.d.goals.update(goalId, { status: "dropped", doneAt: now });
-        this.d.goals.event(goalId, "declined", reason ?? t("goals.event.declined"), by);
+        log("declined", "declined");
         break;
       case "paused":
       case "pause":
@@ -552,18 +562,18 @@ export class GoalEngine {
         if (g.status !== "active") return { ok: false, text: `The goal is ${g.status}: only an active goal is paused.` };
         stopSession();
         this.d.goals.update(goalId, { status: "paused" });
-        this.d.goals.event(goalId, "paused", reason ?? t("goals.event.paused"), by);
+        log("paused", "paused");
         break;
       case "done":
         stopSession();
         this.d.goals.update(goalId, { status: "done", doneAt: now, progress: 100, nextAt: null, waiting: null });
-        this.d.goals.event(goalId, "done", reason ?? t("goals.event.done"), by);
+        log("done", "done");
         break;
       case "dropped":
       case "drop":
         stopSession();
         this.d.goals.update(goalId, { status: "dropped", doneAt: now, nextAt: null, waiting: null });
-        this.d.goals.event(goalId, "dropped", reason ?? t("goals.event.dropped"), by);
+        log("dropped", "dropped");
         break;
       default:
         return { ok: false, text: `Unknown status "${action}": active, paused, done or dropped.` };
@@ -586,7 +596,7 @@ export class GoalEngine {
       ...(i.horizon === "finite" || i.horizon === "ongoing" ? { horizon: i.horizon as GoalHorizon } : {}),
     };
     const out = this.d.goals.update(goalId, patch)!;
-    this.d.goals.event(goalId, "changed", t("goals.event.changedByPerson"), "person");
+    this.d.goals.event(goalId, "changed", t("goals.event.changedByPerson"), "person", { say: { key: "changedByPerson" } });
     this.soon();
     return out;
   }

@@ -346,6 +346,19 @@ describe("the goals engine", () => {
     expect(engine.sessionAgent(withFolders, { goalId: g.id }).folders).toEqual([{ name: "Site", path: "/tmp/site", access: "read" }]);
   });
 
+  it("names the hub's own log lines for the person's screen and keeps the agent's words as written", () => {
+    const c = { agentId: "scout", conversationId: "x", background: true };
+    const p = engine.propose(c, { title: "Clean up", outcome: "o", kind: "act" }).goal!;
+    engine.setStatus(p.id, "approve", "person");
+    engine.agentUpdate(c, p.id, { status: "paused", reason: "Waiting for the new release" });
+    const events = goals.events(p.id);
+    expect(events.find((e) => e.kind === "proposed")?.say).toEqual({ key: "proposed" });
+    expect(events.find((e) => e.kind === "approved")?.say).toEqual({ key: "approved" });
+    const paused = events.find((e) => e.kind === "paused")!;
+    expect(paused.say).toBeUndefined();
+    expect(paused.text).toBe("Waiting for the new release");
+  });
+
   it("answers the pane with autonomy, today, what runs and the goals", () => {
     engine.setAutonomy("scout", { mode: "goals", dailyUsd: 5 }, "user");
     engine.tick();

@@ -87,6 +87,22 @@ export interface GoalEvent {
   usd?: number;
   /** Who: "agent", "person", "hub". */
   by: "agent" | "person" | "hub";
+  /**
+   * The hub's own words (not the agent's), named: the interface shows `goals.logLine.<key>` of its own catalog in the
+   * person's language; `text` holds them in the hub's.
+   */
+  say?: GoalLogLine;
+}
+
+/** The hub's own log lines, as the interfaces' catalogs name them (`goals.logLine.<key>`). */
+export const GOAL_LOG_KEYS = [
+  "budgetStopped", "cancelled", "noReport", "pausedMisses", "reported", "changed", "changedByPerson", "approved", "resumed",
+  "declined", "paused", "done", "dropped", "asked", "taken", "proposed",
+] as const;
+export type GoalLogKey = (typeof GOAL_LOG_KEYS)[number];
+export interface GoalLogLine {
+  key: GoalLogKey;
+  params?: Record<string, string>;
 }
 
 /** How freely an agent picks its own work. */

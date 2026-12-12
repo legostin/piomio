@@ -270,6 +270,8 @@ const MIGRATIONS: string[] = [
     last_reflect_at text, extra text, updated_at text not null);
   alter table tasks add column goal_id text;
   create index tasks_goal on tasks(goal_id);`,
+  // A goal's log line in the hub's own words also names them (GoalEvent.say): each screen shows it in its own language.
+  `alter table goal_events add column say text;`,
 ];
 
 /**

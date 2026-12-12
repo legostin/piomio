@@ -2,8 +2,8 @@
 // agent's autonomy and what its own work spent today. Plain SQL over the replicated tables `goals`, `goal_events` and
 // `agent_autonomy`; every change is said on the bus as goals.updated, which the "Now" pane follows.
 
-import type { Autonomy, Goal, GoalEvent, GoalEventKind, GoalHorizon, GoalKind, GoalPriority, GoalStatus } from "@piomio/shared";
-import { DEFAULT_AUTONOMY, GOAL_STATUSES, newId, normalizeAutonomy, nowIso } from "@piomio/shared";
+import type { Autonomy, Goal, GoalEvent, GoalEventKind, GoalHorizon, GoalLogKey, GoalLogLine, GoalKind, GoalPriority, GoalStatus } from "@piomio/shared";
+import { DEFAULT_AUTONOMY, GOAL_LOG_KEYS, GOAL_STATUSES, newId, normalizeAutonomy, nowIso } from "@piomio/shared";
 import type { Db } from "../db.ts";
 import type { EventBus } from "../bus.ts";
 
@@ -194,7 +194,7 @@ export class GoalStore {
     return named.length === 1 ? named[0] : undefined;
   }
 
-  create(g: NewGoal, by: GoalEvent["by"], note?: string): Goal {
+  create(g: NewGoal, by: GoalEvent["by"], note?: string, say?: GoalLogLine): Goal {
     const id = newId("g_");
     const now = nowIso();
     const title = clip(g.title, GOAL_LIMITS.title) ?? "Goal";
@@ -205,7 +205,7 @@ export class GoalStore {
          values (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       )
       .run(id, g.agentId, title, outcome, clip(g.why, GOAL_LIMITS.why) ?? null, g.kind, g.horizon, g.status, g.origin, g.priority ?? 2, g.tainted ? 1 : 0, now, now, g.status === "active" ? now : null);
-    this.event(id, g.status === "proposed" ? "proposed" : "started", note ?? outcome, by, undefined, false);
+    this.event(id, g.status === "proposed" ? "proposed" : "started", note ?? outcome, by, say ? { say } : undefined, false);
     this.changed(g.agentId, id);
     return this.get(id)!;
   }
@@ -248,7 +248,7 @@ export class GoalStore {
 
   // ---------- the log ----------
 
-  event(goalId: string, kind: GoalEventKind, text: string, by: GoalEvent["by"], o: { taskId?: string; usd?: number } = {}, emit = true): GoalEvent {
+  event(goalId: string, kind: GoalEventKind, text: string, by: GoalEvent["by"], o: { taskId?: string; usd?: number; say?: GoalLogLine } = {}, emit = true): GoalEvent {
     const e: GoalEvent = {
       id: newId("ge_"),
       goalId,
@@ -258,8 +258,11 @@ export class GoalStore {
       by,
       ...(o.taskId ? { taskId: o.taskId } : {}),
       ...(typeof o.usd === "number" ? { usd: Math.round(o.usd * 1e4) / 1e4 } : {}),
+      ...(o.say ? { say: o.say } : {}),
     };
-    this.db.prepare("insert into goal_events(id, goal_id, at, kind, text, task_id, usd, by) values (?,?,?,?,?,?,?,?)").run(e.id, goalId, e.at, kind, e.text, e.taskId ?? null, e.usd ?? null, by);
+    this.db
+      .prepare("insert into goal_events(id, goal_id, at, kind, text, task_id, usd, by, say) values (?,?,?,?,?,?,?,?,?)")
+      .run(e.id, goalId, e.at, kind, e.text, e.taskId ?? null, e.usd ?? null, by, e.say ? JSON.stringify(e.say) : null);
     if (emit) {
       const g = this.get(goalId);
       if (g) this.changed(g.agentId, goalId);
@@ -278,6 +281,7 @@ export class GoalStore {
       text: r.text,
       by: r.by === "person" || r.by === "hub" ? r.by : "agent",
       ...(r.task_id ? { taskId: r.task_id } : {}),
+      ...(logLine(r.say) ? { say: logLine(r.say) } : {}),
       ...(typeof r.usd === "number" ? { usd: r.usd } : {}),
     }));
   }
@@ -366,6 +370,14 @@ export class GoalStore {
       .get(taskId) as { usd: number };
     return Math.round((r.usd ?? 0) * 1e4) / 1e4;
   }
+}
+
+function logLine(v: unknown): GoalLogLine | undefined {
+  if (typeof v !== "string") return undefined;
+  const o = safeJson(v);
+  if (!o || !(GOAL_LOG_KEYS as readonly string[]).includes(o.key as string)) return undefined;
+  const params = o.params && typeof o.params === "object" ? Object.fromEntries(Object.entries(o.params).filter(([, x]) => typeof x === "string")) : undefined;
+  return { key: o.key as GoalLogKey, ...(params && Object.keys(params).length ? { params: params as Record<string, string> } : {}) };
 }
 
 function safeJson(s: string): Record<string, unknown> | undefined {

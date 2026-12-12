@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { useStore } from "../../lib/store";
 import { errorText } from "../../lib/api";
 import { toast } from "../../state/toast";
-import { ensureGoal, goalAction, goalDetails, goalViews, openNow } from "../../state/goals";
+import { ensureGoal, goalAction, goalDetails, goalViews, nowAgent, openNow } from "../../state/goals";
 import { GoalKindIcon, GoalProgress, goalStatusText } from "../../components/goal-bits";
 import { Button } from "../../components/ui";
 import { t } from "../../i18n";
@@ -29,7 +29,7 @@ export function GoalCard({ goalId }: { goalId: string }) {
   };
   return (
     <div className="w-full max-w-md overflow-hidden rounded-xl border border-hairline bg-surface shadow-card">
-      <button type="button" onClick={() => openNow(goal.id)} className="flex w-full items-start gap-3 p-3.5 text-left transition-colors hover:bg-surface-2/60">
+      <button type="button" onClick={() => (nowAgent.set(goal.agentId), openNow(goal.id))} className="flex w-full items-start gap-3 p-3.5 text-left transition-colors hover:bg-surface-2/60">
         <GoalKindIcon kind={goal.kind} running={running} muted={closed} />
         <span className="min-w-0 flex-1">
           <span className="block text-[14.5px] leading-snug font-semibold [overflow-wrap:anywhere]">{goal.title}</span>
