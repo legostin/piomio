@@ -11,7 +11,7 @@
 import { arrivals, interrupts } from "../lib/attention";
 import { desktopApp } from "../lib/desktop";
 import { mobileMode } from "../lib/mobile";
-import { type DesktopNotify, desktopNotifyLink, desktopNotifyOf } from "../lib/notify-permission";
+import { askAndWait, type DesktopNotify, desktopNotifyLink, desktopNotifyOf } from "../lib/notify-permission";
 import { createStore } from "../lib/store";
 import { agents } from "./app";
 import { attention } from "./attention";
@@ -86,8 +86,15 @@ function tellDesktop(what?: "ask" | "settings"): void {
   if (link) location.href = link;
 }
 
+/** The system's question is on the screen: the person clicked "Turn on". macOS goes on saying "denied" until they say
+ * yes there, so the Inbox keeps its line away meanwhile. */
+export const desktopNotifyAsking = createStore<boolean>(false);
+
 /** "Turn on": the system's own question, on the person's click. */
-export const askDesktopToNotify = () => tellDesktop("ask");
+export function askDesktopToNotify(): void {
+  desktopNotifyAsking.set(true);
+  askAndWait(tellDesktop, () => desktopNotify.get(), () => desktopNotifyAsking.set(false));
+}
 /** The system's settings for the app's notifications: a no is changed only there. */
 export const openDesktopNotifySettings = () => tellDesktop("settings");
 
