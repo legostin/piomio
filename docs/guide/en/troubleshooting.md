@@ -133,6 +133,10 @@ When a new version doesn't start three times in a row, the server goes back to t
 
 Allow incoming connections to the phones' port in the computer's firewall: 8082 on a server (`ufw allow 8082/tcp`), 41782 in the desktop app. Or turn on [access from anywhere](anywhere.md), and the phone uses the link. See [The iPhone app](phone.md).
 
+### The chat on the phone doesn't update by itself
+
+Replies show only after you leave the chat and open it again. This happened when the phone reached the hub at the address of a replica that stands by (a server next to the computer that leads): before 0.4.9 a standby replica refused the chat's live connection. Update the hub on every computer to 0.4.9 or newer: the one that leads with **Update** in the sidebar, each replica with **Update** on its row. See [Updates](updates.md).
+
 ### "Phones cannot reach the hub"
 
 The phones' port is closed (`PIOMIO_DEVICES=0`) and access from anywhere is off. Turn one of them on.

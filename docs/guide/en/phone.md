@@ -33,7 +33,7 @@ If **Connect a phone** is greyed out, phones can't reach the hub right now: the 
 
 ## How the phone reaches the hub
 
-The QR code gives the phone every address the hub can be reached at, and the phone tries them all at once: it prefers the address that worked last time, then the earliest one in the list that answers. So it switches between home and away by itself.
+The QR code gives the phone every address the hub can be reached at, and the phone tries them all at once: first the address that worked last time, so it is online at once, then the earliest one in the list that answers. Once connected, it asks the addresses the hub lists above the one it is on (the leading replica's own before a standby replica's, the home network before the link) and moves to one that answers. So it switches between home and away by itself, and at home it talks to the computer directly.
 
 - **At home: the phones' own port.** The hub opens one HTTPS port for phones on your network, its port + 2: `41782` in the desktop app, `8082` on a server. Only this port opens to the network; the web UI and the security console stay where they were. If the phone can't connect at home, allow incoming connections to that port in the computer's firewall (`ufw allow 8082/tcp` on a server).
 - **Over Tailscale.** If the computer itself runs Tailscale, its Tailscale address is in the list too: a phone with Tailscale on reaches it from anywhere.
