@@ -8,6 +8,11 @@ export interface CoreSettings {
   defaultAgent: string;
   quietHours: { enabled: boolean; start: string; end: string };
   digestTimes: string[];
+  /**
+   * Agents whose news does not interrupt: what they notify goes to the digest. What waits for the person's answer
+   * (an approval, a question, a task that stopped for them) reaches them all the same.
+   */
+  quietAgents: string[];
   /** Max proactive "notify" deliveries per trigger per hour. */
   notifyRatePerHour: number;
   /** Extra egress hosts allowed for brains. */
@@ -126,6 +131,7 @@ export function defaultSettings(timezone: string, language: Locale = localeFromE
     defaultAgent: "assistant",
     quietHours: { enabled: true, start: "23:00", end: "08:00" },
     digestTimes: ["09:00", "19:00"],
+    quietAgents: [],
     notifyRatePerHour: 4,
     brainEgressAllow: [],
     egressPrivateAllow: [],

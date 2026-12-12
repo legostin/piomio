@@ -1,5 +1,6 @@
-// Group chats from the chat itself: any agent makes a group or changes one (its name, who takes part, who leads), puts
-// it in the archive or brings it back, or deletes it, when the person asks in their own words. The same as the group
+// Group chats from the chat itself: any agent makes a group or changes one (its name, who takes part, who leads), pins
+// it to the top of the list, puts it in the archive or brings it back, or deletes it, when the person asks in their
+// own words. The same as the group
 // form and the group's menu in the UI, which stay as the other way. A delete always waits for the person's yes on a card.
 import type { Conversation, GroupChat, ToolCallContext, ToolDescriptor, ToolResult } from "@piomio/shared";
 import { GROUP_MAX_MEMBERS, GROUP_MIN_MEMBERS } from "@piomio/shared";
@@ -17,6 +18,8 @@ export interface GroupToolDeps {
   /** Hub.archiveGroup / deleteGroup, as the agent; `fromTurn` when asked for in the group itself. */
   archive: (id: string, archived: boolean, opts: { fromTurn?: boolean }) => GroupChat;
   remove: (id: string, opts: { fromTurn?: boolean }) => void;
+  /** Hub.pinGroup, as the agent. */
+  pin: (id: string, pinned: boolean) => GroupChat;
   approvals: ApprovalService;
   /** How long a tool waits for the person's answer on its card. */
   approvalWaitMs: () => number;
@@ -155,6 +158,31 @@ export function registerGroupTools(d: GroupToolDeps): void {
       const archived = i.archived !== false;
       d.archive(g.id, archived, { fromTurn: g.id === ctx.conversationId });
       return text(archived ? `“${g.title}” (${g.id}) is in the archive; nobody writes there until it comes back.` : `“${g.title}” (${g.id}) is back in the Groups list.`);
+    },
+  );
+
+  reg(
+    {
+      name: "group_pin",
+      description:
+        "Pin a group chat to the top of the user's Groups list when they ask (pinned: true), or unpin it (pinned: false). Pinned groups stay in the order they were pinned, " +
+        "whatever is written elsewhere, so the same shortcut keeps opening them. Without `group` it is the group this chat is.",
+      effect: "local-write",
+      inputSchema: {
+        type: "object",
+        properties: {
+          group: { type: "string", description: "The group's id or name (default: this chat)" },
+          pinned: { type: "boolean" },
+        },
+        required: ["pinned"],
+      },
+    },
+    (i, ctx) => {
+      const g = which(i.group, ctx);
+      if (typeof g === "string") return text(g, true);
+      const pinned = i.pinned !== false;
+      d.pin(g.id, pinned);
+      return text(pinned ? `“${g.title}” (${g.id}) is pinned to the top of the Groups list.` : `“${g.title}” (${g.id}) is no longer pinned.`);
     },
   );
 

@@ -5,17 +5,19 @@
 // answers its kind. An answer takes the item away at once; if it did not go through, the person is told and the hub's
 // list comes back.
 
-import type { AttentionItem, AttentionView } from "@piomio/shared";
+import type { AttentionItem, AttentionLater, AttentionView } from "@piomio/shared";
 import { api, errorText } from "../lib/api";
-import { canPutAway, noticeOf } from "../lib/attention";
+import { canPutAway, noticeOf, putAwayRoute, waitingCount } from "../lib/attention";
 import { createStore, useStore } from "../lib/store";
 import { t } from "../i18n";
 import { toast } from "./toast";
 
 /** The items, the oldest first; null until the hub's list is in. */
 export const attention = createStore<AttentionItem[] | null>(null);
-/** How many wait: the hub's count until the list is in, then the list's own. */
+/** How many wait: the hub's count until the list is in, then the list's own (what the person answers: lib/attention.ts). */
 export const waiting = createStore(0);
+/** What was put off with "Later" and until when, on every device (the hub keeps it). */
+export const later = createStore<NonNullable<AttentionView["later"]>>([]);
 
 /** How long an item answered here stays hidden while the hub still lists it (it may not have taken the answer yet). */
 const GRACE_MS = 5000;
@@ -28,13 +30,14 @@ let recheck: ReturnType<typeof setTimeout> | undefined;
 
 attention.subscribe(() => {
   const list = attention.get();
-  if (list) waiting.set(list.length);
+  if (list) waiting.set(waitingCount(list));
 });
 
 const enc = encodeURIComponent;
 
 export const useAttention = (): AttentionItem[] | null => useStore(attention);
 export const useWaiting = (): number => useStore(waiting);
+export const useLater = (): NonNullable<AttentionView["later"]> => useStore(later);
 
 export function attentionCount(): number {
   return waiting.get();
@@ -73,7 +76,11 @@ export async function refreshAttention(): Promise<void> {
   const mine = ++latest;
   try {
     const view = await api.get<AttentionView>("/api/attention");
-    if (mine === latest && Array.isArray(view?.items)) apply(view.items);
+    if (mine === latest && Array.isArray(view?.items)) {
+      apply(view.items);
+      // An older hub has no "Later".
+      later.set(Array.isArray(view.later) ? view.later : []);
+    }
   } catch {
     /* what is shown stays: the next change or reconnect asks again */
   }
@@ -87,6 +94,7 @@ export function clearAttention(): void {
   answered.clear();
   drafts.clear();
   attention.set(null);
+  later.set([]);
   waiting.set(0);
 }
 
@@ -166,9 +174,39 @@ export function answerReply(item: AttentionItem, text: string): Promise<boolean>
  * it off the list, this does; the buttons in the chat still work.
  */
 export function putAway(item: AttentionItem): Promise<boolean> {
-  if (!canPutAway(item)) return Promise.resolve(false);
-  const notice = noticeOf(item);
-  return answer(item, () => (notice ? api.post("/api/inbox/done", { ids: [notice] }) : api.post(`/api/messages/${enc(item.messageId!)}/dismiss`, {})));
+  const route = canPutAway(item) ? putAwayRoute(item) : undefined;
+  if (!route) return Promise.resolve(false);
+  return answer(item, () => api.post(route.path, route.body));
+}
+
+/**
+ * "Later": the item leaves the list and the counts on every device for an hour (or until the morning), then comes
+ * back by itself. What it waits for goes on meanwhile.
+ */
+export function putOff(item: AttentionItem, until: AttentionLater = "hour"): Promise<boolean> {
+  return answer(item, async () => {
+    await api.post(`/api/attention/${enc(item.id)}/later`, { until });
+    void refreshAttention();
+  });
+}
+
+/** Everything that was put off waits again, now. */
+export async function bringBack(): Promise<void> {
+  // One put off a moment ago is not held back as "answered here".
+  for (const x of later.get()) answered.delete(x.item.id);
+  try {
+    await api.del("/api/attention/later");
+  } catch (e) {
+    toast(errorText(e), "error");
+  }
+  await refreshAttention();
+}
+
+/** An action auto mode stopped: allowed, once (the same yes as on its line in the chat). */
+export function allowStopped(item: AttentionItem): Promise<boolean> {
+  const id = item.stop?.id;
+  if (!id) return Promise.resolve(false);
+  return answer(item, () => api.post(`/api/approvals/${enc(id)}`, { decision: "approve" }));
 }
 
 /** A workflow's gate: passed. */

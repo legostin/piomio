@@ -6,7 +6,7 @@ import type { ReactNode } from "react";
 import { useI18n, type MessageKey } from "../i18n";
 import { OwlMark } from "../components/icons";
 import { DemoChip, DocsLink, SeeAlso, type DocSlug } from "../components/DemoChip";
-import { BrainsDiagram, Face, WindowDiagram } from "../components/Diagrams";
+import { AttentionDiagram, BrainsDiagram, Face, WindowDiagram } from "../components/Diagrams";
 import { Heading, Section } from "../components/Section";
 import type { ChapterId } from "../demo/protocol";
 import { LOGOS } from "../logos";
@@ -226,6 +226,34 @@ export function Window() {
             <DocsLink slug="chat" />
           </div>
         </div>
+      </div>
+    </Section>
+  );
+}
+
+/** How a request reaches the person: answered where they are, put off, or kept quiet. */
+export function Attention() {
+  const { t } = useI18n();
+  return (
+    <Section id="attention" tone="canvas">
+      <Heading eyebrow={t("attention.eyebrow")} title={t("attention.title")} lead={t("attention.lead")} />
+      <div className="mt-10 grid items-start gap-8 lg:grid-cols-12 lg:gap-12">
+        <div className="reveal lg:col-span-7">
+          <div className="mx-auto w-full max-w-[680px] lg:ml-0">
+            <AttentionDiagram />
+          </div>
+          <div className="mt-4 flex">
+            <DocsLink slug="tasks" />
+          </div>
+        </div>
+        <ul className="flex flex-col gap-6 lg:col-span-5">
+          {(["p1", "p2", "p3", "p4"] as const).map((p) => (
+            <li key={p} className="reveal">
+              <h3 className="text-[16.5px] leading-tight font-semibold tracking-[-0.015em]">{t(`attention.${p}.title`)}</h3>
+              <p className="mt-2 text-[15px] leading-relaxed text-fg-2 text-pretty">{t(`attention.${p}.text`)}</p>
+            </li>
+          ))}
+        </ul>
       </div>
     </Section>
   );

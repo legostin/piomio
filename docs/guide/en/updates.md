@@ -27,7 +27,7 @@ If branch protection prevents Actions from writing the version commit to main, p
 
 The app looks for a new release a minute after it starts and then every hour; the hub also looks when you open Piomio or come back to it (at most every ten minutes), so **Update** shows soon after a release. It downloads a new one in the background, but installs nothing until you say so. There are three ways to say so:
 
-- **In the sidebar.** At its bottom, under the list of computers, **Update Piomio to …** appears. Press it. (Other computers' updates are on their rows under **Machines**.)
+- **In the sidebar.** At its bottom, under the list of computers, **Update Piomio to …** appears. Press it. (Other computers' updates are on their rows under **Computers**.)
 - **In the chat.** When a new version is out, the assistant tells you and offers buttons to update now or not now. It brings up each version once, and no more than once a day. You can also just write "update Piomio".
 - **In the icon's menu.** While a release downloads, the update item shows how much is done (**Downloading update … 20%**); once it's downloaded, the item says **Install update …**. **Check for updates** looks right away.
 
@@ -37,7 +37,7 @@ If the update can't be done, the app stays on the version it had and the hub kee
 
 ## A server installed with install.sh
 
-A hub installed with `install.sh` checks GitHub's latest release every hour, and when you open its page or come back to it (at most every ten minutes). When there's a newer one, the server's row under **Machines** in the sidebar shows **Update**, and the assistant offers it in the chat (each version once, at most once a day). You can also say "update the server".
+A hub installed with `install.sh` checks GitHub's latest release every hour, and when you open its page or come back to it (at most every ten minutes). When there's a newer one, the server's row under **Computers** in the sidebar shows **Update**, and the assistant offers it in the chat (each version once, at most once a day). You can also say "update the server".
 
 What happens when you agree:
 
@@ -64,15 +64,15 @@ Want your own copy before an update? `piomio backup` (after `sudo -iu piomio`) c
 
 ## Your other computers
 
-A computer joined with `install.sh` and an invite link, or one where you run `piomio-node.mjs` yourself, gets new versions from your hub, not from GitHub. When it runs an older version than the hub, its row under **Machines** shows **Update**. Or ask in the chat, for example "update the computer vps".
+A computer joined with `install.sh` and an invite link, or one where you run `piomio-node.mjs` yourself, gets new versions from your hub, not from GitHub. When it runs an older version than the hub, its row under **Computers** shows **Update**. Or ask in the chat, for example "update the computer vps".
 
 The hub sends its own build of the daemon. The computer checks it, keeps the old file next to it, and restarts in a few seconds. It has to be online. So when you update, update the hub first, then your computers.
 
 A `piomio-node.mjs` from before this feature doesn't report its version, so the hub can't offer it an update. Download it again once from your hub.
 
-A Mac or PC joined through the desktop app (**Connect to my Piomio**) doesn't get **Update** on its row: the app updates it, from its own icon menu, as above. More in [Machines and other computers](machines.md).
+A Mac or PC joined through the desktop app (**Connect to my Piomio**) doesn't get **Update** on its row: the app updates it, from its own icon menu, as above. More in [Your computers](machines.md).
 
-A replica of your hub (the hub on several computers) that runs an older version than the replica that leads shows **Update** on its row too, and the assistant offers it in the chat once. The leader only asks: the replica downloads that release from GitHub itself, checks its signature and updates as above (a server with the way back, the desktop app with its own update). One on Piomio 0.2.42 or older has to be updated once on its computer first. A replica only follows the leader's version: when a newer release is out, update the replica that leads first, and the others then get that version from it. More in [Machines and other computers](machines.md#updates).
+A replica of your hub (the hub on several computers) that runs an older version than the replica that leads shows **Update** on its row too, and the assistant offers it in the chat once. The leader only asks: the replica downloads that release from GitHub itself, checks its signature and updates as above (a server with the way back, the desktop app with its own update). One on Piomio 0.2.42 or older has to be updated once on its computer first. A replica only follows the leader's version: when a newer release is out, update the replica that leads first, and the others then get that version from it. More in [Your computers](machines.md#updates).
 
 ## From source
 

@@ -23,7 +23,7 @@ vi.mock("./LiveStep", () => ({ useWork: () => undefined, stepText: () => "" }));
 vi.mock("../../components/markdown", () => ({ Markdown: () => null }));
 vi.mock("./ChatView", () => ({ ChatView: ({ top }: any) => top }));
 vi.mock("../../components/Layout", () => ({ TopBar: ({ children }: any) => children }));
-vi.mock("wouter", () => ({ Link: ({ children }: any) => createElement("a", {}, children) }));
+vi.mock("wouter", () => ({ Link: ({ children }: any) => createElement("a", {}, children), useLocation: () => ["/tasks/t", () => {}] }));
 
 const render = (patch: Partial<Task>) => {
   tasks.set([{ id: "t", title: "Report", agentId: "legost", status: "queued", ...patch } as Task]);

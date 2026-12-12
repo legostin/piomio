@@ -43,6 +43,7 @@ export class Team {
   private store: Store;
   private agents: { list(): Array<{ id: string }> };
   private pinned: () => string[];
+  private groupPinned: () => string[];
   private bus: EventBus;
   private isRunning: (conversationId: string) => boolean;
   private floor: (conversationId: string) => string[];
@@ -62,6 +63,8 @@ export class Team {
     floor?: (conversationId: string) => string[];
     /** The group chat is in the archive (groups-state.ts). */
     archived?: (conversationId: string) => boolean;
+    /** Group chats pinned to the top of the Groups list, in order (groups-state.ts). */
+    groupPinned?: () => string[];
   }) {
     this.store = d.store;
     this.agents = d.agents;
@@ -70,6 +73,7 @@ export class Team {
     this.isRunning = d.isRunning;
     this.floor = d.floor ?? (() => []);
     this.archived = d.archived ?? (() => false);
+    this.groupPinned = d.groupPinned ?? (() => []);
     d.bus.on("message.created", (m: Message) => this.changed(m.conversationId));
     d.bus.on("message.updated", (m: Message) => {
       if (m.status !== "streaming") this.changed(m.conversationId);
@@ -144,6 +148,7 @@ export class Team {
 
   groupOf(conv: Conversation): GroupChat {
     const running = this.isRunning(conv.id);
+    const pin = this.groupPinned().indexOf(conv.id);
     return {
       conversationId: conv.id,
       title: conv.title,
@@ -154,6 +159,7 @@ export class Team {
       speaking: running ? this.floor(conv.id) : [],
       unread: this.store.unreadCount(conv.id),
       ...(this.archived(conv.id) ? { archived: true } : {}),
+      ...(pin >= 0 ? { pinned: pin } : {}),
     };
   }
 

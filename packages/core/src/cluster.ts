@@ -52,6 +52,8 @@ export const MAIN_TABLES: ReplTable[] = [
   { name: "notifications", pk: ["id"] },
   // What waited for the person and how it ended (attention-log.ts): the leader writes it, any replica may show it.
   { name: "attention_log", pk: ["id"] },
+  // What the person put off with "Later": the same on whichever replica leads.
+  { name: "attention_later", pk: ["item"] },
   { name: "plugins", pk: ["id"] },
   { name: "plugin_kv", pk: ["plugin_id", "key"] },
   { name: "machines", pk: ["id"] },

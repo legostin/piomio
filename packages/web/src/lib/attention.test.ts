@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AttentionItem } from "@piomio/shared";
-import { arrivals, decisionOptions, dockView, hitHref, messageInSearch, nextWaitingPath, noticeOf, searchWithoutMessage, snippetParts, titleWithCount, waitingByRow } from "./attention";
+import { arrivals, canPutAway, decisionOptions, dockView, hitHref, interrupts, laterLine, messageInSearch, nextWaitingPath, noticeOf, pastKeys, putAwayRoute, searchWithoutMessage, snippetParts, titleWithCount, waitingByRow, waitingCount } from "./attention";
 
 const item = (id: string, over: Partial<AttentionItem> = {}): AttentionItem => ({
   id,
@@ -197,5 +197,55 @@ describe("an Earlier row", () => {
       expect((en as Record<string, string>)[k], k).toBeTruthy();
       expect((ru as Record<string, string>)[k], k).toBeTruthy();
     }
+  });
+});
+
+describe("quiet rows", () => {
+  const stop = item("stop:ap_1", { kind: "stop", quiet: true, stop: { id: "ap_1", rule: "money", reason: "It would spend money" } });
+  const stall = item("stall:t_1", { kind: "stall", quiet: true, taskId: "t_1", path: "/tasks/t_1" });
+  const ask = item("q");
+
+  it("never come up by themselves: no floating card, no system notification", () => {
+    expect(interrupts(stop)).toBe(false);
+    expect(interrupts(stall)).toBe(false);
+    expect(interrupts(ask)).toBe(true);
+    expect(interrupts(item("d", { kind: "decision" }))).toBe(false);
+    expect(dockView([stop, stall, ask], { hidden: none, onScreen: none }).list).toEqual([ask]);
+    expect(arrivals(new Set(), [stop, stall, ask]).filter(interrupts)).toEqual([ask]);
+  });
+
+  it("count only when the person can act: a stopped action does, a wait for a brain does not", () => {
+    expect(waitingCount([stop, stall, ask])).toBe(2);
+    expect(waitingCount([stall])).toBe(0);
+    const rows = waitingByRow([stop, stall, ask, { ...stall, id: "stall:t_2", agentId: "otto" }], none);
+    expect(rows.agents.get("marta")).toBe(2);
+    expect(rows.agents.has("otto")).toBe(false);
+  });
+
+  it("are not where “next waiting” leads when nothing there is answered", () => {
+    expect(nextWaitingPath([stall], "/")).toBeUndefined();
+    expect(nextWaitingPath([stall, ask], "/")).toBe("/chat/c_q");
+    expect(nextWaitingPath([stop], "/")).toBe("/chat/c_stop:ap_1");
+  });
+
+  it("are put away with Done, each kind by its own route", () => {
+    expect(canPutAway(stop)).toBe(true);
+    expect(canPutAway(stall)).toBe(true);
+    expect(canPutAway(item("a", { kind: "approval" }))).toBe(false);
+    expect(putAwayRoute(stop)).toEqual({ path: "/api/attention/stop%3Aap_1/done", body: {} });
+    expect(putAwayRoute(item("notice:n_1", { kind: "notice" }))).toEqual({ path: "/api/inbox/done", body: { ids: ["n_1"] } });
+    expect(putAwayRoute(item("question:m_1", { messageId: "m_1" }))).toEqual({ path: "/api/messages/m_1/dismiss", body: {} });
+    expect(putAwayRoute(item("a", { kind: "approval" }))).toBeUndefined();
+  });
+
+  it("have their words in “Earlier”", () => {
+    expect(pastKeys({ kind: "stop", outcome: "allowed", via: "web" })).toEqual({ kind: "inbox.earlier.kind.stop", outcome: "inbox.earlier.outcome.allowed", via: "inbox.earlier.via.web" });
+  });
+});
+
+describe("put off with “Later”", () => {
+  it("says how many were put off and when the first is back", () => {
+    expect(laterLine([])).toBeUndefined();
+    expect(laterLine([{ until: "2026-12-13T08:00:00.000Z" }, { until: "2026-12-12T19:30:00.000Z" }])).toEqual({ n: 2, next: "2026-12-12T19:30:00.000Z" });
   });
 });

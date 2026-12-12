@@ -12,6 +12,7 @@ Just say it: "turn on quiet hours from 22:00", "my time zone is Europe/Berlin", 
 
 - the time zone, the hub language and the default agent;
 - quiet hours, digest times and notifications per hour;
+- which agents keep their news for the digest ("keep Leo's news for the digest");
 - parallel sessions per brain;
 - whether the default agent's replies to what you type in the web UI also go to Telegram;
 - auto mode, or asking you every time (turning auto mode on shows you a card first, see [Approvals and auto mode](approvals.md));
@@ -28,7 +29,7 @@ It also connects plugins and services, changes their settings and makes agents. 
 |---|---|
 | **Assistant** | **Agents**, **Skills & commands**, **Triggers** ([below](#triggers)), and pages plugins add ([Agents and the team](agents.md)) |
 | **Activity** | **Tasks**, **Inbox** ([Tasks, schedules and the Inbox](tasks.md)), **Spend** ([What each conversation and task spends](spend.md)) |
-| **Connections** | **Plugins** ([Plugins and integrations](plugins.md)), **Brains** ([Brains and sign-in](brains.md)), **Machines** ([Machines and other computers](machines.md)), **Devices** ([The iPhone app](phone.md)), **MCP servers** |
+| **Connections** | **Plugins** ([Plugins and integrations](plugins.md)), **Brains** ([Brains and sign-in](brains.md)), **Computers** ([Your computers](machines.md)), **Devices** ([The iPhone app](phone.md)), **MCP servers** |
 | **General** | **General** (below), **Security console** ([Security model](security.md)), **Sign out** |
 
 ## General
@@ -154,7 +155,7 @@ On a hub that had the Triggers plugin, what its settings card said is carried ov
 | `PIOMIO_ALLOWED_HOSTS` | none | more host names the hub answers to, comma-separated |
 | `PIOMIO_TRUST_PROXY` | off | `1` trusts `X-Forwarded-*` from a reverse proxy |
 
-### Phones, access from anywhere and other machines
+### Phones, access from anywhere and other computers
 
 | Variable | Default | What it does |
 |---|---|---|
@@ -165,8 +166,8 @@ On a hub that had the Triggers plugin, what its settings card said is carried ov
 | `PIOMIO_PUSH_RELAY` | `https://relay.piomio.io` | the push relay that wakes paired phones (it hears only that there is something new); `off` sends no pushes |
 | `PIOMIO_TAILNET_HOSTNAME` | `piomio` | the node's name in your tailnet, the link's first label |
 | `PIOMIO_TAILNET_BIN` | the node that comes with the app | the Tailscale node program for access from anywhere |
-| `PIOMIO_REPLICA_NAME` | the host name | this machine's name among the hub's replicas |
-| `PIOMIO_NODE_URLS` | this machine's address | where machines reach this hub, comma-separated |
+| `PIOMIO_REPLICA_NAME` | the host name | this computer's name among the hub's replicas |
+| `PIOMIO_NODE_URLS` | this computer's address | where computers reach this hub, comma-separated |
 
 ### Data, language and time
 

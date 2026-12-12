@@ -4,13 +4,13 @@
 
 `piomio-node` is a small daemon that connects your computer (a laptop, a workstation, a home server) to an Piomio hub. Once it is connected, the hub's agents can:
 
-- run **brains on this machine's subscriptions**: the Claude Code and Codex you are already signed in to here (`claude-code@<machine>`, `codex@<machine>`);
+- run **brains on this computer's subscriptions**: the Claude Code and Codex you are already signed in to here (`claude-code@<computer>`, `codex@<computer>`);
 - **read, write and list files** in the folders you allow (`machine_read_file`, `machine_write_file`, `machine_list_dir`);
 - **run commands** (`machine_exec`), but only if you explicitly turn that on.
 
-What is allowed is decided by the **machine's owner** in the local file `~/.piomio-node/policy.json`, not by the hub. The daemon checks every request itself.
+What is allowed is decided by the **computer's owner** in the local file `~/.piomio-node/policy.json`, not by the hub. The daemon checks every request itself.
 
-The daemon runs on Windows, macOS and Linux. It connects to the hub over an outgoing WebSocket, so you don't need to open any ports on this machine.
+The daemon runs on Windows, macOS and Linux. It connects to the hub over an outgoing WebSocket, so you don't need to open any ports on this computer.
 
 ## Installation
 
@@ -39,7 +39,7 @@ npm install -g ./packages/node
 piomio-node help
 ```
 
-Brains run through the CLIs installed on this machine. Install the ones you need and sign in to them the usual way:
+Brains run through the CLIs installed on this computer. Install the ones you need and sign in to them the usual way:
 
 - Claude Code: `claude` (sign in with your Claude subscription: `claude`, then `/login`);
 - Codex: `npm i -g @openai/codex`, then `codex login`.
@@ -52,8 +52,8 @@ The CLI and its log speak English or Russian. The language comes from `PIOMIO_LA
 
 ## Pairing
 
-1. In the hub's web UI, go to the **Machines** page, connect a new machine and copy the one-time code (valid for 10 minutes). You can also get one on the hub's command line: `node packages/core/src/cli.ts pairing-code`, or `piomio pairing-code laptop` on a server install.
-2. On this machine:
+1. In the hub's web UI, go to the **Computers** page, connect a new computer and copy the one-time code (valid for 10 minutes). You can also get one on the hub's command line: `node packages/core/src/cli.ts pairing-code`, or `piomio pairing-code laptop` on a server install.
+2. On this computer:
 
 ```sh
 piomio-node pair https://bot.example.com AB12CD34 --name laptop
@@ -63,14 +63,14 @@ The daemon creates an Ed25519 key, sends **only the public key** to the hub and 
 
 | File | Contents |
 | --- | --- |
-| `~/.piomio-node/config.json` | hub address, machine id and name |
+| `~/.piomio-node/config.json` | hub address, computer id and name |
 | `~/.piomio-node/key.json` | the private key (mode 0600; never share it) |
 | `~/.piomio-node/policy.json` | the local policy (created with safe defaults) |
 | `~/.piomio-node/brains/` | brain session bookkeeping |
 
 You can move the folder with the `PIOMIO_NODE_HOME` variable.
 
-On every connection the hub sends a random string and the daemon signs it with the key; that is how the hub recognizes the machine. You can revoke the machine in the web UI with one click: the daemon gets a refusal (close code 4401), says so in the log and exits with code 1. To connect the machine again, repeat `pair` with a new code.
+On every connection the hub sends a random string and the daemon signs it with the key; that is how the hub recognizes the computer. You can revoke the computer in the web UI with one click: the daemon gets a refusal (close code 4401), says so in the log and exits with code 1. To connect the computer again, repeat `pair` with a new code.
 
 ## Running
 
@@ -109,7 +109,7 @@ ExecStart=/usr/bin/node %h/piomio/packages/node/src/cli.ts run
 Environment=PATH=%h/.local/bin:%h/.npm-global/bin:/usr/local/bin:/usr/bin:/bin
 Restart=always
 RestartSec=10
-# Exit code 1: the machine was revoked, is not paired, or policy.json is broken. Don't restart blindly.
+# Exit code 1: the computer was revoked, is not paired, or policy.json is broken. Don't restart blindly.
 RestartPreventExitStatus=1
 
 [Install]
@@ -157,7 +157,7 @@ If Node is installed through nvm, use the full path to `node` (`which node`).
 ```sh
 launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.piomio.node.plist
 launchctl kickstart -k gui/$(id -u)/dev.piomio.node    # restart
-launchctl bootout gui/$(id -u)/dev.piomio.node         # stop (for example, after the machine was revoked)
+launchctl bootout gui/$(id -u)/dev.piomio.node         # stop (for example, after the computer was revoked)
 ```
 
 On Intel Macs, `node` usually lives in `/usr/local/bin/node`.
@@ -180,18 +180,18 @@ Start-ScheduledTask -TaskName "piomio-node"
 
 The log goes to `%USERPROFILE%\.piomio-node\node.log`. The task starts when you sign in; to run it without a console window and before sign-in, choose "Run whether user is logged on or not" in the task's properties. To remove it: `Unregister-ScheduledTask -TaskName piomio-node`.
 
-## Machines on different networks: Tailscale
+## Computers on different networks: Tailscale
 
-If the hub and this machine are on different networks, the simplest fix is the hub's **access from anywhere** (Settings → Integrations in the hub): the hub gets a permanent link, `https://piomio.<tailnet>.ts.net`, and the Machines page puts it into the pairing command. Pair with that link and nothing else is needed on this machine.
+If the hub and this computer are on different networks, the simplest fix is the hub's **access from anywhere** (Settings → Integrations in the hub): the hub gets a permanent link, `https://piomio.<tailnet>.ts.net`, and the Computers page puts it into the pairing command. Pair with that link and nothing else is needed on this computer.
 
-Or join both machines to [Tailscale](https://tailscale.com) yourself:
+Or join both computers to [Tailscale](https://tailscale.com) yourself:
 
-1. Install Tailscale on the hub machine and on this one, and sign both in to the same tailnet (`tailscale up`).
+1. Install Tailscale on the hub computer and on this one, and sign both in to the same tailnet (`tailscale up`).
 2. On the hub, make it listen on its tailnet address and know its name, for example
    `PIOMIO_HOST=0.0.0.0`, `PIOMIO_PUBLIC_URL=http://hub.tailnet-name.ts.net:8080`,
    `PIOMIO_ALLOWED_HOSTS=hub.tailnet-name.ts.net` (on a non-local address the hub needs a password to be set).
-   Even easier: run `tailscale serve --bg 8080` on the hub machine to get `https://hub.tailnet-name.ts.net` with TLS.
-3. Pair the machine using its tailnet address: `piomio-node pair https://hub.tailnet-name.ts.net <code>`.
+   Even easier: run `tailscale serve --bg 8080` on the hub computer to get `https://hub.tailnet-name.ts.net` with TLS.
+3. Pair the computer using its tailnet address: `piomio-node pair https://hub.tailnet-name.ts.net <code>`.
 
 Nothing is exposed to the internet this way. The daemon also uses the same address to connect Piomio's tools to the brains (MCP), so there is nothing else to configure.
 
@@ -225,7 +225,7 @@ Defaults:
 | `exec.allowCommands` | Patterns of allowed commands (`*` is any run of characters, `?` a single one), for example `["git status", "git log*", "npm test*"]`. An empty list allows any command. When the list is set, commands may not contain `; & | $ < > ^`, `` ` ``, `%VAR%` or line breaks, so nothing can be "glued" onto an allowed command. |
 | `exec.shell` | Shell for commands (default `/bin/sh`, `cmd.exe` on Windows), for example `"powershell.exe"`. |
 | `exec.maxTimeoutMs` | Time limit for a single command (default 30 minutes). On timeout the whole process tree is killed; output is capped at 1 MB. |
-| `brains.claude-code.enabled` / `brains.codex.enabled` | Which of this machine's brains may be used. |
+| `brains.claude-code.enabled` / `brains.codex.enabled` | Which of this computer's brains may be used. |
 | `brains.claude-code.allowedTools` | Built-in Claude Code tools allowed without asking (everything else is denied). **`Bash` is not included by default.** You can narrow them with Claude Code rules, for example `"Read(//home/me/piomio-workspace/**)"`. |
 | `brains.codex.sandbox` | Codex sandbox: `read-only`, `workspace-write` (default: writes only to the session's working folder) or `danger-full-access`. |
 | `brains.*.command` | Optional: a custom command or the full path to the CLI if it is not in `PATH`. |
@@ -236,13 +236,13 @@ Things to understand:
 - **Commands (`exec`) mean full shell access** with your user's rights. The folder restriction only applies to the working directory, not to what the command does. Turn `exec` on deliberately and, where possible, with an `allowCommands` list. By default the hub asks for approval on every `machine_exec` and `machine_write_file`.
 - **Brains run with your user's rights** and your subscriptions. What they may do is set by `allowedTools` (Claude Code) and `sandbox` (Codex). Environment variables from the hub are not passed on (except `TZ`, `LANG`, `LANGUAGE` and `LC_*`), and the hub's internal paths are ignored.
 - **The `~/.piomio-node` folder is off limits** to the hub's file and command tools, even if it falls inside `allowedDirs`: the hub cannot read the key or rewrite the policy.
-- Only the machine's owner edits the policy. The hub never sees all of it; it only receives the list of allowed folders and installed brains.
+- Only the computer's owner edits the policy. The hub never sees all of it; it only receives the list of allowed folders and installed brains.
 
 ## Troubleshooting
 
-- **The machine is not paired**: run `piomio-node pair <hub-url> <code>`.
+- **The computer is not paired**: run `piomio-node pair <hub-url> <code>`.
 - **The hub rejected pairing because the code is wrong or expired**: codes are single-use and live for 10 minutes; get a new one.
-- **Could not reach the hub, connection refused**: the hub is not running, or it listens only on `127.0.0.1` or on another port. Open the address in a browser on this machine to check.
+- **Could not reach the hub, connection refused**: the hub is not running, or it listens only on `127.0.0.1` or on another port. Open the address in a browser on this computer to check.
 - **The hub does not accept the address**: add the host name to `PIOMIO_ALLOWED_HOSTS` on the hub.
-- **The hub rejected the connection (unauthorized)**: the machine was revoked or its key was replaced; pair it again.
+- **The hub rejected the connection (unauthorized)**: the computer was revoked or its key was replaced; pair it again.
 - **A brain is missing from the hub's list**: `piomio-node status` shows whether the CLI was found and whether you are signed in; check the service's `PATH`.

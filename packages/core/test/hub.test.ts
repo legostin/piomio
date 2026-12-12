@@ -613,7 +613,12 @@ describe("hub (integration)", () => {
     await until(() => hub.store.getTask(task.id)?.status === "failed", "the task to fail");
     // The failure path is synchronous after the status change; give any stray notification a moment to land.
     await new Promise((r) => setTimeout(r, 300));
-    expect(hub.notifier.list(100).filter((x) => x.taskId === task.id)).toEqual([]);
+    // Quiet: one silent row for the Inbox (what failed and why), and nothing that reaches the person by itself.
+    const rows = hub.notifier.list(100).filter((x) => x.taskId === task.id);
+    expect(rows).toMatchObject([{ level: "silent", kind: "alert", title: "Didn't work out: “Quiet check”", triggerId: "t_check_failing" }]);
+    expect(rows[0].conversationId).toBeUndefined();
+    const dialog = hub.store.listMessages(hub.store.agentConversation("assistant").id, { limit: 100 });
+    expect(dialog.some((m) => m.parts.some((p) => p.type === "notification" && p.notificationId === rows[0].id))).toBe(false);
   });
 
   it("serves tools to brains over MCP with per-session tokens", async () => {

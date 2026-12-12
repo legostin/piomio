@@ -30,7 +30,7 @@ Much of what agents can do comes from plugins: the browser, memory, reminders an
 
 ### Your other computers
 
-More computers can join your hub: a laptop, a work PC or a server. Agents can then work with files there and think with that computer's own Claude Code, Codex or Kimi Code. Each computer decides for itself what agents may do on it. See [Machines and other computers](machines.md).
+More computers can join your hub: a laptop, a work PC or a server. Agents can then work with files there and think with that computer's own Claude Code, Codex or Kimi Code. Each computer decides for itself what agents may do on it. See [Your computers](machines.md).
 
 ### The apps you talk through
 
@@ -72,7 +72,7 @@ Already use Claude Code, Codex or Kimi Code? It can install Piomio for you: see 
 
 - [Brains and sign-in](brains.md): Claude Code, Codex and Kimi Code, limits and backups.
 - [What each conversation and task spends](spend.md): dollars at API prices, models, effort and context, in the chat and in Settings.
-- [Machines and other computers](machines.md): joining computers and servers, and what agents may do there.
+- [Your computers](machines.md): joining computers and servers, and what agents may do there.
 - [The iPhone app](phone.md): pairing your phone and approving on it.
 - [Telegram](telegram.md): your own bot for chats, notifications and approvals.
 - [Your Telegram account](telegram-account.md): agents read the chats you open to them, read only by default.
@@ -98,7 +98,7 @@ Already use Claude Code, Codex or Kimi Code? It can install Piomio for you: see 
 | Brain | What an agent thinks with: Claude Code, Codex, Kimi Code or an API key. |
 | Agent | A member of your team, with a name, a face, a job and a memory. |
 | Task | Work an agent does on the side; its result comes back to the chat. |
-| Machine | A computer that has joined your hub, or the hub's own computer. |
+| Computer | A Mac, a PC or a server that has joined your hub, or the one the hub runs on. |
 | Card | A live block in a message: a sign-in, an approval, a setting, a draft. |
 | Vault | Where your keys and passwords are kept, encrypted. Agents only ever see `vault://` references. |
 

@@ -290,6 +290,11 @@ export async function registerApi(api: FastifyInstance, hub: Hub, opts: ApiOptio
     const archived = (req.body as { archived?: unknown } | undefined)?.archived !== false;
     return hub.archiveGroup((req.params as { id: string }).id, archived, "user");
   });
+  // "Pin" / "Unpin" in the same menu: to the top of the Groups list, after the ones pinned before it.
+  api.post("/api/groups/:id/pin", async (req) => {
+    const pinned = (req.body as { pinned?: unknown } | undefined)?.pinned !== false;
+    return hub.pinGroup((req.params as { id: string }).id, pinned, "user");
+  });
   api.delete("/api/groups/:id", async (req) => {
     hub.deleteGroup((req.params as { id: string }).id, "user");
     return { ok: true };
@@ -729,6 +734,17 @@ export async function registerApi(api: FastifyInstance, hub: Hub, opts: ApiOptio
   api.get("/api/reviews/:id/evidence/:itemId/:n", async (req) => {
     const { id, itemId, n } = req.params as { id: string; itemId: string; n: string };
     return evidenceContent(hub, reviewOf(id), itemId, Number(n));
+  });
+  // "Delete" in a task's menu: a task that is over goes for good with its thread (Runner.deleteTask says what else).
+  api.delete("/api/tasks/:id", async (req) => {
+    await hub.runner.deleteTask((req.params as { id: string }).id, "user");
+    return { ok: true };
+  });
+  // The same for many at once (the "Earlier" row): each on its own; the ones that stay come back with the reason.
+  api.post("/api/tasks/delete", async (req) => {
+    const ids = (req.body as { ids?: unknown } | undefined)?.ids;
+    if (!Array.isArray(ids) || ids.length > 500 || ids.some((x) => typeof x !== "string")) throw new HttpError(400, "task.deleteList");
+    return hub.runner.deleteTasks(ids as string[], "user", requestLocale(req));
   });
   api.post("/api/tasks/:id/cancel", async (req) => hub.runner.cancelTask((req.params as any).id) ?? { error: "not found" });
   api.post("/api/tasks/:id/retry", async (req) => hub.runner.retryTask((req.params as any).id) ?? { error: "not found" });
@@ -1324,7 +1340,22 @@ export async function registerApi(api: FastifyInstance, hub: Hub, opts: ApiOptio
   });
   api.get("/api/approvals/pending-count", async () => ({ count: hub.approvals.pendingCount() }));
   // Everything that waits for the person, the oldest first: every client shows it and answers in place.
-  api.get("/api/attention", async () => ({ items: hub.attention.list() }));
+  api.get("/api/attention", async () => ({ items: hub.attention.list(), later: hub.attention.later() }));
+  // "Later": the item is out of the list and its counts on every device for an hour ("morning": until quiet hours
+  // end), then back by itself. What it waits for goes on: a card that runs out meanwhile still runs out.
+  api.post("/api/attention/:id/later", async (req) => {
+    const until = (req.body as { until?: unknown } | undefined)?.until;
+    if (until !== undefined && until !== "hour" && until !== "morning") throw new HttpError(400, "attention.badUntil");
+    return { ok: true, until: hub.attention.putOff((req.params as { id: string }).id, until) };
+  });
+  // What was put off comes back now: one item, or everything.
+  api.delete("/api/attention/:id/later", async (req) => ({ ok: true, back: hub.attention.bringBack((req.params as { id: string }).id) }));
+  api.delete("/api/attention/later", async () => ({ ok: true, back: hub.attention.bringBack() }));
+  // "Done" on a quiet row (an action auto mode stopped, a long wait for a brain): put away with no answer.
+  api.post("/api/attention/:id/done", async (req) => {
+    hub.attention.putAway((req.params as { id: string }).id);
+    return { ok: true };
+  });
   // "Earlier" under "Waiting for you": what waited and how it ended, the most recent first. Read-only.
   api.get("/api/attention/earlier", async () => ({ entries: hub.earlier.list() }));
 

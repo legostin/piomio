@@ -486,7 +486,7 @@ export class MachineHub {
   async call<T>(machine: string, method: string, params: unknown, timeoutMs = 120_000): Promise<T> {
     const m = this.find(machine);
     if (!m && this.isHere(machine)) throw new Error(this.hereText());
-    if (!m) throw new Error(`Machine ${machine} not found`);
+    if (!m) throw new LocalizedError("machine.unknown", { name: machine }, 404);
     const peer = this.peers.get(m.id);
     if (!peer) throw new LocalizedError("machine.offline", { name: m.name }, 409);
     return peer.request<T>(method, params, { timeoutMs });

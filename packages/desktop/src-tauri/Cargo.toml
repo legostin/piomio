@@ -43,8 +43,8 @@ block2 = "0.6"
 # Computer use (computer/): the installed apps' Info.plist.
 plist = "1"
 
-# This computer's notifications (notify.rs) on Windows and Linux.
-[target.'cfg(not(target_os = "macos"))'.dependencies]
+# This computer's notifications (notify.rs) on Linux: the freedesktop notification server, through the plugin.
+[target.'cfg(not(any(target_os = "macos", windows)))'.dependencies]
 tauri-plugin-notification = "2"
 
 [target.'cfg(windows)'.dependencies]
@@ -53,6 +53,9 @@ winreg = "0.56"
 # Pio on Windows: windows and captures; the cursor anywhere on the desktop.
 xcap = "0.9"
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
+# This computer's notifications on Windows (notify/win.rs): the system's toasts with their buttons, a text box and
+# a tag to take them back by, none of which the notification plugin offers there.
+windows = { version = "0.62", features = ["Data_Xml_Dom", "Foundation", "Foundation_Collections", "UI_Notifications"] }
 
 [profile.release]
 # Thin LTO over the default codegen units: fat LTO in one unit compiled the app in a single thread, twice for the

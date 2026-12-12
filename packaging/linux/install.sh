@@ -68,7 +68,7 @@ msg() {
     en:code) echo "Setup code: %s" ;;
     ru:code) echo "Код установки: %s" ;;
     en:brains) echo "Brains of the user %s:" ;;
-    ru:brains) echo "Мозги пользователя %s:" ;;
+    ru:brains) echo "Интеллект пользователя %s:" ;;
     en:brain_in) echo "  %s: signed in" ;;
     ru:brain_in) echo "  %s: вход выполнен" ;;
     en:brain_out) echo "  %s: installed, not signed in" ;;
@@ -76,7 +76,7 @@ msg() {
     en:brain_found) echo "  %s: installed" ;;
     ru:brain_found) echo "  %s: установлен" ;;
     en:brains_none) echo "No brain is signed in yet. Sign in to Claude Code, Codex or Kimi Code as %s (or from the chat), and Piomio picks it up within a minute by itself." ;;
-    ru:brains_none) echo "Ни в один мозг ещё не выполнен вход. Войдите в Claude Code, Codex или Kimi Code от пользователя %s (или из чата), и Piomio сам подхватит его в течение минуты." ;;
+    ru:brains_none) echo "Ни в один интеллект ещё не выполнен вход. Войдите в Claude Code, Codex или Kimi Code от пользователя %s (или из чата), и Piomio сам подхватит его в течение минуты." ;;
     en:brains_how) echo "  For example:  %s" ;;
     ru:brains_how) echo "  Например:  %s" ;;
     en:settings) echo "Settings: %s. Remove: piomio uninstall (the data stays)." ;;

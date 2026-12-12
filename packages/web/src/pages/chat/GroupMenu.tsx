@@ -3,13 +3,13 @@
 
 import { useState, type ReactNode } from "react";
 import { useLocation } from "wouter";
-import { Archive, ArchiveRestore, CheckCheck, Link2, MessageSquareDot, SlidersHorizontal, Trash2 } from "lucide-react";
+import { Archive, ArchiveRestore, CheckCheck, Link2, MessageSquareDot, Pin, PinOff, SlidersHorizontal, Trash2 } from "lucide-react";
 import type { Conversation, GroupChat } from "@piomio/shared";
 import { useStore } from "../../lib/store";
 import { chatForPath, groupMenuActions, groupPath, type GroupMenuAction } from "../../lib/team";
 import type { MenuAnchor } from "../../lib/menu";
 import { conversations, groups, markRead, markUnread } from "../../state/app";
-import { archiveGroup, deleteGroup } from "../../state/groupActions";
+import { archiveGroup, deleteGroup, pinGroup } from "../../state/groupActions";
 import { ContextMenu, type MenuItem } from "../../components/ContextMenu";
 import { Button, Modal } from "../../components/ui";
 import { t, type MessageKey } from "../../i18n";
@@ -17,6 +17,8 @@ import { copyLink, RestoreBar, run } from "./AgentMenu";
 import { GroupDialog } from "./GroupDialog";
 
 const ICONS: Record<GroupMenuAction, ReactNode> = {
+  pin: <Pin className="size-4" />,
+  unpin: <PinOff className="size-4" />,
   unread: <MessageSquareDot className="size-4" />,
   read: <CheckCheck className="size-4" />,
   link: <Link2 className="size-4" />,
@@ -27,6 +29,8 @@ const ICONS: Record<GroupMenuAction, ReactNode> = {
 };
 
 const LABELS: Record<GroupMenuAction, MessageKey> = {
+  pin: "agentMenu.pin",
+  unpin: "agentMenu.unpin",
   unread: "agentMenu.markUnread",
   read: "agentMenu.markRead",
   link: "common.copyLink",
@@ -65,6 +69,9 @@ export function useGroupMenu(): GroupMenuApi {
 
   const act = (action: GroupMenuAction, g: GroupChat) => {
     switch (action) {
+      case "pin":
+      case "unpin":
+        return void run(pinGroup(g.conversationId, action === "pin"));
       case "unread":
         return void run(markUnread(g.conversationId));
       case "read":
@@ -83,7 +90,7 @@ export function useGroupMenu(): GroupMenuApi {
   };
 
   const items: MenuItem[] = group
-    ? groupMenuActions({ archived: group.archived, unread: group.unread, hasMessages: !!group.lastMessage }).map((action) => ({
+    ? groupMenuActions({ archived: group.archived, pinned: group.pinned !== undefined, unread: group.unread, hasMessages: !!group.lastMessage }).map((action) => ({
         id: action,
         label: t(LABELS[action]),
         icon: ICONS[action],

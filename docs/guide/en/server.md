@@ -87,9 +87,9 @@ Run the command as an ordinary user, and Piomio installs for that user, in its h
    curl -fsSL https://piomio.io/install.sh | PIOMIO_NAME=vps sh -s -- https://piomio.<your-tailnet>.ts.net/join/<code>
    ```
 
-`PIOMIO_NAME` is what the computer is called in **Machines** (without it, the server's host name). The installer creates the user `piomio`, downloads Node.js from nodejs.org (checked against its checksum) and the hub's own `piomio-node` into `~/.local/lib/piomio-node`, pairs with the hub and keeps the daemon running as the systemd user service `piomio-node`.
+`PIOMIO_NAME` is what the computer is called in **Computers** (without it, the server's host name). The installer creates the user `piomio`, downloads Node.js from nodejs.org (checked against its checksum) and the hub's own `piomio-node` into `~/.local/lib/piomio-node`, pairs with the hub and keeps the daemon running as the systemd user service `piomio-node`.
 
-Then sign in to a brain as `piomio`, the same way as below. The brains become `codex@vps`, `claude-code@vps` and `kimi@vps`. What agents may do on the server is decided there, in `~/.piomio-node/policy.json`: by default they work only in `~/piomio-workspace`, and running commands is off. A change takes effect by itself. More in [Machines and other computers](machines.md).
+Then sign in to a brain as `piomio`, the same way as below. The brains become `codex@vps`, `claude-code@vps` and `kimi@vps`. What agents may do on the server is decided there, in `~/.piomio-node/policy.json`: by default they work only in `~/piomio-workspace`, and running commands is off. A change takes effect by itself. More in [Your computers](machines.md).
 
 ## Sign in to a brain
 
@@ -202,7 +202,7 @@ These commands don't read `~/.config/piomio/env`, only systemd does. If you chan
 set -a; . ~/.config/piomio/env; set +a; piomio devices pair
 ```
 
-`piomio replica invite` and `piomio replica join` belong to hub replicas, see [Machines and other computers](machines.md).
+`piomio replica invite` and `piomio replica join` belong to hub replicas, see [Your computers](machines.md).
 
 ### A computer of your hub
 
@@ -216,11 +216,11 @@ set -a; . ~/.config/piomio/env; set +a; piomio devices pair
 
 ## Updates
 
-The hub checks GitHub for a new release every hour, and right away when you open Piomio or come back to it (at most every ten minutes). When there is one, the server's row in **Machines** shows **Update**, and the assistant offers it in the chat at most once a day. You can also just say "update Piomio".
+The hub checks GitHub for a new release every hour, and right away when you open Piomio or come back to it (at most every ten minutes). When there is one, the server's row in **Computers** shows **Update**, and the assistant offers it in the chat at most once a day. You can also just say "update Piomio".
 
 On the button the hub downloads the release, checks its signature, makes sure the new version starts, keeps a copy of the database and restarts. It is back in about a minute, and the assistant tells you what changed. If the new version doesn't come up three times in a row, the server goes back to the previous version with the database as it was before, and the assistant says so in the chat.
 
-A computer of your hub gets its new `piomio-node` from the hub: its row in **Machines** shows **Update** when it is behind. A server that is a standby replica of your hub is updated the same way, from the replica that leads: it downloads and checks the release itself, as above. See [Updates](updates.md).
+A computer of your hub gets its new `piomio-node` from the hub: its row in **Computers** shows **Update** when it is behind. A server that is a standby replica of your hub is updated the same way, from the replica that leads: it downloads and checks the release itself, as above. See [Updates](updates.md).
 
 ## Backups
 
@@ -253,4 +253,4 @@ sudo apparmor_parser -R /etc/apparmor.d/piomio-sandbox
 sudo rm -r /etc/apparmor.d/piomio-sandbox /etc/apt/apt.conf.d/90piomio-bwrap /usr/local/lib/piomio
 ```
 
-On a computer of your hub, `piomio-node uninstall` removes the daemon, its Node and its service. The key and the policy stay in `~/.piomio-node`. Remove the computer in **Machines** as well.
+On a computer of your hub, `piomio-node uninstall` removes the daemon, its Node and its service. The key and the policy stay in `~/.piomio-node`. Remove the computer in **Computers** as well.

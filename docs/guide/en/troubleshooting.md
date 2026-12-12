@@ -4,7 +4,7 @@ nav: Troubleshooting
 description: Problems people meet with Piomio and what to do about them: the desktop app, brains, signing in, servers, phones, access from anywhere, Telegram, the vault, the browser, the logs and backups.
 ---
 
-When something goes wrong, first ask in the chat: "why doesn't Telegram answer?", "which brains work?". The assistant sees the state of the brains, plugins and machines, and many fixes are a button on a card it shows. If the chat itself doesn't open, start with the [logs](#where-the-logs-are).
+When something goes wrong, first ask in the chat: "why doesn't Telegram answer?", "which brains work?". The assistant sees the state of the brains, plugins and computers, and many fixes are a button on a card it shows. If the chat itself doesn't open, start with the [logs](#where-the-logs-are).
 
 ## The desktop app
 
@@ -58,7 +58,7 @@ The agent moves on to the next brain in its list, if it has one. The **Brains** 
 
 ### "Piomio tools did not start in Codex on this computer"
 
-Codex on that computer could not reach the hub's tools: the hub was restarting, or the computer lost its link to it for longer than a minute. Piomio starts Codex once more before it says so, and never runs the step without the tools. Check that the computer is online on the **Machines** page and ask the agent to go on.
+Codex on that computer could not reach the hub's tools: the hub was restarting, or the computer lost its link to it for longer than a minute. Piomio starts Codex once more before it says so, and never runs the step without the tools. Check that the computer is online on the **Computers** page and ask the agent to go on.
 
 ### I pasted a token from `claude setup-token`
 
@@ -129,7 +129,7 @@ When a new version doesn't start three times in a row, the server goes back to t
 
 - "Could not reach the hub": the invite link has to open from the server, so try `curl -I <link>` there. A hub at home needs [access from anywhere](anywhere.md) turned on.
 - "The invite has expired or was already used": each link works once, for an hour. Ask the chat for a new one and run the installer again.
-- The `piomio-node` service stopped: `piomio-node status` says whether it is still paired. A computer removed from **Machines** has to be connected again with a new invite.
+- The `piomio-node` service stopped: `piomio-node status` says whether it is still paired. A computer removed from **Computers** has to be connected again with a new invite.
 
 ## The phone
 

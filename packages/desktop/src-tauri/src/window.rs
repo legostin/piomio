@@ -7,6 +7,7 @@
 //! on theirs, each where it stood. The settings keep that (`main_frame`, `main_path`, `windows`), noted as the windows
 //! move and as the person leaves them, and written when something changed (`save_left`).
 
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Mutex;
 
@@ -42,6 +43,11 @@ static NEXT_CHAT: AtomicU32 = AtomicU32::new(1);
 static CHATS: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
 /// The hub's origin whose pages may drag the windows (macOS).
 static DRAG: Mutex<Option<String>> = Mutex::new(None);
+/// Each hub window's own key (by label): its top page learns it from `desktop_hello` and sends it back with what it
+/// hands the app (`has_key`).
+static KEYS: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
+/// What the hub window's page is to be told once it has loaded (`tell_main`): the window was not open yet.
+static FOR_MAIN: Mutex<Vec<String>> = Mutex::new(Vec::new());
 /// What the app comes back to (the windows' places and pages) changed since it was last saved.
 static LEFT_CHANGED: AtomicBool = AtomicBool::new(false);
 /// The app is quitting or starting again: a window that closes now was not closed by the person.
@@ -84,11 +90,52 @@ pub fn clear_cache(app: &AppHandle) {
 /// page is served by a remote hub. `solo`: a conversation's own window, which shows that page alone (the address says
 /// `solo=1` too, until the page goes elsewhere). `reauth`: `<scheme>://reauth` signs the window in again (the app runs
 /// this hub itself). `notifications`: the app shows this hub's banners and can say whether the system lets it
-/// (`<scheme>://notifications`, notify.rs).
-fn desktop_hello(scheme: &str, test: bool, overlay: bool, version: &str, solo: bool, reauth: bool, notifications: bool) -> String {
+/// (`<scheme>://notifications`, notify.rs). `banners`: the window's key, with which its page hands the app what waits
+/// for the person when no hub of the app's shows it (`<scheme>://banners`, notify/page.rs); the script runs in the
+/// window's top page only, so a frame inside it never learns the key.
+fn desktop_hello(scheme: &str, test: bool, overlay: bool, version: &str, solo: bool, reauth: bool, notifications: bool, banners: &str) -> String {
   format!(
-    "window.piomioDesktop = Object.freeze({{ scheme: {scheme:?}, test: {test}, overlayTitleBar: {overlay}, version: {version:?}, solo: {solo}, reauth: {reauth}, notifications: {notifications} }});"
+    "window.piomioDesktop = Object.freeze({{ scheme: {scheme:?}, test: {test}, overlayTitleBar: {overlay}, version: {version:?}, solo: {solo}, reauth: {reauth}, notifications: {notifications}, banners: {banners:?} }});"
   )
+}
+
+/// A fresh key for the hub window `label`.
+fn new_key(label: &str) -> String {
+  let key = crate::login::new_ticket();
+  KEYS.lock().unwrap().get_or_insert_with(HashMap::new).insert(label.to_string(), key.clone());
+  key
+}
+
+/// `key` is the one the hub window `label` was opened with.
+pub fn has_key(label: &str, key: &str) -> bool {
+  !key.is_empty() && KEYS.lock().unwrap().as_ref().and_then(|keys| keys.get(label)).is_some_and(|k| k == key)
+}
+
+/// The script that hands `detail` (JSON) to a hub page's `window.piomioBanner` (web state/banners.ts). The page may
+/// still be starting: it is asked again for a while.
+fn tell_js(detail: &str) -> String {
+  format!("(function f(n){{ if (window.piomioBanner) return void window.piomioBanner({detail}); if (n > 0) setTimeout(function(){{ f(n - 1); }}, 250); }})(80)")
+}
+
+/// Tells the page in a hub window about the banners (`detail`: JSON). False when the window would not take it.
+pub fn tell(w: &WebviewWindow, detail: &str) -> bool {
+  w.eval(tell_js(detail)).is_ok()
+}
+
+/// Tells the hub window's page, now or once the window is open and its page has loaded.
+pub fn tell_main(app: &AppHandle, detail: String) {
+  match app.get_webview_window(MAIN) {
+    Some(w) => {
+      tell(&w, &detail);
+    }
+    None => {
+      let mut waiting = FOR_MAIN.lock().unwrap();
+      waiting.push(detail);
+      // Only the newest few: nobody reads a pile of old reasons.
+      let extra = waiting.len().saturating_sub(4);
+      waiting.drain(..extra);
+    }
+  }
 }
 
 pub fn same_origin(a: &Url, b: &Url) -> bool {
@@ -479,9 +526,10 @@ fn open_hub(app: &AppHandle, label: &str, url: Url, place: Place) -> tauri::Resu
     grant_drag(app, &url)?;
   }
   // The hub's settings page offers "Quit" and "Reset Piomio…" when it runs in this window (deeplink.rs).
-  // Banners are this hub's own (the hub the app runs writes them to the app): a window on another computer's hub has none.
-  let notifications = reauth && crate::notify::tells_permission();
-  let hello = desktop_hello(scheme, flavor.test, overlay, &app.package_info().version.to_string(), place.solo, reauth, notifications);
+  // Banners come from the hub the app runs, or from the page itself where no hub of the app's shows them (a window on
+  // another computer's hub, a hub that is a standby replica): either way the page may ask what the system allows.
+  let notifications = crate::notify::tells_permission();
+  let hello = desktop_hello(scheme, flavor.test, overlay, &app.package_info().version.to_string(), place.solo, reauth, notifications, &new_key(label));
   let mut builder = WebviewWindowBuilder::new(app, label, WebviewUrl::External(url))
     .title(&app.package_info().name)
     .initialization_script(hello)
@@ -495,6 +543,11 @@ fn open_hub(app: &AppHandle, label: &str, url: Url, place: Place) -> tauri::Resu
     .on_page_load(move |w, p| {
       if main && p.event() == PageLoadEvent::Finished && CLEAR_CACHE.swap(false, Ordering::SeqCst) {
         let _ = w.eval(CLEAR_CACHE_JS);
+      }
+      if main && p.event() == PageLoadEvent::Finished {
+        for detail in FOR_MAIN.lock().unwrap().drain(..) {
+          let _ = w.eval(tell_js(&detail));
+        }
       }
     })
     .on_navigation(move |u| {
@@ -788,10 +841,28 @@ mod tests {
 
   #[test]
   fn announces_the_installed_shell_version() {
-    assert_eq!(desktop_hello("piomio", false, true, "0.2.25", false, true, true),
-      "window.piomioDesktop = Object.freeze({ scheme: \"piomio\", test: false, overlayTitleBar: true, version: \"0.2.25\", solo: false, reauth: true, notifications: true });");
-    assert!(desktop_hello("piomio-test", true, false, "0.4.0", true, false, false).ends_with("solo: true, reauth: false, notifications: false });"));
+    assert_eq!(desktop_hello("piomio", false, true, "0.2.25", false, true, true, "k-1_2"),
+      "window.piomioDesktop = Object.freeze({ scheme: \"piomio\", test: false, overlayTitleBar: true, version: \"0.2.25\", solo: false, reauth: true, notifications: true, banners: \"k-1_2\" });");
+    assert!(desktop_hello("piomio-test", true, false, "0.4.0", true, false, false, "k").ends_with("solo: true, reauth: false, notifications: false, banners: \"k\" });"));
   }
+  #[test]
+  fn a_hub_window_has_a_key_of_its_own() {
+    let a = new_key("chat-901");
+    let b = new_key("chat-902");
+    assert!(a.len() >= 32 && a != b);
+    assert!(has_key("chat-901", &a) && has_key("chat-902", &b));
+    assert!(!has_key("chat-901", &b) && !has_key("chat-903", &a) && !has_key("chat-901", ""));
+    // Opened again, the window has a new one.
+    let again = new_key("chat-901");
+    assert!(has_key("chat-901", &again) && !has_key("chat-901", &a));
+  }
+
+  #[test]
+  fn tells_a_page_that_may_still_be_starting() {
+    let js = tell_js(r#"{"type":"failed","id":"n_1"}"#);
+    assert_eq!(js, r#"(function f(n){ if (window.piomioBanner) return void window.piomioBanner({"type":"failed","id":"n_1"}); if (n > 0) setTimeout(function(){ f(n - 1); }, 250); })(80)"#);
+  }
+
 
   #[test]
   fn knows_the_hubs_windows() {

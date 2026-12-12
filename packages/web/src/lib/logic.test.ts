@@ -8,7 +8,7 @@ import { countdown, groupedCode, slugify } from "./format";
 import { mergeClasses } from "./classes";
 import { stickAfterScroll } from "./stick";
 import { sectionForPath } from "../components/nav";
-import { agentForPath, agentMenuActions, agentPath, companionOf, groupMenuActions, successorsOf, teamOrder } from "./team";
+import { agentForPath, agentMenuActions, agentPath, companionOf, groupMenuActions, groupOrder, successorsOf, teamOrder } from "./team";
 import { placeMenu } from "./menu";
 import { AVATAR_COLORS, AVATAR_SHAPES, defaultAvatar, parseAvatar } from "@piomio/shared/avatar";
 
@@ -220,11 +220,22 @@ describe("team sidebar", () => {
   });
 
   it("offers what fits the group chat in its menu", () => {
-    expect(groupMenuActions({ unread: 0, hasMessages: true })).toEqual(["unread", "link", "settings", "archive", "delete"]);
-    expect(groupMenuActions({ unread: 3, hasMessages: true })).toEqual(["read", "link", "settings", "archive", "delete"]);
-    expect(groupMenuActions({ unread: 0, hasMessages: false })).toEqual(["link", "settings", "archive", "delete"]);
+    expect(groupMenuActions({ unread: 0, hasMessages: true })).toEqual(["pin", "unread", "link", "settings", "archive", "delete"]);
+    expect(groupMenuActions({ unread: 3, hasMessages: true })).toEqual(["pin", "read", "link", "settings", "archive", "delete"]);
+    expect(groupMenuActions({ unread: 0, hasMessages: false })).toEqual(["pin", "link", "settings", "archive", "delete"]);
+    expect(groupMenuActions({ pinned: true, unread: 0, hasMessages: true })).toEqual(["unpin", "unread", "link", "settings", "archive", "delete"]);
     // In the archive it only comes back or goes for good.
-    expect(groupMenuActions({ archived: true, unread: 0, hasMessages: true })).toEqual(["restore", "delete"]);
+    expect(groupMenuActions({ archived: true, pinned: true, unread: 0, hasMessages: true })).toEqual(["restore", "delete"]);
+  });
+
+  it("lists the pinned group chats first, in the order pinned, then the latest activity", () => {
+    const g = (title: string, lastActivityAt: string, pinned?: number) => ({ title, lastActivityAt, ...(pinned !== undefined ? { pinned } : {}) });
+    const list = [g("Quiet", "2026-11-01"), g("Second pin", "2026-12-09", 1), g("Busy", "2026-12-10"), g("First pin", "2026-10-01", 0), g("Also quiet", "2026-11-01")];
+    expect(groupOrder(list).map((x) => x.title)).toEqual(["First pin", "Second pin", "Busy", "Also quiet", "Quiet"]);
+    // A message in an unpinned chat moves it among the unpinned only: the pinned keep their places.
+    const later = list.map((x) => (x.title === "Quiet" ? { ...x, lastActivityAt: "2026-12-12" } : x));
+    expect(groupOrder(later).map((x) => x.title)).toEqual(["First pin", "Second pin", "Quiet", "Busy", "Also quiet"]);
+    expect(groupOrder([]).length).toBe(0);
   });
 
   it("finds who can take the default agent's place: active agents other than it", () => {

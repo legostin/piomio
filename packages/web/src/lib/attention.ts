@@ -2,14 +2,24 @@
 // of the sidebar have something waiting, where "next waiting" leads, how a found message's snippet is cut by its marks.
 
 import type { AttentionItem, AttentionPast, SearchHit } from "@piomio/shared";
+import { attentionCounts } from "@piomio/shared/types";
 import type { MessageKey } from "../i18n";
 
 /**
- * What may come up by itself (the floating card, a system notification): everything but a decision. A decision
- * holds nobody up (the agent went on with its own pick), so it waits in the Inbox and in the count only.
+ * What may come up by itself (the floating card, a system notification): everything but a decision and a quiet row.
+ * A decision holds nobody up (the agent went on with its own pick), so it waits in the Inbox and in the count only;
+ * a quiet row (an action auto mode stopped, a long wait for a brain) is news that stands in the list.
  */
-export function interrupts(item: Pick<AttentionItem, "kind">): boolean {
-  return item.kind !== "decision";
+export function interrupts(item: Pick<AttentionItem, "kind" | "quiet">): boolean {
+  return item.kind !== "decision" && !item.quiet;
+}
+
+/**
+ * How many of the items the person answers: the number on the badges. A long wait for a brain or a computer is shown
+ * and not counted (nothing to answer there).
+ */
+export function waitingCount(items: readonly Pick<AttentionItem, "kind">[]): number {
+  return items.filter(attentionCounts).length;
 }
 
 /** The items that were not waiting a moment ago. Before the first list (`known` undefined) nothing is new. */
@@ -25,16 +35,16 @@ export interface DockView {
 }
 
 /**
- * The floating card's items: those that may come up, were not closed on this page and whose chat (or task page) is
- * not on screen.
+ * The floating card's items: those that may come up and whose chat (or task page) is not on screen (`hidden`: ids
+ * left out besides). One put off with "Later" is not in the hub's list at all.
  * It stays on the item it shows (`current`) while that one waits; when that one goes, on the item that took its
  * place (`was`: where it stood).
  */
-export function dockView(items: readonly AttentionItem[], o: { hidden: ReadonlySet<string>; onScreen: ReadonlySet<string>; loc?: string; current?: string; was?: number }): DockView {
+export function dockView(items: readonly AttentionItem[], o: { hidden?: ReadonlySet<string>; onScreen: ReadonlySet<string>; loc?: string; current?: string; was?: number }): DockView {
   // The page of the item's own task (its work, its review) is where it is answered: no card over it.
   const parts = (o.loc ?? "").split(/[/?#]/);
   const here = (i: AttentionItem) => o.onScreen.has(i.conversationId) || (!!o.loc && (i.path === o.loc || (!!i.taskId && parts.includes(i.taskId))));
-  const list = items.filter((i) => interrupts(i) && !o.hidden.has(i.id) && !here(i));
+  const list = items.filter((i) => interrupts(i) && !o.hidden?.has(i.id) && !here(i));
   const at = o.current ? list.findIndex((i) => i.id === o.current) : -1;
   return { list, index: at >= 0 ? at : Math.max(0, Math.min(o.was ?? 0, list.length - 1)) };
 }
@@ -44,6 +54,7 @@ export function waitingByRow(items: readonly AttentionItem[], groupIds: Readonly
   const agents = new Map<string, number>();
   const groups = new Map<string, number>();
   for (const i of items) {
+    if (!attentionCounts(i)) continue;
     if (groupIds.has(i.conversationId)) groups.set(i.conversationId, (groups.get(i.conversationId) ?? 0) + 1);
     else agents.set(i.agentId, (agents.get(i.agentId) ?? 0) + 1);
   }
@@ -58,7 +69,8 @@ export function nextWaitingPath(items: readonly AttentionItem[], loc: string, de
   // The hub names every agent's dialog "/agent/<id>"; the page shows the default agent's at "/". Compared as the hub
   // wrote them, the key "led" from that dialog to itself.
   const own = defaultAgent ? `/agent/${encodeURIComponent(defaultAgent)}` : undefined;
-  const paths = [...new Set(items.map((i) => (i.path === own ? "/" : i.path)))];
+  // A wait for a brain is not answered anywhere: the key does not lead to it.
+  const paths = [...new Set(items.filter(attentionCounts).map((i) => (i.path === own ? "/" : i.path)))];
   if (loc === own) loc = "/";
   const here = paths.indexOf(loc);
   if (here < 0) return paths[0];
@@ -71,11 +83,30 @@ export function noticeOf(item: Pick<AttentionItem, "id" | "kind">): string | und
 }
 
 /**
- * What "Done" puts away with no answer: a notification's question, and an agent's quick replies nobody tapped (the
- * question on their message). The rest leaves only with its own answer.
+ * What "Done" puts away with no answer: a notification's question, an agent's quick replies nobody tapped (the
+ * question on their message), and a quiet row (an action auto mode stopped, a long wait for a brain). The rest leaves
+ * only with its own answer.
  */
-export function canPutAway(item: Pick<AttentionItem, "kind" | "messageId">): boolean {
-  return item.kind === "notice" || (item.kind === "question" && !!item.messageId);
+export function canPutAway(item: Pick<AttentionItem, "kind" | "messageId" | "quiet">): boolean {
+  return !!item.quiet || item.kind === "notice" || (item.kind === "question" && !!item.messageId);
+}
+
+/** How "Done" puts an item away: each kind has its own route (state/attention.ts). */
+export function putAwayRoute(item: Pick<AttentionItem, "id" | "kind" | "messageId" | "quiet">): { path: string; body: unknown } | undefined {
+  if (item.quiet) return { path: `/api/attention/${encodeURIComponent(item.id)}/done`, body: {} };
+  const notice = noticeOf(item);
+  if (notice) return { path: "/api/inbox/done", body: { ids: [notice] } };
+  if (item.kind === "question" && item.messageId) return { path: `/api/messages/${encodeURIComponent(item.messageId)}/dismiss`, body: {} };
+  return undefined;
+}
+
+/**
+ * The line under the list for what was put off with "Later": how many, and when the first of them is back. Undefined
+ * when nothing was put off.
+ */
+export function laterLine(later: ReadonlyArray<{ until: string }>): { n: number; next: string } | undefined {
+  if (!later.length) return undefined;
+  return { n: later.length, next: later.map((x) => x.until).sort()[0]! };
 }
 
 /** Where an answer came from, as far as the page has a word for it. */
