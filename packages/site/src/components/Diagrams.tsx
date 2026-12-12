@@ -1,12 +1,13 @@
 // Small diagrams for the page's blocks, drawn in the page's own look (words from the locales, so they translate). Each
 // is a fragment of what the app shows for the thing it explains: a task's stages, its lines of "done", a choice the
 // coder left, a budget at its cap, the list of what waits. The app's whole screens are in the demo at the top.
+// `sheet` is for a diagram that stands on a grey band (the landing page's mechanisms).
 
 import type { ReactNode } from "react";
 import { useI18n, type MessageKey } from "../i18n";
-import { AgentFace, Bell, Brain, Check, FACE_COLORS, Globe, Home, Laptop, Lock, Mail, Replay } from "./icons";
+import { AgentFace, Brain, Check, FACE_COLORS, Globe, Home, Laptop, Lock, Mail, Replay } from "./icons";
 
-function Node({ title, sub, icon, tone = "plain", badge }: { title: string; sub: string; icon?: ReactNode; tone?: "plain" | "live" | "muted"; badge?: string }) {
+export function Node({ title, sub, icon, tone = "plain", badge }: { title: string; sub: string; icon?: ReactNode; tone?: "plain" | "live" | "muted"; badge?: string }) {
   const tones = {
     plain: "bg-surface edge",
     // The one in use: an ink outline.
@@ -25,20 +26,20 @@ function Node({ title, sub, icon, tone = "plain", badge }: { title: string; sub:
   );
 }
 
-const Down = () => <div className="mx-auto h-5 w-px bg-[repeating-linear-gradient(var(--muted)_0_3px,transparent_3px_6px)] opacity-70" aria-hidden="true" />;
+export const Down = () => <div className="mx-auto h-5 w-px bg-[repeating-linear-gradient(var(--muted)_0_3px,transparent_3px_6px)] opacity-70" aria-hidden="true" />;
 
 /** A diagram's ground: the canvas grey on the white sheet; `sheet` for a diagram that stands on a grey band. */
-const Frame = ({ children, sheet = false }: { children: ReactNode; sheet?: boolean }) => <div className={`rounded-2xl p-4 edge sm:p-5 ${sheet ? "bg-bg" : "bg-canvas"}`}>{children}</div>;
+export const Frame = ({ children, sheet = false }: { children: ReactNode; sheet?: boolean }) => <div className={`rounded-2xl p-4 edge sm:p-5 ${sheet ? "bg-bg" : "bg-canvas"}`}>{children}</div>;
 
-const Label = ({ children }: { children: ReactNode }) => <p className="eyebrow">{children}</p>;
+export const Label = ({ children }: { children: ReactNode }) => <p className="eyebrow">{children}</p>;
 
 /** Something technical in a line: a command, a branch, an exit code. */
-const Code = ({ children, className = "" }: { children: ReactNode; className?: string }) => (
+export const Code = ({ children, className = "" }: { children: ReactNode; className?: string }) => (
   <span className={`rounded-md bg-surface-2 px-1.5 py-0.5 font-mono text-[11.5px] text-fg-2 [overflow-wrap:anywhere] ${className}`}>{children}</span>
 );
 
 /** A button as the app draws it, as a picture: ink for the one that goes on, a hairline for the other. */
-const Press = ({ children, primary = false }: { children: ReactNode; primary?: boolean }) => (
+export const Press = ({ children, primary = false }: { children: ReactNode; primary?: boolean }) => (
   <span className={`inline-flex items-center rounded-lg px-3.5 py-1.5 text-[13.5px] font-medium ${primary ? "bg-fg text-bg" : "bg-surface edge"}`}>{children}</span>
 );
 
@@ -55,11 +56,11 @@ const CHECK = "npm test -- catering";
 /** That task's branch. */
 const BRANCH = "piomio/catering-page";
 
-/** Brains in order (a subscription at its limit hands over to the next) and the machines agents work on. Stands on a grey band. */
+/** Brains in order (a subscription at its limit hands over to the next) and the machines agents work on. */
 export function BrainsDiagram() {
   const { t } = useI18n();
   return (
-    <div className="grid gap-5 rounded-2xl bg-bg p-4 edge sm:p-5 md:grid-cols-2">
+    <div className="grid gap-5 rounded-2xl bg-canvas p-4 edge sm:p-5 md:grid-cols-2">
       <div className="flex flex-col">
         <p className="eyebrow mb-3">{t("diagram.brains.title")}</p>
         <Node icon={<Brain size={16} />} title="Claude Code" sub={t("diagram.brains.subscription")} tone="muted" badge={t("diagram.brains.limit")} />
@@ -128,11 +129,11 @@ export function ApprovalDiagram() {
   );
 }
 
-/** What waits for you: a card in the corner of the chat you are in, the same list in the Inbox, and where else it reaches you. */
-export function WaitingDiagram() {
+/** What waits for you: a card in the corner of the chat you are in, and the same list in the Inbox. Where else it reaches you is in the words next to it. */
+export function WaitingDiagram({ sheet }: { sheet?: boolean } = {}) {
   const { t } = useI18n();
   return (
-    <Frame>
+    <Frame sheet={sheet}>
       <Label>{t("diagram.waiting.here")}</Label>
       <div className="mt-2.5 rounded-xl bg-surface p-3.5 edge">
         <div className="flex items-center gap-3">
@@ -182,21 +183,6 @@ export function WaitingDiagram() {
           </span>
         </li>
       </ul>
-      {/* The same list elsewhere: each place with what can be pressed there. */}
-      <div className="mt-5">
-        <Label>{t("diagram.waiting.also")}</Label>
-      </div>
-      <ul className="mt-2.5 grid gap-2 sm:grid-cols-3">
-        {(["desktop", "phone", "telegram"] as const).map((where) => (
-          <li key={where} className="rounded-lg bg-surface px-3 py-2.5 edge">
-            <p className="flex items-center gap-1.5 text-[13.5px] leading-tight font-semibold">
-              <Bell size={13} className="shrink-0 text-muted" />
-              {t(`diagram.waiting.${where}`)}
-            </p>
-            <p className="mt-1 text-[12.5px] leading-snug text-fg-2">{t(`diagram.waiting.${where}Sub`)}</p>
-          </li>
-        ))}
-      </ul>
     </Frame>
   );
 }
@@ -206,7 +192,7 @@ export function WaitingDiagram() {
  * A project task on its way: the workflow's stages as rows, each with who does it, where, and how long it took. The
  * task of the demo's "project" chapter, stopped at the person's decision with the checks behind it already run.
  */
-export function PipelineDiagram() {
+export function PipelineDiagram({ sheet }: { sheet?: boolean } = {}) {
   const { t } = useI18n();
   const stages: Array<{ name: MessageKey; who: ReactNode; state: "done" | "live" | "ahead" | "next"; min?: number }> = [
     { name: "diagram.pipeline.s1", who: t("diagram.pipeline.s1who"), state: "done", min: 36 },
@@ -216,7 +202,7 @@ export function PipelineDiagram() {
     { name: "diagram.pipeline.s5", who: t("diagram.pipeline.s5who"), state: "next" },
   ];
   return (
-    <Frame>
+    <Frame sheet={sheet}>
       <div className="rounded-xl bg-surface p-4 edge sm:p-5">
         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
           <p className="text-[16px] leading-tight font-semibold tracking-[-0.015em]">{t("diagram.pipeline.task")}</p>
@@ -252,10 +238,10 @@ export function PipelineDiagram() {
  * What done means, each line with its proof: one the hub checked itself, one that is the coder's word; the checks run
  * again before delivery, and a line nobody showed holds the task there.
  */
-export function ProofDiagram() {
+export function ProofDiagram({ sheet }: { sheet?: boolean } = {}) {
   const { t } = useI18n();
   return (
-    <Frame>
+    <Frame sheet={sheet}>
       <div className="rounded-xl bg-surface p-4 edge sm:p-5">
         <Label>{t("diagram.proof.title")}</Label>
         <ul className="mt-3 flex flex-col gap-3.5">
@@ -303,10 +289,10 @@ export function ProofDiagram() {
  * A choice the coder left to the person, with its own pick marked, and what the task does meanwhile: it waits at the
  * decision, the checks behind it already ran, and delivery stays put.
  */
-export function DecisionDiagram() {
+export function DecisionDiagram({ sheet }: { sheet?: boolean } = {}) {
   const { t } = useI18n();
   return (
-    <Frame>
+    <Frame sheet={sheet}>
       <div className="rounded-xl bg-surface p-4 edge sm:p-5">
         <Label>{t("diagram.decision.label")}</Label>
         <p className="mt-2 text-[15px] leading-snug font-semibold">{t("diagram.decision.question")}</p>
@@ -354,7 +340,7 @@ export function DecisionDiagram() {
  * A task at its budget: the line the chat got at 80%, the stop at the cap with its two buttons, what each step of the
  * workflow spent and where the time went. The figures are an example; a Codex figure is an estimate and carries "≈".
  */
-export function BudgetDiagram() {
+export function BudgetDiagram({ sheet }: { sheet?: boolean } = {}) {
   const { t } = useI18n();
   const steps: Array<[MessageKey, MessageKey, string]> = [
     ["diagram.pipeline.s1", "diagram.budget.codeWho", "$3.91"],
@@ -362,7 +348,7 @@ export function BudgetDiagram() {
     ["diagram.pipeline.s4", "diagram.budget.checksWho", "$0"],
   ];
   return (
-    <Frame>
+    <Frame sheet={sheet}>
       <div className="rounded-xl bg-surface p-4 edge sm:p-5">
         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
           <p className="text-[16px] leading-tight font-semibold tracking-[-0.015em]">{t("diagram.budget.task")}</p>

@@ -203,6 +203,12 @@
   color: var(--muted);
 }
 
+/* A long list cut short: it fades out at the bottom instead of ending on a cut line. */
+@utility fade-out-b {
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 5.5rem), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 5.5rem), transparent);
+}
+
 /* A link in running text. */
 @utility link {
   color: var(--link);
@@ -278,6 +284,31 @@
 .js .reveal.in {
   opacity: 1;
   transform: none;
+}
+
+/*
+ * A switcher's panels (components/Tabs.tsx) are all in the page, one under another for a reader without scripts; with
+ * scripts only the chosen one shows. On a wide screen the panels of one switcher share a cell (.panels), so the
+ * section is as tall as its tallest panel and nothing below it moves when another tab is picked.
+ */
+html:not(.js) [role="tabpanel"] + [role="tabpanel"] {
+  margin-top: 1.5rem;
+}
+.js [role="tabpanel"][data-inactive] {
+  display: none;
+}
+@media (min-width: 1024px) {
+  .js .panels {
+    display: grid;
+  }
+  .js .panels > [role="tabpanel"] {
+    grid-area: 1 / 1;
+    min-width: 0;
+  }
+  .js .panels > [role="tabpanel"][data-inactive] {
+    display: block;
+    visibility: hidden;
+  }
 }
 
 /* The live dot: the demo's badge, a teammate at work. The one place amber shows. */
