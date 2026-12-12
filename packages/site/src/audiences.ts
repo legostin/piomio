@@ -35,7 +35,7 @@ export const AUDIENCE_DOCS = {
   secretsCmd: doc("security", "for.doc.secretsCmd", "secrets-for-commands", "секреты-для-команд"),
   sandbox: doc("security", "for.doc.sandbox", "the-sandbox-by-kind-of-install", "песочница-в-каждом-виде-установки"),
   sealed: doc("security", "for.doc.sealed", "sealed-after-a-restart", "запечатано-после-перезапуска"),
-  leaves: doc("security", "for.doc.leaves", "what-leaves-your-machines", "что-уходит-с-твоих-машин"),
+  leaves: doc("security", "for.doc.leaves", "what-leaves-your-computers", "что-уходит-с-твоих-компьютеров"),
   console: doc("security", "for.doc.console", "the-chat-and-the-security-console", "чат-и-пульт-безопасности"),
   composio: doc("tasks", "for.doc.composio", "events-from-apps-connected-through-composio", "события-приложений-через-composio"),
   trackers: doc("kanban", "for.doc.trackers", "linear-and-other-trackers", "linear-и-другие-трекеры"),
@@ -217,7 +217,7 @@ export const AUDIENCES: readonly Audience[] = [
     ],
     blocks: [
       {
-        // security.md "Signing in", "The vault", "What leaves your machines"; brains.md "Each computer signs in on its
+        // security.md "Signing in", "The vault", "What leaves your computers"; brains.md "Each computer signs in on its
         // own"; projects.md "Who can use a project" (agents, not people); telegram.md "Only your chat".
         id: "yours",
         parts: [

@@ -48,7 +48,7 @@ export const ru = {
   "actor.core": "ядро",
   "actor.agent": "агент {id}",
   "actor.plugin": "плагин {id}",
-  "actor.machine": "машина {id}",
+  "actor.machine": "компьютер {id}",
 
   // ---------- vault form logic ----------
   "vault.type.login": "Логин",
