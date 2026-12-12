@@ -232,8 +232,9 @@ describe("what the hub does not retry forever, and a try that comes too late", (
   });
 
   it("a try still waiting when its server is taken away registers nothing", async () => {
-    // The server was unreachable at the start; now it answers, slowly.
-    expect(status("slow")?.status).toBe("reconnecting");
+    // The server was unreachable at the start; now it answers, slowly. Between two tries the hub says "reconnecting";
+    // while one of them is on its way it says "connecting", so wait for the gap.
+    await until(() => status("slow")?.status === "reconnecting");
     slowDelay = 400;
     await new Promise<void>((r) => slowServer.listen(slowPort, "127.0.0.1", () => r()));
     const late = hub.mcpClients.kick("slow");

@@ -3311,6 +3311,7 @@ dependencies = [
  "tauri-plugin-single-instance",
  "tauri-plugin-updater",
  "win32job",
+ "windows 0.62.2",
  "windows-sys 0.61.2",
  "winreg",
  "xcap",

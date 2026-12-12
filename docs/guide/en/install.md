@@ -47,7 +47,7 @@ The Windows app isn't signed yet, so SmartScreen may say "Windows protected your
 The first window asks **How will you use this computer?**
 
 - **A new Piomio on this computer.** Your hub runs here, and the chats, agents and vault stay on this computer. Piomio starts, then its window asks you to choose a password (at least 8 characters). There is no setup code to copy: the app passes it along by itself. From then on the app signs its own window in, so you need the password only in another browser or on your phone. Then the chat asks you to sign in to a brain: [First run](first-run.md) walks through it.
-- **Connect to my Piomio.** Your hub already runs on another computer or a server, and this computer becomes one of its machines: agents can use its Claude Code, Codex and the folders you allow. Paste an **Invite link** and check the **Machine name** (your computer's name is filled in), then press **Connect**. To get a link, say "connect a computer" in your hub's chat, or press **Connect a machine** on its **Machines** page. Easier still: open the invite link on this computer and press **Open Piomio** on that page. The app then asks **Connect to …?** with everything filled in. More in [Machines and other computers](machines.md).
+- **Connect to my Piomio.** Your hub already runs on another computer or a server, and this computer joins it: agents can use its Claude Code, Codex and the folders you allow. Paste an **Invite link** and check the **Computer name** (it is filled in for you), then press **Connect**. To get a link, say "connect a computer" in your hub's chat, or press **Connect a computer** on its **Computers** page. Easier still: open the invite link on this computer and press **Open Piomio** on that page. The app then asks **Connect to …?** with everything filled in. More in [Your computers](machines.md).
 
 If this computer was connected to a hub before, the window also offers **Use the existing connection to …**.
 
@@ -68,13 +68,13 @@ Piomio keeps an icon in the menu bar (macOS) or the system tray (Windows). On a 
 
 | Item | What it does |
 |---|---|
-| The first line | The state: **Starting…**, **Running**, **Restarting…**, **Stopped: it kept crashing**, **Port … is taken**, or **Machine of …** when this computer is connected to another hub. |
+| The first line | The state: **Starting…**, **Running**, **Restarting…**, **Stopped: it kept crashing**, **Port … is taken**, or **Computer of …** when this computer is connected to another hub. |
 | **Check for updates** | Looks for a new release now. While one downloads, it shows how much is done; once downloaded, it turns into **Install update …**. See [Updates](updates.md). |
 | **Open Piomio** | Opens the window. |
 | **Start at login** | Starts Piomio in the background when you sign in to your computer. On by default. |
-| **Show log** | Opens the log: the hub's, or the machine daemon's when this computer is a machine of another hub. |
-| **Restart** | Restarts the hub (or the machine daemon). |
-| **Set up again…** | Shows the first window again, to switch between a hub here and a machine of another hub. |
+| **Show log** | Opens the log: the hub's, or `piomio-node`'s when this computer is connected to another hub. |
+| **Restart** | Restarts the hub (or `piomio-node`). |
+| **Set up again…** | Shows the first window again, to switch between a hub here and a computer of another hub. |
 | **Reset Piomio…** | Deletes everything Piomio keeps on this computer, after asking (see [Start from scratch](#start-from-scratch)). |
 | **Quit Piomio** | Stops the app and the hub. |
 
@@ -92,7 +92,11 @@ When you answer somewhere else (the window, the phone, Telegram), the banner goe
 
 On a Mac none of this shows until macOS lets Piomio notify, and macOS itself says nothing when it does not. While something waits for you, the **Inbox** says so in one line under **Waiting for you**: **Turn on** brings up the system's own question if it was never asked, and **Open settings** takes you to **System Settings** → **Notifications** → **Piomio** if the answer was no. Allow notifications there, and leave **Badge application icon** on for the number on the Dock icon. **Hide** puts the line away for good.
 
-On Windows the banner opens the chat and an approval has **Allow** and **Deny**; replies are typed in the window, and a red dot on the taskbar icon says something waits.
+On Windows the banner carries the same: **Allow** and **Deny** for an approval, a question's first three options, and a text box with **Send** for a typed reply. A click on it opens the window at that chat, it goes away once you answer somewhere else, and a red dot on the taskbar icon says something waits. A banner answers while Piomio is running; one that stayed in the notification centre from before Piomio was restarted only opens the window.
+
+If an answer from a banner is not taken (the card was answered already, the hub refused it, or it never got there), Piomio's window comes forward at that chat and says why. An answer is never dropped without a word.
+
+The app shows these banners and the number for the hub its window looks at, whichever computer runs that hub. When this computer is [connected to a hub elsewhere](machines.md), or its own hub is a standby copy of another one, the page in the app's window hands the app what waits for you, and your answer on the banner goes out through that window. For this the app has to be running with its window signed in (closing the window to the menu bar is fine). Messages that ask nothing get a banner only from the hub the app runs itself.
 
 ## Windows and the menu
 

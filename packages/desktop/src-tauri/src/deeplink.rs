@@ -5,9 +5,10 @@
 //!
 //! The hub window also uses `<scheme>://reset` and `<scheme>://quit` for its "This app" settings,
 //! `<scheme>://pio?show=1|0` for Pio's bubble, `<scheme>://window?path=<a page of the hub>` to show that page in a
-//! window of its own, `<scheme>://reauth` to be signed in again and `<scheme>://notifications[?do=ask|settings]` to
-//! learn whether the system lets the app notify; those are only taken from that window, never from the system
-//! (`window_action`).
+//! window of its own, `<scheme>://reauth` to be signed in again, `<scheme>://notifications[?do=ask|settings]` to
+//! learn whether the system lets the app notify and `<scheme>://banners?key=…&d=…` to hand over what waits for the
+//! person where no hub of the app's shows it (notify/page.rs); those are only taken from that window, never from the
+//! system (`window_action`).
 
 use serde::Serialize;
 use tauri::Url;
@@ -62,6 +63,9 @@ pub enum WindowAction {
   Reauth,
   /// What the system says about the app's notifications, for the page's line (notify.rs `on_page`).
   Notifications(NotifyAsk),
+  /// What waits for the person, from the page in a hub window (notify.rs `on_page_banners`): the window's own key
+  /// (window.rs) and the page's JSON, read and checked in notify/page.rs.
+  Banners { key: String, data: String },
 }
 
 /// What the page wants about notifications.
@@ -84,7 +88,7 @@ pub fn safe_path(path: &str) -> bool {
 /// A page a link from outside the app may name: one of the hub's own (`safe_path`: a single leading `/`, no scheme,
 /// host, query or backslash, 512 characters at most), with no `//` further in and no escaped backslash either, so
 /// that nothing a browser or a server might read as another host gets through.
-fn safe_place(path: &str) -> bool {
+pub fn safe_place(path: &str) -> bool {
   safe_path(path) && !path.contains("//") && !path.to_ascii_lowercase().contains("%5c") && is_page(path)
 }
 
@@ -143,6 +147,11 @@ pub fn window_action(link: &Url, scheme: &str) -> Option<WindowAction> {
       Some("settings") => Some(WindowAction::Notifications(NotifyAsk::Settings)),
       _ => None,
     },
+    "banners" => {
+      let one = |name: &str| link.query_pairs().find(|(k, _)| k == name).map(|(_, v)| v.into_owned());
+      let (key, data) = (one("key")?, one("d")?);
+      (crate::notify::page::token_ok(&key) && data.len() <= crate::notify::page::DATA_MAX).then_some(WindowAction::Banners { key, data })
+    }
     _ => None,
   }
 }
@@ -293,6 +302,27 @@ mod tests {
     assert_eq!(a("piomio://notifications?do=off"), None);
     assert_eq!(window_action(&Url::parse("piomio-test://notifications").unwrap(), "piomio"), None);
     assert_eq!(p("piomio://notifications?do=ask"), None);
+  }
+
+  #[test]
+  fn reads_what_the_page_hands_over_for_banners() {
+    let a = |s: &str| window_action(&Url::parse(s).unwrap(), "piomio");
+    let key = "k".repeat(43);
+    assert_eq!(
+      a(&format!("piomio://banners?key={key}&d=%7B%22nonce%22%3A%22n%22%2C%22count%22%3A1%7D")),
+      Some(WindowAction::Banners { key: key.clone(), data: r#"{"nonce":"n","count":1}"#.into() })
+    );
+    assert_eq!(a(&format!("piomio:banners?key={key}&d=x")), Some(WindowAction::Banners { key: key.clone(), data: "x".into() }));
+    // Not without the window's key, and not more than a link's worth.
+    assert_eq!(a("piomio://banners?d=%7B%7D"), None);
+    assert_eq!(a(&format!("piomio://banners?key={key}")), None);
+    assert_eq!(a("piomio://banners?key=short&d=x"), None);
+    assert_eq!(a("piomio://banners?key=has%20space%20has%20space&d=x"), None);
+    assert_eq!(a(&format!("piomio://banners?key={key}&d={}", "x".repeat(40_000))), None);
+    assert_eq!(window_action(&Url::parse(&format!("piomio-test://banners?key={key}&d=x")).unwrap(), "piomio"), None);
+    // Never from outside the app: the system's links are a pairing link or a place.
+    assert_eq!(p(&format!("piomio://banners?key={key}&d=x")), None);
+    assert_eq!(place(&Url::parse(&format!("piomio://banners?key={key}&d=x")).unwrap(), "piomio"), None);
   }
 
   #[test]

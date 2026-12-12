@@ -67,7 +67,7 @@ Claude Code: `curl -fsSL https://claude.ai/install.sh | bash`, then `claude` and
 
 ### Each computer signs in on its own
 
-A sign-in belongs to the computer where the CLI runs. When you connect another computer, its Claude Code, Codex and Kimi Code become brains too, and they think with the sign-in on that computer. Their card says **This brain signs in on its own computer.** Piomio never carries a sign-in from one computer to another. See [Machines and other computers](machines.md).
+A sign-in belongs to the computer where the CLI runs. When you connect another computer, its Claude Code, Codex and Kimi Code become brains too, and they think with the sign-in on that computer. Their card says **This brain signs in on its own computer.** Piomio never carries a sign-in from one computer to another. See [Your computers](machines.md).
 
 ## The Brains page
 
@@ -163,7 +163,7 @@ By default agents think only through the CLIs, on your plans. A hub started with
 
 - the API brain: `api:anthropic`, `api:openai`, `api:openrouter` and `api:custom` for Ollama, LM Studio, vLLM or any OpenAI-compatible server; Kimi, DeepSeek, GLM, Qwen, Gemini, Grok, Mistral and Groq are there too;
 - Codex with an OpenAI API key;
-- API keys for the Claude Code and Codex on your other computers ([Machines and other computers](machines.md)).
+- API keys for the Claude Code and Codex on your other computers ([Your computers](machines.md)).
 
 To give a key, say "connect OpenRouter", or paste the key into a message: the hub recognises the usual formats, takes the key out of the message and stores it in the vault. The setup card and the Brains page then have an **API keys** section with a field per provider. Keys live in the vault under these ids:
 

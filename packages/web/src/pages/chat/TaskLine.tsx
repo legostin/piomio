@@ -15,6 +15,8 @@ import { useStore } from "../../lib/store";
 import { formatDateTime, shortTime, taskStatus, threadStatus, type Tone } from "../../lib/format";
 import { agents, ensureAgents, ensureMachineActivity, ensureTasks, machineActivity, tasks } from "../../state/app";
 import { brainMachine, brains } from "../../state/brains";
+import { olderTasks, readOlderTask } from "../../state/older-tasks";
+import { lineTask } from "../../lib/task-line";
 import { stepText, useWork } from "./LiveStep";
 import { AgentAvatar } from "../../components/AgentAvatar";
 import { Markdown } from "../../components/markdown";
@@ -34,7 +36,12 @@ export function TaskLine({ taskId, text, reply, from }: { taskId: string; text?:
     ensureAgents();
     ensureMachineActivity();
   }, []);
-  const task = useMemo(() => list?.find((x) => x.id === taskId), [list, taskId]);
+  // A task older than the loaded list is read by itself: an old line in a chat stays.
+  const older = useStore(olderTasks);
+  const { task, fetch } = useMemo(() => lineTask(list, older, taskId), [list, older, taskId]);
+  useEffect(() => {
+    if (fetch) readOlderTask(taskId);
+  }, [fetch, taskId]);
   if (!task) return null;
   if (text !== undefined) return <MessageLine task={task} text={text} reply={reply} from={from ?? task.from} agentList={agentList} />;
   const agent = agentList?.find((a) => a.id === task.agentId);

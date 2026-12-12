@@ -61,6 +61,8 @@ The result goes back to the agent who started the task, and it tells you the out
 
 A task doesn't stop at the first obstacle. When a step fails (a site doesn't open, a folder is closed, a tool refuses), it tries other ways to the same result, two or three really different ones, before it reports that something can't be done, and then it says what it tried and what would unblock it. It never works around your own "no" on an approval. When a task still comes back without what you asked, the agent who started it tries once more another way before telling you it failed.
 
+It doesn't go on starting the same work over and over. After two attempts, a third starts only once you've written since the last one ended: until then the agent tells you what is in the way (a computer's commands are off, a folder isn't open, a key is only on another computer) and asks for the access it needs. Before it places work on a computer, it sees what that computer allows: its brains, whether commands are on, its folders.
+
 The hub doesn't give up on a task either:
 
 - **No brain connected** (the computer just woke up, a brain is restarting): the task waits and starts as soon as one is back, for up to 30 minutes (a day for a task placed on a computer).
@@ -68,7 +70,7 @@ The hub doesn't give up on a task either:
 
 Only after that does it fail.
 
-A task you started yourself (with `/task` or **New task**) ends with a notification, **Done: …**, in that agent's dialog. A task that fails sends **Didn't work out: “…”**, saying why; only background checks started by a schedule fail quietly.
+A task you started yourself (with `/task` or **New task**) ends with a notification, **Done: …**, in that agent's dialog. A task that fails sends **Didn't work out: “…”**, saying why. A background check started by a trigger, and an agent's own work on a goal, fail quietly: no banner and no sound, only a row in the Inbox (see [The Inbox](#the-inbox)).
 
 ### Questions both ways
 
@@ -98,7 +100,17 @@ Filter with **All**, **Active**, **Waiting**, **Done** and **Failed**, or search
 
 **New task** opens your default agent's chat with "I have a task for you": say what you need there, and the agent takes it or hands it to a teammate. **Fill in a form** next to it is the second way to the same thing: **What needs doing**, an optional **Title**, the **Agent**, and **Background task** (runs without you, within the agent's initiative). Ctrl+Enter or Cmd+Enter creates it.
 
-A task's page has **Cancel** while it runs and **Retry** once it is over. Its summary shows the **Goal** and the **Result**; **More** opens them in full, and a sub-task links to its parent. Below is the task's own conversation with a field to write in. Turn on **Show steps** in the **⋯** menu to see each tool call. Tasks stay in the list; there is no delete.
+A task's page has **Cancel** while it runs and **Retry** once it is over. Its summary shows the **Goal** and the **Result**; **More** opens them in full, and a sub-task links to its parent. Below is the task's own conversation with a field to write in. Turn on **Show steps** in the **⋯** menu to see each tool call.
+
+### Deleting a task
+
+A task that is over (done, failed or cancelled) can be deleted: **⋯** at the top of its page, then **Delete**, and a confirmation. It goes for good with its conversation, its notifications and its folder of files; a file from that folder that a chat still shows stays. A task that is still going has no **Delete**: cancel it first.
+
+A project's task has the same **Delete** on its page. Its worktree goes with it, so what was not committed there is lost; a branch that is not merged stays in the repository. If the worktree cannot be removed now (the project's computer is off), the task stays and Piomio says why.
+
+The trash button on the **earlier tasks** row deletes all the finished tasks older than a month that the row holds, after one confirmation. A task that still has a worktree is left where it is, and Piomio says how many stayed: delete those from their own pages.
+
+The same works in the chat: ask an agent to "delete that task" or "delete the tasks that finished over a month ago". An agent deletes only after you confirm on a card, every time.
 
 For work you want to plan ahead, with projects, a queue, priorities and cards agents take by themselves, there is the [Kanban board](kanban.md): a card there is the plan, and each of its runs is a task here.
 
@@ -169,7 +181,7 @@ A trigger can start when Piomio begins working on a computer: "when Piomio start
 - **A launch**: the app was opened or the server's service started, also after an update or a restart.
 - **A wake**: the computer woke from a sleep of a minute or more. On a Mac the wake counts when you first touch the keyboard or the trackpad, so the short wakes a sleeping Mac makes by itself at night start nothing. On Windows and Linux every such wake counts.
 
-This is about the computers the hub itself runs on. If your hub runs on several (see [Machines and other computers](machines.md)), a start on any of them counts, and the trigger can be told which one: "when Piomio starts on the MacBook". One of them taking the work over from another is not a start. A computer that is only connected to the hub to do work for it is heard of differently: ask for "when the PC comes online".
+This is about the computers the hub itself runs on. If your hub runs on several (see [Your computers](machines.md)), a start on any of them counts, and the trigger can be told which one: "when Piomio starts on the MacBook". One of them taking the work over from another is not a start. A computer that is only connected to the hub to do work for it is heard of differently: ask for "when the PC comes online".
 
 One trigger can have several conditions, and any of them starts it: "every day at 9, or when Piomio starts if it hasn't run for more than a day". A condition from the hub's events, a plugin or an app can ask that the trigger has not run for some time, by any of its conditions; that is how the example runs daily, and at a start only after a day without a run. A trigger has one built-in condition (one schedule, one page or one webhook): put several times into one schedule ("at 9 and at 18"), or make a second trigger. The **Triggers** page shows all of a trigger's conditions; extra ones are set in the chat, not in the form.
 
@@ -251,6 +263,7 @@ Below the **Acts** initiative, a background run can only read and suggest (see [
 - At the top: **Digest at 19:00 · 3 items** and **Collect now**, which has the assistant write the digest right away.
 - **Waiting for you**: everything your agents wait for, each answered right there (see [Waiting for you](#waiting-for-you)).
 - Then everything by day. Click a row to read it; **Open in chat** jumps to the card, and **task →** to the task behind it.
+- A background run that failed is a row there too: what failed and why, with **task →** and **trigger →**. Nothing announces it. There is one row while the trigger keeps failing, and it goes away by itself once a run goes through. A trigger whose check fails five times in a row is still said aloud, once.
 - **Behind the scenes** holds what didn't reach you directly, each with why: went into a digest, silent, a duplicate, quiet hours, the rate limit, a muted schedule.
 
 Opening the Inbox marks what you see as read, and reading the chat it came to counts too. Read is not answered: a question stays under **Waiting for you** until you answer it or press **Done**.
@@ -268,17 +281,23 @@ You answer where you see it, without opening the chat:
 - a notification that asks something has the field and **Done**; writing in its chat after it answers it too, and only looking at it changes nothing;
 - a **You decide** stage has **Approve** and a field to say what to change, with the results of what already ran after it;
 - a choice a project task's coder left to you shows its options with the coder's pick marked **going with this** (see [Workflows](workflows.md#questions-that-do-not-stop-the-work)); these never interrupt, they only wait in the list;
-- a secret is typed only into its card in the chat: **Open** takes you there.
+- a secret is typed only into its card in the chat: **Open** takes you there;
+- an action auto mode stopped, after which the agent did nothing else, has the reason and **Allow** (see [When auto mode stops something](approvals.md#when-auto-mode-stops-something)). It only stands in the list: no card in the corner, no banner, no push. It leaves when you allow it, press **Done**, write in that chat, or after a day;
+- a task or a reply that has waited more than ten minutes for a brain or a computer that is not connected is a line that says which computer. There is nothing to answer, so it is not counted in the numbers, and it leaves once the work starts.
+
+**Later** on an item puts it off: **In an hour** or **In the morning** (when quiet hours end). It leaves the list and the numbers on every device, and comes back by itself with one notification without a sound. What it waits for goes on meanwhile: an approval that runs out while put off still runs out. Under the list, **Put off: 2 · back at 19:30** with **Bring back** returns everything at once.
 
 Where it shows:
 
 - **The Inbox**, under **Waiting for you**. The number on the Inbox icon and in the top bar counts these items, and the browser tab's title carries it too.
-- **A card in the corner** of whatever you are looking at, when something waits in a chat that is not on screen: one at a time, **1 of 3** when several wait. **Hide for now** puts it away until you reload; it stays in the Inbox.
+- **A card in the corner** of whatever you are looking at, when something waits in a chat that is not on screen: one at a time, **1 of 3** when several wait. Its clock button is **Later**: the item is put off for an hour, on every device.
 - **A mark on the agent's row** in the sidebar.
 - ⌘⇧U (Ctrl+Shift+U) opens the chat where something has waited longest, then the next one. **Next waiting** in the search does the same.
 - **The desktop app** shows a banner you can answer without opening the window (see [Install on a Mac or PC](install.md#notifications-you-can-answer)).
 - **The iPhone** gets a push for a new approval or question ([The iPhone app](phone.md#notifications)), and Telegram gets approval cards ([Telegram](telegram.md)).
-- **A browser tab in the background** can show the browser's own notification: the Inbox offers **Turn on** once.
+- **A browser tab in the background** can show the browser's own notification: the Inbox offers **Turn on**, also while nothing waits.
+
+When a task asks for several approvals in a row, you hear of the first at once and of the rest together: one banner or push, **3 more requests wait for your answer**, some twenty seconds later. The list still shows each card. One hour later the reminder for them is one notification too.
 
 **Earlier**, a folded line under the list in the Inbox, keeps what waited before and how it ended: allowed or denied, answered, put away, expired with no answer, no longer asked, or the agent stopped waiting. It also says where you answered from when the hub knows (the phone, Telegram). It holds the last 50 from the past 30 days and is only for looking: a row opens the chat it was asked in.
 
@@ -288,7 +307,7 @@ A task that stops for you (a **You decide** stage, a review, a spent budget) is 
 
 Nothing is announced for a chat you are looking at in a window that has focus: the card is in front of you already. A chat left open counts as looked at for three minutes after you last moved the pointer, typed, touched or scrolled there; after that banners and pushes come again, until you are back.
 
-In the chat: "what is waiting for me?".
+In the chat: "what is waiting for me?", "remind me of the invoice approval in an hour", "bring back what I put off".
 
 ## The digest
 
@@ -303,4 +322,6 @@ Say "turn on quiet hours from 22:00" or "my time zone is Asia/Almaty", and the a
 - **Time zone**: for schedules, quiet hours and digests. At first it is the `TZ` environment variable or the computer's own zone.
 - **Quiet hours**: on by default, 23:00 to 08:00. Urgent notifications go into the digest instead, questions still come, and Telegram messages arrive without a sound.
 - **Digest times**: when digests go out.
+
+One agent can be kept quiet by itself: say "keep Leo's news for the digest", and what Leo notifies no longer interrupts you and waits for the next digest. An approval, a question and a task that stopped for you still reach you at once. "Let Leo notify me again" turns it back.
 - **Notifications per hour**: the limit on urgent notifications per schedule (4 by default). Over it, they go into the digest. The same notification within six hours is kept silent.

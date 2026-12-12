@@ -48,6 +48,7 @@ export const AGENT_SETTABLE = [
   "defaultAgent",
   "language",
   "quietHours",
+  "quietAgents",
   "digestTimes",
   "notifyRatePerHour",
   "brainConcurrency",
@@ -80,13 +81,14 @@ const OWN_CARD = new Set(["plugin_install", "permission_always", "skill_save", "
 const NO_GUARD = new Set(["habit_dismiss"]);
 /**
  * The same by their full names: auto mode never decides for them (policy/auto.ts), the person always does.
- * group-tools.ts's group_delete, streams/tools.ts's stream_delete and feed-tools.ts's feed_delete too, and what gives
+ * group-tools.ts's group_delete, task-tools.ts's task_delete, streams/tools.ts's stream_delete and feed-tools.ts's feed_delete too, and what gives
  * another machine all the hub holds: a replica's invite and the vault's key for a replica (their card is the gateway's
  * ordinary one). So is hub_secret_app's (a login let into an app) and the computer plugin's computer_access.
  */
 export const OWN_CARD_TOOLS: ReadonlySet<string> = new Set([
   ...[...OWN_CARD].map((n) => HUB_TOOL_PREFIX + n),
   "group_delete",
+  "task_delete",
   "stream_delete",
   "feed_delete",
   ...PROJECT_CARD_TOOLS,
@@ -342,6 +344,51 @@ export function registerHubTools(hub: Hub): void {
 
   reg({ name: "settings_get", effect: "read", description: "Read the hub settings: timezone, language, default agent, quiet hours, digest times, limits.", inputSchema: obj({}) }, () => json(hub.settings.get()));
 
+  // ---------- what waits for the person ----------
+
+  reg(
+    {
+      name: "waiting",
+      effect: "read",
+      description:
+        "What waits for the person right now, the oldest first: approval cards, questions, tasks stopped for them, secrets to type, " +
+        "actions auto mode stopped (kind stop) and long waits for a brain or a computer (kind stall); then what they put off with “Later” and until when (not waiting until then). " +
+        "Call it when they ask what is waiting for them or what they put off. You cannot answer these for them; hub_waiting_later puts one off or brings it back when they ask.",
+      inputSchema: obj({}),
+    },
+    () => {
+      const line = (i: { id: string; kind: string; agentId: string; title: string; createdAt: string; path: string }) => `- ${i.id} [${i.kind}] ${hub.agentLabel(i.agentId) ?? i.agentId}: ${i.title} (since ${i.createdAt}, ${i.path})`;
+      const items = hub.attention.list();
+      const later = hub.attention.later();
+      return text(
+        [
+          items.length ? `Waiting for the person (${items.length}):` : "Nothing waits for the person.",
+          ...items.map(line),
+          ...(later.length ? [`Put off with “Later” (${later.length}), not waiting until the time given:`, ...later.map((x) => `${line(x.item)} — until ${x.until}`)] : []),
+        ].join("\n"),
+      );
+    },
+  );
+
+  reg(
+    {
+      name: "waiting_later",
+      effect: "local-write",
+      description:
+        "Put off one thing that waits for the person, when they ask (“remind me of this later”, “not now”): it leaves their list and badges on every device and comes back by itself. " +
+        'until: "hour" (an hour, the default), "morning" (when quiet hours end), or "now" to bring back what was put off (no id: everything). ' +
+        "What it waits for is not stopped: an approval that runs out meanwhile still runs out. Ids come from hub_waiting.",
+      inputSchema: obj({ id: { type: "string", description: "The item's id from hub_waiting" }, until: { type: "string", enum: ["hour", "morning", "now"] } }),
+    },
+    (i) => {
+      const id = typeof i.id === "string" && i.id.trim() ? i.id.trim() : undefined;
+      if (i.until === "now") return text(hub.attention.bringBack(id) ? "Back in the person's list." : "Nothing was put off.");
+      if (!id) return text("id is required: which item to put off (hub_waiting lists them).", true);
+      const until = hub.attention.putOff(id, i.until === "morning" ? "morning" : "hour");
+      return text(`Put off until ${until}: it is out of the person's list and comes back by itself then.`);
+    },
+  );
+
   reg(
     {
       name: "usage_report",
@@ -372,7 +419,7 @@ export function registerHubTools(hub: Hub): void {
       effect: "local-write",
       description:
         `Change hub settings when the user asks. Allowed keys: ${AGENT_SETTABLE.join(", ")}. ` +
-        'Shapes: timezone "Europe/Berlin"; language "en"|"ru"; quietHours {enabled, start:"23:00", end:"08:00"}; digestTimes ["09:00","19:00"]; notifyRatePerHour number; brainConcurrency number; defaultAgent agent id; ' +
+        'Shapes: timezone "Europe/Berlin"; language "en"|"ru"; quietHours {enabled, start:"23:00", end:"08:00"}; digestTimes ["09:00","19:00"]; quietAgents ["agent-id", …] (agents whose news waits for the digest instead of interrupting: the whole list, [] for none; approvals and questions still reach the person); notifyRatePerHour number; brainConcurrency number; defaultAgent agent id; ' +
         "channelMirror true|false (the default agent's replies to messages typed in the web UI also go to Telegram); " +
         "habits true|false (the hub notes what the person asks an agent for, so the agent can offer to keep a repeated job as a skill; false stops the notes and the offers); " +
         'approvalMode "ask" (the person answers every approval card: when they say "ask me everything") or "auto" (auto mode: a reviewer model decides instead of a card; turning it on shows the person a card); ' +
@@ -631,7 +678,11 @@ export function registerHubTools(hub: Hub): void {
         }
         const where = hub.runner.computerName(folder.machine ?? "local");
         const does = readOnly(folder) ? "read it without asking; a change there still asks" : "read and write it without asking";
-        return text(`Added ${folderLine(folder)} on ${where} for ${agentName(now, hubLocale())}: from the next task there, its brains ${does}. Tell the person in a sentence.`);
+        const id = folder.machine ?? "local";
+        return text(
+          `Added ${folderLine(folder)} on ${where} for ${agentName(now, hubLocale())}: from its next task that runs on ${where}, its brains there ${does}. ` +
+            `It is open to those brains only, not to machine_* tools or to a task on another computer: to work on it from elsewhere, start a task with task_delegate and machine "${id}". Tell the person in a sentence.`,
+        );
       };
       if (ctx.approved) return save("approved on its card");
       const approval = hub.approvals.create({
@@ -1526,7 +1577,7 @@ export function registerHubTools(hub: Hub): void {
       effect: "local-write",
       description:
         "Make one hub replica the primary: it leads whenever it is up, and phones try its address right after the leader's. The others take over only while it is " +
-        "away (gone for about eight seconds) and give the lead back once it is back and caught up; one that sleeps and wakes (a laptop) no longer takes the lead " +
+        "away (gone for half an hour: while it naps or restarts, main-only work waits for it) and give the lead back once it is back and caught up; one that sleeps and wakes (a laptop) no longer takes the lead " +
         "from a primary that stays up (a server). Use it when the person wants the hub based on one machine, e.g. \"keep the hub on the VPS\". The lead moves within " +
         "a minute or two, once the running turns are done. See cluster_status for the replicas.",
       inputSchema: obj({ replica: { type: "string", description: "Replica id or name (cluster_status)" } }, ["replica"]),
@@ -2487,6 +2538,7 @@ function validateSettings(p: Record<string, unknown>): string | undefined {
     if (!q || typeof q !== "object" || typeof q.enabled !== "boolean" || !hhmm(q.start) || !hhmm(q.end)) return 'quietHours must be {enabled: boolean, start: "HH:MM", end: "HH:MM"}.';
   }
   if ("digestTimes" in p && (!Array.isArray(p.digestTimes) || !p.digestTimes.every(hhmm))) return 'digestTimes must be a list of "HH:MM".';
+  if ("quietAgents" in p && (!Array.isArray(p.quietAgents) || p.quietAgents.length > 200 || !p.quietAgents.every((id: unknown) => typeof id === "string" && /^[a-zA-Z0-9_-]{1,64}$/.test(id)))) return "quietAgents must be a list of agent ids.";
   if ("channelMirror" in p && typeof p.channelMirror !== "boolean") return "channelMirror must be true or false.";
   if ("habits" in p && typeof p.habits !== "boolean") return "habits must be true or false.";
   if ("approvalMode" in p && p.approvalMode !== "auto" && p.approvalMode !== "ask") return 'approvalMode must be "auto" or "ask".';

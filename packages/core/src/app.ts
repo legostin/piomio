@@ -6,7 +6,7 @@ import { NetworkDenied, networkPattern, privatePattern } from "./egress.ts";
 import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { userInfo } from "node:os";
 import { join } from "node:path";
-import type { AgentDef, AgentFolder, CatalogEntryState, Computer, ConnectionAccount, CoreMethod, DeviceNetwork, DevicePairing, Feed, GroupChat, Invite, MachineInfo, RuleCondition, SpendPeriod, SpendReport, TaskStatus, ThinkingView, WorkRuleView } from "@piomio/shared";
+import type { AgentDef, AgentFolder, Approval, AttentionItem, CatalogEntryState, Computer, ConnectionAccount, CoreMethod, DeviceNetwork, DevicePairing, Feed, GroupChat, Invite, MachineInfo, RuleCondition, SpendPeriod, SpendReport, TaskStatus, ThinkingView, WorkRuleView } from "@piomio/shared";
 import { workflowFor, DEFAULT_LOCALE, catalogLookup, formatBrainRef, localizeValue, modelLabel, normalizeLocale, parseBrainRef, toolPrefixOf, UNRESTRICTED_PROFILE } from "@piomio/shared";
 import type { Config } from "./config.ts";
 import { hubDbFile, openDb, type Db } from "./db.ts";
@@ -48,6 +48,7 @@ import { thinkingView } from "./thinking.ts";
 import { registerPageTools } from "./tools/page-tools.ts";
 import { registerCardTools } from "./tools/card-tools.ts";
 import { registerGroupTools } from "./tools/group-tools.ts";
+import { registerTaskTools } from "./tools/task-tools.ts";
 import { registerNativePermission } from "./tools/native-permission.ts";
 import { registerVaultExec } from "./tools/vault-exec.ts";
 import { ownedWorkspaces, ownsWorkspacePaths } from "@piomio/shared/agent-workspaces";
@@ -86,7 +87,7 @@ import { createCoreCall } from "./core-call.ts";
 import { CoreTriggers } from "./signals/core-host.ts";
 import { proxiedGet } from "./signals/net.ts";
 import { SignalSources } from "./signals/sources.ts";
-import { configureHubLocale, coreCatalog, hubLocale, localizePluginValue, LocalizedError, t } from "./i18n.ts";
+import { configureHubLocale, coreCatalog, errorText, hubLocale, localizePluginValue, LocalizedError, t } from "./i18n.ts";
 import { MAX_FOLDERS, sameFolder } from "./agent-folders.ts";
 import { registerHubTools, slug } from "./tools/hub-tools.ts";
 import { SecretIntake } from "./secrets.ts";
@@ -110,9 +111,11 @@ import { buildConsoleApp } from "./server/console-app.ts";
 import { buildDeviceApp } from "./server/device-app.ts";
 import { RealtimeSockets } from "./server/realtime.ts";
 import { DevicePushes, PushRelay, desktopBadgeLine, desktopClearLine, desktopNotifyLine, messageNote, pushNote, watchAgentMessages } from "./push.ts";
-import { askOf, Attention, attentionNote, openChoices, Presence, QUESTION_WAIT_MS } from "./attention.ts";
+import type { PushNote } from "./push.ts";
+import { askOf, Attention, attentionNote, openChoices, Presence, QUESTION_WAIT_MS, STOP_WAIT_MS } from "./attention.ts";
+import { burstNote, BurstNotes, Bursts, BURST_MS } from "./attention-burst.ts";
 import { AttentionLog } from "./attention-log.ts";
-import type { DesktopAnswer } from "./desktop-login.ts";
+import { desktopFeedLine, desktopUnansweredLine, type DesktopAnswer } from "./desktop-login.ts";
 import { pageReader } from "./signals/extract.ts";
 import { scriptSandbox } from "./signals/sandbox.ts";
 import { skillSandbox } from "./skill-scripts.ts";
@@ -243,6 +246,13 @@ export class Hub {
   secrets: SecretIntake;
   /** What waits for the person, in one list (attention.ts), and which chats they have in front of them. */
   attention: Attention;
+  /** Several cards from one task in a row are told of once (attention-burst.ts): on the devices, and in the channels. */
+  private cardBursts!: Bursts<AttentionItem>;
+  private channelBursts?: Bursts<Approval>;
+  /** The notes that spoke for several cards at once: a phone asks what its push said by the note's id. */
+  burstNotes = new BurstNotes();
+  /** How long after a card the same task's next cards are folded into one note. */
+  burstMs = BURST_MS;
   /** "Earlier": what waited and how it ended (attention-log.ts). */
   earlier: AttentionLog;
   presence = new Presence();
@@ -419,6 +429,8 @@ export class Hub {
       replicas: () => this.cluster.replicaPeers(),
       askReplica: (id, version) => this.cluster.askUpdate(id, version),
       selfName: () => (this.cluster.identity && this.cluster.replicaPeers().length ? this.cluster.identity.name : undefined),
+      // An update waits for the agents' running turns: a restart would cut them off.
+      busy: () => this.runner.busyTurns(),
     });
     this.activity.updates = this.updates;
     this.keepAwake = new KeepAwakeHub({ dataDir: config.dataDir, bus: this.bus, machines: this.machines });
@@ -468,6 +480,8 @@ export class Hub {
       goals: () => this.goalStore,
       goalEngine: () => this.goals,
       questionWaitMs: QUESTION_WAIT_MS,
+      stopWaitMs: STOP_WAIT_MS,
+      putAway: (id) => this.attention.putAwayByPerson(id),
     });
     this.attention = new Attention({
       bus: this.bus,
@@ -479,33 +493,63 @@ export class Hub {
       goals: () => this.goals,
       asleep: (c) => (c.kind === "group" ? this.groupsState.isArchived(c.id) : !this.agents.get(c.agentId) || this.agents.isArchived(c.agentId)),
       ended: (items) => this.earlier.ended(items),
+      db: this.db,
+      hours: () => this.settings.get(),
     });
     // A card or a question that starts waiting reaches the person at once, wherever they are: their phone, and a
     // banner on this computer that takes the answer in place. Not when they have its chat in front of them, and not
     // for what the notifier delivers itself (a task's wait, which it never holds back: NotifyInput.wait; a
     // notification's question), nor for quick replies under a finished message, whose own banner carries the answer.
-    this.attention.onAdded = (item) => {
+    const watched = (item: AttentionItem) => this.presence.watching(item.conversationId) || this.presence.watching(this.runner.dialogOf(item.taskId)?.id);
+    const tell = (note: PushNote, quietly = false) => {
+      const silent = quietly || this.notifier.quiet();
+      void this.pushes.send(note, { silent, badge: this.store.unreadChats() });
+      if (config.desktopNotify) process.stdout.write(desktopNotifyLine(note, silent));
+    };
+    // Several cards from one task in a row: the first is told at once, the rest together when the burst's time is up
+    // (attention-burst.ts). By then some may be answered, and the person may have opened the chat.
+    this.cardBursts = new Bursts<AttentionItem>({
+      windowMs: () => this.burstMs,
+      flush: (held) => {
+        const still = held.filter((i) => this.attention.get(i.id));
+        if (!still.length || watched(still[0])) return;
+        if (still.length === 1) return tell(attentionNote(still[0], this.notifier.agentName));
+        const note = burstNote(still, this.notifier.agentName, t("attention.burst", { n: still.length }));
+        this.burstNotes.add(note, still);
+        tell(note);
+      },
+    });
+    this.attention.onAdded = (item, o) => {
+      // A quiet row reaches nobody by itself: it stands in the list.
+      if (item.quiet) return;
+      // Put off with "Later" and back now: told once, without a sound, whatever its kind.
+      if (o?.back) {
+        if (item.kind !== "decision" && !watched(item)) tell(attentionNote(item, this.notifier.agentName), true);
+        return;
+      }
       // A decision stops nobody (the work goes on with the coder's pick): it is in the list, and the person hears
       // once the task holds for it.
       if (item.kind === "task" || item.kind === "notice" || item.kind === "decision" || item.kind === "goal") return;
       // A held question is asked in a message still being written; the buttons under a finished one came with it.
       if (item.kind === "question" && item.messageId && this.store.getMessage(item.messageId)?.status !== "streaming") return;
-      if (this.presence.watching(item.conversationId) || this.presence.watching(this.runner.dialogOf(item.taskId)?.id)) return;
-      const note = attentionNote(item, this.notifier.agentName);
-      const s = this.settings.get();
-      const silent = inQuietHours(s.quietHours, localHHMM(s.timezone));
-      void this.pushes.send(note, { silent, badge: this.store.unreadChats() });
-      if (config.desktopNotify) process.stdout.write(desktopNotifyLine(note, silent));
+      if (watched(item)) return;
+      if (item.kind === "approval" && !this.cardBursts.take(item.taskId ?? item.conversationId, item)) return;
+      tell(attentionNote(item, this.notifier.agentName));
     };
     this.attention.onRemoved = (items) => {
-      if (!config.desktopNotify) return;
+      // A note that spoke for several cards goes when the last of them does.
+      const bursts = this.burstNotes.left(items.map((i) => i.id));
       // What the notifier showed for a wait that is over goes with it: a task's stop (its banner carries the
       // notification's id, not the item's) and a notification's own question.
       const spoke = this.notifier.spokeFor(items.filter((i) => i.kind === "task" && i.taskId).map((i) => i.taskId!));
       const notices = items.filter((i) => i.kind === "notice").map((i) => i.id.slice("notice:".length));
       // A question with quick replies was shown by its message's banner, under the message's id.
       const asked = items.filter((i) => i.kind === "question" && i.messageId).map((i) => i.messageId!);
-      process.stdout.write(desktopClearLine([...items.map((i) => i.id), ...spoke, ...notices, ...asked]));
+      const ids = [...items.map((i) => i.id), ...spoke, ...notices, ...asked, ...bursts];
+      // The phones take down the pushes they got for it (answered on another device, in a channel, expired, put
+      // away); what never woke a phone is not named.
+      void this.pushes.clear(ids, { badge: this.store.unreadChats() });
+      if (config.desktopNotify) process.stdout.write(desktopClearLine(ids));
     };
     if (config.desktopNotify) this.bus.on("attention.changed", (e) => process.stdout.write(desktopBadgeLine(e.count)));
     this.agentDrafts = new AgentDrafts({ db: this.db, bus: this.bus });
@@ -588,6 +632,7 @@ export class Hub {
       machineName: (id) => this.machines.name(id) ?? this.replicaName(id),
       machines: () => this.machines.list(),
       canonicalMachine: (id) => this.machines.canonical(id),
+      homeMachine: () => this.cluster.homeMachine(),
       projects: () => this.projects,
       goals: () => this.goals,
       library: (q) => this.library(q),
@@ -649,6 +694,7 @@ export class Hub {
       isRunning: (id) => this.runner.isRunning(id),
       floor: (id) => this.runner.floor(id),
       archived: (id) => this.groupsState.isArchived(id),
+      groupPinned: () => this.groupsState.pinned(),
     });
     this.setupChats = new SetupChats({ store: this.store, bus: this.bus, settings: this.settings });
     this.feeds = new Feeds({
@@ -670,6 +716,7 @@ export class Hub {
       timezone: () => this.settings.get().timezone,
       createTask: (task) => this.runner.createTask(task),
       cancelTask: (id) => void this.runner.cancelTask(id),
+      settled: (goalId) => void this.notifier.settleNews({ goalId }),
       activity: () => this.activity.view(),
       agentName: (id) => {
         const a = this.agents.get(id);
@@ -757,6 +804,10 @@ export class Hub {
       skillScript: (name) => noModelProblem(this.skills, name),
       skillMachines: (name) => this.skills.machines!.get(name).map((id) => this.taskMachine(id)),
       project: (key, o) => this.triggerProject(key, o),
+      news: {
+        tell: (n) => void this.notifier.news(n),
+        settle: (triggerId) => void this.notifier.settleNews({ triggerId, engineOnly: true }),
+      },
       // Page loads go through the egress proxy, checked and audited like the plugin process's were: a token per start,
       // revoked with its connections when the engine stops (as the plugin's went with its process).
       fetch: () => {
@@ -848,6 +899,8 @@ export class Hub {
       showToPerson: (conversationId, part, taskId) => this.runner.showToPerson(conversationId, part, taskId),
       startedWorkspaces: (conversationId) => this.runner.startedWorkspaces(conversationId),
       workspacesRoot: join(config.dataDir, "workspaces"),
+      worktreesRoot: join(config.dataDir, "worktrees"),
+      sessionFolder: (s) => this.runner.sessionFolder(s),
       transcriber: this.transcriber,
       route: (mode, stops) => roadRoute(config.routerUrl, mode, stops),
       userLocation: () => this.locations.get(),
@@ -937,7 +990,17 @@ export class Hub {
       store: this.store,
       agents: this.agents,
       archive: (id, archived, opts) => this.archiveGroup(id, archived, "agent", opts),
+      pin: (id, pinned) => this.pinGroup(id, pinned, "agent"),
       remove: (id, opts) => this.deleteGroup(id, "agent", opts),
+      approvals: this.approvals,
+      approvalWaitMs: () => Math.max(120_000, this.settings.get().approvalInlineWaitSec * 1000),
+    });
+    registerTaskTools({
+      registry: this.tools,
+      task: (id) => this.store.getTask(id),
+      remove: (id) => this.runner.deleteTask(id, "agent"),
+      removeMany: (ids) => this.runner.deleteTasks(ids, "agent"),
+      endedDaysAgo: (days) => this.runner.endedDaysAgo(days),
       approvals: this.approvals,
       approvalWaitMs: () => Math.max(120_000, this.settings.get().approvalInlineWaitSec * 1000),
     });
@@ -982,6 +1045,8 @@ export class Hub {
       showToPerson: (conversationId, part, taskId) => this.runner.showToPerson(conversationId, part, taskId),
       startedWorkspaces: (conversationId) => this.runner.startedWorkspaces(conversationId),
       workspacesRoot: join(config.dataDir, "workspaces"),
+      worktreesRoot: join(config.dataDir, "worktrees"),
+      sessionFolder: (s) => this.runner.sessionFolder(s),
       // Read like a link's card (/api/link-preview): only a page the hub decided may go out; its picture comes from the page, not the chat.
       linkPicture: async (url) => {
         if (this.pictures.state(url) !== "shown") return this.media.cachedLink(url)?.image;
@@ -1059,6 +1124,11 @@ export class Hub {
       p.language = l;
     }
     if ("defaultAgent" in p && !this.agents.get(String(p.defaultAgent))) throw new LocalizedError("agent.notFound", undefined, 400);
+    if ("quietAgents" in p) {
+      // The list as the person's agents are named: ids that are no agent's are dropped, each one stays once.
+      if (!Array.isArray(p.quietAgents)) throw new LocalizedError("agent.notFound", undefined, 400);
+      p.quietAgents = [...new Set(p.quietAgents.filter((id): id is string => typeof id === "string" && !!this.agents.get(id)))];
+    }
     if ("defaultAgent" in p && this.agents.isArchived(String(p.defaultAgent))) throw new LocalizedError("agent.archivedDefault", undefined, 400);
     if ("defaultAgent" in p && this.agents.get(String(p.defaultAgent))?.companion) throw new LocalizedError("agent.companionDefault", undefined, 400);
     if ("transcription" in p) {
@@ -1646,6 +1716,26 @@ export class Hub {
   }
 
   /**
+   * Pinned group chats sit at the top of the Groups list, in the order they were pinned (groups-state.ts): their
+   * places, and with them their numbers for ⌘1–9, do not move when somebody writes elsewhere. The other pinned groups
+   * hear of it too: unpinning one moves those after it up.
+   */
+  pinGroup(id: string, pinned: boolean, actor: string): GroupChat {
+    const conv = this.group(id);
+    const before = this.groupsState.pinned();
+    this.groupsState.pin(id, pinned);
+    const after = this.groupsState.pinned();
+    if (before.join("\n") !== after.join("\n")) {
+      this.audit.append(actor, pinned ? "group.pin" : "group.unpin", id, { title: conv.title });
+      for (const other of new Set([...before, ...after])) {
+        const c = other === id ? conv : this.store.getConversation(other);
+        if (c?.kind === "group") this.bus.emit("group.updated", this.team.groupOf(c));
+      }
+    }
+    return this.team.groupOf(conv);
+  }
+
+  /**
    * The group chat goes for good with its conversation: messages, the tasks started there with their threads,
    * notifications. Asked for by a member in its turn there (`fromTurn`), it goes once that turn has ended.
    */
@@ -1661,8 +1751,16 @@ export class Hub {
     const unread = this.notifier.unreadCount();
     this.runner.stopGroup(id, { close: true });
     this.store.deleteGroupData(id);
-    this.groupsState.set(id, false);
+    const pinned = this.groupsState.pinned();
+    this.groupsState.forget(id);
     this.audit.append(actor, "group.delete", id, { title: conv.title });
+    // The groups pinned after it moved up.
+    if (pinned.includes(id)) {
+      for (const other of this.groupsState.pinned()) {
+        const c = this.store.getConversation(other);
+        if (c?.kind === "group") this.bus.emit("group.updated", this.team.groupOf(c));
+      }
+    }
     this.bus.emit("group.deleted", { conversationId: id });
     this.notifier.inboxChanged(unread);
   }
@@ -1795,15 +1893,21 @@ export class Hub {
     }
   }
 
-  /** Approval cards also go to channels (Telegram) with signed buttons. */
+  /**
+   * Approval cards also go to channels (Telegram) with signed buttons. Several from one task in a row: the first at
+   * once, the rest when the burst's time is up (attention-burst.ts): one more as its own card, several as one message
+   * that leads to the cards (each is answered there, or in the app).
+   */
   private wireChannelsForApprovals(): void {
-    this.bus.on("approval.created", (a) => {
+    const name = (agentId: string) => {
+      const agent = this.agents.get(agentId);
+      return agent ? agentName(agent, hubLocale()) : agentId;
+    };
+    const send = (a: Approval) => {
       const s = this.settings.get();
-      const agent = this.agents.get(a.agentId);
-      const name = agent ? agentName(agent, hubLocale()) : a.agentId;
       const text = s.channelApprovalDetails
-        ? `${t("approval.channelAsk", { agent: name, summary: a.summary })}${a.tainted ? `\n\n${t("approval.taintedNote")}` : ""}`
-        : `${t("approval.channelAskTool", { agent: name, tool: a.tool })}${a.tainted ? `\n${t("approval.taintedNote")}` : ""}`;
+        ? `${t("approval.channelAsk", { agent: name(a.agentId), summary: a.summary })}${a.tainted ? `\n\n${t("approval.taintedNote")}` : ""}`
+        : `${t("approval.channelAskTool", { agent: name(a.agentId), tool: a.tool })}${a.tainted ? `\n${t("approval.taintedNote")}` : ""}`;
       void this.channels.broadcast({
         kind: "approval",
         text,
@@ -1812,6 +1916,21 @@ export class Hub {
         link: `${this.config.consoleUrl}/#/approvals/${a.id}`,
         approval: { id: a.id, summary: a.summary, approveToken: this.approvals.token(a.id, "approve"), denyToken: this.approvals.token(a.id, "deny") },
       });
+    };
+    this.channelBursts = new Bursts<Approval>({
+      windowMs: () => this.burstMs,
+      flush: (held) => {
+        const still = held.filter((a) => this.approvals.get(a.id)?.status === "pending");
+        if (still.length === 1) return send(still[0]);
+        if (!still.length) return;
+        const title = t("approval.channelBurst", { agent: name(still[0].agentId), n: still.length });
+        // What each one asks is said only where the person chose to see approval details in channels.
+        const lines = this.settings.get().channelApprovalDetails ? still.map((a) => `• ${a.summary}`) : [];
+        void this.channels.broadcast({ kind: "notification", text: [title, ...lines].join("\n"), silent: this.notifier.quiet(), link: `${this.config.consoleUrl}/#/approvals` });
+      },
+    });
+    this.bus.on("approval.created", (a) => {
+      if (this.channelBursts!.take(a.taskId ?? a.conversationId, a)) send(a);
     });
   }
 
@@ -1825,20 +1944,37 @@ export class Hub {
 
   /**
    * The person answered from a banner on this computer (the desktop app, over the hub's stdin): yes or no to an
-   * approval, a quick reply, or typed words. The same as the same answer in the chat.
+   * approval, a quick reply, or typed words. The same as the same answer in the chat. An answer that was not taken
+   * (the item is gone or answered already, the hub refused it, it failed) is told to the app, which brings its window
+   * forward on the item and says why (desktop-login.ts desktopUnansweredLine); its words come back from here too.
    */
-  async desktopAnswer(a: DesktopAnswer): Promise<void> {
+  async desktopAnswer(a: DesktopAnswer): Promise<string | undefined> {
+    const failed = await this.takeDesktopAnswer(a);
+    if (failed === undefined) return undefined;
+    console.log(`[piomio] a banner's answer was not taken: ${failed}`);
+    if (this.config.desktopNotify) process.stdout.write(desktopUnansweredLine(a.id, failed));
+    return failed;
+  }
+
+  /** Undefined once the answer is taken, else why it was not, in the hub's language. */
+  private async takeDesktopAnswer(a: DesktopAnswer): Promise<string | undefined> {
     try {
       if (a.ask.kind === "approval") {
-        if (a.action !== "approve" && a.action !== "deny") return;
+        if (a.action !== "approve" && a.action !== "deny") return t("desktop.answer.gone");
         this.approvals.resolve(a.ask.approval, a.action, { via: "web" });
-      } else if (a.action === "choose" && a.ask.kind === "choices" && a.index !== undefined) {
-        await this.runner.choose(a.ask.message, a.index, "web");
-      } else if (a.action === "reply" && a.text?.trim()) {
-        await this.runner.userMessage(a.ask.conversation, a.text.trim().slice(0, 8000), { channel: "web" });
+        return undefined;
       }
+      if (a.action === "choose" && a.ask.kind === "choices" && a.index !== undefined) {
+        // No message: the buttons were tapped elsewhere, or the message is gone.
+        return (await this.runner.choose(a.ask.message, a.index, "web")) ? undefined : t("desktop.answer.gone");
+      }
+      if (a.action === "reply" && a.text?.trim()) {
+        await this.runner.userMessage(a.ask.conversation, a.text.trim().slice(0, 8000), { channel: "web" });
+        return undefined;
+      }
+      return t("desktop.answer.gone");
     } catch (e) {
-      console.log(`[piomio] a banner's answer was not taken: ${(e as Error)?.message ?? e}`);
+      return errorText(e, hubLocale()) || t("desktop.answer.gone");
     }
   }
 
@@ -1860,7 +1996,11 @@ export class Hub {
     this.habits.started();
     this.runner.start();
     this.attention.start();
-    if (cfg.desktopNotify) process.stdout.write(desktopBadgeLine(this.attention.count()));
+    // The app this hub runs in shows its banners and its count from now on (and no longer the page's own: notify.rs).
+    if (cfg.desktopNotify) {
+      process.stdout.write(desktopFeedLine(true));
+      process.stdout.write(desktopBadgeLine(this.attention.count()));
+    }
     this.feeds.start();
     this.goals.start();
     this.streams.start();
@@ -1909,12 +2049,16 @@ export class Hub {
   async standby(o: { stale?: boolean } = {}): Promise<void> {
     if (!this.leading) return;
     this.leading = false;
+    // The leader's banners are not this hub's to show: the app takes them from the page in its window.
+    if (this.config.desktopNotify) process.stdout.write(desktopFeedLine(false));
     this.notifier.stop();
     this.feeds.stop();
     this.goals.stop();
     this.triggers.stop();
     this.setup.stop();
     this.attention.stop();
+    this.cardBursts.stop();
+    this.channelBursts?.stop();
     await this.runner.stop();
     // Series' points not yet written out: the leader gets them, unless it led while this replica slept: these rows
     // would then win over its newer ones (newest write wins), so they are dropped.
@@ -2023,6 +2167,8 @@ export class Hub {
     this.triggers.stop();
     this.setup.stop();
     this.attention.stop();
+    this.cardBursts.stop();
+    this.channelBursts?.stop();
     await this.runner.stop();
     this.attention.stop();
     this.streams.stop();

@@ -1,4 +1,6 @@
-// The chats of the sidebar's open tab as routes, in the order shown: what ⌘1–9 and ⌘↑/↓ walk through.
+// The chats of the sidebar's open tab as routes, in the order shown: what ⌘1–9 and ⌘↑/↓ walk through. Pinned chats
+// come first in the order they were pinned (after the default agent, on the agents' tab), so their numbers stay the
+// same whoever writes; the rest follow by their latest message (lib/team.ts teamOrder, groupOrder).
 
 import type { AgentDef, Feed, GroupChat, TeamMember } from "@piomio/shared";
 import { feedPath } from "./feeds";

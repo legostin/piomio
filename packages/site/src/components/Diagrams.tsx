@@ -237,6 +237,64 @@ export function WindowDiagram() {
 }
 
 /**
+ * "Waiting for you" as the app shows it: a request with its buttons and "Later", the note that speaks for the rest of a
+ * burst, a question with its options, a quiet row that asks nothing, what was put off, and the same request as a banner.
+ */
+export function AttentionDiagram() {
+  const { t } = useI18n();
+  const head = (who: Teammate, what: MessageKey, later = true) => (
+    <div className="flex items-center gap-2.5">
+      <Face who={who} size={24} />
+      <p className="min-w-0 text-[12.5px] leading-snug text-muted">
+        <b className="font-semibold text-fg">{t(`name.${who}`)}</b> {t(what)}
+      </p>
+      {later && <span className="ml-auto shrink-0 text-[12px] text-muted">{t("diagram.attention.later")}</span>}
+    </div>
+  );
+  return (
+    <Frame sheet>
+      <Label>{t("diagram.attention.list")}</Label>
+      <ul className="mt-2.5 flex flex-col rounded-xl bg-surface edge">
+        <li className="border-b border-hairline p-3.5">
+          {head("bit", "diagram.attention.asks")}
+          <p className="mt-2 text-[14px] leading-snug font-medium">{t("diagram.attention.push")}</p>
+          <div className="mt-2.5 flex flex-wrap items-center gap-2">
+            <Press primary>{t("diagram.approve.allow")}</Press>
+            <Press>{t("diagram.approve.deny")}</Press>
+            <span className="ml-auto text-[12px] text-muted">{t("diagram.attention.more")}</span>
+          </div>
+        </li>
+        <li className="border-b border-hairline p-3.5">
+          {head("leo", "diagram.attention.question")}
+          <p className="mt-2 text-[14px] leading-snug font-medium">{t("diagram.attention.dentist")}</p>
+          <div className="mt-2.5 flex flex-wrap gap-2">
+            <Press>{t("diagram.attention.o1")}</Press>
+            <Press>{t("diagram.attention.o2")}</Press>
+          </div>
+        </li>
+        <li className="p-3.5 opacity-70">{head("ada", "diagram.attention.stall", false)}</li>
+      </ul>
+      <p className="mt-2.5 flex items-baseline gap-3 px-1 text-[12.5px] text-muted">
+        {t("diagram.attention.putOff")}
+        <span className="ml-auto shrink-0 font-medium text-fg-2">{t("diagram.attention.back")}</span>
+      </p>
+      <div className="mt-5">
+        <Label>{t("diagram.attention.banner")}</Label>
+      </div>
+      <div className="mt-2.5 rounded-xl bg-surface p-3.5 edge">
+        <p className="text-[12px] text-muted">{t("diagram.attention.bannerFrom")}</p>
+        <p className="mt-1 text-[14px] leading-snug font-medium">{t("diagram.attention.push")}</p>
+        <div className="mt-2.5 flex flex-wrap items-center gap-2">
+          <Press primary>{t("diagram.approve.allow")}</Press>
+          <Press>{t("diagram.approve.deny")}</Press>
+          <span className="min-w-[120px] flex-1 rounded-lg bg-surface-2 px-3 py-1.5 text-[12.5px] text-muted edge">{t("diagram.attention.reply")}</span>
+        </div>
+      </div>
+    </Frame>
+  );
+}
+
+/**
  * A project task on its way: the workflow's stages as rows, each with who does it, where, and how long it took. The
  * task of the demo's "project" chapter, stopped at the person's decision with the checks behind it already run.
  */

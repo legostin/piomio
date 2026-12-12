@@ -23,7 +23,7 @@ describe("notification storage", () => {
     const old = openDb(file);
     // The schema before the Inbox: no kinds, no read state, no task delivery.
     old.exec(`
-      drop table attention_log; alter table notifications drop column done_at; alter table goal_events drop column say; drop table goals; drop table goal_events; drop table agent_autonomy; drop index tasks_goal; alter table tasks drop column goal_id; drop table reviews; alter table tasks drop column repos; alter table projects drop column repos; alter table tasks drop column flow; alter table projects drop column meta; alter table projects drop column description; alter table projects drop column workflows; alter table projects drop column archived_at; drop table habit_entries; drop table habit_groups; drop table habits; drop table skill_use; drop index tasks_project; alter table tasks drop column terminal_id; alter table tasks drop column worktree; alter table tasks drop column branch; alter table tasks drop column project_id; drop table projects;
+      alter table tasks drop column asks_starter; drop table attention_later; drop table attention_log; alter table notifications drop column done_at; alter table goal_events drop column say; drop table goals; drop table goal_events; drop table agent_autonomy; drop index tasks_goal; alter table tasks drop column goal_id; drop table reviews; alter table tasks drop column repos; alter table projects drop column repos; alter table tasks drop column flow; alter table projects drop column meta; alter table projects drop column description; alter table projects drop column workflows; alter table projects drop column archived_at; drop table habit_entries; drop table habit_groups; drop table habits; drop table skill_use; drop index tasks_project; alter table tasks drop column terminal_id; alter table tasks drop column worktree; alter table tasks drop column branch; alter table tasks drop column project_id; drop table projects;
       drop table terminals;
       alter table invites drop column kind; drop table stream_items; drop table stream_chunks; drop table streams; drop table skill_machines;
       alter table tasks drop column script;
@@ -51,7 +51,7 @@ describe("notification storage", () => {
       alter table sessions drop column system_prompt;
       alter table tasks drop column rule;
       alter table tasks drop column progress; alter table tasks drop column progress_at; alter table tasks drop column owes_reply;
-      update schema_version set v = v - 33;`);
+      update schema_version set v = v - 34;`);
     const ins = old.prepare("insert into notifications(id, level, title, body, created_at, delivered_at) values (?,?,?,?,?,?)");
     ins.run("n1", "notify", "A", "a", "2026-10-30T10:00:00.000Z", "2026-10-30T10:00:01.000Z");
     ins.run("n2", "digest", "B", "b", "2026-10-30T11:00:00.000Z", null);
@@ -74,7 +74,7 @@ describe("notification storage", () => {
     const file = join(mkdtempSync(join(tmpdir(), "piomio-notif-done-")), "piomio.db");
     const old = openDb(file);
     // The schema before questions had an end of their own: seen was all there was.
-    old.exec("drop table attention_log; alter table notifications drop column done_at; update schema_version set v = v - 2;");
+    old.exec("alter table tasks drop column asks_starter; drop table attention_later; drop table attention_log; alter table notifications drop column done_at; update schema_version set v = v - 3;");
     old.exec(`insert into conversations(id, kind, title, agent_id, created_at, updated_at, read_at) values ('c1', 'main', 'Main', 'assistant', '2026-10-30T09:00:00.000Z', '2026-10-30T09:00:00.000Z', '2026-10-30T12:00:00.000Z');
       insert into messages(id, conversation_id, role, parts, status, created_at) values ('m_seen', 'c1', 'assistant', '[]', 'complete', '2026-10-30T11:00:00.000Z'), ('m_new', 'c1', 'assistant', '[]', 'complete', '2026-10-30T13:00:00.000Z');`);
     const ins = old.prepare("insert into notifications(id, level, kind, title, body, created_at, delivered_at, read_at, message_id) values (?, 'ask', ?, 'Q', '', ?, ?, ?, ?)");
@@ -208,6 +208,27 @@ describe("notification intake", () => {
     expect(row(n.id).delivered_at).toBeTruthy();
     // It is no Inbox row: the apps' badges are not told about it.
     expect(events).toEqual([]);
+  });
+
+  it("keeps the news of an agent the person asked to keep quiet for the digest, and still delivers what waits for an answer", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-10-31T12:00:00Z"));
+    try {
+      const { notifier, row, sent } = setup({ settings: { quietAgents: ["assistant"] } });
+      const news = await notifier.notify({ level: "notify", title: "Build finished", body: "All green", agentId: "assistant" });
+      expect(news).toMatchObject({ effectiveLevel: "digest", kind: "item" });
+      expect(row(news.id).reason).toMatch(/kept for the digest/);
+      expect(sent).toHaveLength(0);
+      // Another agent's news interrupts as before.
+      const other = await notifier.notify({ level: "notify", title: "Report ready", body: "Open it", agentId: "researcher" });
+      expect(other.effectiveLevel).toBe("notify");
+      // A question, a task that stopped for the person and an approval are not news.
+      expect((await notifier.notify({ level: "ask", title: "Which day?", body: "Tuesday or Thursday", agentId: "assistant" })).effectiveLevel).toBe("ask");
+      expect((await notifier.notify({ level: "notify", wait: true, title: "Stopped: Ship", body: "Approve the preview", agentId: "assistant", taskId: "t_1" })).effectiveLevel).toBe("notify");
+      expect((await notifier.notify({ level: "notify", kind: "approval", title: "Waiting for approval", body: "Send the mail", agentId: "assistant" })).effectiveLevel).toBe("notify");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("always delivers the word that a task waits for the person: without a sound at night, over the limit, or said before", async () => {

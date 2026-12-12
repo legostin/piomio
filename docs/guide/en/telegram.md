@@ -82,6 +82,11 @@ An approval card in Telegram is short by default: which agent asks and which act
 console with the details. To see the full details in Telegram, turn on **Show details in Telegram** in **Settings →
 General**. More in [Approvals and auto mode](approvals.md).
 
+When one task asks for several approvals within some twenty seconds, the first card comes at once. The rest come
+together: one more as its own card, several as one message, **🔐 Marta: 3 more requests wait for your answer**, with a
+button to the console where each is answered (or answer them in the app). With **Show details in Telegram** on, the
+message lists what each one asks.
+
 [Pages](pages.md) and other cards stay in the app: Telegram gets the agent's words.
 
 ## What you can send

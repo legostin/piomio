@@ -47,7 +47,7 @@ export const en = {
   "actor.core": "core",
   "actor.agent": "agent {id}",
   "actor.plugin": "plugin {id}",
-  "actor.machine": "machine {id}",
+  "actor.machine": "computer {id}",
 
   // ---------- vault form logic ----------
   "vault.type.login": "Login",

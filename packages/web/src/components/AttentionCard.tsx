@@ -1,6 +1,8 @@
 // One thing that waits for the person, answered where it is shown (the Inbox, the floating card): who asks and what,
 // then what its kind takes: yes or no, quick replies, a typed answer, a gate's approval. "Open" leads to its chat. An
 // answer takes the item off the list at once (state/attention.ts), so the card has no "sending" state of its own.
+// "Later" puts it off on every device: for an hour, or until the morning. A quiet row (an action auto mode stopped, a
+// long wait for a brain) is the same card with less on it: "Allow" for the first, nothing to answer for the second.
 
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "wouter";
@@ -10,7 +12,7 @@ import { canPutAway, decisionOptions } from "../lib/attention";
 import { formatDateTime, shortTime } from "../lib/format";
 import { useStore } from "../lib/store";
 import { agents, ensureAgents } from "../state/app";
-import { answerApproval, answerBudget, answerGoal, answerReply, approveGate, chooseOption, confirmAll, putAway, replyDraft, setReplyDraft } from "../state/attention";
+import { allowStopped, answerApproval, answerBudget, answerGoal, answerReply, approveGate, chooseOption, confirmAll, putAway, putOff, replyDraft, setReplyDraft } from "../state/attention";
 import { t } from "../i18n";
 import { AgentAvatar } from "./AgentAvatar";
 import { Button, cx, Spinner } from "./ui";
@@ -112,9 +114,38 @@ function Evidence({ lines }: { lines: NonNullable<AttentionItem["evidence"]> }) 
   );
 }
 
+/** "Later" at the end of the top line: one click asks for how long, the next puts the item off. */
+function Later({ item, onDone }: { item: AttentionItem; onDone?: () => void }) {
+  const [open, setOpen] = useState(false);
+  const look = "shrink-0 rounded font-medium hover:text-fg hover:underline";
+  const go = (until: "hour" | "morning") => {
+    void putOff(item, until);
+    onDone?.();
+  };
+  if (!open) {
+    return (
+      <button type="button" onClick={() => setOpen(true)} aria-expanded={false} title={t("attention.later.title")} className={look}>
+        {t("attention.later")}
+      </button>
+    );
+  }
+  return (
+    <>
+      <button type="button" autoFocus onClick={() => go("hour")} className={cx(look, "text-fg")}>
+        {t("attention.later.hour")}
+      </button>
+      <button type="button" onClick={() => go("morning")} className={cx(look, "text-fg")}>
+        {t("attention.later.morning")}
+      </button>
+    </>
+  );
+}
+
 /** What the card says after the agent's name, where the title alone would not tell what is asked. */
 function caption(item: AttentionItem): string | undefined {
   if (item.kind === "approval") return t("attention.kind.approval");
+  if (item.kind === "stop") return t("attention.kind.stop");
+  if (item.kind === "stall") return t("attention.kind.stall");
   if (item.kind === "decision") return t("attention.kind.decision");
   if (item.kind === "secret") return t("attention.kind.secret");
   if (item.held) return t("attention.kind.held");
@@ -170,7 +201,9 @@ export function AttentionCard({
               </span>
             )}
           </span>
-          {/* A notification's question and an agent's quick replies wait until answered or put away: looking is neither. */}
+          {/* The floating card has "Later" as its corner button. */}
+          {!compact && <Later item={item} onDone={onDone} />}
+          {/* A notification's question, an agent's quick replies and a quiet row wait until answered or put away: looking is neither. */}
           {canPutAway(item) && (
             <button type="button" onClick={() => act(putAway)} className="shrink-0 rounded font-medium hover:text-fg hover:underline">
               {t("common.done")}
@@ -208,6 +241,15 @@ export function AttentionCard({
                 {t("message.approval.always")}
               </button>
             )}
+          </div>
+        )}
+
+        {/* Auto mode stopped it and the agent did nothing else: the same one-time yes as on its line in the chat. */}
+        {item.stop && (
+          <div className="flex">
+            <Button variant="secondary" className="h-8" onClick={() => act(allowStopped)}>
+              {t("message.approval.approve")}
+            </Button>
           </div>
         )}
 

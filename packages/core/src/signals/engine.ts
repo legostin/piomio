@@ -547,14 +547,35 @@ export class TriggerEngine {
       }
     }
     t.state.runsToday = rt;
+    const failedBefore = t.state.lastStatus === "error";
     t.state.lastStatus = run.status === "started" ? "ok" : run.status;
     setLastError(t.state, run.status === "started" ? undefined : { message: run.detail, code: run.code, params: run.params });
+    // A run that could not start is quiet news, unless someone is looking (a manual run shows its result) or the
+    // person was already told aloud (the computer is away); once a run starts again, that news is over.
+    if (run.status === "error" && reason !== "manual" && !run.code) this.failedQuietly(t, run.detail ?? "");
+    else if (run.status === "started" && failedBefore) this.ctx.news?.settle(t.id);
     await this.save(t);
     if (run.status !== "error") opts.commit?.();
     await this.addRun(t.id, run, opts.signalData);
     this.emit(t.id);
     if (run.status !== "started") this.ctx.log.info(`trigger ${t.id} ${run.status}: ${run.detail}`);
     return run;
+  }
+
+  /**
+   * A trigger failed with nobody looking: a row in the Inbox with what failed and why, and nothing else (no banner,
+   * no sound). The hub writes it once while the trigger keeps failing and takes it away when it works again. The
+   * engine's own errors are English text for the journal: the person gets the hub's sentence, the detail after it.
+   */
+  failedQuietly(t: Trigger, detail: string, external = false): void {
+    const i18n = this.ctx.i18n;
+    this.ctx.news?.tell({
+      triggerId: t.id,
+      agentId: t.agentId,
+      title: i18n.t("notify.runFailed", { name: t.name }),
+      // A run that read outside content may carry it in its error: the row says where to look instead.
+      body: external ? i18n.t("notify.failingBodyOutside") : i18n.t("notify.runFailedBody", { error: detail }),
+    });
   }
 
   /** Why the trigger's computer cannot take a run now (no longer paired, or offline); undefined when it can or none is set. */
@@ -623,12 +644,16 @@ export class TriggerEngine {
         const run: TriggerRun = { id: newRunId(), at: now.toISOString(), reason: "change", status: "error", detail: err.message };
         if (err.code) Object.assign(run, { code: err.code, params: err.params });
         await this.addRun(t.id, run);
+        // The page could not be read: said in the hub language where the error has a code.
+        this.failedQuietly(t, err.code ? this.ctx.i18n.t(`error.${err.code}`, err.params) : err.message);
       }
       this.emit(t.id);
       return { changed: false, baseline: false, error: err.message, code: err.code, params: err.params };
     }
     const hash = hashValue(value);
     const stored = value.length > STORED_VALUE_LIMIT ? value.slice(0, STORED_VALUE_LIMIT) : value;
+    // The page reads again: quiet news that it did not is over.
+    if (t.state.lastStatus === "error") this.ctx.news?.settle(t.id);
     if (!t.state.lastHash) {
       t.state.lastHash = hash;
       t.state.lastValue = stored;

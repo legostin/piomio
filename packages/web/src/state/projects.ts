@@ -146,9 +146,14 @@ export function brainMark(brain: string | undefined): BrainMark {
 
 /** The hub's events for the tab (state/app.ts passes them on). */
 export function onProjectEvent(
-  e: { type: "project.updated"; data: Project } | { type: "project.removed"; data: { id: string } } | { type: "task.updated"; data: Task },
+  e: { type: "project.updated"; data: Project } | { type: "project.removed"; data: { id: string } } | { type: "task.updated"; data: Task } | { type: "task.deleted"; data: { id: string; projectId?: string } },
 ): void {
   const v = projectView.get();
+  if (e.type === "task.deleted") {
+    if (e.data.projectId) refreshSessions();
+    if (v?.tasks.some((x) => x.id === e.data.id)) projectView.set({ ...v, tasks: v.tasks.filter((x) => x.id !== e.data.id) });
+    return;
+  }
   if (e.type === "project.removed" || e.type === "project.updated" || (e.type === "task.updated" && e.data.projectId)) refreshSessions();
   if (e.type === "project.removed") {
     projects.set((list) => (list ? list.filter((p) => p.id !== e.data.id) : list));

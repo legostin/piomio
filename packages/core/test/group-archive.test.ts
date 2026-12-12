@@ -150,6 +150,48 @@ describe("archiving and deleting group chats", () => {
     expect((await web.raw("POST", `/api/groups/${hub.store.agentConversation("scout").id}/archive`, { archived: true })).status).toBe(404);
   });
 
+  it("pins a group to the top of the list, in the order pinned, from the menu and from the chat", async () => {
+    const [a, b, c] = [await makeGroup("Alpha"), await makeGroup("Beta"), await makeGroup("Gamma")];
+    const pins = async () => Object.fromEntries((await groups(true)).filter((g) => [a.id, b.id, c.id].includes(g.conversationId)).map((g) => [g.title, g.pinned]));
+    expect(await pins()).toEqual({ Alpha: undefined, Beta: undefined, Gamma: undefined });
+    const events: GroupChat[] = [];
+    const off = hub.bus.on("group.updated", (e) => events.push(e));
+    try {
+      expect(await web.req("POST", `/api/groups/${b.id}/pin`, { pinned: true })).toMatchObject({ conversationId: b.id, pinned: 0 });
+      expect(events.some((e) => e.conversationId === b.id && e.pinned === 0)).toBe(true);
+      // From the chat: by name, and as this group.
+      expect((await call("group_pin", { group: "gamma", pinned: true })).text).toBe(`“Gamma” (${c.id}) is pinned to the top of the Groups list.`);
+      expect((await call("group_pin", { pinned: true }, { conversationId: a.id })).isError).toBe(false);
+      expect(await pins()).toEqual({ Alpha: 2, Beta: 0, Gamma: 1 });
+      // Pinned again, it keeps its place.
+      await web.req("POST", `/api/groups/${b.id}/pin`, {});
+      expect(await pins()).toEqual({ Alpha: 2, Beta: 0, Gamma: 1 });
+      // Unpinned, the ones after it move up, and their rows hear of it.
+      events.length = 0;
+      expect((await web.req("POST", `/api/groups/${b.id}/pin`, { pinned: false })).pinned).toBeUndefined();
+      expect(await pins()).toEqual({ Alpha: 1, Beta: undefined, Gamma: 0 });
+      expect(events.filter((e) => e.pinned !== undefined).map((e) => [e.title, e.pinned]).sort()).toEqual([["Alpha", 1], ["Gamma", 0]]);
+      expect((await call("group_pin", { group: "Alpha", pinned: false })).text).toBe(`“Alpha” (${a.id}) is no longer pinned.`);
+    } finally {
+      off();
+    }
+    // The archive keeps a pin (the group comes back where it was); a deleted group's is forgotten.
+    await web.req("POST", `/api/groups/${c.id}/archive`, { archived: true });
+    expect((await groups(true)).find((g) => g.conversationId === c.id)).toMatchObject({ archived: true, pinned: 0 });
+    await web.req("POST", `/api/groups/${c.id}/archive`, { archived: false });
+    await web.req("DELETE", `/api/groups/${c.id}`);
+    expect(hub.groupsState.pinned()).toEqual([]);
+    expect(hub.groupsState.archived()).not.toContain(c.id);
+    // Only a group chat.
+    expect((await web.raw("POST", `/api/groups/${hub.store.agentConversation("scout").id}/pin`, { pinned: true })).status).toBe(404);
+    expect((await call("group_pin", { group: "nope", pinned: true })).isError).toBe(true);
+    expect(hub.tools.get("group_pin")!.descriptor.effect).toBe("local-write");
+    // Every agent has it, like the other group tools.
+    const session = hub.store.createSession({ conversationId: hub.store.agentConversation("scout").id, agentId: "scout", brainRef: "fake@local", background: false }).row.id;
+    expect(hub.gateway.listFor(hub.store.getSession(session)!).map((t) => t.name)).toEqual(expect.arrayContaining(["group_pin", "group_archive"]));
+    for (const g of [a, b]) await web.req("DELETE", `/api/groups/${g.id}`);
+  });
+
   it("archives and restores from the chat, by name or as this group", async () => {
     const g = await makeGroup("Trip");
     expect((await call("group_archive", { group: "trip", archived: true })).text).toMatch(/“Trip” .* is in the archive/);

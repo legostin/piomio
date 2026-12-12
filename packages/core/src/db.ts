@@ -280,6 +280,11 @@ const MIGRATIONS: string[] = [
   // "Earlier" under "Waiting for you" (attention-log.ts): what waited for the person and how it ended, kept about a month.
   `create table attention_log(id text primary key, item text not null, kind text not null, agent_id text not null, conversation_id text, title text not null, path text not null, outcome text not null, via text, since text not null, ended_at text not null);
   create index attention_log_ended on attention_log(ended_at);`,
+  // "Later" on something that waits for the person (attention.ts): out of the list on every device until `until`;
+  // `done`: a quiet row put away for good. And a task's open question that went to whoever started it (task_ask), not
+  // to the person: kept with the task, so a restart does not show it to the person as theirs.
+  `create table attention_later(item text primary key, until text not null, done integer not null default 0, created_at text not null);
+  alter table tasks add column asks_starter integer not null default 0;`,
 ];
 
 /**

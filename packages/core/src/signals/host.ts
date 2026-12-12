@@ -147,6 +147,11 @@ export interface TriggerHost {
   vault?: { get(ref: string, actor: string, agentId?: string): Promise<Record<string, string>> };
   core: { call<T = any>(method: CoreMethod, params?: unknown): Promise<T> };
   /**
+   * Quiet news of a trigger that failed (the hub's Notifier.news): a row in the Inbox and nothing else, written once
+   * while it keeps failing; `settle` takes it away once the trigger works again. Unset: nothing is written.
+   */
+  news?: { tell(n: { triggerId: string; agentId: string; title: string; body: string }): void; settle(triggerId: string): void };
+  /**
    * Why the hub cannot run the script of the skill `name` with no model (no such skill, not taught, no script), in
    * English for the model; undefined when it can. Unset: nothing is checked here (tasks.create still refuses a skill
    * that is gone).

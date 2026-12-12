@@ -1109,6 +1109,8 @@ export class TriggerPipeline {
     const journal = { signals: signals.map(briefOf), stages, external: j.external };
     const signalData = keptData(signals);
     if (j.error !== undefined) return j.unavailable ? this.skipped(t, w, at, journal, signalData, j.error) : this.failed(t, w, at, journal, signalData, j.error);
+    // The script ran again: quiet news that it failed is over.
+    if (t.state.errorsInRow) this.e.ctx.news?.settle(t.id);
     t.state.errorsInRow = 0;
     const outcome: Outcome = j.outcome ?? "wake";
     stages.push({ stage: "outcome", verdict: outcome, ...(j.why ? { why: j.why } : {}) });
@@ -1221,6 +1223,8 @@ export class TriggerPipeline {
     this.e.emit(t.id);
     this.e.ctx.log.info(`trigger ${t.id} error: ${error}`);
     if (t.state.errorsInRow === FAILING_AFTER) await this.tellFailing(t, error, !!journal.external);
+    // Before that the person hears nothing: the first failure leaves a quiet row in the Inbox (one while it lasts).
+    else if (t.state.errorsInRow < FAILING_AFTER) this.e.failedQuietly(t, error, !!journal.external);
     return run;
   }
 

@@ -22,7 +22,7 @@ describe("the access map", () => {
     computers: [
       { id: "local", name: "MacBook-Pro", online: true },
       { id: "mach_vps", name: "vps", online: true, commands: true },
-      { id: "mach_pc", name: "LEGOSTIN-PC", online: false, commands: false },
+      { id: "mach_pc", name: "LEGOSTIN-PC", online: false, commands: false, aliases: ["mach_pc_before"] },
       { id: "rep_2", name: "vps-hub", online: false, standby: true },
     ],
     ownFolder: "/data/workspaces/dev/t1",
@@ -39,7 +39,8 @@ describe("the access map", () => {
     const v = accessView(map);
     expect(v).toMatch(/^Computers:\n- MacBook-Pro \(local\): the hub's own computer, online; project folders: Piomio ~\/claude-projects\/open-bot$/m);
     expect(v).toMatch(/^- vps \(mach_vps\): online, commands on; project folders: Site \/home\/piomio\/site$/m);
-    expect(v).toMatch(/^- LEGOSTIN-PC \(mach_pc\): offline, commands off$/m);
+    // A computer's other ids are named too: a call that uses one is still a call to that computer.
+    expect(v).toMatch(/^- LEGOSTIN-PC \(mach_pc, also mach_pc_before\): offline, commands off$/m);
     expect(v).not.toContain("vps-hub");
     expect(v).toContain("The agent's own folder: /data/workspaces/dev/t1");
     expect(v).toMatch(/Internet: commands go through the hub's proxy\. Open: model APIs, package registries, GitHub, the CLIs' own error reports; added by the person: example\.org\./);

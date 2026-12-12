@@ -1,19 +1,20 @@
 // The floating "waiting for you" card: when something waits in a chat that is not on screen, one compact card comes
 // up in the corner of the view and is answered right there. One at a time, the oldest first, with "1 of N" when
-// several wait. Closing it hides that item for this page only (it stays in the Inbox); it leaves by itself once the
-// item is answered anywhere, while the Inbox is open (the list is there) and while the item's chat is on screen.
+// several wait. Its corner button is "Later": the item is put off for an hour on every device (the hub keeps that:
+// state/attention.ts) and comes back by itself. The card leaves by itself once the item is answered anywhere, while
+// the Inbox is open (the list is there) and while the item's chat is on screen.
 //
 // It sits above the chat's composer, never over its send button; in a narrow view it is a small "N waiting" pill
 // until it is clicked. A decision never comes up here: nobody is held up by it (lib/attention.ts: interrupts).
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ChevronLeft, ChevronRight, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Clock } from "lucide-react";
 import { useLocation } from "wouter";
 import { dockView } from "../lib/attention";
 import { mobileMode } from "../lib/mobile";
-import { createStore, useStore } from "../lib/store";
+import { useStore } from "../lib/store";
 import { agents } from "../state/app";
-import { useAttention } from "../state/attention";
+import { putOff, useAttention } from "../state/attention";
 import { useChatsShown } from "../state/chat-on-screen";
 import { panel } from "../state/panel";
 import { t } from "../i18n";
@@ -22,8 +23,6 @@ import { AttentionCard } from "./AttentionCard";
 import { composerInset, liveWindowCorner } from "./LiveViewWindow";
 import { cx, IconButton } from "./ui";
 
-/** Items closed on this page: gone with a reload. */
-const closed = createStore<ReadonlySet<string>>(new Set());
 /** A view narrower than this shows the pill first. */
 const NARROW = 640;
 /** What the chat's "to the latest" button rises by while the card stands in its corner (pages/chat/ChatView.tsx reads it). */
@@ -34,7 +33,6 @@ export function AttentionDock() {
   const chats = useChatsShown();
   const [loc] = useLocation();
   const p = useStore(panel);
-  const hidden = useStore(closed);
   const inset = useStore(composerInset);
   const liveCorner = useStore(liveWindowCorner);
   const team = useStore(agents);
@@ -46,7 +44,7 @@ export function AttentionDock() {
   const frame = useRef<HTMLDivElement>(null);
   const [box, setBox] = useState<HTMLElement | null>(null);
 
-  const view = useMemo(() => dockView(items ?? [], { hidden, onScreen: new Set(chats), loc, current: at.id, was: at.was }), [items, hidden, chats, loc, at]);
+  const view = useMemo(() => dockView(items ?? [], { onScreen: new Set(chats), loc, current: at.id, was: at.was }), [items, chats, loc, at]);
   const item = view.list[view.index];
   const inboxOpen = p.open && p.section === "notifications";
   const shown = !mobileMode && !!item && !inboxOpen;
@@ -82,7 +80,8 @@ export function AttentionDock() {
     };
   }, [box, left]);
 
-  const close = () => item && closed.set((s) => new Set(s).add(item.id));
+  // "Later": out of the list and the counts on every device for an hour.
+  const close = () => item && void putOff(item);
   const step = (by: number) => {
     const next = view.list[(view.index + by + view.list.length) % view.list.length];
     if (next) setAt({ id: next.id, was: view.list.indexOf(next) });
@@ -123,8 +122,8 @@ export function AttentionDock() {
               item={item}
               compact
               tools={
-                <IconButton label={t("attention.hide")} onClick={close} className="-my-1 -mr-1 size-6 shrink-0">
-                  <X className="size-3.5" />
+                <IconButton label={t("attention.later.title")} onClick={close} className="-my-1 -mr-1 size-6 shrink-0">
+                  <Clock className="size-3.5" />
                 </IconButton>
               }
             />

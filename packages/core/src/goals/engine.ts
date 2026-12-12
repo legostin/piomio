@@ -45,6 +45,8 @@ export interface GoalEngineDeps {
   timezone: () => string;
   /** Starts a session (SessionRunner.createTask). */
   createTask: (t: { agentId: string; goal: string; title: string; background: true; createdBy: "agent"; goalId: string; thinking?: ThinkingChoice; tainted?: boolean }) => Task;
+  /** A goal's session ended with its report after one that failed: the Inbox's quiet row about the failure goes (Notifier.settleNews). */
+  settled?: (goalId: string) => void;
   cancelTask: (id: string) => void;
   /** What runs on the computers now (activity.ts): a session's live step. */
   activity: () => MachineActivity[];
@@ -371,6 +373,8 @@ export class GoalEngine {
     const cur = this.d.goals.get(g.id) ?? g;
     if (reported || !goalOpen(cur) || cur.status !== "active") {
       this.d.goals.update(g.id, { ...base, misses: reported ? 0 : cur.misses });
+      // The goal's work went through again: quiet news of a session that failed before has nothing to say any more.
+      if (reported && task?.status === "done") this.d.settled?.(g.id);
       return;
     }
     // Over the budget the session was stopped: no miss, it goes on after midnight.

@@ -221,7 +221,7 @@ export function Iphone() {
 export function Faq() {
   const { t } = useI18n();
   return (
-    <Section id="faq" tone="canvas">
+    <Section id="faq">
       <div className="grid items-start gap-10 lg:grid-cols-[0.85fr_1.15fr] lg:gap-16">
         <Heading eyebrow={t("faq.eyebrow")} title={t("faq.title")} />
         <div className="reveal flex flex-col gap-2">
@@ -263,7 +263,7 @@ export function Install() {
     </ol>
   );
   return (
-    <Section id="install">
+    <Section id="install" tone="canvas">
       <div className="grid items-start gap-10 lg:grid-cols-[0.85fr_1.15fr] lg:gap-16">
         <Heading eyebrow={t("install.eyebrow")} title={t("install.title")} lead={t("install.lead")} />
         <div className="reveal rounded-2xl bg-surface p-4 edge sm:p-6">

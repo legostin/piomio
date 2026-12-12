@@ -1,7 +1,7 @@
 ---
 title: The iPhone app
 nav: The iPhone app
-description: Piomio on your iPhone: the team, every chat with its cards, tasks, the Inbox and approvals, with Face ID if you want it. Pairing with a QR code, how the phone reaches the hub at home and away, notifications, location, and disconnecting a phone.
+description: Piomio on your iPhone: the team, every chat with its cards, tasks, the Inbox and approvals, with Face ID if you want it. Pairing with a QR code, how the phone reaches the hub at home and away, notifications you can answer from, location, and disconnecting a phone.
 ---
 
 The Piomio app for iPhone is your hub in your pocket: the team, every chat with all its cards, tasks, the Inbox and approvals. The phone runs no brains. It connects to your hub, wherever that runs: your Mac or PC, or a server.
@@ -12,10 +12,10 @@ The Piomio app for iPhone is your hub in your pocket: the team, every chat with 
 
 | Tab | What you find there |
 |---|---|
-| **Team** | your agents' chats, group chats and channels, the default agent at the top |
-| **Tasks** | **Work** (what runs now and what ended recently), **Channels**, **Schedules** |
-| **Inbox** | reports, digests, notes from your agents and approvals waiting for you |
-| **Hub** | the connection, **Memory**, **Schedules**, **Catalog**, **Machines**, **Brains**, **Vault**, location and this phone |
+| **Team** | your agents' chats, group chats and channels, the default agent at the top. Pin a group with a swipe to the right on its row, or a long press |
+| **Tasks** | **Work** (what runs now and what ended recently), **Channels**, **Schedules**. Swipe a task's row to cancel one that runs, or to retry or delete one that is over |
+| **Inbox** | what waits for your answer, then reports, digests and notes from your agents |
+| **Hub** | the connection, **Memory**, **Schedules**, **Catalog**, **Computers**, **Brains**, **Vault**, location and this phone |
 
 A chat on the phone is the same chat as on the computer, cards included: sign-in cards, forms, maps, pages, approvals. You can dictate instead of typing and change how an agent thinks from its header. Settings, new agents, brains and plugins you change by asking the assistant in the chat, or on the computer.
 
@@ -60,13 +60,41 @@ Behind a port forward or a proxy the hub can't see the address phones should use
 
 After you connect the phone, the app asks once whether it may send notifications. Allowed, the phone gets every message your agents write to you, in their dialogs and in group chats, and what reaches you besides: notes and questions, scheduled reports, digests and approvals waiting for you. Task threads stay quiet; a task's result comes to the dialog. In quiet hours pushes come without a sound, and what goes into the digest doesn't buzz on its own ([Tasks and schedules](tasks.md)). While a chat is open on the phone, its messages don't pop up over it. A tap opens the chat or the task; the app's icon shows how many messages are unread.
 
+### Answer from the notification
+
+A notification about something that waits for you can be answered without opening the app. Press and hold it, or pull the banner down:
+
+- **An approval** has **Allow** and **Deny**.
+- **A question with options** has a button for each option, up to four, and **Reply** when the agent takes an answer in your own words.
+- **Any other question** has **Reply**: type the answer and press **Send**.
+
+The answer goes to the hub right away, in the background. If the phone can't reach the hub at that moment, the notification comes back with **Not sent. Try again.**, and what you typed is not kept. With **Ask Face ID for approvals** on (see below), **Allow** opens the app and asks for Face ID first; **Deny** stays one tap.
+
+When you answer somewhere else (on the computer, in Telegram, in the app itself), the hub tells the phone and the notification goes away by itself. The phone may be asleep or off the network at that moment: then the notification goes away the next time the app opens or hears from the hub. A notification you never answered stays until you swipe it away.
+
+An approval's buttons, and notifications that go away by themselves, need a recent hub. If an approval's notification comes without buttons and just opens the chat, update the hub.
+
 Nothing personal goes through anyone else on the way:
 
-- Apple delivers pushes to iPhones only through its own service, so the hub hands each push to Piomio's push relay, and the relay to Apple. The push says only that there is a new message, with a random id. No title, no text, no agent's name.
+- Apple delivers pushes to iPhones only through its own service, so the hub hands each push to Piomio's push relay, and the relay to Apple. The push says only that there is a new message, with a random id. No title, no text, no agent's name. The word that takes a notification down is as bare: only the ids of the earlier pushes.
 - The app then asks your hub for that id over its usual encrypted connection and shows the words. If the phone can't reach the hub at that moment, the notification just says **New message**.
 - The relay keeps nothing. It never sees the phone's push token in the clear either: the hub stores it sealed by the relay, so it can only wake this one phone.
 
 To turn notifications off, use the iPhone's **Settings** → **Notifications** → **Piomio**. A hub can use another relay, or none, with `PIOMIO_PUSH_RELAY` ([Settings and environment variables](settings.md)).
+
+## Waiting for you on the phone
+
+The **Inbox** tab opens with **Waiting for you**: everything your agents wait for, the oldest first, the same list as on the computer ([Waiting for you](tasks.md#waiting-for-you)). Each item is a card you answer right there:
+
+- **An approval**: **Approve** and **Deny**, and the action it asks about one tap away.
+- **A question**: its options as buttons and a field for your own words.
+- **A task** that stopped at a gate, at its budget or for a secret, and **a goal** an agent proposed: their own buttons.
+
+**Done** on a question puts it away without an answer. **Earlier · N**, folded under the list, keeps what waited before and how it ended: allowed or denied, answered, put away, expired, and where the answer came from when the hub knows (the phone, Telegram). The number on the tab counts what waits and what is unread.
+
+**Later** in a card's menu puts it off for an hour or until the morning: it leaves the list and the number on every device and comes back by itself; the **Put off: N** line under the list brings it back sooner. An action auto mode stopped comes as a card with its reason and **Allow**. A task that has waited over ten minutes for a brain or a computer shows as a quiet card and is not counted.
+
+With a hub older than 0.4.14 the tab shows approvals and unread questions as before, without **Done** and **Earlier**; **Later** and the quiet cards come with a hub that has them.
 
 ## Approvals on the phone
 

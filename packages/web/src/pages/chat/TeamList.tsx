@@ -358,6 +358,7 @@ function GroupRow({ group, byId, active, menu, onNavigate, waiting = 0 }: { grou
           running={group.running ? (speaker ? t("group.speaking", { name: name(speaker) }) : t("team.working")) : undefined}
           preview={drop.over ? t("team.dropFile") : preview}
           draft={drop.over ? undefined : draft}
+          pinned={group.pinned !== undefined && !group.archived}
           menuOpen={menuOpen}
         />
       </Link>

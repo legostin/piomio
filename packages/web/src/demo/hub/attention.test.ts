@@ -47,6 +47,20 @@ describe("the demo hub's waiting list", () => {
     expect(said).toEqual([1, 0]);
   });
 
+  it("puts a card off with “Later” until it is brought back", async () => {
+    const { hub, get } = demo();
+    const call = async (method: string, path: string) => (await hub.handle(method, new URL(path, "http://demo"), {})).body as { ok?: boolean; until?: string; back?: boolean };
+    hub.raiseApproval(approval("ap_2"));
+    const put = await call("POST", "/api/attention/approval%3Aap_2/later");
+    expect(put.ok).toBe(true);
+    const view = await get<AttentionView>("/api/attention");
+    expect(view.items).toEqual([]);
+    expect(view.later).toMatchObject([{ item: { id: "approval:ap_2" }, until: put.until }]);
+    expect((await call("DELETE", "/api/attention/later")).back).toBe(true);
+    expect((await get<AttentionView>("/api/attention")).items).toHaveLength(1);
+    expect((await get<AttentionView>("/api/attention")).later).toEqual([]);
+  });
+
   it("has a question a turn is held on until it is answered, and no other quick reply", async () => {
     const { hub, get } = demo();
     const chat = dialogOf("ada");

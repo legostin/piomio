@@ -65,4 +65,4 @@ The chat updates by itself too. When a session finds something worth telling, th
 
 ## Where the work runs
 
-Each session is a background task of the agent (see [Tasks](tasks.md)): it can browse, use the computer, start teammates' tasks and work in projects, wherever the agent itself may. The hub that leads the cluster starts the sessions (see [Machines](machines.md)).
+Each session is a background task of the agent (see [Tasks](tasks.md)): it can browse, use the computer, start teammates' tasks and work in projects, wherever the agent itself may. The hub that leads the cluster starts the sessions (see [Your computers](machines.md)).

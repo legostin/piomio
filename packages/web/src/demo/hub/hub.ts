@@ -237,6 +237,34 @@ export class DemoHub implements ApiPeer, SocketPeer {
    * tasks a chapter plays are (flows.attention).
    */
   attention(): AttentionItem[] {
+    return this.waits().filter((i) => !this.putOffUntil.has(i.id));
+  }
+
+  /** Put off with "Later": the item's id → until when. No clock runs in the demo: it is back on "Bring back". */
+  private putOffUntil = new Map<string, string>();
+
+  /** What was put off, for the line under the list. */
+  later(): Array<{ item: AttentionItem; until: string }> {
+    return this.waits().flatMap((item) => (this.putOffUntil.has(item.id) ? [{ item, until: this.putOffUntil.get(item.id)! }] : []));
+  }
+
+  /** "Later": out of the list (and the floating card) until brought back. Undefined when it does not wait. */
+  putOff(id: string): string | undefined {
+    if (!this.attention().some((i) => i.id === id)) return undefined;
+    const until = new Date(Date.now() + 60 * 60_000).toISOString();
+    this.putOffUntil.set(id, until);
+    this.attentionChanged();
+    return until;
+  }
+
+  bringBack(): boolean {
+    const any = this.putOffUntil.size > 0;
+    this.putOffUntil.clear();
+    if (any) this.attentionChanged();
+    return any;
+  }
+
+  private waits(): AttentionItem[] {
     const out: AttentionItem[] = [];
     for (const a of this.world.approvals) {
       // A project task's card (its delivery asks): its chat is the project's.

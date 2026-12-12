@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { isAbsolute, join, relative, sep } from "node:path";
 import type { LibraryQuery } from "./library.ts";
 import type { AgentDef, Approval, BrainEvent, BrainSessionOptions, ImageItem, BrainTurn, Conversation, LibraryItem, Machine, Message, MessagePart, Project, OutboundMedia, OutboundMessage, SecretRequest, Task, TaskStatus, ThinkingChoice, ToolResult, WorkKind, WorkRule } from "@piomio/shared";
-import { replyText, replyContext, bound, brainSpeed, brainsFor, expandBrains, formatBrainRef, goalLimit, GOAL_ROUNDS, newId, nowIso, onMachine, onMachines, parseBrainRef, resolveThinking, RpcCodes, RpcError, sameBrain, stageNeedsWorktree, taskThinking, thinkingFor, truncate, UNRESTRICTED_PROFILE, workKind } from "@piomio/shared";
+import { replyText, replyContext, bound, brainSpeed, brainsFor, expandBrains, formatBrainRef, goalLimit, GOAL_ROUNDS, homeRefs, newId, nowIso, onMachine, onMachines, parseBrainRef, resolveThinking, RpcCodes, RpcError, sameBrain, stageNeedsWorktree, taskThinking, thinkingFor, truncate, UNRESTRICTED_PROFILE, workKind } from "@piomio/shared";
 import { cardBrief, cardCaption } from "./cards.ts";
 import { MAX_SYNC_FILE_BYTES } from "@piomio/replica";
 import { confinement } from "./native-permissions.ts";
@@ -41,7 +41,7 @@ import { fingerprint, lifePlan, nextBase, type LifePlan } from "./session-life.t
 import { conversationSpend, recordSpend } from "./spend.ts";
 import { humanFailure } from "./notifier.ts";
 import { agentName } from "./agents.ts";
-import { errorText, hubLocale, LocalizedError, t } from "./i18n.ts";
+import { errorText, hubLocale, LocalizedError, t, type Locale } from "./i18n.ts";
 import { captureNote, type CaptureResult, type SecretIntake } from "./secrets.ts";
 import { imageTypeOf, readWorkspaceImage } from "./media.ts";
 import { BrainImages, saveBrainImage } from "./brain-images.ts";
@@ -95,6 +95,8 @@ export interface RunnerDeps {
   /** The paired computers (task_delegate's `machine`). */
   machines?: () => Machine[];
   canonicalMachine?: (id: string) => string;
+  /** When this hub leads in its primary replica's place: the machine that serves the primary's computer (Cluster.homeMachine). */
+  homeMachine?: () => string | undefined;
   /** The CLI's own connections the person turned on for this brain on its computer (brain-connections.ts). */
   connections?: (ref: string) => string[];
   /** The id an agent's binding (AgentDef.machines) names the hub's own computer by: its replica id in a cluster, else "local". */
@@ -154,6 +156,8 @@ interface TurnOpts {
   quote?: string;
   /** The member who answers (group chats; default: the conversation's agent). */
   agentId?: string;
+  /** The files came with the task from the agent that started it (task_delegate's `files`), not from the person. */
+  handed?: boolean;
   /** Files that came with the user's message: the brain gets their paths and a note. */
   attachments?: AttachmentPart[];
   /** Voice notes without a transcript, by path: why (the note tells the agent). */
@@ -320,6 +324,8 @@ export interface TaskWaits {
 interface BrainWait {
   key: string;
   conversationId: string;
+  /** The brain it waits for ("brain@machine"), once it waits. */
+  where?: string;
   since?: number;
   shown?: boolean;
   wake?: () => void;
@@ -381,14 +387,8 @@ export class SessionRunner {
    * task's line among its open tasks and with the new result. In memory: after a restart the result comes plain.
    */
   private added = new Map<string, string[]>();
-  /**
-   * Tasks whose open question went to whoever started them (task_ask, a blocked goal). A question of any other task
-   * is for the person themselves (waitForPerson). In memory: after a restart every open question counts as the
-   * person's, so what they did or wrote ends the wait.
-   */
-  private starterAsked = new Set<string>();
   /** Tasks that could not run for now (brains not connected, a broken turn): since when, and how many broken turns. */
-  private waiting = new Map<string, { since: number; broken: number }>();
+  private waiting = new Map<string, { since: number; broken: number; off?: boolean; machines?: string }>();
   waits: TaskWaits = { brainMs: 30 * 60_000, machineMs: 24 * 60 * 60_000, everyMs: 60_000, dialogMs: 30 * 60_000 };
   /** Dialog turns waiting for their brains, by their status line's key. */
   private brainWaits = new Map<string, BrainWait>();
@@ -513,9 +513,16 @@ export class SessionRunner {
    */
   sweepApprovals(): void {
     const s = this.d.settings.get();
-    const { remind, expired } = this.d.approvals.sweep(s.approvalExpireHours, { holdReminders: this.d.notifier.quiet() });
-    for (const a of remind) {
-      void this.d.notifier.notify({ level: "notify", kind: "approval", title: t("notify.awaitingApproval"), body: a.summary, agentId: a.agentId, taskId: a.taskId });
+    // A reminder that would not be heard (quiet hours) or not be sent (the agent's alerts for the hour are used up) is
+    // not spent: it goes out with the first sweep after, if the card still waits.
+    const { remind, expired } = this.d.approvals.sweep(s.approvalExpireHours, { holdReminders: (a) => !!this.d.notifier.held({ agentId: a.agentId }) });
+    // Cards one task (or one turn) asked together are reminded of together: one push, not one per card.
+    const together = new Map<string, Approval[]>();
+    for (const a of remind) together.set(a.taskId ?? a.conversationId, [...(together.get(a.taskId ?? a.conversationId) ?? []), a]);
+    for (const [first, ...rest] of together.values()) {
+      const title = rest.length ? t("notify.awaitingApprovals", { n: rest.length + 1 }) : t("notify.awaitingApproval");
+      const body = [first, ...rest].map((a) => a.summary).join("\n");
+      void this.d.notifier.notify({ level: "notify", kind: "approval", title, body, agentId: first.agentId, taskId: first.taskId }).catch(() => {});
     }
     // The person hears once which request ran out (a network card has its own end and says so itself).
     for (const a of expired) {
@@ -658,7 +665,7 @@ export class SessionRunner {
     // first). A brain that cannot take it, or a turn that ended meanwhile, gets it as the next turn.
     // The person's own words in the thread answer what was asked of them: a goal's question, a wait for the person.
     // A workflow's gate (or red stage) keeps its question: the engine reads those words and decides.
-    if (task?.question && (task.kind === "goal" || !this.starterAsked.has(task.id)) && !this.flows.takesWords(task)) this.answered(task);
+    if (task?.question && (task.kind === "goal" || !this.d.store.taskAsksStarter(task.id)) && !this.flows.takesWords(task)) this.answered(task);
     if (task || this.activeTurns.has(conversationId) || this.isRunning(conversationId) || this.inputs.has(conversationId)) {
       this.inputStatus(msg.id, "sending");
       const previous = this.inputs.get(conversationId) ?? Promise.resolve();
@@ -1017,9 +1024,33 @@ export class SessionRunner {
     return [...this.questions].map(([conversationId, q]) => ({ conversationId, ...(q.messageId ? { messageId: q.messageId } : {}), text: q.text, askedAt: q.askedAt, options: q.options }));
   }
 
+  /**
+   * What waits for a brain or a computer that is not connected right now, and since when: a dialog's turn with its
+   * "offline" status line, a task back in line to try again. For the list of what waits for the person (attention.ts),
+   * which shows the ones that have waited long. Kept in memory: after a restart a wait counts from its next look.
+   */
+  stalls(): Array<{ conversationId: string; agentId: string; taskId?: string; since: number; machines?: string }> {
+    const out: Array<{ conversationId: string; agentId: string; taskId?: string; since: number; machines?: string }> = [];
+    for (const w of this.brainWaits.values()) {
+      const c = w.shown && w.since ? this.d.store.getConversation(w.conversationId) : undefined;
+      if (!c) continue;
+      const at = w.where ? parseBrainRef(w.where).machineId : undefined;
+      const machines = at && at !== "local" && at !== this.here() ? this.computerName(at) : undefined;
+      out.push({ conversationId: c.id, agentId: c.agentId, since: w.since!, ...(machines ? { machines } : {}) });
+    }
+    for (const [taskId, w] of this.waiting) {
+      if (!w.off) continue;
+      const task = this.d.store.getTask(taskId);
+      // Still in line for that reason: a task that started, ended or was stopped waits for no brain.
+      if (!task || task.status !== "queued" || !task.resumeAt) continue;
+      out.push({ conversationId: task.conversationId, agentId: task.agentId, taskId, since: w.since, ...(w.machines ? { machines: w.machines } : {}) });
+    }
+    return out;
+  }
+
   /** A task's open question is the person's to answer, not its starter's (task_ask goes to whoever started the task). */
   asksPerson(task: Pick<Task, "id" | "question" | "kind">): boolean {
-    return !!task.question && (task.kind === "goal" || !this.starterAsked.has(task.id));
+    return !!task.question && (task.kind === "goal" || !this.d.store.taskAsksStarter(task.id));
   }
 
   /** The dialog a task was started from, through its parent tasks: where the person hears of it. */
@@ -1225,6 +1256,8 @@ export class SessionRunner {
     deliver?: Task["deliver"];
     /** The brain and depth for this job (the digest: fast, writing). */
     thinking?: Task["thinking"];
+    /** Files handed over with the task (task_delegate's `files`): its opening message carries them. */
+    attachments?: AttachmentPart[];
     /** A project's task: it runs on the project's computer, on its own branch in its own worktree. */
     projectId?: string;
     /** A workflow node's child task (kind "stage"): the parent's branch and worktree, no new ones. */
@@ -1239,8 +1272,9 @@ export class SessionRunner {
     if (t.projectId && !project) throw new LocalizedError("projects.notFound", undefined, 404);
     if (project) this.d.projects!()!.assertActive(project);
     // A project's task runs on the project's computer; a workflow node's may run on the one the node names.
-    const task = this.d.store.createTask({ ...t, ...(t.tainted ? { tainted: true } : {}), ...(project ? { machineId: t.kind === "stage" && t.machineId ? t.machineId : project.machine } : {}) });
-    this.d.store.addMessage({ conversationId: task.conversationId, role: "user", parts: [{ type: "text", text: t.goal }], status: "complete", ...(t.from ? { agentId: t.from } : {}) });
+    const { attachments: handed = [], ...row } = t;
+    const task = this.d.store.createTask({ ...row, ...(t.tainted ? { tainted: true } : {}), ...(project ? { machineId: t.kind === "stage" && t.machineId ? t.machineId : project.machine } : {}) });
+    this.d.store.addMessage({ conversationId: task.conversationId, role: "user", parts: [{ type: "text", text: t.goal }, ...handed], status: "complete", ...(t.from ? { agentId: t.from } : {}) });
     this.d.audit.append(t.createdBy === "user" ? "user" : `agent:${t.agentId}`, "task.create", task.id, { title: t.title, background: t.background, triggerId: t.triggerId });
     setImmediate(() => this.scheduleTasks());
     return task;
@@ -1575,16 +1609,130 @@ export class SessionRunner {
     }
   }
 
+  // ---------- deleting tasks ----------
+
+  /** Tasks being deleted now: asked for again meanwhile, nothing more happens. */
+  private deleting = new Set<string>();
+
+  /**
+   * The tasks that go when this one is deleted: itself first, then the hidden work it started (a workflow's steps,
+   * errands, and theirs). Throws what the person is told when it cannot go: it is not there, it is a step of another
+   * task, it is still going, or work started from it is.
+   */
+  private deletable(id: string): Task[] {
+    const t = this.d.store.getTask(id);
+    if (!t) throw new LocalizedError("task.notFound", undefined, 404);
+    if (t.kind === "stage") throw new LocalizedError("task.deletePart", undefined, 409);
+    if (OPEN_TASK.includes(t.status)) throw new LocalizedError("task.deleteOpen", undefined, 409);
+    const family = [t];
+    for (let i = 0; i < family.length; i++) {
+      for (const c of this.d.store.childTasks(family[i])) {
+        if (OPEN_TASK.includes(c.status)) throw new LocalizedError("task.deleteBusy", undefined, 409);
+        if ((c.kind === "stage" || c.kind === "errand") && !family.some((x) => x.id === c.id)) family.push(c);
+      }
+    }
+    return family;
+  }
+
+  /**
+   * A task that is over goes for good with what belongs only to it: its thread (messages, sessions, approvals,
+   * notifications, reviews), its folder unless a chat still shows a file from it, the hidden work it started and, for
+   * a project task, its worktree; a branch that is not merged stays in the repository. Refused (LocalizedError, 409)
+   * while the task or work started from it is still going, and when its worktree cannot be removed now. The tasks it
+   * started that the lists show stay, no longer pointing at it. `keepWorktrees` (asked for among many at once): a task
+   * that still has a worktree is refused instead, so nobody loses uncommitted work without having named the task.
+   */
+  async deleteTask(id: string, actor: string, o: { keepWorktrees?: boolean } = {}): Promise<void> {
+    const t = this.deletable(id)[0];
+    if (this.deleting.has(id)) return;
+    this.deleting.add(id);
+    try {
+      const cleaned = await this.dropProjectWork(t, o);
+      // Its worktree took a while to go: the task may have been taken up again meanwhile.
+      let family: Task[];
+      try {
+        family = this.deletable(id);
+      } catch (e) {
+        if (cleaned && this.d.store.getTask(id)) this.d.store.updateTask(id, { worktree: undefined });
+        throw e;
+      }
+      // A channel's runs share the channel's folder: it is not one run's to remove.
+      const folders = family
+        .filter((x) => !x.feedId)
+        .filter((x) => !this.d.store.filesReferenced(`file:${x.agentId}/${x.id}/`, x.conversationId))
+        .map((x) => this.workspacePath({ agentId: x.agentId, taskId: x.id, conversationId: x.conversationId }));
+      for (const x of family) {
+        for (const r of this.d.store.db.prepare("select id from sessions where conversation_id = ?").all(x.conversationId) as Array<{ id: string }>) void this.closeLive(r.id);
+      }
+      const unread = this.d.notifier.unreadCount();
+      this.d.store.deleteTasks(family.map((x) => x.id));
+      for (const folder of folders) rmSync(folder, { recursive: true, force: true });
+      this.d.audit.append(actor, "task.delete", t.id, { title: t.title, ...(family.length > 1 ? { with: family.length - 1 } : {}) });
+      for (const x of family) {
+        this.waitingSlot.delete(x.id);
+        this.d.bus.emit("task.deleted", { id: x.id, conversationId: x.conversationId, ...(x.projectId ? { projectId: x.projectId } : {}) });
+      }
+      this.d.notifier.inboxChanged(unread);
+      this.d.bus.emit("attention.touched", {});
+    } finally {
+      this.deleting.delete(id);
+    }
+  }
+
+  /**
+   * What a project task leaves outside the hub goes before the task does: its worktrees on other computers (its work
+   * comes home first) and its worktree here. Whether a worktree was removed.
+   */
+  private async dropProjectWork(t: Task, o: { keepWorktrees?: boolean }): Promise<boolean> {
+    const projects = this.d.projects?.();
+    // A deleted project took its tasks' worktrees with it.
+    if (!t.projectId || !projects?.get(t.projectId)) return false;
+    const away = () => Object.keys(this.d.store.getTask(t.id)?.flow?.away ?? {}).length > 0;
+    if (!t.worktree && !away()) return false;
+    if (o.keepWorktrees) throw new LocalizedError("task.deleteHasWorktree", undefined, 409);
+    await this.stopWork(t);
+    if (t.flow) await this.flows.leave(t.id);
+    if (away()) throw new LocalizedError("task.deleteAway", undefined, 409);
+    if (!t.worktree) return false;
+    try {
+      await projects.removeWorktree(t, { deleteBranch: true });
+    } catch (e) {
+      throw new LocalizedError("task.deleteWorktree", { error: (e as Error).message }, 409);
+    }
+    return true;
+  }
+
+  /**
+   * Many tasks deleted in one go (the Tasks page's "Earlier" row, task_delete's `finishedDaysAgo`): each on its own,
+   * so one that cannot go (still going, a worktree with its work) stays and is named with the reason, in `locale`.
+   */
+  async deleteTasks(ids: string[], actor: string, locale: Locale = hubLocale()): Promise<{ deleted: string[]; kept: Array<{ id: string; error: string }> }> {
+    const deleted: string[] = [];
+    const kept: Array<{ id: string; error: string }> = [];
+    for (const id of new Set(ids)) {
+      try {
+        await this.deleteTask(id, actor, { keepWorktrees: true });
+        deleted.push(id);
+      } catch (e) {
+        kept.push({ id, error: errorText(e, locale) });
+      }
+    }
+    return { deleted, kept };
+  }
+
+  /** The tasks the lists show that ended and have not changed for `days` days: what `finishedDaysAgo` deletes. */
+  endedDaysAgo(days: number, now = Date.now()): Task[] {
+    return this.d.store.endedBefore(new Date(now - days * 86_400_000).toISOString());
+  }
+
   scheduleTasks(): void {
     // A look left for the next tick (a turn or a task that ended) may come after the hub stopped and closed the
     // database: stop() clears the timers, but not what was already queued with setImmediate.
     if (this.stopped) return;
     const now = Date.now();
-    const candidates = this.d.store
-      .listTasks({ status: ["queued", "paused"], limit: 100 })
-      // A queued task with a time (one waiting for its brains) waits for it too.
-      .filter((t) => (t.resumeAt ? Date.parse(t.resumeAt) <= now : t.status === "queued"))
-      .reverse();
+    // The oldest first, whatever their number: looking only at the newest ones would leave an older task behind a
+    // long line of newer ones for good. A queued task with a time (one waiting for its brains) waits for it too.
+    const candidates = this.d.store.startableTasks().filter((t) => (t.resumeAt ? Date.parse(t.resumeAt) <= now : t.status === "queued"));
     for (const t of candidates) {
       if (this.runningTasks.size >= MAX_TASK_CONCURRENCY) break;
       if (this.runningTasks.has(t.id)) continue;
@@ -1755,7 +1903,9 @@ export class SessionRunner {
     }
 
     const history = this.d.store.listMessages(conv.id, { limit: 50 });
-    const resumed = fresh.status === "paused" || history.some((m) => m.role === "assistant");
+    // Resumed: the agent has spoken here. A task put off before its first turn (every brain at its limit, its
+    // computer off) has heard nothing yet: it starts from its goal, not from "continue".
+    const resumed = history.some((m) => m.role === "assistant");
     // What reached the task before it started (its starter's clarifications, the user's words on its page).
     // Inputs still being prepared join through steering afterwards; do not deliver their text twice.
     const pendingInputs = history.filter((m) => m.parts.some((p) => p.type === "input_status" && p.state === "queued"));
@@ -1787,8 +1937,12 @@ export class SessionRunner {
             taskEnding(fresh),
           ].join("\n");
 
-    const attachments = pendingInputs.flatMap((m) => m.parts.filter((p): p is AttachmentPart => p.type === "attachment"));
-    const r = await this.runTurn(conv, prompt, { task: fresh, inputMessageIds: pendingInputs.map((m) => m.id), ...(attachments.length ? { attachments } : {}) });
+    // The files the task was created with come with its first turn; later ones with the inputs that brought them.
+    // (`history` is the latest 50 messages: its first one is the opening only while the task is that short.)
+    const first = !resumed && history.length < 50 && !pendingInputs.includes(history[0]) ? history[0] : undefined;
+    const opening = first?.parts.filter((p): p is AttachmentPart => p.type === "attachment") ?? [];
+    const attachments = [...opening, ...pendingInputs.flatMap((m) => m.parts.filter((p): p is AttachmentPart => p.type === "attachment"))];
+    const r = await this.runTurn(conv, prompt, { task: fresh, inputMessageIds: pendingInputs.map((m) => m.id), ...(attachments.length ? { attachments } : {}), ...(opening.length ? { handed: true } : {}) });
     // A run counts against the day's budget once it really ran, not for each look at whether its brains are back.
     if (fresh.background && !fresh.goalId && r.errorCode !== "brain-offline") this.countUsage(agent.id, "background_run");
     await this.afterTaskTurn(fresh.id, r);
@@ -1907,12 +2061,14 @@ export class SessionRunner {
     }
     const w = this.waiting.get(task.id) ?? { since: Date.now(), broken: 0 };
     if (r.broken) w.broken++;
+    w.off = !r.broken;
     this.waiting.set(task.id, w);
     // Placed on a computer (or its agent bound to computers): it waits for that computer to come online.
     const agent = this.d.agents.get(task.agentId);
     const at = taskPlacement(task) ?? "local";
     const placedOn = at !== "local" && at !== this.here() ? this.computerName(at) : undefined;
     const machines = placedOn ?? (agent && bound(agent.machines) && !onMachine("local", agent.machines, this.here(), this.d.canonicalMachine) ? this.boundNames(agent) : undefined);
+    w.machines = machines;
     const window = machines ? this.waits.machineMs : this.waits.brainMs;
     if (w.broken > MAX_BROKEN_RETRIES || Date.now() - w.since >= window) {
       this.waiting.delete(task.id);
@@ -1980,13 +2136,18 @@ export class SessionRunner {
         await this.d.notifier.digestWritten(cur.id, undefined);
         return;
       }
-      // A report that did not come is news too; other trigger runs keep quiet about failing.
-      if (!cur.background || cur.createdBy !== "trigger" || cur.deliver === "report") {
-        const who = this.d.agents.get(cur.agentId);
-        const body = humanFailure(r.error, r.errorCode === "no-brain" ? "no-brain" : undefined, who ? agentName(who, hubLocale()) : cur.agentId);
-        // From a schedule it carries the schedule: the person's feedback on that schedule (muted, less) covers its failures too.
-        await this.d.notifier.notify({ level: "notify", title: t("notify.failedTitle", { title: cur.title }), body, agentId: cur.agentId, taskId: cur.id, triggerId: cur.triggerId });
+      const who = this.d.agents.get(cur.agentId);
+      const body = humanFailure(r.error, r.errorCode === "no-brain" ? "no-brain" : undefined, who ? agentName(who, hubLocale()) : cur.agentId);
+      const title = t("notify.failedTitle", { title: cur.title });
+      // A run nobody waits for right now (a trigger's check, an agent's own work on a goal) fails quietly: a row in
+      // the Inbox with what failed and why, no banner and no sound; it leaves once the run goes through again. A
+      // report that did not come is news the person hears, like any task they or an agent started.
+      if (cur.background && cur.deliver !== "report" && (cur.createdBy === "trigger" || cur.goalId)) {
+        this.d.notifier.news({ title, body, agentId: cur.agentId, taskId: cur.id, triggerId: cur.triggerId });
+        return;
       }
+      // From a schedule it carries the schedule: the person's feedback on that schedule (muted, less) covers its failures too.
+      await this.d.notifier.notify({ level: "notify", title, body, agentId: cur.agentId, taskId: cur.id, triggerId: cur.triggerId });
       return;
     }
     if (r.awaitingApproval) {
@@ -2016,6 +2177,8 @@ export class SessionRunner {
     if (cur.flow) return this.flows.codeTurnEnded(cur.id, { text: r.text, answer: r.answer });
     // A thread's reply, a report and the digest are what the person reads: the final answer, without the narration.
     this.d.store.updateTask(cur.id, { status: "done", result: cur.kind === "message" || cur.deliver ? r.answer || r.text : r.text, error: undefined });
+    // The trigger's run went through: quiet news of its earlier failures has nothing to say any more.
+    if (cur.triggerId) this.d.notifier.settleNews({ triggerId: cur.triggerId });
     await this.reportTaskDone(this.d.store.getTask(cur.id)!);
   }
 
@@ -2332,7 +2495,7 @@ export class SessionRunner {
     const parent = this.starterOf(task);
     if (!parent) return { ok: false, text: "Nobody to ask: the conversation that started this task is gone. Decide yourself, or say what you need in your result." };
     this.d.store.updateTask(task.id, { question });
-    this.starterAsked.add(task.id);
+    this.d.store.setTaskAsksStarter(task.id, true);
     const agent = this.d.agents.get(task.agentId);
     const who = agent ? agentName(agent, hubLocale()) : task.agentId;
     await this.tellStarter(
@@ -2363,7 +2526,6 @@ export class SessionRunner {
     const task = this.d.store.getTask(taskId);
     if (!task) throw new Error(`No task ${taskId}.`);
     if (task.status === "done" || task.status === "failed" || task.status === "cancelled") throw new Error(`Task ${taskId} is ${task.status}: it waits for nobody.`);
-    this.starterAsked.delete(task.id);
     return this.d.store.updateTask(task.id, { question: truncate(q, 2000) }) ?? task;
   }
 
@@ -2374,14 +2536,13 @@ export class SessionRunner {
    */
   personAnswered(taskId: string): boolean {
     const task = this.d.store.getTask(taskId);
-    if (!task?.question || task.status === "cancelled" || this.starterAsked.has(task.id)) return false;
+    if (!task?.question || task.status === "cancelled" || this.d.store.taskAsksStarter(task.id)) return false;
     this.answered(task);
     return true;
   }
 
   /** A task's open question got its answer. */
   private answered(task: Pick<Task, "id">): void {
-    this.starterAsked.delete(task.id);
     this.d.store.updateTask(task.id, { question: undefined });
   }
 
@@ -2504,7 +2665,7 @@ export class SessionRunner {
 
   /** The agent's brains for a kind of work, in order: its own with the pool of machines (expandBrains), on its computers only. */
   private ownBrains(agent: AgentDef, kind: WorkKind, choice: ThinkingChoice): string[] {
-    return onMachines(expandBrains(brainsFor(agent, kind, choice), this.d.brains.list().map((b) => b.ref)), agent.machines, this.here(), this.d.canonicalMachine);
+    return onMachines(homeRefs(expandBrains(brainsFor(agent, kind, choice), this.d.brains.list().map((b) => b.ref)), this.d.homeMachine?.()), agent.machines, this.here(), this.d.canonicalMachine);
   }
 
   /**
@@ -2557,7 +2718,11 @@ export class SessionRunner {
     const list = this.computers();
     const alias = this.d.machines?.().find((x) => x.sameHost && (x.id === machine || x.name.toLowerCase() === machine.trim().toLowerCase()));
     const key = alias ? "local" : machine.trim().toLowerCase();
-    const m = list.find((x) => x.id.toLowerCase() === key || x.aliases?.includes(machine) || x.name.toLowerCase() === key) ?? list.find((x) => x.name.toLowerCase().includes(key));
+    // One computer, whatever it is named by: "local", its machine id, or its replica id in a cluster (which machine_*
+    // tools, folders and the hub's own hints use). A name the agent was given must never be refused here.
+    const canon = (id: string) => this.d.canonicalMachine?.(id === "local" ? this.here() : id) ?? id;
+    const same = (x: { id: string; aliases?: string[] }) => [x.id, ...(x.aliases ?? [])].some((id) => canon(id) === canon(machine.trim()));
+    const m = list.find((x) => x.id.toLowerCase() === key || x.aliases?.includes(machine) || x.name.toLowerCase() === key) ?? list.find(same) ?? list.find((x) => x.name.toLowerCase().includes(key));
     if (!m) return { error: `No computer "${machine}". Computers: ${list.map((x) => `${x.name} (${x.id}${x.online ? "" : ", offline"})`).join(", ")}.` };
     if (!onMachine(m.id, agent.machines, this.here(), this.d.canonicalMachine)) {
       const names = this.boundNames(agent);
@@ -2845,6 +3010,19 @@ export class SessionRunner {
     return join(this.d.config.dataDir, "workspaces", s.agentId, this.workspaceKey(s));
   }
 
+  /**
+   * A session's own folder: the hub's (its copy of it, for a session on another computer) and, for such a session,
+   * the folder itself on that computer. Files put in either reach the other (file sync).
+   */
+  sessionFolder(s: { agentId: string; taskId?: string; conversationId: string; machineId?: string }): { hub: string; there?: string } {
+    const hub = this.workspacePath(s);
+    if (!s.machineId || s.machineId === "local") return { hub };
+    const id = this.d.canonicalMachine?.(s.machineId) ?? s.machineId;
+    const root = this.d.machines?.().find((m) => m.id === id)?.info?.workspacesRoot;
+    if (!root) return { hub };
+    return { hub, there: [root.replace(/[\\/]+$/, ""), s.agentId, this.workspaceKey(s)].join(root.includes("\\") ? "\\" : "/") };
+  }
+
   /** A session's folder under its agent's: the task's or the conversation's, a channel's own for every run of it. */
   private workspaceKey(s: { taskId?: string; conversationId: string }): string {
     const feedId = s.taskId ? this.d.store.getTask(s.taskId)?.feedId : undefined;
@@ -2942,6 +3120,7 @@ export class SessionRunner {
     wait.since ??= Date.now();
     const left = (conv.kind === "group" ? Math.min(this.waits.dialogMs, GROUP_WAIT_MS) : this.waits.dialogMs) - (Date.now() - wait.since);
     if (left <= 0) return "expired";
+    wait.where = where;
     if (!wait.shown) {
       wait.shown = true;
       this.brainWaits.set(wait.key, wait);
@@ -3450,7 +3629,7 @@ export class SessionRunner {
   }
 
   /** What the brain gets for a turn (or as input joining one): the text with its files' note and the current time. */
-  private turnInput(row: SessionRow, text: string, opts: Pick<TurnOpts, "attachments" | "speech">): BrainTurn {
+  private turnInput(row: SessionRow, text: string, opts: Pick<TurnOpts, "attachments" | "speech" | "handed">): BrainTurn {
     let paths: string[] = [];
     let fetch: NonNullable<BrainTurn["files"]> = [];
     if (opts.attachments?.length) {
@@ -3462,10 +3641,14 @@ export class SessionRunner {
       const placed = forSession(opts.attachments.filter(synced), join(this.d.config.dataDir, "workspaces"), folder);
       const seen = opts.attachments.map((part): SessionFile => placed.find((f) => f.part === part) ?? { part });
       const files = seen.map((f) => (opts.speech?.[f.part.path] ? { ...f, speech: opts.speech[f.part.path] } : f));
-      text = [text, attachmentNote(files, { remote: !local })].filter(Boolean).join("\n\n");
-      paths = files.flatMap((f) => (f.path ? [f.path] : []));
+      // A project task on this computer works in its worktree, not in the folder the files are put in: the note and
+      // the brain get them by their full paths. (Another computer fetches them into the folder its session works in.)
+      const apart = local && this.sessionWorkspace(row) !== folder;
+      const named = apart ? files.map((f) => (f.path ? { ...f, path: join(folder, f.path) } : f)) : files;
+      text = [text, attachmentNote(named, { remote: !local, ...(apart ? { folder } : {}), ...(opts.handed ? { handed: true } : {}) })].filter(Boolean).join("\n\n");
+      paths = named.flatMap((f) => (f.path ? [f.path] : []));
       // The machine fetches them right away rather than wait for the sync; a big one is still left to the sync.
-      if (!local) fetch = paths.flatMap((path) => {
+      if (!local) fetch = files.flatMap((f) => (f.path ? [f.path] : [])).flatMap((path) => {
         const abs = join(folder, path);
         if (!existsSync(abs) || statSync(abs).size > FETCH_NOW_BYTES) return [];
         return [{ path, source: `${row.agentId}/${this.workspaceKey(row)}/${path}`, sha: createHash("sha256").update(readFileSync(abs)).digest("hex") }];

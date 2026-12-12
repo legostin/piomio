@@ -40,6 +40,8 @@ beforeAll(async () => {
   );
   hub = new Hub(config);
   await hub.start();
+  // Cards asked in one chat in a row are told of together (attention-burst.ts): here each test's card is its own.
+  hub.burstMs = 20;
   await until(() => hub.brains.has("fake@local"), "the fake brain");
   hub.saveAgent(agentFromMarkdown("desk", "---\nname: Desk\ndescription: Front desk\nbrains: [fake@local]\n---\nYou are Desk.", "user"), "user");
   hub.settings.update({ defaultAgent: "desk", timezone: "UTC", quietHours: { enabled: false, start: "23:00", end: "08:00" } });
