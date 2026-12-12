@@ -6,7 +6,7 @@ import { useEffect, useRef, type MouseEvent, type ReactNode } from "react";
 import { ArrowLeft, ChevronRight, Eraser, ExternalLink, LogOut, MessageCircleMore, ShieldCheck, X } from "lucide-react";
 import { useStore } from "../lib/store";
 import { clearCacheNow, logout, session } from "../state/app";
-import { closePanel, openPanel, panel, panelBack } from "../state/panel";
+import { closePanel, dismissPanel, openPanel, panel, panelBack } from "../state/panel";
 import { usePluginRegistry } from "../plugins/slots";
 import { PluginBoundary } from "../plugins/boundary";
 import { t } from "../i18n";
@@ -165,7 +165,7 @@ export function SettingsPanel() {
     if (!p.open) return;
     const onKey = (e: KeyboardEvent) => {
       // A key something else took (a reply cancelled in the composer, a menu or the search closing) is not the panel's.
-      if (e.key === "Escape" && !e.defaultPrevented && !document.querySelector("[role=dialog][aria-modal=true]")) closePanel();
+      if (e.key === "Escape" && !e.defaultPrevented && !document.querySelector("[role=dialog][aria-modal=true]")) dismissPanel();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -189,7 +189,7 @@ export function SettingsPanel() {
 
   return (
     <>
-      <div className="animate-fade fixed inset-0 z-30 hidden bg-scrim md:block xl:hidden" onClick={closePanel} aria-hidden />
+      <div className="animate-fade fixed inset-0 z-30 hidden bg-scrim md:block xl:hidden" onClick={dismissPanel} aria-hidden />
       <aside
         aria-label={t("nav.settings")}
         className="window-overlay animate-slide fixed inset-0 z-40 flex flex-col overflow-hidden bg-bg md:inset-y-1.5 md:right-1.5 md:left-auto md:w-[540px] md:max-w-[calc(100vw-5rem)] md:rounded-xl md:shadow-pop xl:relative xl:inset-auto xl:z-auto xl:my-1.5 xl:mr-1.5 xl:max-w-none xl:shrink-0 xl:shadow-sheet 2xl:w-[600px]"
@@ -205,7 +205,7 @@ export function SettingsPanel() {
           <h2 key={title} className={cx("animate-fade min-w-0 flex-1 truncate text-[13.5px] font-semibold", home && "pl-2")}>
             {title}
           </h2>
-          <IconButton label={t("layout.closePanel")} onClick={closePanel} className="size-8">
+          <IconButton label={t("layout.closePanel")} onClick={dismissPanel} className="size-8">
             <X className="size-[18px]" />
           </IconButton>
         </div>

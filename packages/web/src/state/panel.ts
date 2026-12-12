@@ -10,6 +10,7 @@ import { session } from "./app";
 import { startSetup } from "./ask";
 import { toast } from "./toast";
 import { t } from "../i18n";
+import { syncPanelHistory, type PanelHistory } from "./panel-history";
 
 export interface PanelState {
   open: boolean;
@@ -22,26 +23,62 @@ export interface PanelState {
 
 export const panel = createStore<PanelState>({ open: false, section: "home" });
 
+const closed = (p: PanelState): PanelState => (p.open ? { ...p, open: false } : p);
+
+/** The panel's steps in the browser's history, once the app has turned it on (the demo keeps it off). */
+let steps: PanelHistory<PanelState> | undefined;
+
+/** Puts the panel's steps into the browser's history: Back steps out of the panel before it leaves the page. */
+export function syncPanelWithHistory(): void {
+  if (steps || typeof window === "undefined" || typeof history === "undefined") return;
+  steps = syncPanelHistory(panel, { history, location, addEventListener: (type, listener) => window.addEventListener(type, listener) }, closed);
+}
+
+/** The panel goes somewhere new: a step Back undoes. */
+function forward(next: PanelState): void {
+  if (steps) steps.forward(next);
+  else panel.set(next);
+}
+
+/** The panel's own Back and Close: the step back in the history where the entry before is that place. */
+function backTo(target: PanelState): void {
+  if (steps) steps.backTo(target);
+  else panel.set(target);
+}
+
 export function openPanel(section: PanelSection | "home" = "home"): void {
+  forward({ open: true, section });
+}
+
+/** A section opened by its address (/tasks): the address's own entry becomes the panel's, no step of its own. */
+export function openPanelHere(section: PanelSection): void {
   panel.set({ open: true, section });
 }
 
 /** One item of a section on its own page (a plugin: `openPanelItem("plugins", "weather")`). */
 export function openPanelItem(section: PanelSection, item: string): void {
-  panel.set({ open: true, section, item });
+  forward({ open: true, section, item });
 }
 
 /** Back: from an item to its section, from a section to the list of sections. */
 export function panelBack(): void {
-  panel.set((p) => (p.item ? { open: true, section: p.section } : { open: true, section: "home" }));
+  const p = panel.get();
+  backTo(p.item ? { open: true, section: p.section } : { open: true, section: "home" });
 }
 
+/** Closes the panel where something else happens next (a link followed, a chat opened): no step through the history. */
 export function closePanel(): void {
-  panel.set((p) => ({ ...p, open: false }));
+  panel.set(closed);
+}
+
+/** The panel's Close, Escape, the scrim: back through the history where the panel was opened from this page. */
+export function dismissPanel(): void {
+  backTo(closed(panel.get()));
 }
 
 export function togglePanel(): void {
-  panel.set((p) => (p.open ? { ...p, open: false } : { open: true, section: "home" }));
+  if (panel.get().open) dismissPanel();
+  else forward({ open: true, section: "home" });
 }
 
 /**
@@ -57,7 +94,7 @@ export function addAgent(): void {
 
 /** An agent's settings: its own page in the Agents section, on `tab` when one is named (Profile otherwise). */
 export function editAgent(agentId: string, tab?: AgentTab): void {
-  panel.set({ open: true, section: "agents", item: agentId, ...(tab ? { tab } : {}) });
+  forward({ open: true, section: "agents", item: agentId, ...(tab ? { tab } : {}) });
 }
 
 /** The tab the open item shows now. */
