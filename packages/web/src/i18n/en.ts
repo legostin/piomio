@@ -662,7 +662,7 @@ export default {
   "beside.open": "Keep this page beside",
   "beside.close": "Close the page beside",
   "shortcuts.beside": "Keep the open page beside and go on in another chat; again closes it",
-  "shortcuts.digits": "The first nine chats of the sidebar",
+  "shortcuts.digits": "The first nine chats of the sidebar (pinned ones keep their numbers)",
   "shortcuts.newWindow": "This page in a window of its own",
   "shortcuts.backForward": "Back and forward",
   "shortcuts.send": "Send the message",

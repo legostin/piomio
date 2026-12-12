@@ -18,7 +18,7 @@ In a group, the quoted agent answers if they are still a member, unless you expl
 The sidebar has three tabs: **Agents**, **Groups** and **Channels**. A dot on a tab you are not looking at means something unread there.
 
 - **Agents**: your team. The default agent sits large on top with a star (**Default agent**); its dialog is the start page. Pinned agents come next, then the rest. Each row shows the last message, **Working…** while the agent is busy, and how many messages you have not read. **Add agent** at the end opens a short chat that makes a new one, and **Archive · N** holds the agents you put to sleep. Right-click a row, long-press it on the phone, or use **⋯** for the agent's menu. All of this is in [Agents and the team](agents.md).
-- **Groups**: chats with several agents at once (see [Group chats](#group-chats) below). Each group has a menu too, and **Archive · N** at the end holds the groups you put away.
+- **Groups**: chats with several agents at once (see [Group chats](#group-chats) below). Pinned groups come first, then the rest by their latest message. Each group has a menu too, and **Archive · N** at the end holds the groups you put away.
 - **Channels**: news feeds an agent edits for you, see [Channels](channels.md).
 
 A row whose chat holds text you have not sent shows it as **Draft:** in place of the last message. Drop a file on a row and it is attached in that chat, which opens so you can add what to do with it.
@@ -50,7 +50,7 @@ The message goes to that agent's dialog, you stay where you are, and the reply w
 | Esc | Closes the panel on the right: the settings, a live view, a plugin's pane |
 | ↑ in an empty field | Brings your last message back to correct and send again |
 
-On Windows and Linux hold Ctrl instead of ⌘. The number keys work in the desktop app; a browser keeps them for its own tabs. While the field has text, ⌘↑ and ⌘↓ move the caret as usual; add ⌥ (Alt) to switch chats without losing the place in the text.
+On Windows and Linux hold Ctrl instead of ⌘. The number keys work in the desktop app; a browser keeps them for its own tabs. The numbers follow the list: on the **Agents** tab the default agent is 1, then come the chats you pinned, in the order you pinned them, and the rest by their latest message. A pinned chat keeps its number whoever writes; an unpinned one moves as messages arrive. Pin the chats you want under the same key: **Pin** is in an agent's and a group's menu. While the field has text, ⌘↑ and ⌘↓ move the caret as usual; add ⌥ (Alt) to switch chats without losing the place in the text.
 
 A chat opens where you were reading it: leave it above its end, look into another one, and it is at the same message when you come back. A chat you read to its end opens at its end.
 
@@ -296,12 +296,14 @@ Each member reads what others said since its own last reply, up to the last 40 m
 
 In an agent's own dialog `@` works too: it offers your teammates, and the agent writes to the one you name and tells you the answer.
 
-### Archive and delete
+### Pin, archive and delete
 
-Every group has a menu in the **Groups** tab: right-click it, long-press it on a touch screen, or use **⋯**. It has **Mark unread**, **Copy link**, **Group settings**, **Archive** and **Delete**.
+Every group has a menu in the **Groups** tab: right-click it, long-press it on a touch screen, or use **⋯**. It has **Pin**, **Mark unread**, **Copy link**, **Group settings**, **Archive** and **Delete**.
+
+**Pin** moves the group to the top of the tab, after the groups pinned before it, with a small pin on its row. Pinned groups stay in that order whatever is written elsewhere; **Unpin** puts the group back among the rest.
 
 **Archive** puts the group away. It leaves the **Groups** tab, the round in progress and the tasks started there stop, and nobody can write in it. Its messages stay. Archived groups wait behind **Archive · N** at the end of the tab; an archived group's chat shows **“Name” is in the archive** with **Restore** in place of the message box.
 
 **Delete** is for good: the chat goes with all its messages and the tasks started there. The confirmation offers **Archive instead**.
 
-The same works in the chat: ask the group's members or any agent ("put the trip group in the archive", "bring back the trip group", "delete the Scratch group"). An agent deletes a group only after you confirm on a card.
+The same works in the chat: ask the group's members or any agent ("pin the trip group", "put the trip group in the archive", "bring back the trip group", "delete the Scratch group"). An agent deletes a group only after you confirm on a card.

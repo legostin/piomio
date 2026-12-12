@@ -290,6 +290,11 @@ export async function registerApi(api: FastifyInstance, hub: Hub, opts: ApiOptio
     const archived = (req.body as { archived?: unknown } | undefined)?.archived !== false;
     return hub.archiveGroup((req.params as { id: string }).id, archived, "user");
   });
+  // "Pin" / "Unpin" in the same menu: to the top of the Groups list, after the ones pinned before it.
+  api.post("/api/groups/:id/pin", async (req) => {
+    const pinned = (req.body as { pinned?: unknown } | undefined)?.pinned !== false;
+    return hub.pinGroup((req.params as { id: string }).id, pinned, "user");
+  });
   api.delete("/api/groups/:id", async (req) => {
     hub.deleteGroup((req.params as { id: string }).id, "user");
     return { ok: true };

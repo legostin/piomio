@@ -98,19 +98,26 @@ export function chatForPath(path: string): string | undefined {
 }
 
 /** What a group chat's menu offers (right click, a long press, "⋯"), in the order shown. */
-export type GroupMenuAction = "unread" | "read" | "link" | "settings" | "archive" | "restore" | "delete";
+export type GroupMenuAction = "pin" | "unpin" | "unread" | "read" | "link" | "settings" | "archive" | "restore" | "delete";
 
-export function groupMenuActions(o: { archived?: boolean; unread: number; hasMessages: boolean }): GroupMenuAction[] {
+export function groupMenuActions(o: { archived?: boolean; pinned?: boolean; unread: number; hasMessages: boolean }): GroupMenuAction[] {
   if (o.archived) return ["restore", "delete"];
-  const out: GroupMenuAction[] = [];
+  const out: GroupMenuAction[] = [o.pinned ? "unpin" : "pin"];
   if (o.unread > 0) out.push("read");
   else if (o.hasMessages) out.push("unread");
   return [...out, "link", "settings", "archive", "delete"];
 }
 
-/** The latest activity first. */
-export function groupOrder<G extends { lastActivityAt: string; title: string }>(groups: G[]): G[] {
-  return groups.slice().sort((a, b) => (a.lastActivityAt !== b.lastActivityAt ? (a.lastActivityAt < b.lastActivityAt ? 1 : -1) : a.title.localeCompare(b.title)));
+/**
+ * The pinned first, in the order they were pinned, then the latest activity. A pinned chat's place, and with it its
+ * number for ⌘1–9, does not move when somebody writes elsewhere.
+ */
+export function groupOrder<G extends { lastActivityAt: string; title: string; pinned?: number }>(groups: G[]): G[] {
+  const pin = (g: G) => g.pinned ?? Infinity;
+  return groups.slice().sort((a, b) => {
+    if (pin(a) !== pin(b)) return pin(a) < pin(b) ? -1 : 1;
+    return a.lastActivityAt !== b.lastActivityAt ? (a.lastActivityAt < b.lastActivityAt ? 1 : -1) : a.title.localeCompare(b.title);
+  });
 }
 
 /** A title for a group nobody named: the first members' names, "+N" for the rest. */

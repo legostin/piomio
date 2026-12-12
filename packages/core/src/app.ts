@@ -649,6 +649,7 @@ export class Hub {
       isRunning: (id) => this.runner.isRunning(id),
       floor: (id) => this.runner.floor(id),
       archived: (id) => this.groupsState.isArchived(id),
+      groupPinned: () => this.groupsState.pinned(),
     });
     this.setupChats = new SetupChats({ store: this.store, bus: this.bus, settings: this.settings });
     this.feeds = new Feeds({
@@ -937,6 +938,7 @@ export class Hub {
       store: this.store,
       agents: this.agents,
       archive: (id, archived, opts) => this.archiveGroup(id, archived, "agent", opts),
+      pin: (id, pinned) => this.pinGroup(id, pinned, "agent"),
       remove: (id, opts) => this.deleteGroup(id, "agent", opts),
       approvals: this.approvals,
       approvalWaitMs: () => Math.max(120_000, this.settings.get().approvalInlineWaitSec * 1000),
@@ -1639,6 +1641,26 @@ export class Hub {
   }
 
   /**
+   * Pinned group chats sit at the top of the Groups list, in the order they were pinned (groups-state.ts): their
+   * places, and with them their numbers for ⌘1–9, do not move when somebody writes elsewhere. The other pinned groups
+   * hear of it too: unpinning one moves those after it up.
+   */
+  pinGroup(id: string, pinned: boolean, actor: string): GroupChat {
+    const conv = this.group(id);
+    const before = this.groupsState.pinned();
+    this.groupsState.pin(id, pinned);
+    const after = this.groupsState.pinned();
+    if (before.join("\n") !== after.join("\n")) {
+      this.audit.append(actor, pinned ? "group.pin" : "group.unpin", id, { title: conv.title });
+      for (const other of new Set([...before, ...after])) {
+        const c = other === id ? conv : this.store.getConversation(other);
+        if (c?.kind === "group") this.bus.emit("group.updated", this.team.groupOf(c));
+      }
+    }
+    return this.team.groupOf(conv);
+  }
+
+  /**
    * The group chat goes for good with its conversation: messages, the tasks started there with their threads,
    * notifications. Asked for by a member in its turn there (`fromTurn`), it goes once that turn has ended.
    */
@@ -1654,8 +1676,16 @@ export class Hub {
     const unread = this.notifier.unreadCount();
     this.runner.stopGroup(id, { close: true });
     this.store.deleteGroupData(id);
-    this.groupsState.set(id, false);
+    const pinned = this.groupsState.pinned();
+    this.groupsState.forget(id);
     this.audit.append(actor, "group.delete", id, { title: conv.title });
+    // The groups pinned after it moved up.
+    if (pinned.includes(id)) {
+      for (const other of this.groupsState.pinned()) {
+        const c = this.store.getConversation(other);
+        if (c?.kind === "group") this.bus.emit("group.updated", this.team.groupOf(c));
+      }
+    }
     this.bus.emit("group.deleted", { conversationId: id });
     this.notifier.inboxChanged(unread);
   }

@@ -644,6 +644,8 @@ export interface GroupChat {
   unread: number;
   /** In the archive: out of the Groups list, and nobody writes there until it comes back. */
   archived?: boolean;
+  /** Pinned to the top of the Groups list: its place among the pinned, 0 first (POST /api/groups/:id/pin). */
+  pinned?: number;
 }
 
 // ---------- Tasks ----------
