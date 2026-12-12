@@ -12,7 +12,7 @@ import fastifyCookie from "@fastify/cookie";
 import fastifyWebsocket from "@fastify/websocket";
 import type { WebSocket } from "ws";
 import type { Device } from "@piomio/shared";
-import { errorText, LocalizedError, requestLocale, tFor } from "../i18n.ts";
+import { httpErrorText, LocalizedError, requestLocale, tFor } from "../i18n.ts";
 import type { Hub } from "../app.ts";
 import { agentName } from "../agents.ts";
 import { messageNote, pushNote } from "../push.ts";
@@ -51,7 +51,7 @@ export async function buildDeviceApp(hub: Hub, tls: DeviceTls, opts: { remote?: 
   app.setErrorHandler((err: any, req, reply) => {
     const status = err instanceof LocalizedError && err.status ? err.status : err.statusCode && err.statusCode < 500 ? err.statusCode : 500;
     if (status >= 500) console.error("[devices]", err);
-    reply.code(status).send({ error: hub.vault.redactor.text(errorText(err, requestLocale(req))) });
+    reply.code(status).send({ error: hub.vault.redactor.text(httpErrorText(err, status, requestLocale(req))) });
   });
 
   // ---------- public ----------

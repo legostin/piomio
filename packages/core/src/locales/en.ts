@@ -441,6 +441,8 @@ export default {
   "machine.badPairingCode": "The invite has expired or was already used. Ask for a new link in the chat",
   "machine.badPublicKey": "Invalid public key",
   "machine.notFound": "No such computer",
+  "machine.offline": "{name} is offline",
+  "hub.failed": "Something went wrong on the hub. The log has the details.",
   "device.badPairingCode": "The invite has expired or was already used. Ask for a new link in the chat.",
   "device.badPublicKey": "The phone sent an invalid key",
   "setup.feed.title": "New channel",

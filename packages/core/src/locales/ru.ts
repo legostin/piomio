@@ -440,6 +440,8 @@ export default {
   "machine.badPairingCode": "Приглашение устарело или уже использовано. Попросите новую ссылку в чате",
   "machine.badPublicKey": "Неверный публичный ключ",
   "machine.notFound": "Такого компьютера нет",
+  "machine.offline": "{name} не в сети",
+  "hub.failed": "На хабе что-то пошло не так. Подробности в журнале.",
   "device.badPairingCode": "Приглашение устарело или уже использовано. Попросите новую ссылку в чате.",
   "device.badPublicKey": "Телефон прислал неверный ключ",
   "setup.feed.title": "Новый канал",
