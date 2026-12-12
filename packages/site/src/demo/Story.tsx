@@ -66,7 +66,7 @@ export function Story({ start, onClose, chapters = SHOWN }: { start: ChapterId; 
             <p className="font-mono text-[11.5px] font-medium text-muted">{t(`chapter.${id}.chip`)}</p>
             <p className="truncate text-[16px] leading-tight font-semibold tracking-[-0.015em]">{t(`chapter.${id}.title`)}</p>
           </div>
-          <button type="button" onClick={onClose} aria-label={t("demo.close")} className="grid size-10 shrink-0 place-items-center rounded-lg bg-surface edge">
+          <button type="button" data-story-close onClick={onClose} aria-label={t("demo.close")} className="grid size-10 shrink-0 place-items-center rounded-lg bg-surface edge">
             <Close size={18} />
           </button>
         </div>

@@ -202,7 +202,7 @@ for (const lang of pageLangs) {
     await cameUp(page, chapter);
     const frames = await demoFrames(page);
     if (frames.length !== 1 || !frames[0].full) failures.push(`${path}: on a phone, after "Watch it play" in ${flow}: ${JSON.stringify(frames)}`);
-    await page.keyboard.press("Escape");
+    await page.click("[role=dialog] button[data-story-close]");
     await page.waitForFunction(() => !document.querySelector("iframe"), null, { timeout: 5000 });
   } catch (e) {
     failures.push(`${path}: the flows' demo: ${String(e.message ?? e).split("\n")[0]} ${JSON.stringify(await demoFrames(page))}`);
