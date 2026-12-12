@@ -62,6 +62,7 @@ export class ApprovalService {
   private secret: Buffer;
   /** Called when an approval is approved but nobody is waiting inline: the core executes and reports back. */
   onDeferredApproved?: (a: Approval) => Promise<void>;
+  /** A no with nobody waiting inline, or a card that expired unanswered (status "expired"): what waited for it ends. */
   onDeferredDenied?: (a: Approval) => Promise<void>;
   /** The person allowed an action auto mode had stopped: the agent hears it may try again. */
   onBlockedAllowed?: (a: Approval) => Promise<void>;
@@ -316,8 +317,12 @@ export class ApprovalService {
         const w = this.waiters.get(a.id) ?? [];
         this.waiters.delete(a.id);
         w.forEach((fn) => fn("denied"));
-        expired.push(this.get(a.id)!);
-        this.bus.emit("approval.resolved", this.get(a.id));
+        const gone = this.get(a.id)!;
+        expired.push(gone);
+        this.bus.emit("approval.resolved", gone);
+        // Nobody waits inline any more (the turn ended long ago): what waited for the card ends as on a no. A network
+        // card is never replayed or answered late, as in resolve().
+        if (!w.length && a.ask?.kind !== "network") void this.onDeferredDenied?.(gone).catch(() => {});
       } else if (age > 3600_000) {
         const r = this.db.prepare("select reminded from approvals where id = ?").get(a.id) as { reminded: number };
         if (!r.reminded) {
