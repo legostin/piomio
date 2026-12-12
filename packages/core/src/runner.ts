@@ -41,7 +41,7 @@ import { fingerprint, lifePlan, nextBase, type LifePlan } from "./session-life.t
 import { conversationSpend, recordSpend } from "./spend.ts";
 import { humanFailure } from "./notifier.ts";
 import { agentName } from "./agents.ts";
-import { hubLocale, LocalizedError, t } from "./i18n.ts";
+import { errorText, hubLocale, LocalizedError, t } from "./i18n.ts";
 import { captureNote, type CaptureResult, type SecretIntake } from "./secrets.ts";
 import { imageTypeOf, readWorkspaceImage } from "./media.ts";
 import { BrainImages, saveBrainImage } from "./brain-images.ts";
@@ -1693,7 +1693,9 @@ export class SessionRunner {
         if (!projects || !project) throw new LocalizedError("projects.notFound");
         projects.assertActive(project);
       } catch (e) {
-        this.d.store.updateTask(fresh.id, { status: "failed", error: (e as Error).message });
+        // The reason is shown to the person as it is kept: in the hub's language (a LocalizedError's own message is
+        // the catalog's default, English).
+        this.d.store.updateTask(fresh.id, { status: "failed", error: errorText(e, hubLocale()) });
         return;
       }
       const stage = fresh.flow?.stages[fresh.flow.at];
@@ -1702,7 +1704,7 @@ export class SessionRunner {
         Object.assign(fresh, w.made);
         setupNote = w.setupNote;
       } catch (e) {
-        this.d.store.updateTask(fresh.id, { status: "failed", error: (e as Error).message });
+        this.d.store.updateTask(fresh.id, { status: "failed", error: errorText(e, hubLocale()) });
         return;
       }
       // Cancelled while its worktree was made: that worktree goes too.
@@ -3712,7 +3714,7 @@ export class SessionRunner {
           fresh = opened.fresh;
         }
       } catch (e: any) {
-        lastError = `${ref}: ${e.message}`;
+        lastError = `${ref}: ${errorText(e, hubLocale())}`;
         this.d.brains.invalidate(ref);
         continue;
       }
@@ -4059,7 +4061,7 @@ export class SessionRunner {
     try {
       await live.handle.send(turn, onEvent);
     } catch (e: any) {
-      error = e.message;
+      error = errorText(e, hubLocale());
       fatal = true;
       lost = connectionLost(e);
     } finally {
