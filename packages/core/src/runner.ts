@@ -938,6 +938,24 @@ export class SessionRunner {
   }
 
   /**
+   * The person put a question's quick replies away with no answer ("Done" in the list of what waits for them): the
+   * message no longer waits there. The buttons stay as they are, and a later tap is still their answer. False when the
+   * message has no buttons left to put away.
+   */
+  dismissChoices(messageId: string): boolean {
+    const m = this.d.store.getMessage(messageId);
+    const at = m?.parts.findIndex((p) => p.type === "choices") ?? -1;
+    const part = at >= 0 ? (m!.parts[at] as Extract<MessagePart, { type: "choices" }>) : undefined;
+    if (!m || !part || part.chosen !== undefined || part.dismissed) return false;
+    const parts = m.parts.slice();
+    parts[at] = { ...part, dismissed: true };
+    this.d.store.updateMessage(m.id, { parts });
+    // A question its turn is still held on is in a message being written, whose changes the list does not follow.
+    this.d.bus.emit("attention.touched", {});
+    return true;
+  }
+
+  /**
    * The person chose a position of the agent's cards (a `cards` part, the message's part `at`): the card is marked,
    * and its title is their next message, with the position in a line for the model. Another position later moves
    * the mark; the same one again does nothing.

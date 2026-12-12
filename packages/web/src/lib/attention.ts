@@ -65,6 +65,14 @@ export function noticeOf(item: Pick<AttentionItem, "id" | "kind">): string | und
   return item.kind === "notice" ? item.id.slice("notice:".length) : undefined;
 }
 
+/**
+ * What "Done" puts away with no answer: a notification's question, and an agent's quick replies nobody tapped (the
+ * question on their message). The rest leaves only with its own answer.
+ */
+export function canPutAway(item: Pick<AttentionItem, "kind" | "messageId">): boolean {
+  return item.kind === "notice" || (item.kind === "question" && !!item.messageId);
+}
+
 /** A decision's options with the agent's own pick first. */
 export function decisionOptions(item: Pick<AttentionItem, "options" | "decision">): string[] {
   const assumed = item.decision?.assumed;

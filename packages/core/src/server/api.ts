@@ -199,6 +199,11 @@ export async function registerApi(api: FastifyInstance, hub: Hub, opts: ApiOptio
     if (!sent) throw new HttpError(409, "choice.unavailable");
     return sent;
   });
+  // Quick replies put away with no answer ("Done" under "Waiting for you"): the message's question leaves the list of what waits.
+  api.post("/api/messages/:id/dismiss", async (req) => {
+    if (!hub.runner.dismissChoices((req.params as { id: string }).id)) throw new HttpError(409, "choice.unavailable");
+    return { ok: true };
+  });
   // A position of the agent's cards chosen (a `cards` part, the message's part `part`): its title becomes the person's message.
   api.post("/api/messages/:id/pick", async (req) => {
     const b = (req.body ?? {}) as { part?: unknown; index?: unknown };

@@ -347,9 +347,11 @@ export type MessagePart =
   | { type: "news"; title?: string; feedId?: string; items: NewsItem[] }
   /**
    * Quick replies under the agent's message (show_choices): a tap sends the option's text as the person's message;
-   * `chosen` is the one they tapped, after which the buttons rest.
+   * `chosen` is the one they tapped, after which the buttons rest. While nobody tapped and the message stands last in
+   * its chat, it is a question in the list of what waits for the person (AttentionItem); `dismissed`: they put it away
+   * from that list with no answer ("Done"), and the buttons still work.
    */
-  | { type: "choices"; options: string[]; chosen?: number }
+  | { type: "choices"; options: string[]; chosen?: number; dismissed?: true }
   /**
    * Options the agent shows as cards (show_cards): places, products, apps. Two or more are a slider; a card opens its
    * position full screen (or the agent's own page, `pageId`). `pick: false`: only a show, no "Choose" button;
@@ -1276,8 +1278,8 @@ export interface BehindEntry {
 // ---------- Attention: what waits for the person ----------
 
 /**
- * What an item waits for: a yes or no (an approval card), an answer to a question a turn is held on ("question": the
- * brain's own question with quick replies), an answer a task waits for ("task": task_ask to the person, a plugin's
+ * What an item waits for: a yes or no (an approval card), an answer to a question with quick replies ("question": one
+ * a turn is held on, or the buttons nobody tapped under a chat's last message), an answer a task waits for ("task": task_ask to the person, a plugin's
  * "need your hands", a workflow's gate), a secret to type into its card, a question a notification asked ("notice"),
  * or a choice a project task's coder left to the person and went on with its own pick ("decision").
  */
@@ -1297,7 +1299,7 @@ export interface AttentionItem {
   /** The chat that shows its card or question: where a typed answer goes, and what "Open" opens. */
   conversationId: string;
   taskId?: string;
-  /** The message that carries it (quick replies are chosen by it: POST /api/messages/:id/choose). */
+  /** The message that carries it (quick replies are chosen by it: POST /api/messages/:id/choose; a "question" is put away with no answer by POST /api/messages/:id/dismiss). */
   messageId?: string;
   /** What is asked, short: the approval's summary, the question's first line, the task's title. */
   title: string;

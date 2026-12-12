@@ -264,8 +264,8 @@ One list holds everything an agent cannot go on without: an approval card, a que
 You answer where you see it, without opening the chat:
 
 - an approval has **Allow** and **Deny**, with a warning when the agent has read outside content;
-- a question has its buttons and a field for your own words;
-- a notification that asks something has the field and **Done**, which puts it away without an answer; writing in its chat after it answers it too, and only looking at it changes nothing;
+- a question has its buttons, a field for your own words, and **Done**, which puts it away without an answer;
+- a notification that asks something has the field and **Done**; writing in its chat after it answers it too, and only looking at it changes nothing;
 - a **You decide** stage has **Approve** and a field to say what to change, with the results of what already ran after it;
 - a choice a project task's coder left to you shows its options with the coder's pick marked **going with this** (see [Workflows](workflows.md#questions-that-do-not-stop-the-work)); these never interrupt, they only wait in the list;
 - a secret is typed only into its card in the chat: **Open** takes you there.
@@ -279,6 +279,8 @@ Where it shows:
 - **The desktop app** shows a banner you can answer without opening the window (see [Install on a Mac or PC](install.md#notifications-you-can-answer)).
 - **The iPhone** gets a push for a new approval or question ([The iPhone app](phone.md#notifications)), and Telegram gets approval cards ([Telegram](telegram.md)).
 - **A browser tab in the background** can show the browser's own notification: the Inbox offers **Turn on** once.
+
+A question with buttons is one of two things. An agent stopped in the middle of its work to ask (see [Quick replies](chat.md#quick-replies)). Or an agent ended its message with buttons, in its dialog or a group chat, and nobody tapped one. That second kind waits while its message is the last thing said in the chat. A tap, your own words in that chat, or **Done** take it off the list, and so does the agent writing there again. After **Done** the buttons in the chat still work. Buttons nobody touched for three days leave the list by themselves, and nothing waits in a chat that is in the archive.
 
 A task that stops for you (a **You decide** stage, a review, a spent budget) is announced whatever the hour: in quiet hours, or when the agent has already used up its notifications for the hour, it comes without a sound instead of waiting for the digest. Its banner on the desktop goes away once you answer.
 

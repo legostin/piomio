@@ -1,12 +1,13 @@
-// What waits for the person (GET /api/attention): approval cards, questions a turn is held on, tasks that wait for
-// them, secrets to type, questions notifications asked (until answered or put away), choices an agent went on without. One list for the Inbox, the
+// What waits for the person (GET /api/attention): approval cards, questions a turn is held on, an agent's quick
+// replies nobody tapped, tasks that wait for them, secrets to type, questions notifications asked (until answered or
+// put away), choices an agent went on without. One list for the Inbox, the
 // floating card, the counts and the sidebar's marks; each item is answered in place with the route that already
 // answers its kind. An answer takes the item away at once; if it did not go through, the person is told and the hub's
 // list comes back.
 
 import type { AttentionItem, AttentionView } from "@piomio/shared";
 import { api, errorText } from "../lib/api";
-import { noticeOf } from "../lib/attention";
+import { canPutAway, noticeOf } from "../lib/attention";
 import { createStore, useStore } from "../lib/store";
 import { t } from "../i18n";
 import { toast } from "./toast";
@@ -160,11 +161,14 @@ export function answerReply(item: AttentionItem, text: string): Promise<boolean>
   });
 }
 
-/** A notification's question put away with no answer: seeing it does not take it off the list, this does. */
-export function dismissNotice(item: AttentionItem): Promise<boolean> {
+/**
+ * "Done": a notification's question, or an agent's quick replies, put away with no answer. Seeing one does not take
+ * it off the list, this does; the buttons in the chat still work.
+ */
+export function putAway(item: AttentionItem): Promise<boolean> {
+  if (!canPutAway(item)) return Promise.resolve(false);
   const notice = noticeOf(item);
-  if (!notice) return Promise.resolve(false);
-  return answer(item, () => api.post("/api/inbox/done", { ids: [notice] }));
+  return answer(item, () => (notice ? api.post("/api/inbox/done", { ids: [notice] }) : api.post(`/api/messages/${enc(item.messageId!)}/dismiss`, {})));
 }
 
 /** A workflow's gate: passed. */
