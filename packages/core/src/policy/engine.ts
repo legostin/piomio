@@ -66,9 +66,11 @@ export function skillRunAllows(rules: Rule[], skill: string | undefined, tool: s
 // memory_remember, memory_write: the nightly reflection is a background task; a remembered or updated fact is local,
 // shown and undoable.
 // stream_write: a scheduled run that fills a data stream is what streams are for; it changes nothing outside the hub.
+// goal_propose, goal_update, goal_progress: an agent's own goals (goals/) are the hub's notes; what starts work on them
+// is the person's or the agent's autonomy, not the call.
 // computer_ask_person: a run that cannot go on without the person (their password, a second factor) says so on that
 // Mac; it changes nothing by itself.
-export const BACKGROUND_ALWAYS_ALLOWED = ["notify", "task_status", "task_tell", "skill_load", "vault_list", "memory_search", "memory_read", "memory_list", "memory_remember", "memory_write", "feed_post", "feed_sources", "feed_update", "page_create", "page_update", "stream_write", "project_commit", "computer_ask_person"];
+export const BACKGROUND_ALWAYS_ALLOWED = ["notify", "task_status", "task_tell", "skill_load", "vault_list", "memory_search", "memory_read", "memory_list", "memory_remember", "memory_write", "feed_post", "feed_sources", "feed_update", "page_create", "page_update", "stream_write", "project_commit", "computer_ask_person", "goal_propose", "goal_update", "goal_progress"];
 
 /**
  * Tools no rule answers for: the person says yes to each call, whatever made the rule (a card's "always", a skill's

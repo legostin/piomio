@@ -97,6 +97,7 @@ const taskFrom = (r: any): Task => ({
   ...(r.from_agent ? { from: r.from_agent } : {}),
   ...(r.tainted ? { tainted: true } : {}),
   ...(r.feed_id ? { feedId: r.feed_id } : {}),
+  ...(r.goal_id ? { goalId: r.goal_id } : {}),
   ...(r.skill ? { skill: r.skill } : {}),
   ...(r.script ? { script: json<NonNullable<Task["script"]>>(r.script, { input: {} }) } : {}),
   ...(r.deliver === "report" || r.deliver === "digest" ? { deliver: r.deliver as "report" | "digest" } : {}),
@@ -478,7 +479,7 @@ export class Store {
     const task: Task = { ...t, id, conversationId: conv.id, status: t.status ?? "queued", createdAt: now, updatedAt: now };
     this.db
       .prepare(
-        "insert into tasks(id, conversation_id, parent_conversation_id, parent_task_id, agent_id, title, goal, status, brain_ref, created_by, trigger_id, background, result, error, resume_at, kind, tainted, from_agent, feed_id, thinking, skill, script, deliver, machine_id, project_id, branch, worktree, flow, repos, created_at, updated_at) values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        "insert into tasks(id, conversation_id, parent_conversation_id, parent_task_id, agent_id, title, goal, status, brain_ref, created_by, trigger_id, background, result, error, resume_at, kind, tainted, from_agent, feed_id, thinking, skill, script, deliver, machine_id, project_id, branch, worktree, flow, repos, goal_id, created_at, updated_at) values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
       )
       .run(
         task.id,
@@ -510,6 +511,7 @@ export class Store {
         task.worktree ?? null,
         task.flow ? JSON.stringify(task.flow) : null,
         task.repos?.length ? JSON.stringify(task.repos) : null,
+        task.goalId ?? null,
         now,
         now,
       );

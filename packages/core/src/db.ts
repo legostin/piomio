@@ -254,6 +254,22 @@ const MIGRATIONS: string[] = [
   `create table reviews(id text primary key, task_id text not null, node_id text, round integer not null, status text not null,
     data text not null, created_at text not null, answered_at text);
   create index reviews_task on reviews(task_id);`,
+  // Goals of proactive agents (goals/): an agent's goals, their log, how freely each agent picks its own work, and the
+  // task sessions that work on them (Task.goalId; "reflect" for a look over its goals).
+  `create table goals(id text primary key, agent_id text not null, title text not null, outcome text not null, why text,
+    kind text not null, horizon text not null, status text not null, origin text not null, priority integer not null default 2,
+    progress integer, state text, next text, next_at text, waiting text, task_id text, held text,
+    spent_usd real not null default 0, sessions integer not null default 0, misses integer not null default 0, last_session_at text,
+    tainted integer not null default 0,
+    created_at text not null, updated_at text not null, approved_at text, done_at text);
+  create index goals_agent on goals(agent_id, status);
+  create table goal_events(id text primary key, goal_id text not null, at text not null, kind text not null, text text not null,
+    task_id text, usd real, by text not null);
+  create index goal_events_goal on goal_events(goal_id, at);
+  create table agent_autonomy(agent_id text primary key, mode text not null, daily_usd real not null, parallel integer not null,
+    last_reflect_at text, extra text, updated_at text not null);
+  alter table tasks add column goal_id text;
+  create index tasks_goal on tasks(goal_id);`,
 ];
 
 /**

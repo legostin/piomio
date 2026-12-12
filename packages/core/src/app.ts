@@ -40,6 +40,9 @@ import { clearRolledBack, confirmStarted, HubUpdates, type StartState } from "./
 import { FEED_RUN_TOOLS, Feeds } from "./feeds.ts";
 import { SetupChats } from "./setup-chats.ts";
 import { registerFeedTools } from "./tools/feed-tools.ts";
+import { GoalStore } from "./goals/store.ts";
+import { GoalEngine } from "./goals/engine.ts";
+import { registerGoalTools } from "./goals/tools.ts";
 import { registerThinkingTools } from "./tools/thinking-tools.ts";
 import { thinkingView } from "./thinking.ts";
 import { registerPageTools } from "./tools/page-tools.ts";
@@ -171,6 +174,9 @@ export class Hub {
   team: Team;
   /** The user's channels: news an agent gathers on a schedule (feeds.ts). */
   feeds: Feeds;
+  /** Agents' goals and their own work (goals/). */
+  goalStore: GoalStore;
+  goals: GoalEngine;
   /** Pages agents make (pages.ts). */
   pages: Pages;
   /** Data streams: what agents, scripts, triggers and plugins write for dashboards and triggers on a condition. */
@@ -330,6 +336,7 @@ export class Hub {
       agents: this.agents,
       workspaceFor: (s) => this.runner.sessionWorkspace(s),
       jobTools: (s) => (s.taskId && this.store.getTask(s.taskId)?.feedId ? FEED_RUN_TOOLS : []),
+      sessionAgent: (agent, task) => this.goals.sessionAgent(agent, task),
       skills: this.skills,
       auto: this.auto,
       machineName: (id) => this.runner.computerName(id),
@@ -446,14 +453,14 @@ export class Hub {
       },
     });
     this.secrets = new SecretIntake({ db: this.db, bus: this.bus, audit: this.audit, vault: this.vault, plugins: () => this.plugins });
-    this.attention = new Attention({ bus: this.bus, store: this.store, approvals: this.approvals, secrets: this.secrets, notifier: this.notifier, runner: () => this.runner });
+    this.attention = new Attention({ bus: this.bus, store: this.store, approvals: this.approvals, secrets: this.secrets, notifier: this.notifier, runner: () => this.runner, goals: () => this.goals });
     // A card or a question that starts waiting reaches the person at once, wherever they are: their phone, and a
     // banner on this computer that takes the answer in place. Not when they have its chat in front of them, and not
     // for what the notifier already delivered (a task's wait, a notification's question).
     this.attention.onAdded = (item) => {
       // A decision stops nobody (the work goes on with the coder's pick): it is in the list, and the person hears
       // once the task holds for it.
-      if (item.kind === "task" || item.kind === "notice" || item.kind === "decision") return;
+      if (item.kind === "task" || item.kind === "notice" || item.kind === "decision" || item.kind === "goal") return;
       if (this.presence.watching(item.conversationId) || this.presence.watching(this.runner.dialogOf(item.taskId)?.id)) return;
       const note = attentionNote(item, this.notifier.agentName);
       const s = this.settings.get();
@@ -546,6 +553,7 @@ export class Hub {
       machines: () => this.machines.list(),
       canonicalMachine: (id) => this.machines.canonical(id),
       projects: () => this.projects,
+      goals: () => this.goals,
       library: (q) => this.library(q),
       connections: (ref) => this.brainConnections.enabled(ref),
       groupArchived: (id) => this.groupsState.isArchived(id),
@@ -615,6 +623,22 @@ export class Hub {
       createTask: (task) => this.runner.createTask(task),
       getTask: (id) => this.store.getTask(id),
       cancelTask: (id) => void this.runner.cancelTask(id),
+    });
+    this.goalStore = new GoalStore(this.db, this.bus);
+    this.goals = new GoalEngine({
+      goals: this.goalStore,
+      store: this.store,
+      bus: this.bus,
+      audit: this.audit,
+      agents: this.agents,
+      timezone: () => this.settings.get().timezone,
+      createTask: (task) => this.runner.createTask(task),
+      cancelTask: (id) => void this.runner.cancelTask(id),
+      activity: () => this.activity.view(),
+      agentName: (id) => {
+        const a = this.agents.get(id);
+        return a ? agentName(a, hubLocale()) : id;
+      },
     });
     this.pages = new Pages({ db: this.db, bus: this.bus, dir: join(config.dataDir, "pages") });
     // A stream under a plugin's id is that plugin's to write, whether the plugin is on or not.
@@ -843,6 +867,7 @@ export class Hub {
       note: (r, message) => this.runner.networkDenied(r.sessionId, r.conversationId, message),
       auto: this.auto,
       workspaceFor: (r) => this.runner.sessionWorkspace(r),
+      sessionAgent: (agent, task) => this.goals.sessionAgent(agent, task),
       machine: () => this.runner.computerName("local"),
     });
     registerFeedTools({
@@ -856,6 +881,13 @@ export class Hub {
       remove: (id, opts) => this.deleteFeed(id, "agent", opts),
       approvals: this.approvals,
       approvalWaitMs: () => Math.max(120_000, this.settings.get().approvalInlineWaitSec * 1000),
+    });
+    registerGoalTools({
+      registry: this.tools,
+      engine: () => this.goals,
+      attachPart: (conversationId, part) => this.runner.attachPart(conversationId, part),
+      timezone: () => this.settings.get().timezone,
+      getTask: (id) => this.store.getTask(id),
     });
     registerThinkingTools({
       registry: this.tools,
@@ -893,6 +925,7 @@ export class Hub {
       given: (s) => this.gateway.egressGiven(s),
       askPerson: (ctx, text, options, waitMs) => this.runner.askPerson(ctx.conversationId, ctx.sessionId, text, options, waitMs),
       callInput: (ctx, toolUseId) => this.runner.toolCallInput(ctx.conversationId, toolUseId),
+      sessionAgent: (agent, task) => this.goals.sessionAgent(agent, task),
     });
     registerStreamTools({
       registry: this.tools,
@@ -1538,6 +1571,7 @@ export class Hub {
     if (this.agents.shipped(id)) this.agentsState.set("removed", id, true);
     this.feeds.handOver(id, defaultAgent);
     this.store.deleteAgentData(id);
+    this.goalStore.deleteAgent(id);
     this.habits.deleteAgent(id);
     this.skills.holders?.dropAgent(id);
     this.audit.append(actor, "agent.delete", id, { name: agent.name });
@@ -1783,6 +1817,7 @@ export class Hub {
     this.attention.start();
     if (cfg.desktopNotify) process.stdout.write(desktopBadgeLine(this.attention.count()));
     this.feeds.start();
+    this.goals.start();
     this.streams.start();
     this.setupChats.sweep();
     this.setup.start();
@@ -1831,6 +1866,7 @@ export class Hub {
     this.leading = false;
     this.notifier.stop();
     this.feeds.stop();
+    this.goals.stop();
     this.triggers.stop();
     this.setup.stop();
     this.attention.stop();
@@ -1938,6 +1974,7 @@ export class Hub {
     this.appLink?.close();
     this.notifier.stop();
     this.feeds.stop();
+    this.goals.stop();
     this.triggers.stop();
     this.setup.stop();
     this.attention.stop();

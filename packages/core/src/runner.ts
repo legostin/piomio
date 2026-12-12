@@ -64,6 +64,7 @@ import type { Habits } from "./habits/index.ts";
 import type { Projects } from "./projects/index.ts";
 import { pipelineLine, SHIP_CARD, WorkflowEngine } from "./projects/workflow.ts";
 import { TaskBudgets } from "./projects/budget.ts";
+import type { GoalEngine } from "./goals/engine.ts";
 import { ReviewStore } from "./projects/reviews.ts";
 import { readSkillScript } from "./taught-skills.ts";
 import { SCRIPT_BRAIN, SCRIPT_RUN_MARK, scriptHandover, scriptMissing, scriptNoteIn, scriptStarted, scriptValue, scriptWaiting, scriptWords } from "./script-runs.ts";
@@ -100,6 +101,8 @@ export interface RunnerDeps {
   here?: () => string;
   /** Projects (projects/): a project task works on its own branch in its own worktree on the project's computer. */
   projects?: () => Projects | undefined;
+  /** Agents' goals (goals/engine.ts): their sessions' budget and what an explore goal's session may do. */
+  goals?: () => GoalEngine | undefined;
   /** The agents' libraries (library.ts): what a review's attachments point at. */
   library?: (q?: LibraryQuery) => { items: LibraryItem[] };
   /** The quick model that says which of the team's work rules a task falls under, before its first run (work-rules.ts). */
@@ -1198,6 +1201,8 @@ export class SessionRunner {
     worktree?: string;
     /** A project task's way through its workflow (projects/workflow.ts). */
     flow?: Task["flow"];
+    /** A session of the agent's own work on a goal (goals/engine.ts), or "reflect". */
+    goalId?: string;
   }): Task {
     const project = t.projectId ? this.d.projects?.()?.get(t.projectId) : undefined;
     if (t.projectId && !project) throw new LocalizedError("projects.notFound", undefined, 404);
@@ -1656,7 +1661,8 @@ export class SessionRunner {
         if (handover === undefined) return;
       }
     }
-    if (fresh.background && !this.budgetOk(agent)) {
+    // A session of the agent's own goal work counts against its dollar budget for the day instead (goals/engine.ts).
+    if (fresh.background && !fresh.goalId && !this.budgetOk(agent)) {
       this.d.store.updateTask(fresh.id, { status: "failed", error: t("task.budgetExhausted") });
       // The card is the answer for the digest: no notice about the budget for the next digest to carry.
       if (fresh.deliver === "digest") {
@@ -1751,7 +1757,7 @@ export class SessionRunner {
     const attachments = pendingInputs.flatMap((m) => m.parts.filter((p): p is AttachmentPart => p.type === "attachment"));
     const r = await this.runTurn(conv, prompt, { task: fresh, inputMessageIds: pendingInputs.map((m) => m.id), ...(attachments.length ? { attachments } : {}) });
     // A run counts against the day's budget once it really ran, not for each look at whether its brains are back.
-    if (fresh.background && r.errorCode !== "brain-offline") this.countUsage(agent.id, "background_run");
+    if (fresh.background && !fresh.goalId && r.errorCode !== "brain-offline") this.countUsage(agent.id, "background_run");
     await this.afterTaskTurn(fresh.id, r);
   }
 
@@ -1893,8 +1899,12 @@ export class SessionRunner {
       this.added.delete(taskId);
       return;
     }
-    // Over its budget, the turn did not start: it is kept, and the task waits for the person (projects/budget.ts).
-    if (r.overBudget) return;
+    // Over its budget, the turn did not start: it is kept, and the task waits for the person (projects/budget.ts). A
+    // session of goal work ends there instead: its goal waits for the next day (goals/engine.ts).
+    if (r.overBudget) {
+      if (cur.goalId && !cur.projectId) this.d.goals?.()?.stopForBudget(cur);
+      return;
+    }
     // What its turn changed in its worktree: which of the project's other tasks change the same files (projects/overlap.ts).
     if (cur.projectId) void this.d.projects?.()?.overlap.touch(cur.id, { force: true });
     // A goal the person paused stays paused, also when the pause cut its turn off.
@@ -2975,6 +2985,8 @@ export class SessionRunner {
     pick?: Pick<Route, "model" | "effort">,
     plan?: LifePlan,
   ): Promise<{ row: SessionRow; handle: BrainHandle; fresh: boolean }> {
+    // A session of the agent's own goal work runs as that goal allows: read-only for an explore goal (goals/engine.ts).
+    if (task?.goalId) agent = this.d.goals?.()?.sessionAgent(agent, task) ?? agent;
     const background = task?.background ?? false;
     const ref = parseBrainRef(brainRef);
     // How it thinks: what the router chose for this request, else the choice for this kind of work as a model and an
@@ -3334,6 +3346,8 @@ export class SessionRunner {
     if (conv.kind === "group" && this.d.groupArchived?.(conv.id)) return { text: "", awaitingApproval: false };
     // A project task over its budget starts no turn: it is kept until the person says go on (projects/budget.ts).
     if (opts.task?.projectId && (await this.budget.holdTurn(opts.task, prompt, { opts }))) return { text: "", awaitingApproval: false, overBudget: true };
+    // The agent's own goal work over today's budget starts no turn: the session ends there (goals/engine.ts).
+    if (opts.task?.goalId && !opts.task.projectId && this.d.goals?.()?.overBudget(opts.task.agentId)) return { text: "", awaitingApproval: false, overBudget: true };
     // The project's other tasks that change the same files, if its agent has not read of them yet (projects/overlap.ts).
     const shared = opts.task?.projectId ? await this.d.projects?.()?.overlap.said(opts.task) : undefined;
     if (shared) prompt = `${prompt}\n\n${shared}`;
@@ -4132,6 +4146,7 @@ function attachedKey(p: MessagePart): string | undefined {
   if (p.type === "cards") return `cards:${JSON.stringify([p.title, p.items.map((x) => x.title)])}`;
   if (p.type === "feed") return `feed:${p.feedId}`;
   if (p.type === "page") return `page:${p.pageId}`;
+  if (p.type === "goal") return `goal:${p.goalId}`;
   if (p.type === "thinking") return `thinking:${p.agentId}`;
   if (p.type === "agent_profile") return `profile:${p.agentId}`;
   if (p.type === "integration") return `integration:${p.id}`;

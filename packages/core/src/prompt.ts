@@ -347,7 +347,11 @@ export function buildSystemPrompt(c: PromptContext): string {
   }
   // A trigger's run of a skill the person taught: it follows the skill, whichever way its result reaches them.
   const taught = c.background && c.task?.skill ? c.skills.find((s) => s.name === c.task!.skill && s.taught) : undefined;
-  if (c.background && c.task?.feedId) {
+  if (c.background && c.task?.goalId) {
+    lines.push(
+      "- This is a session of your OWN work (on one of your goals, or a look over them): the person is not watching. You speak to them through the goal tools (goal_progress tell; new goals show in your chat by themselves). Call `notify` only for something urgent they must see now.",
+    );
+  } else if (c.background && c.task?.feedId) {
     lines.push("- This is a BACKGROUND run of one of the user's channels: the posts you publish with `feed_post` are what they see. Do not call `notify`.");
   } else if (c.background && c.task?.deliver === "report") {
     lines.push(
@@ -402,7 +406,9 @@ export function goalPrompt(task: Pick<Task, "goal" | "rounds">, first: boolean, 
 }
 
 /** The last line of a task's first prompt: how its result reaches the person. */
-export function taskEnding(task: Pick<Task, "background" | "feedId" | "deliver">): string {
+export function taskEnding(task: Pick<Task, "background" | "feedId" | "deliver" | "goalId">): string {
+  if (task.goalId === "reflect") return "End with one line on what you decided.";
+  if (task.goalId) return "Before you end: goal_progress, once. Then one line on what you did.";
   if (!task.background) return "When you are done, briefly describe the result — it will be passed to whoever created the task.";
   if (task.feedId) return "When you are done, briefly say what you posted.";
   if (task.deliver === "report") return "Your final reply is the report the user receives: write it for them, complete.";

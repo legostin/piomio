@@ -49,6 +49,7 @@ import { ConnectDeviceCard } from "./ConnectDeviceCard";
 import { WidgetCard } from "./WidgetCard";
 import { t, type MessageKey } from "../../i18n";
 import { mobileMode } from "../../lib/mobile";
+import { GoalCard } from "./GoalCard";
 import { ReviewCard } from "../projects/review/ReviewCard";
 
 const APPROVAL: Record<ApprovalStatus, { label: MessageKey; tone: "warning" | "success" | "danger" | "neutral" | "info" }> = {
@@ -422,6 +423,8 @@ function Parts({ message }: { message: Message }) {
             return <WidgetCard key={it.key} part={p} message={message} />;
           case "review":
             return <ReviewCard key={it.key} reviewId={p.reviewId} />;
+          case "goal":
+            return <GoalCard key={it.key} goalId={p.goalId} />;
           default:
             return null;
         }

@@ -353,6 +353,57 @@ export async function registerApi(api: FastifyInstance, hub: Hub, opts: ApiOptio
     return { taskId: task.id };
   });
 
+  // ----- goals (goals/): what agents work towards on their own, and how freely -----
+  const goalAgent = (req: FastifyRequest) => {
+    const a = hub.agents.get((req.params as { id: string }).id);
+    if (!a) throw new HttpError(404, "agent.notFound");
+    return a;
+  };
+  const goalOf = (req: FastifyRequest) => {
+    const g = hub.goalStore.get((req.params as { id: string }).id);
+    if (!g) throw new HttpError(404, "goals.notFound");
+    return g;
+  };
+  // The "Now" pane: autonomy, today's spend, what runs, the goals.
+  api.get("/api/agents/:id/goals", async (req) => hub.goals.view(goalAgent(req).id));
+  // The person's own switch in the pane: the person is the one who says yes here.
+  api.put("/api/agents/:id/autonomy", async (req) => {
+    const b = (req.body ?? {}) as Record<string, unknown>;
+    const a = goalAgent(req);
+    hub.goals.setAutonomy(
+      a.id,
+      {
+        ...(typeof b.mode === "string" ? { mode: b.mode as "off" | "goals" | "full" } : {}),
+        ...(b.dailyUsd !== undefined ? { dailyUsd: Number(b.dailyUsd) } : {}),
+        ...(b.parallel !== undefined ? { parallel: Number(b.parallel) } : {}),
+      },
+      "user",
+    );
+    return hub.goals.view(a.id);
+  });
+  // "+$N today" from the budget item or the pane.
+  api.post("/api/agents/:id/autonomy/today", async (req) => {
+    const a = goalAgent(req);
+    hub.goals.addToday(a.id, Number((req.body as { usd?: unknown } | undefined)?.usd));
+    return hub.goals.view(a.id);
+  });
+  // "Suggest goals": a look over its goals now.
+  api.post("/api/agents/:id/goals/reflect", async (req) => ({ taskId: hub.goals.reflectNow(goalAgent(req).id).id }));
+  api.get("/api/goals/:id", async (req) => {
+    const g = goalOf(req);
+    return { goal: g, events: hub.goalStore.events(g.id, 100) };
+  });
+  api.patch("/api/goals/:id", async (req) => hub.goals.personEdit(goalOf(req).id, (req.body ?? {}) as Record<string, unknown>));
+  // Start / Not now / pause / resume / done / drop.
+  api.post("/api/goals/:id/status", async (req) => {
+    const b = (req.body ?? {}) as { action?: unknown; reason?: unknown };
+    const r = hub.goals.setStatus(goalOf(req).id, String(b.action ?? ""), "person", typeof b.reason === "string" && b.reason.trim() ? b.reason.trim().slice(0, 600) : undefined);
+    if (!r.ok) throw new HttpError(409, "goals.statusRefused", { reason: r.text });
+    return hub.goalStore.get(goalOf(req).id);
+  });
+  // "Work on it now".
+  api.post("/api/goals/:id/run", async (req) => ({ taskId: hub.goals.runNow(goalOf(req).id).id }));
+
   // ----- data streams (streams/store.ts): what agents, scripts, triggers and plugins write over time -----
   api.get("/api/streams", async () => hub.streams.list());
   const stream = (req: FastifyRequest) => {

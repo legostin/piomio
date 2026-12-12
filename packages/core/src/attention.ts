@@ -14,6 +14,7 @@ import type { EventBus } from "./bus.ts";
 import type { Notifier } from "./notifier.ts";
 import type { PushNote } from "./push.ts";
 import type { SessionRunner } from "./runner.ts";
+import type { GoalEngine } from "./goals/engine.ts";
 import type { SecretIntake } from "./secrets.ts";
 import type { Store } from "./store.ts";
 
@@ -39,6 +40,8 @@ export interface AttentionDeps {
   secrets: SecretIntake;
   notifier: Notifier;
   runner: () => SessionRunner | undefined;
+  /** Agents' goals (goals/engine.ts): proposals to start, and an agent stopped at today's budget. */
+  goals?: () => GoalEngine | undefined;
   now?: () => number;
 }
 
@@ -208,6 +211,8 @@ export class Attention {
       });
     }
 
+    out.push(...(this.d.goals?.()?.attention() ?? []));
+
     return out.sort((a, b) => (a.createdAt === b.createdAt ? (a.id < b.id ? -1 : 1) : a.createdAt < b.createdAt ? -1 : 1));
   }
 
@@ -234,6 +239,7 @@ export class Attention {
       bus.on("inbox.changed", touch),
       bus.on("attention.touched", touch),
       bus.on("group.deleted", touch),
+      bus.on("goals.updated", touch),
     ];
   }
 

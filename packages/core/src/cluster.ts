@@ -83,6 +83,10 @@ export const MAIN_TABLES: ReplTable[] = [
   { name: "habit_groups", pk: ["id"] },
   { name: "habits", pk: ["id"] },
   { name: "skill_use", pk: ["skill"] },
+  // Agents' goals, their log and each agent's autonomy (goals/): the leader works on them, any replica may lead next.
+  { name: "goals", pk: ["id"] },
+  { name: "goal_events", pk: ["id"] },
+  { name: "agent_autonomy", pk: ["agent_id"] },
   { name: "meta", pk: ["key"] },
 ];
 

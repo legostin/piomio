@@ -112,6 +112,8 @@ For work you want to plan ahead, with projects, a queue, priorities and cards ag
 - After 20 rounds the goal pauses and you get **Goal paused: …**. `/goal resume` gives it 20 more.
 - `/goal pause` (or `stop`), `/goal resume` (or `continue`), `/goal clear` (or `cancel`).
 
+`/goal` is one push in one chat. Goals an agent keeps and comes back to by itself, with its own budget, are on [Goals](goals.md).
+
 ## Reminders, schedules and watched pages
 
 Say what you want and when:
