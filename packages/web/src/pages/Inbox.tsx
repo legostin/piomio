@@ -3,7 +3,8 @@
 // (state/attention.ts), each item answered right here; under it, the questions of notifications that list leaves out
 // (one that speaks for a task listed there). A question waits until it is answered or put away ("Done"): showing it
 // here reads it, which only takes its dot and its place in the unread count. Under what waits, folded: "Earlier", what
-// waited before and how it ended (read-only).
+// waited before and how it ended (read-only). What was put off with "Later" is one line with "Bring back". A run in the
+// background that failed is a quiet row among the day's entries: what failed, why, and a link to its task or trigger.
 
 import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "wouter";
@@ -12,11 +13,12 @@ import type { AttentionItem, AttentionPast, AttentionPastView, BehindEntry, Inbo
 import { api, errorText } from "../lib/api";
 import { appendPage, behindMayHaveMore, behindWhy, dayLabel, groupByDay, idsToMarkRead, INBOX_PAGE, mergeBehind, reloadLimit, waitingRows } from "../lib/notifications";
 import { formatDateTime, formatTime, shortTime } from "../lib/format";
-import { pastKeys } from "../lib/attention";
+import { laterLine, pastKeys } from "../lib/attention";
 import { useStore } from "../lib/store";
 import { agents, ensureAgents, hubEvents, reconnected, session } from "../state/app";
 import { toast } from "../state/toast";
-import { useAttention } from "../state/attention";
+import { bringBack, useAttention, useLater } from "../state/attention";
+import { openPanelItem } from "../state/panel";
 import { notifyLine } from "../lib/notify-permission";
 import { askDesktopToNotify, askToNotify, desktopNotify, desktopNotifyAsking, desktopNotifyHidden, hideDesktopNotify, notifyPermission, openDesktopNotifySettings, watchDesktopNotify } from "../state/attention-notify";
 import { AttentionCard } from "../components/AttentionCard";
@@ -84,6 +86,12 @@ function Row({ e, open, onToggle, dot }: { e: InboxEntry; open: boolean; onToggl
               <Link href={`/tasks/${e.taskId}`} className="text-link hover:underline">
                 {t("notifications.toTask")}
               </Link>
+            )}
+            {/* A trigger's run that failed: the trigger itself is where it is fixed. */}
+            {e.quiet && e.triggerId && (
+              <button type="button" onClick={() => openPanelItem("triggers", e.triggerId!)} className="text-link hover:underline">
+                {t("notifications.toTrigger")}
+              </button>
             )}
           </div>
         </div>
@@ -161,6 +169,8 @@ export function InboxPage() {
   const notifyHidden = useStore(desktopNotifyHidden);
   const notifyAsking = useStore(desktopNotifyAsking);
   const notify = notifyLine(useStore(notifyPermission), useStore(desktopNotify), notifyHidden || notifyAsking);
+  // Put off with "Later": out of the list on every device until its time.
+  const putOffLine = laterLine(useLater());
   useEffect(() => watchDesktopNotify(), []);
   // What load() reads to know how far the person has paged, and the number of the latest request (an older answer never replaces a newer one).
   const shown = useRef<InboxView | null>(null);
@@ -274,6 +284,26 @@ export function InboxPage() {
   const { waiting, byDay } = view ? waitingRows(view, cards) : { waiting: [], byDay: [] };
   const empty = view && !cards.length && !waiting.length && !byDay.length;
   const card = (item: AttentionItem) => <AttentionCard key={item.id} item={item} />;
+  // Notifications that were never asked for, or are off in the system: one quiet line, and the question itself only on
+  // the click. It is there with nothing waiting too: that is when turning them on is of use for what comes next.
+  const notifyOffer = notify && (
+    <div className="flex items-center gap-3 px-3 py-2 text-xs text-muted">
+      <span className="min-w-0 flex-1">{t(notify === "browser" ? "attention.notify.offer" : notify === "desktop-ask" ? "attention.notify.desktopOffer" : "attention.notify.desktopOff")}</span>
+      <button
+        type="button"
+        onClick={() => (notify === "browser" ? void askToNotify() : notify === "desktop-ask" ? askDesktopToNotify() : openDesktopNotifySettings())}
+        className="shrink-0 font-medium text-link hover:underline"
+      >
+        {t(notify === "desktop-off" ? "attention.notify.settings" : "attention.notify.on")}
+      </button>
+      {notify !== "browser" && (
+        <button type="button" onClick={hideDesktopNotify} className="shrink-0 hover:text-fg hover:underline">
+          {t("attention.notify.hide")}
+        </button>
+      )}
+    </div>
+  );
+  const listed = cards.length > 0 || waiting.length > 0;
 
   return (
     <Page title={t("nav.notifications")}>
@@ -288,29 +318,23 @@ export function InboxPage() {
           </button>
         </div>
       )}
-      {(cards.length > 0 || waiting.length > 0) && (
+      {listed && (
         <Section label={t("inbox.waiting")}>
           {cards.map(card)}
           {waiting.map(row)}
-          {/* Notifications that were never asked for, or are off in the system: one quiet line, and the question itself only on the click. */}
-          {notify && (
-            <div className="flex items-center gap-3 px-3 py-2 text-xs text-muted">
-              <span className="min-w-0 flex-1">{t(notify === "browser" ? "attention.notify.offer" : notify === "desktop-ask" ? "attention.notify.desktopOffer" : "attention.notify.desktopOff")}</span>
-              <button
-                type="button"
-                onClick={() => (notify === "browser" ? void askToNotify() : notify === "desktop-ask" ? askDesktopToNotify() : openDesktopNotifySettings())}
-                className="shrink-0 font-medium text-link hover:underline"
-              >
-                {t(notify === "desktop-off" ? "attention.notify.settings" : "attention.notify.on")}
-              </button>
-              {notify !== "browser" && (
-                <button type="button" onClick={hideDesktopNotify} className="shrink-0 hover:text-fg hover:underline">
-                  {t("attention.notify.hide")}
-                </button>
-              )}
-            </div>
-          )}
+          {notifyOffer}
         </Section>
+      )}
+      {!listed && view && notifyOffer && <div className="mb-4 overflow-hidden rounded-2xl border border-hairline bg-surface">{notifyOffer}</div>}
+      {putOffLine && (
+        <div className="mb-4 flex items-center gap-2 px-1 text-[13px] text-muted">
+          <span className="min-w-0 flex-1" title={formatDateTime(putOffLine.next)}>
+            {t("inbox.later", { n: putOffLine.n, time: formatTime(putOffLine.next) })}
+          </span>
+          <button type="button" onClick={() => void bringBack()} className="shrink-0 font-medium text-link hover:underline">
+            {t("inbox.later.back")}
+          </button>
+        </div>
       )}
       {earlier.length > 0 && (
         <div className="mb-4">

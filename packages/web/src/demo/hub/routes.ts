@@ -201,7 +201,14 @@ export function registerRoutes(hub: DemoHub, notInDemo: string): void {
   r.route("GET", "/api/notifications", () => []);
   // What waits for the person (the Inbox's cards, the floating card, the counts), and the Inbox itself: nothing has
   // come in there, and nothing is behind the scenes.
-  r.route("GET", "/api/attention", () => ({ items: hub.attention() }));
+  r.route("GET", "/api/attention", () => ({ items: hub.attention(), later: hub.later() }));
+  // "Later" on a card: put off until "Bring back" (the demo has no quiet rows, so nothing takes "Done" here).
+  r.route("POST", "/api/attention/:id/later", ({ params }) => {
+    const until = hub.putOff(params.id);
+    return until ? { ok: true, until } : refuse();
+  });
+  r.route("DELETE", "/api/attention/later", () => ({ ok: true, back: hub.bringBack() }));
+  r.route("POST", "/api/attention/:id/done", refuse);
   r.route("GET", "/api/attention/earlier", () => ({ entries: [] }));
   r.route("GET", "/api/inbox", () => ({ questions: [], entries: [], hasMore: false, behindCount: 0, unread: 0 }));
   r.route("POST", "/api/inbox/read", () => ({ ok: true }));
