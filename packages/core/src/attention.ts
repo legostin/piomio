@@ -1,7 +1,8 @@
 // What waits for the person, in one list: approval cards, questions a turn is held on, tasks that wait for them (a
 // plugin's "need your hands", a workflow's gate), secrets to type, and questions notifications asked. Nothing is
 // stored: the list is read from what is open right now, so an item is gone once answered, from any device. The
-// clients show the same list and answer in place with the routes that already answer each kind.
+// clients show the same list and answer in place with the routes that already answer each kind. Seeing an item is no
+// answer: a notification's question stays until the person answers it or puts it away (Notifier.markDone).
 //
 // Presence: which chats a client has on screen in a focused window. What comes into a chat the person is looking at
 // needs no banner on their desktop and no push to their phone.
@@ -191,7 +192,7 @@ export class Attention {
       });
     }
 
-    // A question a notification asked, until it is read; one that speaks for a task already listed says nothing new.
+    // A question a notification asked, until it is answered or dismissed; one that speaks for a task already listed says nothing new.
     for (const n of notifier.waitingQuestions()) {
       if (n.taskId && waitingTasks.has(n.taskId)) continue;
       const c = n.conversationId ? store.getConversation(n.conversationId) : undefined;
@@ -240,6 +241,10 @@ export class Attention {
       bus.on("attention.touched", touch),
       bus.on("group.deleted", touch),
       bus.on("goals.updated", touch),
+      // The person's words in a chat answer the question a notification asked there.
+      bus.on("message.created", (m) => {
+        if (m?.role === "user") touch();
+      }),
     ];
   }
 
@@ -263,7 +268,10 @@ export class Attention {
   /** Read the list again and say what changed. */
   refresh(): void {
     if (this.stopped) return;
-    const now = new Map(this.list().map((i) => [i.id, i]));
+    let now = new Map(this.list().map((i) => [i.id, i]));
+    // A task that waited for the person went on: the question a notification asked for that wait is answered with it.
+    const wentOn = [...this.known.values()].filter((i) => i.kind === "task" && i.taskId && !now.has(i.id)).map((i) => i.taskId!);
+    if (wentOn.length && this.d.notifier.settleTasks(wentOn)) now = new Map(this.list().map((i) => [i.id, i]));
     const added = [...now.values()].filter((i) => !this.known.has(i.id));
     const removed = [...this.known.values()].filter((i) => !now.has(i.id));
     this.known = now;

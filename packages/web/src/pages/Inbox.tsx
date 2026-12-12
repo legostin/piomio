@@ -1,15 +1,15 @@
 // Inbox: what waits for you, then what came in by day (reports, digests, alerts), each a row that opens in place;
 // the rest behind "Behind the scenes". The same view as the phone's Inbox tab. What waits is the hub's one list
-// (state/attention.ts), each item answered right here; under it, the questions of notifications that are not on that
-// list any more (reading a question takes it off, and showing it here reads it).
+// (state/attention.ts), each item answered right here; under it, the questions of notifications that list leaves out
+// (one that speaks for a task listed there). A question waits until it is answered or put away ("Done"): showing it
+// here reads it, which only takes its dot and its place in the unread count.
 
-import { Fragment, useCallback, useEffect, useReducer, useRef, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "wouter";
 import { ChevronDown, Sparkles } from "lucide-react";
 import type { AttentionItem, BehindEntry, InboxEntry, InboxView } from "@piomio/shared";
-import { noticeOf } from "../lib/attention";
 import { api, errorText } from "../lib/api";
-import { appendPage, behindMayHaveMore, behindWhy, dayLabel, groupByDay, idsToMarkRead, INBOX_PAGE, mergeBehind, pinWaiting, reloadLimit, splitWaiting } from "../lib/notifications";
+import { appendPage, behindMayHaveMore, behindWhy, dayLabel, groupByDay, idsToMarkRead, INBOX_PAGE, mergeBehind, reloadLimit, waitingRows } from "../lib/notifications";
 import { formatTime } from "../lib/format";
 import { useStore } from "../lib/store";
 import { agents, ensureAgents, hubEvents, reconnected, session } from "../state/app";
@@ -36,7 +36,7 @@ function Section({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-function Row({ e, open, onToggle, onOpenChat, dot }: { e: InboxEntry; open: boolean; onToggle: () => void; onOpenChat: () => void; dot: boolean }) {
+function Row({ e, open, onToggle, dot }: { e: InboxEntry; open: boolean; onToggle: () => void; dot: boolean }) {
   const a = useStore(agents)?.find((x) => x.id === e.agentId);
   const [feedback, setFeedback] = useState(e.feedback);
   const preview = e.body.replace(/[#*_`>[\]]/g, "").replace(/\s+/g, " ").trim();
@@ -74,7 +74,7 @@ function Row({ e, open, onToggle, onOpenChat, dot }: { e: InboxEntry; open: bool
               ))}
             <span className="flex-1" />
             {e.conversationId && (
-              <Link href={`/chat/${e.conversationId}`} onClick={onOpenChat} className="text-link hover:underline">
+              <Link href={`/chat/${e.conversationId}`} className="text-link hover:underline">
                 {t("inbox.openChat")}
               </Link>
             )}
@@ -137,19 +137,12 @@ export function InboxPage() {
   const [reveal, setReveal] = useState<string>();
   // Entries that were unread when shown: marked read at once, their dot stays while the page is open.
   const fresh = useRef(new Set<string>());
-  // Questions that stood under "Waiting for you" at some point of this visit: they stay there once read (the hub then lists them by
-  // their time, or on no page at all when newer rows push them off the first). Going to answer one in the chat lets it go.
-  const pinned = useRef(new Map<string, InboxEntry>());
-  const [, redraw] = useReducer((n: number) => n + 1, 0);
-  // What waits for the person. A notification's question leaves the hub's list once it is read, and this page reads what it shows: the
-  // cards that stood here stay for the visit (`held`), until the person answers one or goes to its chat (`gone`).
+  // What waits for the person: the hub's list. A notification's question stays on it until it is answered or put away.
   const items = useAttention();
   const notifyHidden = useStore(desktopNotifyHidden);
   const notifyAsking = useStore(desktopNotifyAsking);
   const notify = notifyLine(useStore(notifyPermission), useStore(desktopNotify), notifyHidden || notifyAsking);
   useEffect(() => watchDesktopNotify(), []);
-  const held = useRef(new Map<string, AttentionItem>());
-  const gone = useRef(new Set<string>());
   // What load() reads to know how far the person has paged, and the number of the latest request (an older answer never replaces a newer one).
   const shown = useRef<InboxView | null>(null);
   const latest = useRef(0);
@@ -157,7 +150,6 @@ export function InboxPage() {
   useEffect(() => ensureAgents(), []);
   useEffect(() => {
     shown.current = view;
-    if (view) pinWaiting(pinned.current, view);
   }, [view]);
 
   // A refresh keeps as many rows as the person has paged in, so they keep their place; the first page is read afresh either way.
@@ -173,15 +165,12 @@ export function InboxPage() {
   }, []);
 
   useEffect(() => {
-    for (const i of items ?? []) if (i.kind === "notice") held.current.set(i.id, i);
-  }, [items]);
-
-  useEffect(() => {
     void load();
     const off1 = hubEvents.on((e) => {
       // The hub says the Inbox changed once a row is delivered. `notification.created` comes before that for an alert or a question,
       // so a list read then could miss the row. (Marking rows read also ends in this event: those ids are in `fresh`, so no loop.)
-      if (e.type === "inbox.changed") void load();
+      // What waits changed (a question answered in its chat, a task that went on): the questions under it are read again.
+      if (e.type === "inbox.changed" || e.type === "attention.changed") void load();
       // An item or an approval push is only behind the scenes: its count moves, the list does not.
       else if (e.type === "notification.created" && (e.data.kind === "item" || e.data.kind === "approval")) setView((v) => v && { ...v, behindCount: v.behindCount + 1 });
     });
@@ -255,43 +244,14 @@ export function InboxPage() {
     setOpen(id);
     setReveal(id);
   };
-  const row = (e: InboxEntry) => (
-    <Row
-      key={e.id}
-      e={e}
-      open={open === e.id}
-      onToggle={() => setOpen(open === e.id ? undefined : e.id)}
-      onOpenChat={() => {
-        // The Inbox may stay beside the chat: the question leaves Waiting at once.
-        if (pinned.current.delete(e.id)) redraw();
-      }}
-      dot={e.unread || fresh.current.has(e.id)}
-    />
-  );
+  const row = (e: InboxEntry) => <Row key={e.id} e={e} open={open === e.id} onToggle={() => setOpen(open === e.id ? undefined : e.id)} dot={e.unread || fresh.current.has(e.id)} />;
   const tz = s?.timezone;
   const now = new Date();
-  const listed = new Set((items ?? []).map((i) => i.id));
-  const cards = [...(items ?? []), ...[...held.current.values()].filter((i) => !listed.has(i.id) && !gone.current.has(i.id))].sort((a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0));
+  const cards = items ?? [];
   // A question that stands above as a card is not listed again as a row.
-  const asCards = new Set(cards.map(noticeOf));
-  const split = view ? splitWaiting(view, pinned.current) : { waiting: [], byDay: [] };
-  const waiting = split.waiting.filter((e) => !asCards.has(e.id));
-  const byDay = split.byDay;
+  const { waiting, byDay } = view ? waitingRows(view, cards) : { waiting: [], byDay: [] };
   const empty = view && !cards.length && !waiting.length && !byDay.length;
-  const card = (item: AttentionItem) => (
-    <AttentionCard
-      key={item.id}
-      item={item}
-      onDone={() => {
-        // Answered, or gone to its chat: a notification's question leaves this page with that.
-        const notice = noticeOf(item);
-        if (!notice) return;
-        gone.current.add(item.id);
-        pinned.current.delete(notice);
-        redraw();
-      }}
-    />
-  );
+  const card = (item: AttentionItem) => <AttentionCard key={item.id} item={item} />;
 
   return (
     <Page title={t("nav.notifications")}>

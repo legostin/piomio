@@ -52,11 +52,17 @@ export function humanFailure(error: string, code: "no-brain" | undefined, agent:
 
 /** An Inbox row with its chat message and that message's conversation. */
 const INBOX_FROM = "from notifications n left join messages m on m.id = n.message_id left join conversations c on c.id = m.conversation_id";
-/** Not opened in the Inbox, and its message (if any) after its conversation's read marker. */
+/** Not opened in the Inbox, and its message (if any) after its conversation's read marker (the unread count and the rows' dots). */
 const UNREAD = "n.read_at is null and (m.id is null or c.read_at is null or m.created_at > c.read_at)";
 const INBOX_KINDS = "('report', 'alert', 'question', 'digest')";
-/** Questions that reached the person and are not read: they stand in "Waiting for you". */
-const WAITING = `n.kind = 'question' and n.delivered_at is not null and ${UNREAD}`;
+/** The person wrote in the question's chat after it: that is their answer. */
+const ANSWERED = "exists (select 1 from messages u where u.conversation_id = m.conversation_id and u.role = 'user' and u.created_at > m.created_at)";
+/**
+ * Questions that reached the person and are neither answered nor dismissed: they stand in "Waiting for you". Seeing one
+ * (the Inbox, its chat) reads it, which moves the unread count and nothing else. One whose chat is gone (its agent was
+ * deleted) waits for nobody: there is nowhere to answer it.
+ */
+const WAITING = `n.kind = 'question' and n.delivered_at is not null and m.id is not null and n.done_at is null and not ${ANSWERED}`;
 /** How many of them stand there, the newest; any beyond that are listed by their time with everything else, so none is lost. */
 const WAITING_SHOWN = 20;
 const WAITING_TOP = `select n.id ${INBOX_FROM} where ${WAITING} order by n.created_at desc, n.id desc limit ${WAITING_SHOWN}`;
@@ -427,13 +433,13 @@ export class Notifier {
     return { rows: [...rows.slice(0, limit).filter((r) => r.created_at !== edge), ...moment], hasMore: !!older };
   }
 
-  /** The Inbox: unread questions ("Waiting for you"), then everything that reached the person, newest first. A digest still being written is not in it. */
-  /** Questions that reached the person and are not read yet ("Waiting for you"), the newest first. */
+  /** Questions that reached the person and are not answered or dismissed yet ("Waiting for you"), the newest first. */
   waitingQuestions(): InboxEntry[] {
     const cols = `n.*, m.conversation_id as msg_conv, m.parts as msg_parts, c.agent_id as conv_agent, (${UNREAD}) as unread`;
     return (this.db.prepare(`select ${cols} ${INBOX_FROM} where ${WAITING} order by n.created_at desc, n.id desc limit ${WAITING_SHOWN}`).all() as any[]).map((r) => this.entry(r));
   }
 
+  /** The Inbox: open questions ("Waiting for you"), then everything that reached the person, newest first. A digest still being written is not in it. */
   inbox(opts: { before?: string; limit?: number } = {}): InboxView {
     const limit = pageSize(opts.limit);
     const cols = `n.*, m.conversation_id as msg_conv, m.parts as msg_parts, c.agent_id as conv_agent, (${UNREAD}) as unread`;
@@ -484,6 +490,30 @@ export class Notifier {
     const at = nowIso();
     for (const id of ids.slice(0, 500)) st.run(at, id);
     this.inboxChanged(was);
+  }
+
+  /**
+   * These questions are dealt with: the person answered them or put them away. They leave "Waiting for you" on every
+   * device and count as read. True when any of them still waited.
+   */
+  markDone(ids: string[]): boolean {
+    const st = this.db.prepare("update notifications set done_at = ?, read_at = coalesce(read_at, ?) where id = ? and kind = 'question' and done_at is null");
+    const at = nowIso();
+    let n = 0;
+    for (const id of ids.slice(0, 500)) n += Number(st.run(at, at, id).changes);
+    // The lists that show it (the Inbox, what waits) read again, whether or not the unread count moved.
+    if (n) this.inboxChanged();
+    return n > 0;
+  }
+
+  /**
+   * Tasks that waited for the person wait no more (they answered, or did what was asked): a question that spoke for
+   * such a wait is answered with it. True when any of them still stood.
+   */
+  settleTasks(taskIds: string[]): boolean {
+    const open = this.db.prepare("select id from notifications where task_id = ? and kind = 'question' and delivered_at is not null and done_at is null");
+    const ids = taskIds.flatMap((t) => (open.all(t) as Array<{ id: string }>).map((r) => r.id));
+    return ids.length > 0 && this.markDone(ids);
   }
 
   list(limit = 100): Notification[] {

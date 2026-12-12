@@ -253,7 +253,7 @@ Below the **Acts** initiative, a background run can only read and suggest (see [
 - Then everything by day. Click a row to read it; **Open in chat** jumps to the card, and **task →** to the task behind it.
 - **Behind the scenes** holds what didn't reach you directly, each with why: went into a digest, silent, a duplicate, quiet hours, the rate limit, a muted schedule.
 
-Opening the Inbox marks what you see as read, and reading the chat it came to counts too.
+Opening the Inbox marks what you see as read, and reading the chat it came to counts too. Read is not answered: a question stays under **Waiting for you** until you answer it or press **Done**.
 
 Notifications and questions also come as cards in the dialog of the agent that raised them, and to Telegram when it is connected (see [Telegram](telegram.md)). The app shows a short toast for each one. The desktop app that runs your hub shows them, and every message an agent writes to you in a chat, as the computer's own notifications while you're not looking at its window; a connected iPhone gets them as pushes ([The iPhone app](phone.md#notifications)).
 
@@ -265,6 +265,7 @@ You answer where you see it, without opening the chat:
 
 - an approval has **Allow** and **Deny**, with a warning when the agent has read outside content;
 - a question has its buttons and a field for your own words;
+- a notification that asks something has the field and **Done**, which puts it away without an answer; writing in its chat after it answers it too, and only looking at it changes nothing;
 - a **You decide** stage has **Approve** and a field to say what to change, with the results of what already ran after it;
 - a choice a project task's coder left to you shows its options with the coder's pick marked **going with this** (see [Workflows](workflows.md#questions-that-do-not-stop-the-work)); these never interrupt, they only wait in the list;
 - a secret is typed only into its card in the chat: **Open** takes you there.

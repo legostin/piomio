@@ -23,7 +23,7 @@ describe("notification storage", () => {
     const old = openDb(file);
     // The schema before the Inbox: no kinds, no read state, no task delivery.
     old.exec(`
-      alter table goal_events drop column say; drop table goals; drop table goal_events; drop table agent_autonomy; drop index tasks_goal; alter table tasks drop column goal_id; drop table reviews; alter table tasks drop column repos; alter table projects drop column repos; alter table tasks drop column flow; alter table projects drop column meta; alter table projects drop column description; alter table projects drop column workflows; alter table projects drop column archived_at; drop table habit_entries; drop table habit_groups; drop table habits; drop table skill_use; drop index tasks_project; alter table tasks drop column terminal_id; alter table tasks drop column worktree; alter table tasks drop column branch; alter table tasks drop column project_id; drop table projects;
+      alter table notifications drop column done_at; alter table goal_events drop column say; drop table goals; drop table goal_events; drop table agent_autonomy; drop index tasks_goal; alter table tasks drop column goal_id; drop table reviews; alter table tasks drop column repos; alter table projects drop column repos; alter table tasks drop column flow; alter table projects drop column meta; alter table projects drop column description; alter table projects drop column workflows; alter table projects drop column archived_at; drop table habit_entries; drop table habit_groups; drop table habits; drop table skill_use; drop index tasks_project; alter table tasks drop column terminal_id; alter table tasks drop column worktree; alter table tasks drop column branch; alter table tasks drop column project_id; drop table projects;
       drop table terminals;
       alter table invites drop column kind; drop table stream_items; drop table stream_chunks; drop table streams; drop table skill_machines;
       alter table tasks drop column script;
@@ -51,7 +51,7 @@ describe("notification storage", () => {
       alter table sessions drop column system_prompt;
       alter table tasks drop column rule;
       alter table tasks drop column progress; alter table tasks drop column progress_at; alter table tasks drop column owes_reply;
-      update schema_version set v = v - 31;`);
+      update schema_version set v = v - 32;`);
     const ins = old.prepare("insert into notifications(id, level, title, body, created_at, delivered_at) values (?,?,?,?,?,?)");
     ins.run("n1", "notify", "A", "a", "2026-10-30T10:00:00.000Z", "2026-10-30T10:00:01.000Z");
     ins.run("n2", "digest", "B", "b", "2026-10-30T11:00:00.000Z", null);
@@ -66,6 +66,30 @@ describe("notification storage", () => {
       { id: "n2", level: "digest", kind: "item", read_at: "2026-10-30T11:00:00.000Z" },
       { id: "n3", level: "silent", kind: "item", read_at: "2026-10-30T12:00:00.000Z" },
       { id: "n4", level: "ask", kind: "question", read_at: "2026-10-30T13:00:00.000Z" },
+    ]);
+    db.close();
+  });
+
+  it("keeps the questions already seen out of Waiting for you when questions start to wait for an answer", () => {
+    const file = join(mkdtempSync(join(tmpdir(), "piomio-notif-done-")), "piomio.db");
+    const old = openDb(file);
+    // The schema before questions had an end of their own: seen was all there was.
+    old.exec("alter table notifications drop column done_at; update schema_version set v = v - 1;");
+    old.exec(`insert into conversations(id, kind, title, agent_id, created_at, updated_at, read_at) values ('c1', 'main', 'Main', 'assistant', '2026-10-30T09:00:00.000Z', '2026-10-30T09:00:00.000Z', '2026-10-30T12:00:00.000Z');
+      insert into messages(id, conversation_id, role, parts, status, created_at) values ('m_seen', 'c1', 'assistant', '[]', 'complete', '2026-10-30T11:00:00.000Z'), ('m_new', 'c1', 'assistant', '[]', 'complete', '2026-10-30T13:00:00.000Z');`);
+    const ins = old.prepare("insert into notifications(id, level, kind, title, body, created_at, delivered_at, read_at, message_id) values (?, 'ask', ?, 'Q', '', ?, ?, ?, ?)");
+    ins.run("q_read", "question", "2026-10-30T10:00:00.000Z", "2026-10-30T10:00:00.000Z", "2026-10-30T10:05:00.000Z", null);
+    ins.run("q_chat", "question", "2026-10-30T11:00:00.000Z", "2026-10-30T11:00:00.000Z", null, "m_seen");
+    ins.run("q_new", "question", "2026-10-30T13:00:00.000Z", "2026-10-30T13:00:00.000Z", null, "m_new");
+    ins.run("a_read", "alert", "2026-10-30T10:00:00.000Z", "2026-10-30T10:00:00.000Z", "2026-10-30T10:05:00.000Z", null);
+    old.close();
+
+    const db = openDb(file);
+    expect(db.prepare("select id, done_at from notifications order by id").all()).toEqual([
+      { id: "a_read", done_at: null },
+      { id: "q_chat", done_at: "2026-10-30T11:00:00.000Z" },
+      { id: "q_new", done_at: null },
+      { id: "q_read", done_at: "2026-10-30T10:05:00.000Z" },
     ]);
     db.close();
   });
@@ -941,7 +965,7 @@ describe("the inbox_view tool", () => {
     expect(registry.get("inbox_view")!.descriptor.effect).toBe("read");
   });
 
-  it("reads the Inbox to the agent: unread questions, the next digest, what came in, and what stayed behind the scenes and why", async () => {
+  it("reads the Inbox to the agent: open questions, the next digest, what came in, and what stayed behind the scenes and why", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-10-31T10:00:00Z"));
     try {
@@ -949,7 +973,7 @@ describe("the inbox_view tool", () => {
       expect(await h.view()).toBe(
         [
           "The user's Inbox (times are UTC).",
-          "Unread questions: none.",
+          "Questions waiting for the user's answer: none.",
           "Next digest: nothing waits for it.",
           "Recent entries: none.",
           "Behind the scenes: nothing.",
@@ -970,7 +994,7 @@ describe("the inbox_view tool", () => {
       await h.notifier.notify({ level: "notify", title: "Курс доллара", body: "480", agentId: "scout" });
 
       const out = await h.view();
-      expect(out).toContain('Unread questions (1):\n- "Залить антифриз?" from Scout, 2026-10-31 10:00');
+      expect(out).toContain('Questions waiting for the user\'s answer (1):\n- "Залить антифриз?" from Scout, 2026-10-31 10:00');
       expect(out).toContain("Next digest: at 19:00, 2 item(s) waiting.");
       expect(out).toContain('Recent entries (newest first):\n- alert "From the hub" from Assistant, 2026-10-31 10:01, unread\n- alert "Ботсад закрыт 2 ноября" from Assistant, 2026-10-31 10:00, read');
       expect(out).toContain("Behind the scenes (newest first; these did not reach the user):");
@@ -1053,15 +1077,39 @@ describe("the Inbox", () => {
       expect(v.entries[0]).toMatchObject({ kind: "alert", unread: true, feedbackable: true, conversationId: n.store.agentConversation("assistant").id });
       expect(v).toMatchObject({ unread: 2, behindCount: 2, hasMore: false, next: { time: "09:00", count: 1 } });
 
+      // Seen is not answered: the question is read (the count moves) and still waits.
       n.notifier.markInboxRead([q.id]);
+      const seen = n.notifier.inbox();
+      expect(seen.questions).toMatchObject([{ id: q.id, unread: false }]);
+      expect(seen.entries.map((e) => e.id)).toEqual([a.id]);
+      expect(seen.unread).toBe(1);
+      expect(n.events.at(-1)).toEqual({ unread: 1 });
+
+      // Answered or put away, it is an entry like the others; the lists are told to read again.
+      const told = n.events.length;
+      expect(n.notifier.markDone([q.id, "n_unknown", a.id])).toBe(true);
       const after = n.notifier.inbox();
       expect(after.questions).toEqual([]);
       expect(after.entries.map((e) => e.id)).toEqual([q.id, a.id]);
       expect(after.unread).toBe(1);
-      expect(n.events.at(-1)).toEqual({ unread: 1 });
+      expect(n.events.length).toBe(told + 1);
+      // An alert is not a question: nothing to put away, and nothing happens twice.
+      expect(n.row(a.id).done_at).toBeNull();
+      expect(n.notifier.markDone([q.id])).toBe(false);
+      expect(n.events.length).toBe(told + 1);
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("lets a question go whose chat is gone: nobody can answer it there", async () => {
+    const n = setup();
+    const q = await n.notifier.notify({ level: "ask", title: "Залить антифриз?", body: "", agentId: "scout" });
+    expect(n.notifier.waitingQuestions().map((e) => e.id)).toEqual([q.id]);
+    // The agent's dialog was deleted with its messages.
+    n.db.prepare("delete from messages where id = ?").run(n.row(q.id).message_id);
+    expect(n.notifier.waitingQuestions()).toEqual([]);
+    expect(n.notifier.inbox().entries.map((e) => e.id)).toEqual([q.id]);
   });
 
   it("counts an entry read once its chat is read", async () => {
@@ -1198,8 +1246,10 @@ describe("the Inbox", () => {
       expect(pages.map((p) => p.questions.map((e) => e.id))).toEqual([[q.id], []]);
       expect(pages.map((p) => p.entries.map((e) => e.id))).toEqual([[alerts[2], alerts[1]], [alerts[0]]]);
       expect(pages.flatMap((p) => p.entries).some((e) => e.id === q.id)).toBe(false);
-      // Once it is read it is an entry like the others, at its own time.
+      // Once it is answered or put away it is an entry like the others, at its own time.
       n.notifier.markInboxRead([q.id]);
+      expect(walkInbox(n, 2).map((p) => p.questions.map((e) => e.id))).toEqual([[q.id], []]);
+      n.notifier.markDone([q.id]);
       const read = walkInbox(n, 2);
       expect(read.flatMap((p) => p.questions)).toEqual([]);
       expect(read.flatMap((p) => p.entries.map((e) => e.id))).toEqual([alerts[2], alerts[1], alerts[0], q.id]);

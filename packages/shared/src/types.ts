@@ -1246,7 +1246,7 @@ export interface InboxEntry {
 export interface InboxView {
   /** Items wait for the next digest: its local time ("19:00", none without digest times) and how many. */
   next?: { time?: string; count: number };
-  /** Questions the person has not read yet ("Waiting for you"). */
+  /** Questions the person has neither answered nor put away ("Waiting for you"); seeing one only clears its `unread`. */
   questions: InboxEntry[];
   /** The rest, newest first; more before the last one with `?before=` its createdAt. */
   entries: InboxEntry[];

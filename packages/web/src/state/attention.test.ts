@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AttentionItem } from "@piomio/shared";
-import { answerApproval, answerBudget, answerDecision, answerReply, approveGate, attention, chooseOption, clearAttention, confirmAll, hubCount, itemsFor, refreshAttention, replyDraft, setReplyDraft, waiting } from "./attention";
+import { answerApproval, answerBudget, answerDecision, answerReply, approveGate, attention, chooseOption, clearAttention, confirmAll, dismissNotice, hubCount, itemsFor, refreshAttention, replyDraft, setReplyDraft, waiting } from "./attention";
 import { toasts } from "./toast";
 
 const item = (id: string, over: Partial<AttentionItem> = {}): AttentionItem => ({
@@ -148,12 +148,24 @@ describe("an answer", () => {
 });
 
 describe("each kind's own answer", () => {
-  it("a notification's question is answered in its chat and read", async () => {
+  it("a notification's question is answered in its chat, and with that it is done", async () => {
     await answerReply(item("notice:n_7", { kind: "notice", reply: true }), "Yes, go on");
     expect(hub.posted).toEqual([
       { path: "/api/conversations/c1/messages", body: { text: "Yes, go on" } },
-      { path: "/api/inbox/read", body: { ids: ["n_7"] } },
+      { path: "/api/inbox/done", body: { ids: ["n_7"] } },
     ]);
+  });
+
+  it("a notification's question is put away without an answer; nothing else can be", async () => {
+    const notice = item("notice:n_8", { kind: "notice", reply: true });
+    hub.list = [notice, approval];
+    await refreshAttention();
+    expect(await dismissNotice(notice)).toBe(true);
+    expect(hub.posted).toEqual([{ path: "/api/inbox/done", body: { ids: ["n_8"] } }]);
+    expect(attention.get()).toEqual([approval]);
+    expect(await dismissNotice(approval)).toBe(false);
+    expect(hub.posted).toHaveLength(1);
+    expect(attention.get()).toEqual([approval]);
   });
 
   it("a gate is approved on its task; words go to its chat and send the work back", async () => {
