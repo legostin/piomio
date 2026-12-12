@@ -141,7 +141,7 @@ Git worktrees also write the source repository's shared `.git` directory. A work
 ## Phones
 
 - The QR code or link carries a one-time code and the fingerprint of the hub's certificate; the app pins that certificate.
-- The phone makes a key in its Secure Enclave. A yes from the app's own approvals list is signed with it after Face ID.
+- The phone makes a key in its Secure Enclave. With the app's **Ask Face ID for approvals** switch on, every yes from that phone is signed with it after Face ID, and the hub checks the signature. With the switch off, as it is at first, a yes from the phone is one tap, as from any signed-in device.
 - The hub gives the phone its token once and keeps only a hash of it.
 - **Devices** → **Disconnect**: the phone loses access at once, and its open connections close. See [The iPhone app](phone.md).
 
