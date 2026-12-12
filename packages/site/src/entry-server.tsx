@@ -140,7 +140,7 @@ The same agents do personal chores (mail, a morning brief, browser tasks taught 
 
 ${docs.map((d) => `- [${d.title}](${data.origin}${data.base}en/docs/${d.slug}.md): ${d.description}`).join("\n")}
 
-The same pages as web pages: ${data.origin}${data.base}en/docs/ ([Russian](${data.origin}${data.base}ru/docs/)). Simplified Chinese ([简体中文](${data.origin}${data.base}zh/)) has the landing page and the server guide translated; ${data.origin}${data.base}zh/docs/ serves these English pages until the guide is translated.
+The same pages as web pages: ${data.origin}${data.base}en/docs/ ([Russian](${data.origin}${data.base}ru/docs/)). Simplified Chinese ([简体中文](${data.origin}${data.base}zh/)) has the landing page, the server guide and the flows translated; ${data.origin}${data.base}zh/docs/ serves these English pages until the guide is translated.
 
 ## More
 

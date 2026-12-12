@@ -267,9 +267,10 @@ export const FLOWS: readonly Flow[] = [
   },
   {
     // What waits for the person reaches the phone: tasks.md "Waiting for you", phone.md "Notifications" and "Approvals
-    // with Face ID", workflows.md "Ahead of your decision".
+    // with Face ID" (one tap by default; Face ID is a switch in the app, off by default), workflows.md "Ahead of your
+    // decision".
     id: "phone",
-    marks: ["iPhone", "Face ID"],
+    marks: ["iPhone", "13:21 → 13:29"],
     steps: [
       { time: "12:40", who: "person", text: "flows.phone.s1" },
       { time: "12:40", who: "hub", text: "flows.phone.s2", code: ["piomio/order-history", "$5"] },
