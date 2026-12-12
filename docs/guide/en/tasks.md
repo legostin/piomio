@@ -61,6 +61,8 @@ The result goes back to the agent who started the task, and it tells you the out
 
 A task doesn't stop at the first obstacle. When a step fails (a site doesn't open, a folder is closed, a tool refuses), it tries other ways to the same result, two or three really different ones, before it reports that something can't be done, and then it says what it tried and what would unblock it. It never works around your own "no" on an approval. When a task still comes back without what you asked, the agent who started it tries once more another way before telling you it failed.
 
+It doesn't go on starting the same work over and over. After two attempts, a third starts only once you've written since the last one ended: until then the agent tells you what is in the way (a computer's commands are off, a folder isn't open, a key is only on another computer) and asks for the access it needs. Before it places work on a computer, it sees what that computer allows: its brains, whether commands are on, its folders.
+
 The hub doesn't give up on a task either:
 
 - **No brain connected** (the computer just woke up, a brain is restarting): the task waits and starts as soon as one is back, for up to 30 minutes (a day for a task placed on a computer).
