@@ -1,13 +1,13 @@
 // The agents' browser in the demo: the browser plugin's live view gets its state, frames and teach mode from here, as
-// it would from the plugin's backend (plugins/browser/server). The pages are the made-up shop's frames rendered at
+// it would from the plugin's backend (plugins/browser/server). The pages are the made-up registrar's frames rendered at
 // build time (static/frames/<locale>/), and map.json says where their parts are, so the person's pointer finds them.
 
 import type { DemoHub } from "../hub/hub";
-import { PAGES, domainOf, pathOf, titleOf } from "../assets/shop/shop.mjs";
+import { PAGES, domainOf, pathOf, titleOf } from "../assets/registrar/registrar.mjs";
 import type { AgentId } from "../world";
 import type { Clock } from "./clock";
 
-export type ShopPage = (typeof PAGES)[number];
+export type PanelPage = (typeof PAGES)[number];
 
 interface Box {
   x: number;
@@ -29,7 +29,7 @@ export class BrowserSim {
   private clock: Clock;
   private locale: string;
   private map?: FrameMap;
-  private page: ShopPage = "home";
+  private page: PanelPage = "domains";
   private frameData = new Map<string, string>();
   private control: "agent" | "user" = "agent";
   private busy: string | null = null;
@@ -51,8 +51,8 @@ export class BrowserSim {
     this.off();
   }
 
-  private url(page: ShopPage = this.page): string {
-    return `https://${domainOf(this.locale)}${pathOf(page)}`;
+  private url(page: PanelPage = this.page): string {
+    return `https://${domainOf(this.locale)}${pathOf(this.locale, page)}`;
   }
 
   private state() {
@@ -66,7 +66,7 @@ export class BrowserSim {
       url: this.url(),
       title,
       loading: false,
-      canGoBack: this.page !== "home",
+      canGoBack: this.page !== "domains",
       canGoForward: false,
       searchEngine: "duckduckgo",
       teach: this.teach,
@@ -82,7 +82,7 @@ export class BrowserSim {
     this.hub.pluginEvent(PLUGIN, "activity", this.activity());
   }
 
-  private async frameOf(page: ShopPage): Promise<string> {
+  private async frameOf(page: PanelPage): Promise<string> {
     const cached = this.frameData.get(page);
     if (cached) return cached;
     const blob = await (await fetch(new URL(`frames/${this.locale}/${page}.jpg`, document.baseURI))).blob();
@@ -98,11 +98,11 @@ export class BrowserSim {
 
   async load(): Promise<void> {
     this.map = await (await fetch(new URL(`frames/${this.locale}/map.json`, document.baseURI))).json();
-    await Promise.all(PAGES.map((p) => this.frameOf(p as ShopPage)));
+    await Promise.all(PAGES.map((p) => this.frameOf(p as PanelPage)));
   }
 
   /** The browser shows `page` (a navigation or a click that changed it). */
-  async show(page: ShopPage): Promise<void> {
+  async show(page: PanelPage): Promise<void> {
     this.page = page;
     this.hub.pluginEvent(PLUGIN, "frame", { data: await this.frameOf(page), width: 1280, height: 800 });
     this.push();
