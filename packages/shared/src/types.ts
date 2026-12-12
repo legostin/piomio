@@ -1169,7 +1169,7 @@ export type BrainEvent =
 
 export interface BrainTurn {
   text: string;
-  /** The person's files, relative to the session's folder. */
+  /** The files that came with the turn: relative to the session's folder, or absolute when they are kept beside it. */
   attachments?: string[];
   /**
    * For a brain on another computer: where the hub keeps each attachment (`source`, under its `workspaces`) and its

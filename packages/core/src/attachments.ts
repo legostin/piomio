@@ -236,7 +236,7 @@ function heard(f: SessionFile): string {
  * brain works on another computer, whose folder is the hub's copy of it (file sync): a file comes over in seconds,
  * one without a path was too big to sync.
  */
-export function attachmentNote(files: SessionFile[], opts: { remote?: boolean; folder?: string } = {}): string {
+export function attachmentNote(files: SessionFile[], opts: { remote?: boolean; folder?: string; handed?: boolean } = {}): string {
   if (!files.length) return "";
   const one = files.length === 1;
   const what = one ? "a file" : `${files.length} files`;
@@ -248,5 +248,7 @@ export function attachmentNote(files: SessionFile[], opts: { remote?: boolean; f
   const synced = opts.remote ? [`${one ? "It comes" : "They come"} over from the hub: if ${one ? "it" : "one"} is not there yet, wait a few seconds and look again.`] : [];
   // `folder`: the session works elsewhere (a project task's worktree) and the files are named by their full paths.
   const where = opts.folder ? `saved in your task's own folder (${opts.folder})` : "saved in your working folder";
-  return [`[The user attached ${what}, ${where}:`, ...lines, ...setup, ...synced, `Open ${them} with your file tools when the request needs ${them}.]`].join("\n");
+  // `handed`: from the agent that started the task (task_delegate's `files`), not from the person.
+  const lead = opts.handed ? `${one ? "A file" : `${files.length} files`} came with the task` : `The user attached ${what}`;
+  return [`[${lead}, ${where}:`, ...lines, ...setup, ...synced, `Open ${them} with your file tools when the request needs ${them}.]`].join("\n");
 }

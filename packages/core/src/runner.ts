@@ -156,6 +156,8 @@ interface TurnOpts {
   quote?: string;
   /** The member who answers (group chats; default: the conversation's agent). */
   agentId?: string;
+  /** The files came with the task from the agent that started it (task_delegate's `files`), not from the person. */
+  handed?: boolean;
   /** Files that came with the user's message: the brain gets their paths and a note. */
   attachments?: AttachmentPart[];
   /** Voice notes without a transcript, by path: why (the note tells the agent). */
@@ -1901,7 +1903,9 @@ export class SessionRunner {
     }
 
     const history = this.d.store.listMessages(conv.id, { limit: 50 });
-    const resumed = fresh.status === "paused" || history.some((m) => m.role === "assistant");
+    // Resumed: the agent has spoken here. A task put off before its first turn (every brain at its limit, its
+    // computer off) has heard nothing yet: it starts from its goal, not from "continue".
+    const resumed = history.some((m) => m.role === "assistant");
     // What reached the task before it started (its starter's clarifications, the user's words on its page).
     // Inputs still being prepared join through steering afterwards; do not deliver their text twice.
     const pendingInputs = history.filter((m) => m.parts.some((p) => p.type === "input_status" && p.state === "queued"));
@@ -1934,9 +1938,11 @@ export class SessionRunner {
           ].join("\n");
 
     // The files the task was created with come with its first turn; later ones with the inputs that brought them.
-    const opening = resumed ? [] : (history[0]?.parts.filter((p): p is AttachmentPart => p.type === "attachment") ?? []);
-    const attachments = [...opening, ...pendingInputs.filter((m) => resumed || m !== history[0]).flatMap((m) => m.parts.filter((p): p is AttachmentPart => p.type === "attachment"))];
-    const r = await this.runTurn(conv, prompt, { task: fresh, inputMessageIds: pendingInputs.map((m) => m.id), ...(attachments.length ? { attachments } : {}) });
+    // (`history` is the latest 50 messages: its first one is the opening only while the task is that short.)
+    const first = !resumed && history.length < 50 && !pendingInputs.includes(history[0]) ? history[0] : undefined;
+    const opening = first?.parts.filter((p): p is AttachmentPart => p.type === "attachment") ?? [];
+    const attachments = [...opening, ...pendingInputs.flatMap((m) => m.parts.filter((p): p is AttachmentPart => p.type === "attachment"))];
+    const r = await this.runTurn(conv, prompt, { task: fresh, inputMessageIds: pendingInputs.map((m) => m.id), ...(attachments.length ? { attachments } : {}), ...(opening.length ? { handed: true } : {}) });
     // A run counts against the day's budget once it really ran, not for each look at whether its brains are back.
     if (fresh.background && !fresh.goalId && r.errorCode !== "brain-offline") this.countUsage(agent.id, "background_run");
     await this.afterTaskTurn(fresh.id, r);
@@ -3623,7 +3629,7 @@ export class SessionRunner {
   }
 
   /** What the brain gets for a turn (or as input joining one): the text with its files' note and the current time. */
-  private turnInput(row: SessionRow, text: string, opts: Pick<TurnOpts, "attachments" | "speech">): BrainTurn {
+  private turnInput(row: SessionRow, text: string, opts: Pick<TurnOpts, "attachments" | "speech" | "handed">): BrainTurn {
     let paths: string[] = [];
     let fetch: NonNullable<BrainTurn["files"]> = [];
     if (opts.attachments?.length) {
@@ -3635,15 +3641,14 @@ export class SessionRunner {
       const placed = forSession(opts.attachments.filter(synced), join(this.d.config.dataDir, "workspaces"), folder);
       const seen = opts.attachments.map((part): SessionFile => placed.find((f) => f.part === part) ?? { part });
       const files = seen.map((f) => (opts.speech?.[f.part.path] ? { ...f, speech: opts.speech[f.part.path] } : f));
-      // A project task works in its worktree, not in the folder the files are put in: there the note names them in full.
-      const machineId = parseBrainRef(row.brainRef).machineId;
-      const own = this.sessionWorkspace(row) === folder ? undefined : local ? folder : this.sessionFolder({ ...row, machineId }).there;
-      const full = (path: string) => (local ? join(folder, path) : `${own}${own!.includes("\\") ? "\\" : "/"}${path}`);
-      const named = own ? files.map((f) => (f.path ? { ...f, path: full(f.path) } : f)) : files;
-      text = [text, attachmentNote(named, { remote: !local, ...(own ? { folder: own } : {}) })].filter(Boolean).join("\n\n");
-      paths = files.flatMap((f) => (f.path ? [f.path] : []));
+      // A project task on this computer works in its worktree, not in the folder the files are put in: the note and
+      // the brain get them by their full paths. (Another computer fetches them into the folder its session works in.)
+      const apart = local && this.sessionWorkspace(row) !== folder;
+      const named = apart ? files.map((f) => (f.path ? { ...f, path: join(folder, f.path) } : f)) : files;
+      text = [text, attachmentNote(named, { remote: !local, ...(apart ? { folder } : {}), ...(opts.handed ? { handed: true } : {}) })].filter(Boolean).join("\n\n");
+      paths = named.flatMap((f) => (f.path ? [f.path] : []));
       // The machine fetches them right away rather than wait for the sync; a big one is still left to the sync.
-      if (!local) fetch = paths.flatMap((path) => {
+      if (!local) fetch = files.flatMap((f) => (f.path ? [f.path] : [])).flatMap((path) => {
         const abs = join(folder, path);
         if (!existsSync(abs) || statSync(abs).size > FETCH_NOW_BYTES) return [];
         return [{ path, source: `${row.agentId}/${this.workspaceKey(row)}/${path}`, sha: createHash("sha256").update(readFileSync(abs)).digest("hex") }];

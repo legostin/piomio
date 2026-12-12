@@ -548,7 +548,7 @@ export function registerCoreTools(d: CoreToolDeps): void {
       };
       if (typeof i.project === "string" && i.project.trim()) {
         if (!d.projectTask) return text("Projects are not available here.", true);
-        if (Array.isArray(i.files) && i.files.length) return text("A project task takes its files from the project's repository, not from `files`: commit them to the project, or leave `project` out.", true);
+        if ((Array.isArray(i.files) && i.files.length) || typeof i.files === "string") return text("A project task takes its files from the project's repository, not from `files`: commit them to the project, or leave `project` out.", true);
         const r = d.projectTask(
           {
             project: i.project,
@@ -563,7 +563,10 @@ export function registerCoreTools(d: CoreToolDeps): void {
         );
         return "error" in r ? text(r.error, true) : text(r.text);
       }
-      const handed = Array.isArray(i.files) && i.files.length ? await ownFileParts(i.files.slice(0, MAX_SEND_FILES), ctx) : undefined;
+      // One file given as a plain string is a list of one.
+      const files: unknown[] = Array.isArray(i.files) ? i.files : typeof i.files === "string" && i.files.trim() ? [i.files] : [];
+      if (files.length > MAX_SEND_FILES) return text(`At most ${MAX_SEND_FILES} files with a task; put the rest in an archive.`, true);
+      const handed = files.length ? await ownFileParts(files, ctx) : undefined;
       if (handed?.problems.length) return text(`No task created: its files could not be handed over. ${handed.problems.join("; ")}.`, true);
       const t = d.createTask({
         agentId,

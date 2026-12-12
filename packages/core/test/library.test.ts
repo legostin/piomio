@@ -2,7 +2,7 @@
 // pages it makes all land in GET /api/library; the agent finds them again (library_find), opens them in another
 // workspace (library_open) and sends them again; a sent document reaches the channels as a file.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { freePort } from "@piomio/testkit";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -184,7 +184,8 @@ describe("an agent's library", () => {
     const other = join(root, "..", "worktrees", "prj_1", "t_2");
     mkdirSync(other, { recursive: true });
     writeFileSync(join(other, "secret.txt"), "x");
-    for (const path of [join(other, "secret.txt"), "../t_2/secret.txt", join(root, "..", "piomio.db")]) {
+    symlinkSync(join(root, "..", "piomio.db"), join(worktree, "link.db"));
+    for (const path of [join(other, "secret.txt"), "../t_2/secret.txt", join(root, "..", "piomio.db"), "link.db"]) {
       const r = await tool("send_files", { files: [{ path }] }, task);
       expect(r.isError, path).toBe(true);
       expect(said(r)).toMatch(/outside your workspace|no such file/);
@@ -197,6 +198,9 @@ describe("an agent's library", () => {
     expect(r.isError).toBe(true);
     expect(said(r)).toMatch(/working copy on this computer, which is not copied to the hub\. Copy it into your task's own folder/);
     expect(Date.now() - t0).toBeLessThan(5_000);
+    // From its own folder there (the hub has a copy of that one) the file goes: named in full, as that computer has it.
+    const own = await tool("send_files", { files: [{ path: "/srv/piomio/assistant/t_1/notes.txt" }] }, { workspace: "/srv/piomio/projects/prj_1/t_1", taskId: "t_1", machineId: "mach_away" });
+    expect(own.isError, said(own)).toBeFalsy();
   });
 
   it("task_delegate hands files over with the task", async () => {
@@ -214,6 +218,24 @@ describe("an agent's library", () => {
     const bad = await tool("task_delegate", { goal: "Check it", files: ["missing.pdf"] });
     expect(bad.isError).toBe(true);
     expect(said(bad)).toMatch(/No task created.*no such file/);
+    const many = await tool("task_delegate", { goal: "Check it", files: Array.from({ length: 11 }, () => "report.txt") });
+    expect(said(many)).toMatch(/At most 10 files with a task/);
+  });
+
+  it("a task put off before its first turn still starts from its goal, with its files", async () => {
+    // Every brain at its limit: the task waits without having heard a word.
+    for (const ref of new Set(hub.brains.list().flatMap((b: any) => [b.ref, b.ref.replace(/:[^@]*/, "")])))
+      hub.db.prepare("insert or replace into brain_limits(brain_ref, until, detail) values (?,?,?)").run(ref, "2099-01-01T00:00:00.000Z", "limit");
+    const made = await tool("task_delegate", { goal: "Unpack the archive", title: "Unpack", files: "report.txt" });
+    const id = /Task created: (\S+)/.exec(said(made))![1];
+    await until(() => hub.store.getTask(id)?.status === "paused", "the task put off");
+    hub.db.exec("delete from brain_limits");
+    hub.store.updateTask(id, { resumeAt: new Date().toISOString() });
+    (hub.runner as any).scheduleTasks();
+    const file = join(root, "assistant", id, "attachments", "report.txt");
+    await until(() => existsSync(file), "the file in the task's folder");
+    const reply = await until(() => hub.store.listMessages(hub.store.getTask(id)!.conversationId, { limit: 10 }).find((m: any) => m.role === "assistant" && m.status === "complete"), "the task's first reply");
+    expect(JSON.stringify(reply.parts)).not.toContain("Continue working on the task");
   });
 
   it("send_files refuses files outside the workspace, missing ones and too many", async () => {
