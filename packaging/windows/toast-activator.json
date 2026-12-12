@@ -1,0 +1,8 @@
+{
+  "classes": {
+    "ai.piomio.app": "6F1D2C5E-8A34-4B0F-9D27-3C1E5A7B9F42",
+    "ai.piomio.test": "6F1D2C5E-8A34-4B0F-9D27-3C1E5A7B9F43"
+  },
+  "classKey": "Software\\Classes\\CLSID\\{<class>}",
+  "appKey": "Software\\Classes\\AppUserModelId\\<app>"
+}

@@ -60,7 +60,7 @@ if (mac) {
   } else console.log("no Developer ID (APPLE_SIGNING_IDENTITY): the app is signed ad hoc");
 } else {
   const hooks = join(build, "nsis-hooks.nsh");
-  writeFileSync(hooks, nsisHooks(loadCatalogs(), product));
+  writeFileSync(hooks, nsisHooks(loadCatalogs(), product, test ? "ai.piomio.test" : "ai.piomio.app"));
   config.bundle.windows = { nsis: { installerHooks: hooks } };
 }
 // The test build is not updated from the releases, only from a feed it is pointed at (PIOMIO_UPDATE_URL), which may

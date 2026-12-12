@@ -4,16 +4,29 @@
 //! no more. The toast kept what it is about in its arguments (`Kept`, written by toast.rs): the item's id, where its
 //! click leads, and the mark of the page that handed it over, if one did.
 //!
-//! What the banner answers is not kept and is never taken from it: any program on the computer can hand the app
-//! arguments of its own. The answer names an item and what was done, and whoever shows the banners now decides: the
-//! app's hub answers only an item its own list of what waits still has under that id, as the item offers it now
-//! (core app.ts takeDesktopAnswer, a `late` answer); a page answers only a banner that carries its own mark, for an
-//! item on its own list (web lib/banners.ts answerPlan). Anything else opens the window on the item and says why.
+//! Any program the person runs can hand the app arguments of its own through the activator, so what a toast kept is
+//! believed only with the app's seal on it: a MAC over all of it (`Kept::seal`), made with a secret the app keeps in
+//! its own folder (`Secret`) and gives to nobody: not the hub, not a page, not its settings. Arguments without the
+//! seal, or with one that does not fit them, open the window and answer nothing. What this leaves: a program that can
+//! read the app's own files can make the seal itself, which is the boundary the hub's own data has too; and the seal
+//! says the app wrote these arguments for a toast it showed, not that the person clicked it, so a program that can
+//! read the toasts the system keeps for this person could hand one's arguments back. Neither can reach further than
+//! the toast did: what the banner answers is not kept and is never taken from it. The answer names an item and what
+//! was done, and whoever shows the banners now decides: the app's hub answers only an item its own list of what
+//! waits still has under that id, as the item offers it now (core app.ts takeDesktopAnswer, a `late` answer); a page
+//! answers only a banner that carries its own mark, for an item on its own list (web lib/banners.ts answerPlan).
+//! Anything else opens the window on the item and says why.
 //!
 //! This file is the part that only computes, so it is tested on every system.
 
 use std::collections::VecDeque;
+use std::io::{self, Write};
+use std::path::Path;
 use std::time::{Duration, Instant};
+
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::Engine;
+use ring::hmac;
 
 use super::page::{id_ok, token_ok};
 use super::{for_page, Act, REPLY, TEXT_MAX};
@@ -46,6 +59,95 @@ impl Kept {
   /// Also what is read back from a toast: its arguments may be anybody's.
   pub fn ok(&self) -> bool {
     id_ok(&self.id) && self.id.len() <= ID_MAX && safe_place(&self.path) && self.path.len() <= PATH_MAX && self.nonce.as_deref().is_none_or(token_ok)
+  }
+
+  /// All of it as the seal covers it: the seal's version, then each part with its length, so that no two toasts
+  /// read the same (a part's end cannot move into the next, a missing mark is not an empty one).
+  fn named(&self) -> Vec<u8> {
+    let mut all = vec![SEAL_VERSION];
+    for part in [Some(self.id.as_str()), Some(self.path.as_str()), self.nonce.as_deref()] {
+      match part {
+        Some(part) => {
+          all.push(1);
+          all.extend((part.len() as u32).to_be_bytes());
+          all.extend(part.as_bytes());
+        }
+        None => all.push(0),
+      }
+    }
+    all
+  }
+
+  /// With the app's seal, as a toast carries it.
+  #[cfg_attr(not(any(windows, test)), allow(dead_code))]
+  pub fn seal(self, secret: &Secret) -> Sealed {
+    let mac = URL_SAFE_NO_PAD.encode(hmac::sign(&secret.key(), &self.named()));
+    Sealed { kept: self, mac }
+  }
+}
+
+/// How the seal is made: HMAC-SHA256 over `Kept::named`, which begins with this. Another way gets another number,
+/// and the toasts sealed the old way stop answering.
+const SEAL_VERSION: u8 = 1;
+/// A seal's length: 32 bytes as base64url without padding.
+pub const SEAL_LEN: usize = 43;
+
+/// What a toast's arguments say it kept, with the seal they carry (none: an empty one). Nothing of it is believed
+/// until `open` says so.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Sealed {
+  pub kept: Kept,
+  pub mac: String,
+}
+
+impl Sealed {
+  /// What the toast kept, if the seal is the app's own for exactly this. The comparison takes the same time
+  /// wherever the seals differ (ring's `verify`).
+  pub fn open(self, secret: &Secret) -> Option<Kept> {
+    if self.mac.len() != SEAL_LEN || !self.kept.ok() {
+      return None;
+    }
+    let mac = URL_SAFE_NO_PAD.decode(&self.mac).ok()?;
+    hmac::verify(&secret.key(), &self.kept.named(), &mac).ok().map(|_| self.kept)
+  }
+}
+
+/// The app's secret for its toasts' seals: 32 random bytes, made once and kept in a file of the app's own folder,
+/// beside its settings (the person's alone: on Windows that folder is in their profile, elsewhere the file is made
+/// for its owner only). It never leaves this process: not to the hub, not to a page, not into the settings.
+pub struct Secret([u8; 32]);
+
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+const SECRET_FILE: &str = "toast.key";
+
+impl Secret {
+  /// The secret kept in `dir`, made now if there is none yet (or what is there is not one).
+  #[cfg_attr(not(any(windows, test)), allow(dead_code))]
+  pub fn in_dir(dir: &Path) -> io::Result<Secret> {
+    let file = dir.join(SECRET_FILE);
+    if let Some(key) = std::fs::read(&file).ok().and_then(|bytes| <[u8; 32]>::try_from(bytes).ok()) {
+      return Ok(Secret(key));
+    }
+    let mut key = [0u8; 32];
+    getrandom::fill(&mut key).map_err(|e| io::Error::other(e.to_string()))?;
+    std::fs::create_dir_all(dir)?;
+    // Whole or not at all: written beside, then put in place.
+    let tmp = dir.join(format!("{SECRET_FILE}.tmp"));
+    let _ = std::fs::remove_file(&tmp);
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut out = options.open(&tmp)?;
+    out.write_all(&key)?;
+    out.sync_all()?;
+    drop(out);
+    std::fs::rename(&tmp, &file)?;
+    Ok(Secret(key))
+  }
+
+  fn key(&self) -> hmac::Key {
+    hmac::Key::new(hmac::HMAC_SHA256, &self.0)
   }
 }
 
@@ -242,6 +344,94 @@ mod tests {
     // Nor what would not fit a toast five times over.
     assert_eq!(Kept::of(&"x".repeat(97), "/agent/coder", None), None);
     assert_eq!(Kept::of("n_1", &format!("/agent/{}", "a".repeat(160)), None), None);
+  }
+
+  fn secret(byte: u8) -> Secret {
+    Secret([byte; 32])
+  }
+
+  #[test]
+  fn a_toasts_seal_opens_only_for_what_the_app_sealed() {
+    let ours = secret(7);
+    for kept in [hubs(), pages()] {
+      let sealed = kept.clone().seal(&ours);
+      assert_eq!(sealed.mac.len(), SEAL_LEN);
+      assert!(sealed.mac.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'), "{}", sealed.mac);
+      assert_eq!(sealed.clone().open(&ours), Some(kept.clone()));
+      // The same toast, the same seal; another toast, another.
+      assert_eq!(kept.clone().seal(&ours), sealed);
+      // Another item, another page, another mark, a mark taken away or put on: not what was sealed.
+      let other = |change: fn(&mut Kept)| {
+        let mut k = kept.clone();
+        change(&mut k);
+        Sealed { kept: k, mac: sealed.mac.clone() }
+      };
+      assert_eq!(other(|k| k.id = "approval:apr_2".into()).open(&ours), None);
+      assert_eq!(other(|k| k.path = "/agent/other".into()).open(&ours), None);
+      assert_eq!(other(|k| k.nonce = Some("f".repeat(32))).open(&ours), None);
+      assert_eq!(other(|k| k.nonce = k.nonce.as_ref().map_or(Some("0".repeat(32)), |_| None)).open(&ours), None);
+      // No seal, a cut one, a longer one, one that is not a seal at all, one changed in a single place.
+      let with = |mac: String| Sealed { kept: kept.clone(), mac };
+      assert_eq!(with(String::new()).open(&ours), None);
+      assert_eq!(with(sealed.mac[..SEAL_LEN - 1].to_string()).open(&ours), None);
+      assert_eq!(with(sealed.mac[..22].to_string()).open(&ours), None);
+      assert_eq!(with(format!("{}A", sealed.mac)).open(&ours), None);
+      assert_eq!(with("!".repeat(SEAL_LEN)).open(&ours), None);
+      for at in [0, 20, SEAL_LEN - 2] {
+        let mut mac = sealed.mac.clone().into_bytes();
+        mac[at] = if mac[at] == b'A' { b'B' } else { b'A' };
+        assert_eq!(with(String::from_utf8(mac).unwrap()).open(&ours), None, "{at}");
+      }
+      // Another app's secret (another computer's, a reset app's) does not open it, nor seal for it.
+      assert_eq!(sealed.clone().open(&secret(8)), None);
+      assert_eq!(Sealed { kept: kept.clone(), mac: kept.clone().seal(&secret(8)).mac }.open(&ours), None);
+    }
+    assert_ne!(hubs().seal(&ours).mac, pages().seal(&ours).mac);
+  }
+
+  #[test]
+  fn the_seal_tells_the_parts_apart_and_is_the_documented_one() {
+    let ours = secret(7);
+    // The end of one part cannot pass for the start of the next.
+    let a = Kept { id: "a".into(), path: "/agent/bc".into(), nonce: None };
+    let b = Kept { id: "a/agent/b".into(), path: "c".into(), nonce: None };
+    assert_ne!(a.named(), b.named());
+    // No mark and an empty mark are two things.
+    assert_ne!(Kept { nonce: Some(String::new()), ..a.clone() }.named(), a.named());
+    assert_eq!(a.named(), [&[1u8, 1, 0, 0, 0, 1][..], b"a", &[1, 0, 0, 0, 9], b"/agent/bc", &[0]].concat());
+    // HMAC-SHA256 as RFC 4231 has it (its second case), so the seal is the standard one.
+    let rfc = hmac::sign(&hmac::Key::new(hmac::HMAC_SHA256, b"Jefe"), b"what do ya want for nothing?");
+    assert_eq!(rfc.as_ref()[..4], [0x5b, 0xdc, 0xc1, 0x46]);
+    assert_eq!(URL_SAFE_NO_PAD.decode(a.clone().seal(&ours).mac).unwrap(), hmac::sign(&ours.key(), &a.named()).as_ref());
+    // Something that would not be kept is not opened either, whatever its seal.
+    let odd = Kept { id: "a b".into(), path: "/agent/coder".into(), nonce: None };
+    assert_eq!(odd.clone().seal(&ours).open(&ours), None);
+  }
+
+  #[test]
+  fn the_secret_is_made_once_and_kept_for_the_person_alone() {
+    let dir = std::env::temp_dir().join(format!("piomio-toast-key-{}", crate::login::new_ticket()));
+    let made = Secret::in_dir(&dir.join("app")).unwrap();
+    let file = dir.join("app").join(SECRET_FILE);
+    assert_eq!(std::fs::read(&file).unwrap(), made.0);
+    assert_ne!(made.0, [0u8; 32]);
+    #[cfg(unix)]
+    assert_eq!(std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&file).unwrap().permissions()) & 0o777, 0o600);
+    // The next start reads the same one: yesterday's toasts still open.
+    let sealed = hubs().seal(&made);
+    let again = Secret::in_dir(&dir.join("app")).unwrap();
+    assert_eq!(again.0, made.0);
+    assert_eq!(sealed.clone().open(&again), Some(hubs()));
+    // A file that is not a secret is replaced by one; what the old one sealed is then closed.
+    std::fs::write(&file, b"short").unwrap();
+    let fresh = Secret::in_dir(&dir.join("app")).unwrap();
+    assert_ne!(fresh.0, made.0);
+    assert_eq!(std::fs::read(&file).unwrap(), fresh.0);
+    assert_eq!(sealed.open(&fresh), None);
+    // Another folder (another build of the app), another secret.
+    assert_ne!(Secret::in_dir(&dir.join("other")).unwrap().0, fresh.0);
+    assert!(!dir.join("app").join(format!("{SECRET_FILE}.tmp")).exists());
+    std::fs::remove_dir_all(&dir).unwrap();
   }
 
   #[test]

@@ -915,6 +915,7 @@ export default {
   "banner.failed": "Ответ из уведомления не принят: {error}",
   "banner.unsent": "Ответ из уведомления не дошёл. Ответьте здесь.",
   "banner.gone": "Это уже не ждёт ответа.",
+  "banner.missed": "{n, plural, one {# новое уведомление} few {# новых уведомления} many {# новых уведомлений} other {# новых уведомления}}",
   "message.approval.asked": "вы просили",
   "message.approval.stopped": "Автомод остановил",
   "message.approval.askedFailed": "вы просили, но не вышло",

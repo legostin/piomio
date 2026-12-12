@@ -915,6 +915,7 @@ export default {
   "banner.failed": "Your answer from the notification was not taken: {error}",
   "banner.unsent": "Your answer from the notification did not get through. Answer here.",
   "banner.gone": "This no longer waits for an answer.",
+  "banner.missed": "{n, plural, one {# new notification} other {# new notifications}}",
   "message.approval.asked": "you asked",
   "message.approval.stopped": "Auto mode stopped it",
   "message.approval.askedFailed": "you asked, but it did not work",

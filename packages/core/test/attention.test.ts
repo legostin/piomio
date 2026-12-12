@@ -134,6 +134,11 @@ describe("what waits for the person", () => {
     expect(list.items.map((i) => i.kind)).toEqual(["secret"]);
     const boot = (await (await fetch(base + "/api/bootstrap", { headers: { cookie } })).json()) as { attention: number };
     expect(boot.attention).toBe(1);
+    // The plain banners said lately, for a desktop app's page that was away: to who is signed in only.
+    const said = hub.store.addMessage({ conversationId: conv, role: "assistant", status: "complete", agentId: "desk", parts: [{ type: "text", text: "The tickets are ordered." }] });
+    expect((await fetch(base + "/api/banners/recent")).status).toBe(401);
+    const recent = (await (await fetch(base + "/api/banners/recent", { headers: { cookie } })).json()) as { banners: Array<{ id: string; body: string }> };
+    expect(recent.banners.filter((b) => b.id === said.id)).toEqual([expect.objectContaining({ body: "The tickets are ordered.", path: "/agent/desk" })]);
   });
 
   it("keeps a notification's question while it is only seen, until it is answered or dismissed", async () => {

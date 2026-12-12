@@ -174,5 +174,19 @@ describe("a banner's answer the hub does not take", () => {
       expect(cleared).toEqual([a.id, b.id]);
       hub.runner.dismissChoices(asking.id);
     });
+
+    it("can ask what it missed while it was away: the plain banners still up, none that was read or waits for an answer", () => {
+      const trip = hub.store.createConversation({ kind: "chat", title: "Trip", agentId: "desk" }).id;
+      const news = hub.store.createConversation({ kind: "chat", title: "News", agentId: "desk" }).id;
+      const [a, b] = [say(trip, [{ type: "text", text: "The train leaves at nine." }]), say(news, [{ type: "text", text: "The report is out." }])];
+      const asking = say(news, [{ type: "text", text: "Read it now?" }, { type: "choices", options: ["Yes", "Later"] }]);
+      const missed = () => hub.bannersMissed().filter((x) => [a.id, b.id, asking.id].includes(x.id));
+      // As they were said, the oldest first; the question stands in the list of what waits, not here.
+      expect(missed()).toEqual([expect.objectContaining({ id: a.id, title: "Desk", body: "The train leaves at nine.", path: `/chat/${trip}` }), expect.objectContaining({ id: b.id, path: `/chat/${news}` })]);
+      hub.team.markRead(trip);
+      hub.chatRead(trip);
+      expect(missed().map((x) => x.id)).toEqual([b.id]);
+      hub.runner.dismissChoices(asking.id);
+    });
   });
 });

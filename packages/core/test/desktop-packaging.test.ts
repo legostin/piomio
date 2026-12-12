@@ -20,7 +20,7 @@ import { machOFiles, tauriEnv } from "../../../packaging/macos/sign.mjs";
 // @ts-ignore
 import { latestJson } from "../../../packaging/desktop/latest-json.mjs";
 // @ts-ignore
-import { nsisHooks, nsisString } from "../../../packaging/windows/generate.mjs";
+import { nsisHooks, nsisString, toastActivatorKeys } from "../../../packaging/windows/generate.mjs";
 
 const ROOT = join(import.meta.dirname, "..", "..", "..");
 const tmp = () => mkdtempSync(join(tmpdir(), "owl-desktop-"));
@@ -175,6 +175,24 @@ describe("installer text", () => {
     const test: string = nsisHooks(catalogs, "Piomio Test");
     expect(test).toContain('Exec \'"$INSTDIR\\Piomio Test.exe" --background\'');
     expect(test).toContain('RMDir /r "$LOCALAPPDATA\\Piomio Test"');
+  });
+
+  it("has the uninstaller take away what the app registered for its notifications, each build its own", () => {
+    // The names the app writes (src-tauri notify/registered.rs reads the same file and checks the same words).
+    expect(toastActivatorKeys("ai.piomio.app")).toEqual(["Software\\Classes\\AppUserModelId\\ai.piomio.app", "Software\\Classes\\CLSID\\{6F1D2C5E-8A34-4B0F-9D27-3C1E5A7B9F42}"]);
+    expect(toastActivatorKeys("ai.piomio.test")).toEqual(["Software\\Classes\\AppUserModelId\\ai.piomio.test", "Software\\Classes\\CLSID\\{6F1D2C5E-8A34-4B0F-9D27-3C1E5A7B9F43}"]);
+    expect(() => toastActivatorKeys("ai.piomio.other")).toThrow();
+    const hooks: string = nsisHooks(catalogs);
+    const uninstall = hooks.slice(hooks.indexOf("!macro NSIS_HOOK_POSTUNINSTALL"));
+    for (const key of toastActivatorKeys("ai.piomio.app")) expect(uninstall).toContain(`DeleteRegKey HKCU "${key}"`);
+    // Only its own, only whole keys it named itself, and not on an update.
+    expect(hooks.match(/DeleteRegKey[^\n]*/g)).toHaveLength(2);
+    expect(hooks).not.toContain("9F43}");
+    expect(uninstall.indexOf("${If} $UpdateMode <> 1")).toBeLessThan(uninstall.indexOf("DeleteRegKey"));
+    expect(hooks.slice(0, hooks.indexOf("!macro NSIS_HOOK_POSTUNINSTALL"))).not.toContain("DeleteRegKey");
+    const test: string = nsisHooks(catalogs, "Piomio Test", "ai.piomio.test");
+    for (const key of toastActivatorKeys("ai.piomio.test")) expect(test).toContain(`DeleteRegKey HKCU "${key}"`);
+    expect(test).not.toContain("9F42}");
   });
 
   it("builds the Installer pages and distribution", () => {

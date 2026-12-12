@@ -6,7 +6,7 @@ import { NetworkDenied, networkPattern, privatePattern } from "./egress.ts";
 import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { userInfo } from "node:os";
 import { join } from "node:path";
-import type { AgentDef, AgentFolder, Approval, AttentionItem, CatalogEntryState, Computer, ConnectionAccount, CoreMethod, DeviceNetwork, DevicePairing, Feed, GroupChat, Invite, MachineInfo, RuleCondition, SpendPeriod, SpendReport, TaskStatus, ThinkingView, WorkRuleView } from "@piomio/shared";
+import type { AgentDef, AgentFolder, Approval, AttentionItem, CatalogEntryState, Computer, ConnectionAccount, CoreMethod, DeskBanner, DeviceNetwork, DevicePairing, Feed, GroupChat, Invite, MachineInfo, RuleCondition, SpendPeriod, SpendReport, TaskStatus, ThinkingView, WorkRuleView } from "@piomio/shared";
 import { workflowFor, DEFAULT_LOCALE, catalogLookup, formatBrainRef, localizeValue, modelLabel, normalizeLocale, parseBrainRef, toolPrefixOf, UNRESTRICTED_PROFILE } from "@piomio/shared";
 import type { Config } from "./config.ts";
 import { hubDbFile, openDb, type Db } from "./db.ts";
@@ -110,6 +110,7 @@ import { buildMainApp } from "./server/main-app.ts";
 import { buildConsoleApp } from "./server/console-app.ts";
 import { buildDeviceApp } from "./server/device-app.ts";
 import { RealtimeSockets } from "./server/realtime.ts";
+import { RecentBanners } from "./desk-banners.ts";
 import { DevicePushes, PushRelay, deskBanner, desktopBadgeLine, desktopClearLine, desktopNotifyLine, messageNote, pushNote, watchAgentMessages } from "./push.ts";
 import type { PushNote } from "./push.ts";
 import { askOf, Attention, attentionNote, openChoices, Presence, QUESTION_WAIT_MS, STOP_WAIT_MS } from "./attention.ts";
@@ -1956,6 +1957,8 @@ export class Hub {
 
   /** The plain banners up for each chat (an agent's message, a notification in its dialog), the oldest chat first. */
   private chatBanners = new Map<string, Set<string>>();
+  /** What a page that was away may still catch up on. */
+  private recentBanners = new RecentBanners();
 
   /**
    * A banner on the person's desktops. The app that runs this hub reads the hub's line (src-tauri notify.rs). An app
@@ -1974,14 +1977,25 @@ export class Hub {
       if (ids.size > CHAT_BANNERS_MAX) ids.delete(ids.values().next().value as string);
       if (this.chatBanners.size > CHATS_WITH_BANNERS_MAX) this.chatBanners.delete(this.chatBanners.keys().next().value as string);
     }
-    this.bus.emit("banner.show", deskBanner(note, silent));
+    const said = deskBanner(note, silent);
+    this.recentBanners.add(said);
+    this.bus.emit("banner.show", said);
   }
 
   /** These banners have nothing to say any more (answered, read): every desktop takes them down. */
   private unbanner(ids: string[]): void {
     if (!ids.length) return;
     if (this.config.desktopNotify) process.stdout.write(desktopClearLine(ids));
+    this.recentBanners.forget(ids);
     this.bus.emit("banner.clear", { ids });
+  }
+
+  /**
+   * The plain banners said lately that are still news, the oldest first: for a desktop app's page that was not
+   * connected when they were said (desk-banners.ts). A hub that stands by has none of its own to give.
+   */
+  bannersMissed(): DeskBanner[] {
+    return this.recentBanners.list();
   }
 
   /** The person read a chat, on any device: the plain banners that were up for it go, once nothing in it is unread. */

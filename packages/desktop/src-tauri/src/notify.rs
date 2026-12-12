@@ -23,9 +23,9 @@
 //! notification plugin (`linux`), with buttons where the notification server shows them and no typed reply.
 //!
 //! A Windows toast stays in the notification centre when the app quits. Clicked after that, it reaches the app through
-//! the system's activator (win.rs) with what the toast kept in its arguments, and its answer is a late one (late.rs,
-//! `on_toast`): it names the item and what was done, and the hub or the page that shows the banners now answers it
-//! only for what still waits there.
+//! the system's activator (win.rs) with what the toast kept in its arguments, under the app's seal, and its answer is
+//! a late one (late.rs, `on_toast`): it names the item and what was done, and the hub or the page that shows the
+//! banners now answers it only for what still waits there. Arguments without the app's seal answer nothing.
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -39,6 +39,8 @@ use crate::deeplink::safe_path;
 
 mod late;
 pub mod page;
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+mod registered;
 #[cfg_attr(not(any(windows, test)), allow(dead_code))]
 pub mod toast;
 #[cfg(windows)]
@@ -260,6 +262,15 @@ const LATE_WAIT: Duration = Duration::from_secs(90);
 /// The clicks of the last seconds: one that comes twice counts once (`on_toast`).
 #[cfg_attr(not(windows), allow(dead_code))]
 static RECENT: Mutex<Option<late::Recent>> = Mutex::new(None);
+/// The app's secret for the seal on what its toasts keep (late.rs); None when it could not be read or made: the
+/// toasts then keep nothing, and answer while this run of the app lasts.
+#[cfg_attr(not(windows), allow(dead_code))]
+static SECRET: OnceLock<Option<late::Secret>> = OnceLock::new();
+
+#[cfg_attr(not(windows), allow(dead_code))]
+fn secret() -> Option<&'static late::Secret> {
+  SECRET.get().and_then(Option::as_ref)
+}
 const KEEP: usize = 200;
 
 fn remember(id: &str, meta: Meta) {
@@ -394,12 +405,19 @@ pub fn on_page(app: &AppHandle, from: &str, what: crate::deeplink::NotifyAsk) {
   let _ = (app, from, what);
 }
 
-pub fn init(app: &AppHandle) {
+/// `private`: the app's own folder, where its settings are; the secret for its toasts' seals is kept there.
+pub fn init(app: &AppHandle, private: &std::path::Path) {
   let _ = APP.set(app.clone());
+  #[cfg(not(windows))]
+  let _ = private;
   #[cfg(target_os = "macos")]
   mac::init();
   #[cfg(windows)]
-  win::init(app);
+  {
+    // Before the app answers for its toasts: a click may come as soon as it does.
+    let _ = SECRET.set(late::Secret::in_dir(private).map_err(|e| eprintln!("[piomio] toasts will not answer after a restart, no secret to seal them with: {e}")).ok());
+    win::init(app);
+  }
   #[cfg(not(any(target_os = "macos", windows)))]
   linux::init(app);
 }
@@ -516,12 +534,23 @@ fn responded(id: &str, action: &str, text: Option<&str>, carried: Option<Meta>) 
 /// them back. They come from the toast's own event while the app that showed it runs (`shown`: that toast's item),
 /// and through the system's activator at any time, also after a restart (win.rs); a click that comes both ways
 /// counts once. A toast this run of the app showed answers as ever (`responded`). One left by an earlier run answers
-/// late, by what it kept (`late_answer`); one that kept nothing (an older app's) only opens the window.
+/// late, by what it kept (`late_answer`).
+///
+/// The activator is open to every program the person runs, so what comes through it names a toast only under the
+/// app's seal (late.rs): arguments with no seal or a wrong one (another program's, an older version's toast, a toast
+/// that kept nothing) open the window and answer nothing. The toast's own event needs no proof of which toast it is,
+/// and believes what the arguments kept only if they are sealed and about that same toast.
 #[cfg_attr(not(windows), allow(dead_code))]
 fn on_toast(shown: Option<&str>, arguments: &str, input: Option<&str>) {
   let Some(app) = APP.get() else { return };
-  let Some(clicked) = toast::activation(arguments, input) else { return };
-  let Some(id) = clicked.kept.as_ref().map(|k| k.id.clone()).or_else(|| shown.map(String::from)) else {
+  let Some(clicked) = toast::activation(arguments, input) else {
+    if shown.is_none() {
+      crate::app::open_ui(app);
+    }
+    return;
+  };
+  let kept = clicked.kept.and_then(|sealed| sealed.open(secret()?)).filter(|k| shown.is_none_or(|id| id == k.id));
+  let Some(id) = shown.map(String::from).or_else(|| kept.as_ref().map(|k| k.id.clone())) else {
     crate::app::open_ui(app);
     return;
   };
@@ -531,7 +560,7 @@ fn on_toast(shown: Option<&str>, arguments: &str, input: Option<&str>) {
   }
   // This run showed it and knows what it answers (a plain banner has only its click).
   let live = meta_of(&id).is_some_and(|m| clicked.action == TAP || m.ask.is_some());
-  match clicked.kept {
+  match kept {
     Some(kept) if !live => late_answer(app, kept, &clicked.action, clicked.text.as_deref()),
     _ => responded(&id, &clicked.action, clicked.text.as_deref(), None),
   }
@@ -675,8 +704,8 @@ fn show(_app: &AppHandle, note: &Note, meta: &Meta) {
 
 #[cfg(windows)]
 fn show(_app: &AppHandle, note: &Note, meta: &Meta) {
-  // What the toast keeps for the time after this run of the app (late.rs).
-  let kept = late::Kept::of(&note.id, &meta.path, meta.page.as_ref().map(|p| p.nonce.as_str()));
+  // What the toast keeps for the time after this run of the app, under the app's seal (late.rs).
+  let kept = secret().and_then(|secret| Some(late::Kept::of(&note.id, &meta.path, meta.page.as_ref().map(|p| p.nonce.as_str()))?.seal(secret)));
   win::show(note, kept.as_ref());
 }
 
