@@ -191,6 +191,17 @@ describe("device port", () => {
     expect(hub.approvals.get(a3.id)).toMatchObject({ status: "approved", resolvedVia: "device" });
     expect(hub.rules.list().some((r) => r.tool === "mail_send")).toBe(true);
 
+    // An action auto mode stopped takes a signed yes too ("Allow" on its line in the chat).
+    const a4 = mk();
+    hub.store.db.prepare("update approvals set status = 'blocked' where id = ?").run(a4.id);
+    const c4 = await phoneRequest(devicePort, fp, "POST", `/api/approvals/${a4.id}/challenge`, {}, token);
+    expect(c4.status).toBe(200);
+    const allowed = await phoneRequest(devicePort, fp, "POST", `/api/approvals/${a4.id}/resolve`, { decision: "approve", nonce: c4.json.nonce, signature: key.sign(approvalPayload(a4.id, "approve", c4.json.nonce)) }, token);
+    expect(allowed.status).toBe(200);
+    expect(hub.approvals.get(a4.id)).toMatchObject({ status: "approved", resolvedVia: "device" });
+    // Answered: no new challenge.
+    expect((await phoneRequest(devicePort, fp, "POST", `/api/approvals/${a4.id}/challenge`, {}, token)).status).toBe(409);
+
     // ----- revoked from the web UI: the token stops working -----
     await web.req("DELETE", `/api/devices/${paired.json.deviceId}`);
     expect((await phoneRequest(devicePort, fp, "GET", "/api/team", undefined, token)).status).toBe(401);
