@@ -9,7 +9,7 @@
 // What a phone was woken for and no longer waits (answered on another device, in a channel, expired, put away) is
 // taken down there: a background push names the ids of the pushes to remove, and nothing else.
 
-import type { Conversation, Message, Notification } from "@piomio/shared";
+import type { Conversation, DeskBanner, Message, Notification } from "@piomio/shared";
 import { truncate } from "@piomio/shared";
 import type { Db } from "./db.ts";
 import type { EventBus } from "./bus.ts";
@@ -286,6 +286,11 @@ export class DevicePushes {
  * banner's second line: left out when the title already names the agent. */
 export function desktopNotifyLine(note: PushNote, silent: boolean): string {
   return `${DESKTOP_NOTIFY_PREFIX}${JSON.stringify({ id: note.id, title: note.title, body: note.body, agent: note.agentName, path: note.path, silent, ...(note.ask ? { ask: note.ask } : {}) })}\n`;
+}
+
+/** The same banner for a desktop app whose window looks at this hub from another computer (the "banner.show" event). */
+export function deskBanner(note: PushNote, silent: boolean): DeskBanner {
+  return { id: note.id, title: note.title, body: note.body, ...(note.agentName ? { agent: note.agentName } : {}), path: note.path, silent };
 }
 
 /** Banners that have nothing to say any more (answered, read on another device): the app takes them down. */

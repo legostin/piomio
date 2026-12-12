@@ -1,5 +1,6 @@
 //! Banners a hub window's page hands the app (web lib/banners.ts): the app runs no hub, or its hub is a standby
-//! replica, so nothing comes over a hub's stdout, and the page in the window is what knows what waits. The page sends
+//! replica, so nothing comes over a hub's stdout, and the page in the window is what knows what waits, and hears
+//! from its hub which plain banners to show (an agent's message, a notification: no `ask`). The page sends
 //! `<scheme>://banners?key=<the window's key>&d=<JSON>`; the JSON is read here. Its text is untrusted (an agent wrote
 //! the titles; the link itself could be forged by a frame inside the page): every field is checked and cut, and a
 //! banner's click only ever leads to a page of the hub.

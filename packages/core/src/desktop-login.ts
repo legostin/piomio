@@ -61,8 +61,12 @@ export interface DesktopAnswer {
   /** The notice the banner showed. */
   id: string;
   action: "approve" | "deny" | "reply" | "choose";
-  /** The `ask` the hub sent with that notice, as the app got it. */
-  ask: AttentionAsk;
+  /**
+   * The `ask` the hub sent with that notice, as the app got it. There is none when the banner outlived the app that
+   * showed it (`"late":true` on the line: a Windows toast left in the notification centre, clicked after a restart):
+   * the hub then answers only what still stands under that id in its own list of what waits, as that item offers it now.
+   */
+  ask?: AttentionAsk;
   /** What the person typed (`reply`). */
   text?: string;
   /** Which of the ask's options the person picked (`choose`). */
@@ -88,7 +92,8 @@ function askFrom(v: unknown): AttentionAsk | undefined {
 
 /**
  * The `answer {json}` line's JSON as an answer, or undefined for anything that is not one: an unknown action, an ask
- * of the wrong shape, an action its ask does not offer, an index that is no option. A long text is cut.
+ * of the wrong shape, an action its ask does not offer, an index that is no option. A long text is cut. A late answer
+ * (`"late":true`) names only its item and carries no ask: the hub reads what that item offers itself.
  */
 export function parseDesktopAnswer(json: string): DesktopAnswer | undefined {
   let v: unknown;
@@ -99,9 +104,15 @@ export function parseDesktopAnswer(json: string): DesktopAnswer | undefined {
   }
   if (!v || typeof v !== "object" || Array.isArray(v)) return undefined;
   const o = v as Record<string, unknown>;
-  const ask = askFrom(o.ask);
   const action = o.action as DesktopAnswer["action"];
-  if (!word(o.id) || !ask || typeof action !== "string" || !ANSWER_ACTIONS.has(action)) return undefined;
+  if (!word(o.id) || typeof action !== "string" || !ANSWER_ACTIONS.has(action)) return undefined;
+  if (o.late === true) {
+    if (action === "approve" || action === "deny") return { id: o.id, action };
+    if (action === "reply") return typeof o.text === "string" && o.text.trim() ? { id: o.id, action, text: o.text.slice(0, ANSWER_TEXT_MAX) } : undefined;
+    return Number.isInteger(o.index) && (o.index as number) >= 0 ? { id: o.id, action, index: o.index as number } : undefined;
+  }
+  const ask = askFrom(o.ask);
+  if (!ask) return undefined;
   if (action === "approve" || action === "deny") return ask.kind === "approval" ? { id: o.id, action, ask } : undefined;
   if (action === "reply") {
     if (ask.kind === "approval" || typeof o.text !== "string" || !o.text.trim()) return undefined;

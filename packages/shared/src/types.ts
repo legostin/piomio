@@ -2109,6 +2109,9 @@ export type UiEvent =
   | { type: "approval.pending"; data: { count: number } }
   /** What waits for the person changed (an item came, was answered, or went): `count` of them now; the list is GET /api/attention. */
   | { type: "attention.changed"; data: { count: number } }
+  /** The hub tells the person's desktops to show a plain banner (an agent's message, a notification), or to take banners down. */
+  | { type: "banner.show"; data: DeskBanner }
+  | { type: "banner.clear"; data: { ids: string[] } }
   | { type: "brains.updated"; data: Record<string, never> }
   | { type: "plugins.updated"; data: Record<string, never> }
   | { type: "agents.updated"; data: Record<string, never> }
@@ -2132,6 +2135,26 @@ export type UiEvent =
   /** The local speech engine changed (installed, a download's progress, settings): `status` and `data` are the same. */
   | { type: "speech.status"; status: SpeechStatus; data: SpeechStatus }
   | { type: "plugin.event"; data: { pluginId: string; channel: string; payload: unknown } };
+
+/**
+ * A plain banner on the person's desktop: an agent's message in one of their chats, or a notification the hub decided
+ * to deliver now. The hub has already left out what need not show (the chat is being read somewhere, the agent is kept
+ * quiet, the news waits for the digest); what waits for an answer is not here: its banner comes from the list of what
+ * waits (GET /api/attention). The desktop app that runs the hub reads the same from the hub's own line; an app whose
+ * window looks at the hub from another computer takes it from this event.
+ */
+export interface DeskBanner {
+  /** The message's or the notification's id: the banner is taken down by it ("banner.clear"). */
+  id: string;
+  title: string;
+  body: string;
+  /** Who wrote it, when the title does not say (a group chat's message, a notification). */
+  agent?: string;
+  /** Where the hub's UI shows it: "/agent/<id>", "/chat/<id>" or "/tasks/<id>". */
+  path: string;
+  /** Quiet hours hold: it shows without a sound. */
+  silent: boolean;
+}
 
 // ---------- Integrations ----------
 

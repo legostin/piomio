@@ -1,30 +1,44 @@
 // The desktop app's banners from the page (lib/banners.ts has the why and the parts that only compute): in the app's
 // hub window the page hands the app what starts waiting, takes it back when it goes and says how much waits, unless
-// the app's own hub does that already. What the person answers on such a banner comes back here and is answered with
-// the page's own session. An answer that is not taken, from any banner, is said on the page, and the window comes
-// forward on the item.
+// the app's own hub does that already. The hub's plain banners (an agent's message, a notification) are handed over
+// as the hub says them. What the person answers on a banner comes back here and is answered with the page's own
+// session. An answer that is not taken, from any banner, is said on the page, and the window comes forward on the item.
 
 import { t } from "../i18n";
-import { answerPlan, atItem, bannerEvent, bannerLinks, handsOver, newNonce, nextHandOver, type Handed } from "../lib/banners";
+import { answerPlan, atItem, bannerEvent, bannerLinks, handsOver, keptNonce, nextHandOver, plainHandOver, SEEN_MAX, type Handed } from "../lib/banners";
 import { desktopApp } from "../lib/desktop";
-import { agents, session } from "./app";
+import { agents, hubEvents, session } from "./app";
 import { answerApproval, answerReply, attention, chooseOption, refreshAttention } from "./attention";
 import { toast } from "./toast";
 
-const NONCE = "ob.banner.nonce";
+const SEEN = "ob.banner.seen";
 /** A link to the app is a navigation the app refuses: the next one waits until this one is surely decided. */
 const LINK_GAP_MS = 200;
 
-/** The page's mark on its banners, the same across a reload of the window (the banners up then still answer). */
-function pageNonce(): string {
+/** Where the page's mark is kept: for this hub's address, across restarts of the app. */
+function keptStore(): Storage | undefined {
   try {
-    const kept = sessionStorage.getItem(NONCE);
-    if (kept && /^[0-9a-f]{32}$/.test(kept)) return kept;
-    const fresh = newNonce();
-    sessionStorage.setItem(NONCE, fresh);
-    return fresh;
+    return localStorage;
   } catch {
-    return newNonce();
+    return undefined;
+  }
+}
+
+/** The plain banners handed over in this window, across a reload of its page: none is shown twice. */
+function readSeen(): readonly string[] {
+  try {
+    const kept: unknown = JSON.parse(sessionStorage.getItem(SEEN) ?? "[]");
+    return Array.isArray(kept) ? kept.filter((id): id is string => typeof id === "string").slice(-SEEN_MAX) : [];
+  } catch {
+    return [];
+  }
+}
+
+function keepSeen(seen: readonly string[]): void {
+  try {
+    sessionStorage.setItem(SEEN, JSON.stringify(seen));
+  } catch {
+    /* no storage: remembered until the page reloads */
   }
 }
 
@@ -32,7 +46,7 @@ function pageNonce(): string {
 export function watchBanners(navigate: (path: string) => void): () => void {
   const app = desktopApp();
   if (!app || app.solo || app.pio) return () => {};
-  const nonce = pageNonce();
+  const nonce = keptNonce(keptStore());
   let handed: Handed = { shown: new Set() };
   /** The app's own hub shows the banners: nothing is handed over until the app says otherwise. */
   let quiet = false;
@@ -67,6 +81,16 @@ export function watchBanners(navigate: (path: string) => void): () => void {
       return;
     }
     if (next.send) for (const link of bannerLinks(app, nonce, next.send)) tell(link);
+  };
+
+  /** The hub's word about a plain banner: handed on, unless the app's own hub shows it or the person is here. */
+  let seen = readSeen();
+  const plain = (e: { type: "banner.show"; data: unknown } | { type: "banner.clear"; data: unknown }) => {
+    if (quiet || !handsOver(app)) return;
+    const next = plainHandOver(seen, e, { looking: document.visibilityState === "visible" && document.hasFocus() });
+    if (next.seen !== seen) keepSeen((seen = next.seen));
+    // The count goes with every link: the one the app has, as the list last gave it.
+    if (next.send) for (const link of bannerLinks(app, nonce, { ...next.send, count: handed.count ?? attention.get()?.length ?? 0 })) tell(link);
   };
 
   /** The window comes forward on the item: the person answers it there. */
@@ -106,8 +130,12 @@ export function watchBanners(navigate: (path: string) => void): () => void {
   w.piomioBanner = handler;
   look();
   const off = attention.subscribe(look);
+  const offPlain = hubEvents.on((e) => {
+    if (e.type === "banner.show" || e.type === "banner.clear") plain(e);
+  });
   return () => {
     off();
+    offPlain();
     clearTimeout(timer);
     if (w.piomioBanner === handler) delete w.piomioBanner;
   };

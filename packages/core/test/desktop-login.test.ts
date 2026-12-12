@@ -94,6 +94,30 @@ describe("desktop sign-in tickets", () => {
     expect(parseDesktopAnswer("")).toBeUndefined();
   });
 
+  it("reads an answer from a banner that outlived its app: the item's id and what was done, never an ask", () => {
+    const read = (o: unknown) => parseDesktopAnswer(JSON.stringify(o));
+    const approval = { kind: "approval", approval: "apr_other" };
+    expect(read({ id: "approval:apr_1", action: "approve", late: true })).toEqual({ id: "approval:apr_1", action: "approve" });
+    // What such a banner says it answers is not taken from it: the hub reads its own list.
+    expect(read({ id: "approval:apr_1", action: "deny", late: true, ask: approval })).toEqual({ id: "approval:apr_1", action: "deny" });
+    expect(read({ id: "m_1", action: "choose", late: true, index: 1 })).toEqual({ id: "m_1", action: "choose", index: 1 });
+    expect(read({ id: "task:t_1", action: "reply", late: true, text: "x".repeat(9000) })?.text).toHaveLength(8000);
+    for (const bad of [
+      { action: "approve", late: true },
+      { id: "n", action: "run", late: true },
+      { id: "n", action: "reply", late: true },
+      { id: "n", action: "reply", late: true, text: " " },
+      { id: "n", action: "choose", late: true },
+      { id: "n", action: "choose", late: true, index: -1 },
+      { id: "n", action: "choose", late: true, index: 0.5 },
+      // Only the app's own word makes an answer late.
+      { id: "n", action: "approve", late: "true" },
+      { id: "n", action: "approve", late: 1 },
+    ]) {
+      expect(read(bad), JSON.stringify(bad)).toBeUndefined();
+    }
+  });
+
   it("writes the app a line for an answer that was not taken and for who shows the banners", () => {
     // One line each, whatever the words: the app reads the hub's stdout line by line.
     const line = desktopUnansweredLine("approval:apr_1", "This approval has already been handled (denied)\nsee the chat\u2028now");
