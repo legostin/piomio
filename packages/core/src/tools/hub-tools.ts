@@ -631,7 +631,11 @@ export function registerHubTools(hub: Hub): void {
         }
         const where = hub.runner.computerName(folder.machine ?? "local");
         const does = readOnly(folder) ? "read it without asking; a change there still asks" : "read and write it without asking";
-        return text(`Added ${folderLine(folder)} on ${where} for ${agentName(now, hubLocale())}: from the next task there, its brains ${does}. Tell the person in a sentence.`);
+        const id = folder.machine ?? "local";
+        return text(
+          `Added ${folderLine(folder)} on ${where} for ${agentName(now, hubLocale())}: from its next task that runs on ${where}, its brains there ${does}. ` +
+            `It is open to those brains only, not to machine_* tools or to a task on another computer: to work on it from elsewhere, start a task with task_delegate and machine "${id}". Tell the person in a sentence.`,
+        );
       };
       if (ctx.approved) return save("approved on its card");
       const approval = hub.approvals.create({

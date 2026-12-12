@@ -161,6 +161,10 @@ describe("agents bound to computers (integration)", () => {
       expect(list.find((x) => x.id === "rep_box")).toEqual({ id: "rep_box", aliases: ["mach_box"], name: "box", online: true });
       expect(list.some((x) => x.id === "mach_box")).toBe(false);
       expect(hub.machines.canonical("mach_box")).toBe("rep_box");
+      // Named by the replica (as folders and the hub's own hints name it), it is the same computer everywhere: a task
+      // goes there and machine_* tools reach the machine that serves it.
+      expect(hub.runner.placeTask("coder", "rep_box")).toMatchObject({ machineId: "mach_box" });
+      expect(hub.machines.find("rep_box")?.id).toBe("mach_box");
 
       // By the machine's id or by the computer's name, the binding keeps the replica: the same id whoever leads.
       await web.req("PUT", "/api/agents/coder", { machines: ["mach_box"] });

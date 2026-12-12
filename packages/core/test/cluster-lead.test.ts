@@ -166,9 +166,15 @@ describe("setting the primary", () => {
     add("rep_vps", "vps", 2, "https://vps.example:8082");
     add("rep_pc", "pc", 3, "https://pc.example:8082");
     expect(hub.cluster.setPrimary("mac")).toMatchObject({ name: "mac", changed: false });
+    // On the primary, "this computer" in agents' brains is this one.
+    expect(hub.cluster.homeMachine()).toBeUndefined();
     expect(hub.cluster.states().find((s) => s.primary)?.name).toBe("mac");
 
     expect(hub.cluster.setPrimary("VPS")).toMatchObject({ id: "rep_vps", name: "vps", changed: true });
+    // Leading in the primary's place, it is the computer of the primary, through the machine that serves it.
+    expect(hub.cluster.homeMachine()).toBeUndefined();
+    hub.db.prepare("update replicas set machine_id = 'mach_vps' where id = 'rep_vps'").run();
+    expect(hub.cluster.homeMachine()).toBe("mach_vps");
     const states = hub.cluster.states();
     expect(states.map((s) => [s.name, !!s.primary])).toEqual([
       ["vps", true],

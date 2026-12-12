@@ -293,7 +293,8 @@ export class MachineHub {
 
   /** Accepts a machine id or a (case-insensitive) name. */
   find(idOrName: string): Machine | undefined {
-    return this.get(idOrName) ?? this.list().find((m) => m.name.toLowerCase() === idOrName.toLowerCase());
+    // A hub replica's id names the machine that serves its computer (replicas.machine_id): one computer, one answer.
+    return this.get(idOrName) ?? this.list().find((m) => m.name.toLowerCase() === idOrName.toLowerCase() || (idOrName.startsWith("rep_") && !this.sameHost.has(m.id) && this.replicaOf(m.id) === idOrName));
   }
 
   name(id: string): string | undefined {
