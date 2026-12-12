@@ -94,6 +94,27 @@ function appServer() {
   let resumed = false;
   let turn; // { id, steered: string[], wake?, interrupted }
   let turns = 0;
+  /** How the hub's MCP server ("piomio") started, as a real Codex reports it once a thread opens. */
+  let piomio = "absent";
+  const servers = () => {
+    if (!args.some((a) => a.startsWith("mcp_servers.piomio.command="))) return;
+    // FAKE_CODEX_MCP: "ready" (default), "failed", "silent" (an older Codex that says nothing), or "fail-once" with
+    // FAKE_CODEX_MCP_FAIL_FILE counting the starts that still fail.
+    let mode = process.env.FAKE_CODEX_MCP ?? "ready";
+    if (mode === "fail-once") {
+      const f = process.env.FAKE_CODEX_MCP_FAIL_FILE;
+      const left = f && existsSync(f) ? Number(readFileSync(f, "utf8").trim() || 0) : 0;
+      if (left > 0) writeFileSync(f, String(left - 1));
+      mode = left > 0 ? "failed" : "ready";
+    }
+    if (mode === "silent") return void (piomio = "ready");
+    piomio = "starting";
+    note("mcpServer/startupStatus/updated", { threadId, name: "piomio", status: "starting", error: null });
+    void sleep(30).then(() => {
+      piomio = mode === "failed" ? "failed" : "ready";
+      note("mcpServer/startupStatus/updated", { threadId, name: "piomio", status: piomio, error: mode === "failed" ? "MCP client for `piomio` timed out after 60 seconds." : null });
+    });
+  };
   const textOf = (input) => (input ?? []).filter((i) => i.type === "text").map((i) => i.text).join("");
   const agent = (id, text) => {
     note("item/started", { item: { type: "agentMessage", id, text: "" }, threadId, turnId: turn.id });
@@ -131,7 +152,8 @@ function appServer() {
       agent("a1", `slow done${also.map((a) => ` also:${a}`).join("")}`);
       return complete("completed");
     }
-    agent("a1", `echo:${text}`);
+    // A turn that started before the hub's tools came up has none of them.
+    agent("a1", `echo:${text}${piomio === "starting" || piomio === "failed" ? " [no hub tools]" : ""}`);
     note("item/started", { item: { type: "mcpToolCall", id: "m1", server: "piomio", tool: "notify", arguments: { title: "x" }, status: "inProgress" }, threadId, turnId: turn.id });
     note("item/completed", { item: { type: "mcpToolCall", id: "m1", server: "piomio", tool: "notify", status: "completed", result: { content: [{ type: "text", text: "ok" }] } }, threadId, turnId: turn.id });
     agent("a2", `thread=${threadId} model=${model}${effort ? ` effort=${effort}` : ""}`);
@@ -163,6 +185,7 @@ function appServer() {
         threadId = `th-${process.pid}`;
         model = p.model ?? "default";
         note("thread/started", { thread: { id: threadId } });
+        servers();
         // FAKE_CODEX_SANDBOX: the sandbox the thread says it runs in ("dangerFullAccess": a Codex that ignored the profile).
         return ok({ thread: { id: threadId }, model, ...(process.env.FAKE_CODEX_SANDBOX ? { sandbox: { type: process.env.FAKE_CODEX_SANDBOX } } : {}) });
       case "thread/resume":
@@ -171,7 +194,11 @@ function appServer() {
         threadId = p.threadId;
         resumed = true;
         model = p.model ?? "default";
-        return ok({ thread: { id: threadId }, model });
+        ok({ thread: { id: threadId }, model });
+        return servers();
+      case "mcpServerStatus/list":
+        if (process.env.FAKE_CODEX_MCP === "silent") return fail("unknown method mcpServerStatus/list");
+        return ok({ data: [{ name: "piomio", serverInfo: piomio === "ready" ? { name: "piomio" } : null, tools: {} }], nextCursor: null });
       case "model/list":
         return ok({
           data: [

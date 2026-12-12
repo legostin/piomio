@@ -6,6 +6,7 @@
 import http from "node:http";
 import https from "node:https";
 import { readFileSync } from "node:fs";
+import { answer } from "./bridge.ts";
 
 const url = new URL(process.env.PIOMIO_URL ?? "http://127.0.0.1:8080/mcp");
 const token = process.env.PIOMIO_TOKEN_FILE ? readFileSync(process.env.PIOMIO_TOKEN_FILE, "utf8").trim() : (process.env.PIOMIO_TOKEN ?? "");
@@ -43,23 +44,7 @@ function write(msg: unknown): void {
 }
 
 async function forward(line: string): Promise<void> {
-  let parsed: any;
-  try {
-    parsed = JSON.parse(line);
-  } catch {
-    write({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } });
-    return;
-  }
-  const id = Array.isArray(parsed) ? null : (parsed?.id ?? null);
-  try {
-    const r = await post(line);
-    if (r.status === 202 || !r.text.trim()) return;
-    if (r.status >= 400 && !r.text.trim().startsWith("{")) throw new Error(`HTTP ${r.status}`);
-    const out = JSON.parse(r.text);
-    for (const m of Array.isArray(out) ? out : [out]) write(m);
-  } catch (e: any) {
-    if (id !== null) write({ jsonrpc: "2.0", id, error: { code: -32603, message: `piomio hub unreachable: ${e?.message ?? e}` } });
-  }
+  for (const m of await answer(line, post, (ms) => new Promise((r) => setTimeout(r, ms)))) write(m);
 }
 
 let buffer = "";
