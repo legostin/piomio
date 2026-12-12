@@ -361,7 +361,7 @@ export default {
   "chat.cannotStart": "Не могу запустить агента «{agent}»: {reason}. Настройте интеллект в разделе «Интеллект» (Claude Code, Codex, Kimi Code или API-ключ).",
   "chat.cannotStartPlans": "Не могу запустить агента «{agent}»: {reason}. Войдите в интеллект в разделе «Интеллект» (Claude Code, Codex или Kimi Code).",
   "chat.turnFailed": "не удалось выполнить ход",
-  "chat.tryingOtherBrain": "{ref}: {error} — пробую другой интеллект…",
+  "chat.tryingOtherBrain": "{brain}: {error} — пробую другой интеллект…",
   "chat.error": "ошибка",
   "channel.notConnected": "не подключён",
   "mcp.connectionClosed": "соединение закрыто",

@@ -7,7 +7,7 @@ import { api, errorText } from "../lib/api";
 import { formatDateTime, relativeTime } from "../lib/format";
 import { hubEvents, session } from "../state/app";
 import { useStore } from "../lib/store";
-import { brainStatus, type BrainRow } from "../state/brains";
+import { brainHost, brainStatus, type BrainRow } from "../state/brains";
 import { toast } from "../state/toast";
 import { t, tRich } from "../i18n";
 import { Badge, Button, Card, EmptyState, ErrorNote, Loading, Page } from "../components/ui";
@@ -16,11 +16,10 @@ import { BrainConnectionsPanel, hasOwnConnections } from "../components/BrainCon
 import { PluginSetupCard, VaultGate } from "../components/SecretCards";
 
 
-function hostLabel(host?: string): string | undefined {
+function hostLabel(b: BrainRow): string | undefined {
+  const host = brainHost(b);
   if (!host) return undefined;
-  if (host.startsWith("plugin:")) return t("brains.host.plugin", { id: host.slice(7) });
-  if (host.startsWith("machine:")) return t("brains.host.machine", { id: host.slice(8) });
-  return host;
+  return host.kind === "plugin" ? t("brains.host.plugin", { name: host.name }) : host.kind === "machine" ? t("brains.host.machine", { name: host.name }) : host.name;
 }
 
 export function BrainsPage() {
@@ -110,7 +109,7 @@ export function BrainsPage() {
                     </div>
                     <div className="mt-0.5 flex flex-wrap gap-x-3 text-xs text-muted">
                       {b.label !== b.ref && <span className="font-mono">{b.ref}</span>}
-                      {hostLabel(b.host) && <span>{hostLabel(b.host)}</span>}
+                      {hostLabel(b) && <span>{hostLabel(b)}</span>}
                       {b.probe?.model && <span>{t("brains.model", { model: b.probe.model })}</span>}
                       {b.probe?.version && <span>{t("brains.version", { version: b.probe.version })}</span>}
                       {b.probe?.checkedAt && <span>{t("brains.checked", { time: relativeTime(b.probe.checkedAt) })}</span>}

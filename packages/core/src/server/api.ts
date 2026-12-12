@@ -846,12 +846,19 @@ export async function registerApi(api: FastifyInstance, hub: Hub, opts: ApiOptio
       if (!refs.has(key)) refs.set(key, { ref: key, label: key });
     }
     const limits = new Map((hub.db.prepare("select brain_ref, until, detail from brain_limits").all() as any[]).map((r) => [r.brain_ref, r]));
+    // Where a brain runs, by name: the plugin's title in the reader's language, the computer's name.
+    const locale = requestLocale(req);
+    const hostName = (host?: string): string | undefined => {
+      if (host?.startsWith("machine:")) return hub.machines.name(host.slice(8));
+      const plugin = host?.startsWith("plugin:") ? hub.plugins.get(host.slice(7)) : undefined;
+      return plugin?.layout ? localizePluginValue(plugin.layout, plugin.layout.manifest.name, locale) : undefined;
+    };
     return Promise.all(
       [...refs.values()].map(async (b) => {
         const connected = hub.brains.has(b.ref);
         const probe = connected ? await hub.brains.probe(b.ref, fresh ? 0 : 5 * 60_000) : undefined;
         const lim = limits.get(b.ref);
-        return { ...b, connected, probe, limitedUntil: lim && Date.parse(lim.until) > Date.now() ? lim.until : undefined, limitDetail: lim?.detail };
+        return { ...b, hostName: hostName(b.host), connected, probe, limitedUntil: lim && Date.parse(lim.until) > Date.now() ? lim.until : undefined, limitDetail: lim?.detail };
       }),
     );
   });

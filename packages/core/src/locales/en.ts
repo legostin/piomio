@@ -362,7 +362,7 @@ export default {
   "chat.cannotStart": "Can't start the agent “{agent}”: {reason}. Set up a brain on the Brains page (Claude Code, Codex, Kimi Code or an API key).",
   "chat.cannotStartPlans": "Can't start the agent “{agent}”: {reason}. Sign in to a brain on the Brains page (Claude Code, Codex or Kimi Code).",
   "chat.turnFailed": "the turn could not be completed",
-  "chat.tryingOtherBrain": "{ref}: {error} — trying another brain…",
+  "chat.tryingOtherBrain": "{brain}: {error} — trying another brain…",
   "chat.error": "error",
   "channel.notConnected": "not connected",
   "mcp.connectionClosed": "connection closed",
