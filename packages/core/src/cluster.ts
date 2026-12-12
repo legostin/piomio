@@ -124,6 +124,12 @@ const TAKEOVER_AFTER_MS = 30 * 60_000;
 const BACK_AFTER_MS = 2 * 60_000;
 /** A starting replica listens this long before it leads alone. */
 const STARTUP_GRACE_MS = 6_000;
+/**
+ * Back from a sleep, a replica that hears no one waits this long before it leads: its links to the others come back
+ * after the network does. 2026-12: a MacBook's dark wakes at night took the lead in their first seconds while the VPS
+ * led, and both ran the 05:00 heartbeat.
+ */
+export const WAKE_GRACE_MS = 30_000;
 /** How long a leader waits for its turns before it hands over. */
 const DRAIN_MS = 120_000;
 const FILES_EVERY_MS = 5_000;
@@ -285,7 +291,8 @@ export function leadStep(v: LeadView): LeadStep {
   if (better.length) return { do: "stay", wantLead: false };
   // A replica ahead of this one that naps keeps the lead: this one leads only once it has been away a long while.
   if (!leader && v.aheadAwayMs !== undefined && v.aheadAwayMs < v.takeoverAfter) return { do: "stay" };
-  if (!leader) return v.upMs >= STARTUP_GRACE_MS ? { do: "lead", why: v.peers.length ? "no replica leads" : "no other replica answers" } : { do: "stay" };
+  // Just started, or just woke: it listens a moment for the others before it takes no answer for no one there.
+  if (!leader) return v.upMs >= STARTUP_GRACE_MS && v.awakeMs >= WAKE_GRACE_MS ? { do: "lead", why: v.peers.length ? "no replica leads" : "no other replica answers" } : { do: "stay" };
   // A replica behind this one leads (it took over while this one was away): catch up, then ask for the lead. Back from
   // a sleep, it asks only once it has stayed awake a while: a computer that naps all night leaves the lead with the
   // replica that stays up, instead of both switching at every wake.
