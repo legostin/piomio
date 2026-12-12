@@ -9,7 +9,7 @@ import { freePort } from "@piomio/testkit";
 import type { AttentionItem } from "@piomio/shared";
 import { Hub, loadConfig } from "../src/index.ts";
 import { agentFromMarkdown } from "../src/agents.ts";
-import { askOf, attentionNote, Presence } from "../src/attention.ts";
+import { askOf, attentionNote, Presence, PRESENCE_TTL_MS } from "../src/attention.ts";
 
 const fixtures = join(import.meta.dirname, "fixtures");
 
@@ -218,5 +218,27 @@ describe("the chats in front of the person", () => {
     expect(p.watching("c3")).toBe(false);
     p.set(a, "c1", true);
     expect(p.watching("c1")).toBe(false);
+  });
+
+  it("stop counting once a client has not said so for a few minutes, and count again when it does", () => {
+    let now = Date.parse("2026-12-12T10:00:00Z");
+    const p = new Presence(() => now);
+    const [page, other] = [{}, {}];
+    p.set(page, ["c1"], true);
+    now += PRESENCE_TTL_MS - 1;
+    expect(p.watching("c1")).toBe(true);
+    // The page went silent (it froze, its computer sleeps with the socket still up): nobody is known to look.
+    now += 2;
+    expect(p.watching("c1")).toBe(false);
+    // Another client that still reports keeps its own chats, and only those.
+    p.set(other, ["c2"], true);
+    expect(p.watching("c2")).toBe(true);
+    expect(p.watching("c1")).toBe(false);
+    // The page says so again (its heartbeat, the person's next input): it counts from that moment.
+    p.set(page, ["c1"], true);
+    expect(p.watching("c1")).toBe(true);
+    now += PRESENCE_TTL_MS + 1;
+    expect(p.watching("c1")).toBe(false);
+    expect(p.watching("c2")).toBe(false);
   });
 });

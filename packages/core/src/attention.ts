@@ -4,8 +4,9 @@
 // clients show the same list and answer in place with the routes that already answer each kind. Seeing an item is no
 // answer: a notification's question stays until the person answers it or puts it away (Notifier.markDone).
 //
-// Presence: which chats a client has on screen in a focused window. What comes into a chat the person is looking at
-// needs no banner on their desktop and no push to their phone.
+// Presence: which chats a client has on screen in a focused window with someone at it. What comes into a chat the
+// person is looking at needs no banner on their desktop and no push to their phone. A client's word lapses when it
+// stops repeating it.
 
 import type { Approval, AttentionItem, Conversation, Task } from "@piomio/shared";
 import { openDecisions, truncate } from "@piomio/shared";
@@ -313,14 +314,26 @@ export function attentionNote(item: AttentionItem, agentName: (id: string) => st
   };
 }
 
-/** Which chats each connected client shows to the person right now (a focused window, the chat on screen). */
-export class Presence {
-  private seen = new Map<object, Set<string>>();
+/**
+ * How long a client's word that the person is looking holds. A page says it again every minute while it is true
+ * (packages/web lib/presence.ts) and takes it back itself; a page that went silent with its socket still up (frozen,
+ * its computer asleep) must not keep banners and pushes away for good.
+ */
+export const PRESENCE_TTL_MS = 3 * 60_000;
 
-  /** A client said what it shows: the chats on screen while its window is in front, none otherwise. */
+/** Which chats each connected client shows to the person right now (a focused window, the chat on screen, someone at it). */
+export class Presence {
+  private seen = new Map<object, { chats: Set<string>; at: number }>();
+  private now: () => number;
+
+  constructor(now: () => number = Date.now) {
+    this.now = now;
+  }
+
+  /** A client said what it shows: the chats on screen while its window is in front and someone is at it, none otherwise. */
   set(client: object, conversations: unknown, focused: unknown): void {
     const list = focused === true && Array.isArray(conversations) ? conversations.filter((c): c is string => typeof c === "string" && c.length < 200).slice(0, 8) : [];
-    if (list.length) this.seen.set(client, new Set(list));
+    if (list.length) this.seen.set(client, { chats: new Set(list), at: this.now() });
     else this.seen.delete(client);
   }
 
@@ -328,10 +341,14 @@ export class Presence {
     this.seen.delete(client);
   }
 
-  /** The person has this chat in front of them on some device. */
+  /** The person has this chat in front of them on some device, by a word no older than PRESENCE_TTL_MS. */
   watching(conversationId: string | undefined): boolean {
     if (!conversationId) return false;
-    for (const set of this.seen.values()) if (set.has(conversationId)) return true;
+    const now = this.now();
+    for (const [client, said] of this.seen) {
+      if (now - said.at > PRESENCE_TTL_MS) this.seen.delete(client);
+      else if (said.chats.has(conversationId)) return true;
+    }
     return false;
   }
 }

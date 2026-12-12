@@ -12,6 +12,7 @@ import { applyDelta, askSince, joinLatest, mergeChanges, newestChange, prependOl
 import { desktopReauth, desktopTicketFrom } from "../lib/desktop";
 import { mobileMode } from "../lib/mobile";
 import { toastWorthy } from "../lib/notifications";
+import { atThePage, PRESENCE_CHECK_MS, presenceDue } from "../lib/presence";
 import { native } from "../lib/native";
 import { cacheDelete, cacheGet, cachePut, clearCache } from "../lib/cache";
 import { adoptHubLocale, t } from "../i18n";
@@ -443,10 +444,12 @@ function startSocket(): void {
   });
   socket.start();
   // Queued until the socket opens.
-  sendPresence();
-  window.addEventListener("focus", sendPresence);
+  personIsHere();
+  window.addEventListener("focus", personIsHere);
   window.addEventListener("blur", sendPresence);
   document.addEventListener("visibilitychange", sendPresence);
+  for (const ev of INPUT_EVENTS) window.addEventListener(ev, onInput, { capture: true, passive: true });
+  presenceTimer = setInterval(checkPresence, PRESENCE_CHECK_MS);
 }
 
 /**
@@ -462,9 +465,13 @@ export function hubIsBack(): void {
 function stopSocket(): void {
   window.removeEventListener("focus", lookForUpdates);
   document.removeEventListener("visibilitychange", lookForUpdates);
-  window.removeEventListener("focus", sendPresence);
+  window.removeEventListener("focus", personIsHere);
   window.removeEventListener("blur", sendPresence);
   document.removeEventListener("visibilitychange", sendPresence);
+  for (const ev of INPUT_EVENTS) window.removeEventListener(ev, onInput, { capture: true });
+  clearInterval(presenceTimer);
+  presenceTimer = undefined;
+  told = undefined;
   socket?.stop();
   socket = undefined;
   connection.set("connecting");
@@ -474,15 +481,49 @@ export function sendToHub(msg: unknown): void {
   socket?.send(msg);
 }
 
+/** What tells that somebody is at the page (lib/presence.ts): a pointer, a key, a touch, a scroll. */
+const INPUT_EVENTS = ["pointerdown", "pointermove", "keydown", "touchstart", "wheel", "scroll"] as const;
+let lastInput = Date.now();
+/** What the hub was last told, and when (undefined: nothing yet on this socket's page). */
+let told: boolean | undefined;
+let toldAt = 0;
+let presenceTimer: ReturnType<typeof setInterval> | undefined;
+
+/** Somebody is at this page now: it is on screen in the window in front, and it had input in the last few minutes. */
+function presenceClaim(now: number): boolean {
+  const focused = typeof document.hasFocus !== "function" || document.hasFocus();
+  return atThePage({ visible: document.visibilityState === "visible", focused, lastInput }, now);
+}
+
 /**
- * Presence: the chats this page shows, and whether its window is the one in front. The hub sends no banner and no
- * push for what comes into a chat the person is looking at. Said again whenever either changes, and to every new socket.
+ * Presence: the chats this page shows, and whether somebody is at it. The hub sends no banner and no push for what
+ * comes into a chat the person is looking at. Said again whenever either changes, to every new socket, and every
+ * minute while it holds (the hub lets a page that went silent lapse); taken back after three minutes without input.
  */
 function sendPresence(): void {
-  const focused = document.visibilityState === "visible" && (typeof document.hasFocus !== "function" || document.hasFocus());
-  sendToHub({ type: "presence", conversations: chatsShown.get(), focused });
+  const now = Date.now();
+  told = presenceClaim(now);
+  toldAt = now;
+  sendToHub({ type: "presence", conversations: chatsShown.get(), focused: told });
 }
 chatsShown.subscribe(sendPresence);
+
+/** The window came to the front: that is the person's doing, like any input. */
+function personIsHere(): void {
+  lastInput = Date.now();
+  sendPresence();
+}
+
+/** Input on the page: the person is here. The hub hears it only when that is news (they were away) or due again. */
+function onInput(): void {
+  lastInput = Date.now();
+  checkPresence();
+}
+
+function checkPresence(): void {
+  const now = Date.now();
+  if (presenceDue({ claim: presenceClaim(now), told, toldAt, now })) sendPresence();
+}
 
 // The count on the session follows the list (an answer given here takes its item away before the hub says so).
 waiting.subscribe(() => session.set((s) => (s && (s.attention ?? 0) !== waiting.get() ? { ...s, attention: waiting.get() } : s)));
