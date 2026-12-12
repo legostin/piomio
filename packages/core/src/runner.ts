@@ -507,10 +507,13 @@ export class SessionRunner {
     this.kickoff = setTimeout(() => this.scheduleTasks(), 1000).unref();
   }
 
-  /** Cards nobody answered: one reminder after an hour, and an end after settings.approvalExpireHours. */
+  /**
+   * Cards nobody answered: one reminder after an hour (after quiet hours, when the hour ran out in them), and an end
+   * after settings.approvalExpireHours.
+   */
   sweepApprovals(): void {
     const s = this.d.settings.get();
-    const { remind, expired } = this.d.approvals.sweep(s.approvalExpireHours);
+    const { remind, expired } = this.d.approvals.sweep(s.approvalExpireHours, { holdReminders: this.d.notifier.quiet() });
     for (const a of remind) {
       void this.d.notifier.notify({ level: "notify", kind: "approval", title: t("notify.awaitingApproval"), body: a.summary, agentId: a.agentId, taskId: a.taskId });
     }

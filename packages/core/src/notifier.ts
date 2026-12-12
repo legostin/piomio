@@ -180,6 +180,12 @@ export class Notifier {
     return agentId && this.hasAgent(agentId) ? agentId : this.settings.get().defaultAgent;
   }
 
+  /** Quiet hours hold right now: what goes out arrives without a sound, and what can wait does. */
+  quiet(): boolean {
+    const s = this.settings.get();
+    return inQuietHours(s.quietHours, localHHMM(s.timezone));
+  }
+
   /** The person answered one of this trigger's notifications "off": nothing from it pushes any more. */
   private triggerSilenced(triggerId: string): boolean {
     return !!this.db.prepare("select 1 from notifications where trigger_id = ? and feedback = 'off' limit 1").get(triggerId);

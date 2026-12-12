@@ -303,8 +303,11 @@ export class ApprovalService {
     return createHmac("sha256", this.secret).update(payload).digest("base64url").slice(0, 12);
   }
 
-  /** Expire stale approvals; returns those that need a reminder. */
-  sweep(expireHours: number): { expired: Approval[]; remind: Approval[] } {
+  /**
+   * Expire stale approvals; returns those that need a reminder. `holdReminders` (quiet hours): a reminder that is due
+   * is not spent on a push nobody would hear; it goes out with the first sweep after, if the card still waits.
+   */
+  sweep(expireHours: number, opts: { holdReminders?: boolean } = {}): { expired: Approval[]; remind: Approval[] } {
     const pending = this.list(["pending"], 1000);
     const now = Date.now();
     const expired: Approval[] = [];
@@ -323,7 +326,7 @@ export class ApprovalService {
         // Nobody waits inline any more (the turn ended long ago): what waited for the card ends as on a no. A network
         // card is never replayed or answered late, as in resolve().
         if (!w.length && a.ask?.kind !== "network") void this.onDeferredDenied?.(gone).catch(() => {});
-      } else if (age > 3600_000) {
+      } else if (age > 3600_000 && !opts.holdReminders) {
         const r = this.db.prepare("select reminded from approvals where id = ?").get(a.id) as { reminded: number };
         if (!r.reminded) {
           this.db.prepare("update approvals set reminded = 1 where id = ?").run(a.id);

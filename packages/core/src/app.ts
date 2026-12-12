@@ -1764,6 +1764,8 @@ export class Hub {
       void this.channels.broadcast({
         kind: "approval",
         text,
+        // At night the card arrives without a sound, like everything else the hub sends then.
+        silent: this.notifier.quiet(),
         link: `${this.config.consoleUrl}/#/approvals/${a.id}`,
         approval: { id: a.id, summary: a.summary, approveToken: this.approvals.token(a.id, "approve"), denyToken: this.approvals.token(a.id, "deny") },
       });
