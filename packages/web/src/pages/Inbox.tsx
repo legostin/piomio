@@ -16,7 +16,7 @@ import { agents, ensureAgents, hubEvents, reconnected, session } from "../state/
 import { toast } from "../state/toast";
 import { useAttention } from "../state/attention";
 import { notifyLine } from "../lib/notify-permission";
-import { askDesktopToNotify, askToNotify, desktopNotify, desktopNotifyHidden, hideDesktopNotify, notifyPermission, openDesktopNotifySettings, watchDesktopNotify } from "../state/attention-notify";
+import { askDesktopToNotify, askToNotify, desktopNotify, desktopNotifyAsking, desktopNotifyHidden, hideDesktopNotify, notifyPermission, openDesktopNotifySettings, watchDesktopNotify } from "../state/attention-notify";
 import { AttentionCard } from "../components/AttentionCard";
 import { locale, t, tRich } from "../i18n";
 import { Markdown } from "../components/markdown";
@@ -144,7 +144,9 @@ export function InboxPage() {
   // What waits for the person. A notification's question leaves the hub's list once it is read, and this page reads what it shows: the
   // cards that stood here stay for the visit (`held`), until the person answers one or goes to its chat (`gone`).
   const items = useAttention();
-  const notify = notifyLine(useStore(notifyPermission), useStore(desktopNotify), useStore(desktopNotifyHidden));
+  const notifyHidden = useStore(desktopNotifyHidden);
+  const notifyAsking = useStore(desktopNotifyAsking);
+  const notify = notifyLine(useStore(notifyPermission), useStore(desktopNotify), notifyHidden || notifyAsking);
   useEffect(() => watchDesktopNotify(), []);
   const held = useRef(new Map<string, AttentionItem>());
   const gone = useRef(new Set<string>());
