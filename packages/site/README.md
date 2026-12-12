@@ -24,26 +24,39 @@ does not reach its end; `--only mail,send`, `--lang ru` and `--speed 4` narrow t
 
 ## Where things are
 
-- `src/sections/`: the page. `Stage.tsx` holds the first screen and the story with the one live window
+- `src/sections/`: the page. Its parts, top to bottom, are `HOME_PARTS` in `src/pages.ts` (the ids links like
+  `#install` lead to): the first screen, the flow explorer, who it is for, the hub's mechanisms, the computers,
+  security, the ways of working, the chores, integrations, the iPhone, the FAQ, install. The grey band goes under every
+  other one; `src/home.test.ts` and `npm run check:site` keep the page to that list.
+  `Stage.tsx` holds the first screen and the story with the one live window
   (`src/demo/DemoWindow.tsx`), which loads `demo/demo.html?lang=…&chapter=…&autoplay=1` and talks to it by
   `postMessage` (`src/demo/protocol.ts`, a copy of `packages/web/src/demo/protocol.ts`; a test keeps the chapter lists
-  equal). The page shows the chapters in its own order, the project work first (`src/demo/order.ts`). `Features.tsx`
-  is "What the hub holds for you", `Work.tsx` the computers, one task by the clock, the ways of working and the
-  chores, `Sections.tsx` the rest; the pictures in them are `src/components/Diagrams.tsx`.
+  equal). The page shows the chapters in its own order, the project work first (`src/demo/order.ts`); any part of the
+  page can ask the window for a chapter (`src/demo/watch.ts`). `FlowExplorer.tsx` is the seven worked examples to pick
+  from, right under the first screen (see the flows below). `Features.tsx` is "What the hub holds for you": five
+  mechanisms in one switcher, one on screen at a time, meant to fit a laptop's screen (the check fails when the section
+  grows past 940px at 1440px wide). `Work.tsx` is the computers, the ways of working and the chores, `Sections.tsx`
+  the rest; the pictures in them are `src/components/Diagrams.tsx`.
+  Both switchers stand on `src/components/Tabs.tsx`: every panel is in the prerendered page (a reader without scripts
+  sees them one under another; with scripts `styles.css` hides the ones not chosen), and the tabs work from the
+  keyboard.
 - `src/sections/ServerGuide.tsx`: the server guide at `/<lang>/server/` (`src/pages.ts` lists the pages; `prerender.mjs`
   writes each one per language and marks it on `<html data-page>`). The README's server section says the
   same in each language: change them together.
-- `src/flows.ts` and `src/sections/Flows.tsx`: the worked examples, as cards on the landing page (after the task by the
-  clock) and as the page `/<lang>/flows/`, one part per flow. `flows.ts` holds what does not translate: the clock, who
-  acts, the commands shown as chips, the numbers, and the docs sections each flow points at (page and anchor in English
-  and Russian); the words are `flows.*` in the catalogs. A flow says only what the product does: when a mechanism
+- `src/flows.ts`, `src/sections/Flows.tsx` and `src/sections/FlowExplorer.tsx`: the worked examples, as the page
+  `/<lang>/flows/`, one part per flow, and in short on the landing page (the explorer: pick a flow, see its numbers and
+  how its clock starts, play it, or open its part of the flows page). `flows.ts` holds what does not translate: the
+  clock, who acts, the commands shown as chips, the numbers, and the docs sections each flow points at (page and anchor
+  in English and Russian); the words are `flows.*` in the catalogs. A flow's line in the explorer
+  (`flows.<id>.gain`) takes its numbers from the flow's ledger as `{a}`, `{b}`, `{c}`: never type a number into it. A flow says only what the product does: when a mechanism
   changes, change its flow, and when a docs heading is renamed, its anchor here. `src/flows.test.ts` checks the anchors
   against `docs/guide`, `npm run check:site` follows every docs link of the built page.
   A flow the demo can play has a chapter of its own (`packages/web/src/demo/scenarios/`, on `flow-kit.ts`) and a
-  "Watch it play" button in its part of the page: `FLOW_CHAPTERS` in `src/demo/order.ts` names the chapter and what of
-  the flow it leaves out (`flows.play.*`). The button loads the demo only when pressed, one window on the page at a
-  time; on a phone the flow opens full screen like the landing page's chapters. Two of these chapters also stand in
-  the landing page's row, the rest play only next to their flow. The chapter types the flow's own request
+  "Watch it play" button in the explorer and in its part of the flows page: `FLOW_CHAPTERS` in `src/demo/order.ts`
+  names the chapter and what of the flow it leaves out (`flows.play.*`). On the flows page the button loads the demo
+  only when pressed, one window on the page at a time; on the landing page it plays the chapter in the first screen's
+  window. On a phone the flow opens full screen like the landing page's chapters. Two of these chapters also stand in
+  the landing page's row of chips, the rest play only when their flow asks. The chapter types the flow's own request
   (`src/demo/order.test.ts` compares them) and must play what the flow says: change them together.
 - `src/audiences.ts` and `src/sections/Audiences.tsx`: the pages for one kind of reader each (a solo engineer, an
   engineer on a team, someone who keeps the hub on a server) at `/<lang>/for/<audience>/`, their three cards on the

@@ -13,3 +13,10 @@ export const isAudience = (page: string): page is AudienceId => (AUDIENCE_IDS as
 
 /** A fixed page's address under its language, without the base: "", "server/", "flows/" or "for/solo/". */
 export const pagePath = (page: Page) => (page === "home" ? "" : isAudience(page) ? `for/${page}/` : `${page}/`);
+
+/**
+ * The landing page's parts, top to bottom, by the id each one has in the page (links like `#install` lead to them).
+ * The page (App.tsx), the top bar, home.test.ts and scripts/check.mjs keep to this list.
+ */
+export const HOME_PARTS = ["demo", "flows", "for", "features", "machines", "security", "ways", "personal", "integrations", "iphone", "faq", "install"] as const;
+export type HomePart = (typeof HOME_PARTS)[number];

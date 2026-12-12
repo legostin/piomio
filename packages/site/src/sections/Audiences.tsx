@@ -10,7 +10,7 @@ import { ArrowRight } from "../components/icons";
 import { CopyBlock } from "../components/CopyBlock";
 import { Figure } from "../components/AudienceFigures";
 import { Rich } from "../components/Rich";
-import { Heading } from "../components/Section";
+import { Heading, Section } from "../components/Section";
 import { AUDIENCES, audience, type AudienceId, type Block, type Part } from "../audiences";
 import { Chip, DocLink, Points, Timeline, amount } from "./Flows";
 
@@ -21,28 +21,26 @@ const href = (lang: string, id: AudienceId) => `${data.base}${lang}/for/${id}/`;
 export function AudiencesTeaser() {
   const { lang, t } = useI18n();
   return (
-    <section id="for" className="relative border-t border-hairline py-16 sm:py-24">
-      <div className="relative mx-auto max-w-[1320px] px-4 sm:px-6 lg:px-10">
-        <Heading eyebrow={t("for.eyebrow")} title={t("for.home.title")} lead={t("for.home.lead")} />
-        <div className="mt-10 grid gap-3 md:grid-cols-3">
-          {AUDIENCES.map((a) => (
-            <a key={a.id} href={href(lang, a.id)} className="reveal group flex flex-col rounded-2xl bg-surface p-5 edge transition-colors hover:bg-surface-2">
-              <span className="flex flex-wrap items-center gap-1.5">
-                {a.marks.map((m) => (
-                  <Chip key={m}>{m}</Chip>
-                ))}
-              </span>
-              <h3 className="mt-4 text-[16.5px] leading-tight font-semibold tracking-[-0.015em] text-balance">{t(`for.${a.id}.name`)}</h3>
-              <p className="mt-2 text-[14.5px] leading-relaxed text-fg-2 text-pretty">{t(`for.${a.id}.card`)}</p>
-              <span className="mt-auto inline-flex items-center gap-1.5 pt-5 text-[13px] font-medium text-fg-2 transition-colors group-hover:text-fg">
-                {t("for.home.open")}
-                <ArrowRight size={13} className="text-muted transition-transform group-hover:translate-x-0.5" />
-              </span>
-            </a>
-          ))}
-        </div>
+    <Section id="for">
+      <Heading eyebrow={t("for.eyebrow")} title={t("for.home.title")} lead={t("for.home.lead")} />
+      <div className="mt-10 grid gap-3 md:grid-cols-3">
+        {AUDIENCES.map((a) => (
+          <a key={a.id} href={href(lang, a.id)} className="reveal group flex flex-col rounded-2xl bg-surface p-5 edge transition-colors hover:bg-surface-2">
+            <span className="flex flex-wrap items-center gap-1.5">
+              {a.marks.map((m) => (
+                <Chip key={m}>{m}</Chip>
+              ))}
+            </span>
+            <h3 className="mt-4 text-[16.5px] leading-tight font-semibold tracking-[-0.015em] text-balance">{t(`for.${a.id}.name`)}</h3>
+            <p className="mt-2 text-[14.5px] leading-relaxed text-fg-2 text-pretty">{t(`for.${a.id}.card`)}</p>
+            <span className="mt-auto inline-flex items-center gap-1.5 pt-5 text-[13px] font-medium text-fg-2 transition-colors group-hover:text-fg">
+              {t("for.home.open")}
+              <ArrowRight size={13} className="text-muted transition-transform group-hover:translate-x-0.5" />
+            </span>
+          </a>
+        ))}
       </div>
-    </section>
+    </Section>
   );
 }
 

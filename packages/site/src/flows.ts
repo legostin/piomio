@@ -1,4 +1,4 @@
-// The worked examples (/<lang>/flows/ and their cards on the landing page): seven flows, each built from what the
+// The worked examples (/<lang>/flows/ and the explorer on the landing page): seven flows, each built from what the
 // product does and nothing else. The words are in the catalogs (`flows.*`); here is what does not translate: the
 // clock, who acts, the commands and names shown as chips, the numbers of the ledger and the docs sections that
 // describe each mechanism.
@@ -79,9 +79,10 @@ export type DocKey = keyof typeof DOCS;
 
 export interface Flow {
   id: FlowId;
-  /** Two or three marks for the card on the landing page: names that read the same in every language. */
+  /** Two or three marks for the flow on the landing page: names that read the same in every language. */
   marks: string[];
   steps: FlowStep[];
+  /** Three numbers. The landing page's line for the flow (`flows.<id>.gain`) is made of them, as {a}, {b}, {c}. */
   ledger: Array<[FlowAmount, MessageKey]>;
   stops: MessageKey[];
   gets: MessageKey[];

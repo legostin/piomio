@@ -1,13 +1,13 @@
-// The worked examples (src/flows.ts): their cards on the landing page, and the page that goes through each one
-// (/<lang>/flows/): what the person types, the steps by the clock, where the hub stops for them, what they get, the
-// arithmetic, the same work by hand, what the flow does not do, and the docs sections that describe each mechanism.
+// The worked examples (src/flows.ts) as the page that goes through each one (/<lang>/flows/): what the person types,
+// the steps by the clock, where the hub stops for them, what they get, the arithmetic, the same work by hand, what the
+// flow does not do, and the docs sections that describe each mechanism. The landing page shows the same flows in short
+// (FlowExplorer.tsx) with the pieces exported here.
 
 import { useEffect, useRef, useState } from "react";
 import { data } from "../data";
 import { useI18n, type MessageKey, type T } from "../i18n";
 import { ArrowRight, Check, Close, OwlMark, Play } from "../components/icons";
 import { Rich } from "../components/Rich";
-import { Heading } from "../components/Section";
 import { DemoWindow } from "../demo/DemoWindow";
 import { Story } from "../demo/Story";
 import { FLOW_CHAPTERS, FLOW_STORIES } from "../demo/order";
@@ -27,47 +27,7 @@ export function amount(t: T, a: FlowAmount): string {
 
 export const Chip = ({ children }: { children: string }) => <span className="rounded-md bg-surface-2 px-2 py-1 font-mono text-[11.5px] text-fg-2">{children}</span>;
 
-/** On the landing page: one card per flow and a last one for the page with all of them. */
-export function FlowsTeaser() {
-  const { lang, t } = useI18n();
-  const page = `${data.base}${lang}/flows/`;
-  return (
-    <section id="flows" className="relative border-t border-hairline py-16 sm:py-24">
-      <div className="relative mx-auto max-w-[1320px] px-4 sm:px-6 lg:px-10">
-        <Heading eyebrow={t("flows.home.eyebrow")} title={t("flows.home.title")} lead={t("flows.home.lead")} />
-        <div className="mt-10 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          {FLOWS.map((f, i) => (
-            <a key={f.id} href={`${page}#${f.id}`} className="reveal group flex flex-col rounded-2xl bg-surface p-5 edge transition-colors hover:bg-surface-2">
-              <span className="flex flex-wrap items-center gap-1.5">
-                <span className="mr-1 font-mono text-[12.5px] text-muted tabular-nums">{num(i)}</span>
-                {f.marks.map((m) => (
-                  <Chip key={m}>{m}</Chip>
-                ))}
-              </span>
-              <h3 className="mt-4 text-[16.5px] leading-tight font-semibold tracking-[-0.015em] text-balance">{t(`flows.${f.id}.title`)}</h3>
-              <p className="mt-2 text-[14.5px] leading-relaxed text-fg-2">{t(`flows.${f.id}.card`)}</p>
-              <span className="mt-auto inline-flex items-center gap-1.5 pt-5 text-[13px] font-medium text-fg-2 transition-colors group-hover:text-fg">
-                {t("flows.home.open")}
-                <ArrowRight size={13} className="text-muted transition-transform group-hover:translate-x-0.5" />
-              </span>
-            </a>
-          ))}
-          <a href={page} className="reveal group flex flex-col rounded-2xl bg-fg p-5 text-bg transition-opacity hover:opacity-90">
-            <OwlMark size={24} inverse />
-            <h3 className="mt-4 text-[16.5px] leading-tight font-semibold tracking-[-0.015em] text-balance">{t("flows.home.all")}</h3>
-            <p className="mt-2 text-[14.5px] leading-relaxed opacity-75">{t("flows.home.allText")}</p>
-            <span className="mt-auto inline-flex items-center gap-1.5 pt-5 text-[13px] font-medium">
-              {t("flows.home.open")}
-              <ArrowRight size={13} className="transition-transform group-hover:translate-x-0.5" />
-            </span>
-          </a>
-        </div>
-      </div>
-    </section>
-  );
-}
-
-/** The steps by the clock, in the look of the landing page's task: the person's rows stand out, the rest is the hub's. */
+/** The steps by the clock: the person's rows stand out, the rest is the hub's. */
 export function Timeline({ steps }: { steps: FlowStep[] }) {
   const { t } = useI18n();
   // A flow that runs over days has a day before the time, so its first column is wider.

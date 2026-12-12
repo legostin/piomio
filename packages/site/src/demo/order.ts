@@ -1,7 +1,8 @@
 // The order the page shows the demo's chapters in. The demo itself tells one day from morning to night (protocol.ts
 // lists the chapters that way); the page leads with the work an engineer hands off and keeps the day's chores after
-// it. The chapters that play a worked example (the flows page) come after the day in the demo's list: two of them
-// stand among the work here, the others play only next to their flow, so the row of chips stays short.
+// it. The chapters that play a worked example (the landing page's explorer, the flows page) come after the day in the
+// demo's list: two of them stand among the work here, the others play only when their flow asks, so the row of chips
+// stays short.
 // order.test.ts checks that every chapter has one place.
 
 import type { FlowId } from "../flows";
