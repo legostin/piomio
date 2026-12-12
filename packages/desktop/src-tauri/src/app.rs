@@ -319,6 +319,10 @@ pub fn start(app: &AppHandle, mode: Mode) {
 fn on_status(app: &AppHandle, status: Status) {
   let Some(st) = app.try_state::<AppState>() else { return };
   *st.status.lock().unwrap() = status.clone();
+  // A hub that is not running shows no banners: the page in the window hands over what waits until it says it does.
+  if status != Status::Running {
+    crate::notify::hub_feeds(app, false);
+  }
   match &status {
     Status::Failed => *st.error.lock().unwrap() = Some(UiError { key: "app.error.failed", port: None }),
     Status::PortBusy(port) => *st.error.lock().unwrap() = Some(UiError { key: "app.error.portBusy", port: Some(*port) }),
@@ -576,6 +580,7 @@ pub fn on_window_link(app: &AppHandle, from: &str, url: &Url) {
     Some(WindowAction::Window(path)) => open_window(&app, &from, &path),
     Some(WindowAction::Reauth) => reauth(&app, &from),
     Some(WindowAction::Notifications(what)) => crate::notify::on_page(&app, &from, what),
+    Some(WindowAction::Banners { key, data }) => crate::notify::on_page_banners(&app, &from, &key, &data),
     None => {
       on_link(&app, &url);
     }

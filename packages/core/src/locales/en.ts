@@ -471,6 +471,7 @@ export default {
   "push.relayDown": "The push relay did not answer. Pushes will be turned on the next time the app opens.",
   "push.file": "Sent a file",
   "push.notFound": "This notification is no longer on the hub",
+  "desktop.answer.gone": "This no longer waits for an answer.",
   "device.badSignature": "The Face ID confirmation did not check out. Try again.",
   "device.networkOff": "Phones cannot reach the hub: its port for phones is closed (PIOMIO_DEVICES=0) and access from anywhere is off.",
   "device.noAddress": "This computer has no network address a phone could use. Connect it to Wi-Fi or Tailscale.",

@@ -86,7 +86,7 @@ import { createCoreCall } from "./core-call.ts";
 import { CoreTriggers } from "./signals/core-host.ts";
 import { proxiedGet } from "./signals/net.ts";
 import { SignalSources } from "./signals/sources.ts";
-import { configureHubLocale, coreCatalog, hubLocale, localizePluginValue, LocalizedError, t } from "./i18n.ts";
+import { configureHubLocale, coreCatalog, errorText, hubLocale, localizePluginValue, LocalizedError, t } from "./i18n.ts";
 import { MAX_FOLDERS, sameFolder } from "./agent-folders.ts";
 import { registerHubTools, slug } from "./tools/hub-tools.ts";
 import { SecretIntake } from "./secrets.ts";
@@ -112,7 +112,7 @@ import { RealtimeSockets } from "./server/realtime.ts";
 import { DevicePushes, PushRelay, desktopBadgeLine, desktopClearLine, desktopNotifyLine, messageNote, pushNote, watchAgentMessages } from "./push.ts";
 import { askOf, Attention, attentionNote, openChoices, Presence, QUESTION_WAIT_MS } from "./attention.ts";
 import { AttentionLog } from "./attention-log.ts";
-import type { DesktopAnswer } from "./desktop-login.ts";
+import { desktopFeedLine, desktopUnansweredLine, type DesktopAnswer } from "./desktop-login.ts";
 import { pageReader } from "./signals/extract.ts";
 import { scriptSandbox } from "./signals/sandbox.ts";
 import { skillSandbox } from "./skill-scripts.ts";
@@ -1818,20 +1818,37 @@ export class Hub {
 
   /**
    * The person answered from a banner on this computer (the desktop app, over the hub's stdin): yes or no to an
-   * approval, a quick reply, or typed words. The same as the same answer in the chat.
+   * approval, a quick reply, or typed words. The same as the same answer in the chat. An answer that was not taken
+   * (the item is gone or answered already, the hub refused it, it failed) is told to the app, which brings its window
+   * forward on the item and says why (desktop-login.ts desktopUnansweredLine); its words come back from here too.
    */
-  async desktopAnswer(a: DesktopAnswer): Promise<void> {
+  async desktopAnswer(a: DesktopAnswer): Promise<string | undefined> {
+    const failed = await this.takeDesktopAnswer(a);
+    if (failed === undefined) return undefined;
+    console.log(`[piomio] a banner's answer was not taken: ${failed}`);
+    if (this.config.desktopNotify) process.stdout.write(desktopUnansweredLine(a.id, failed));
+    return failed;
+  }
+
+  /** Undefined once the answer is taken, else why it was not, in the hub's language. */
+  private async takeDesktopAnswer(a: DesktopAnswer): Promise<string | undefined> {
     try {
       if (a.ask.kind === "approval") {
-        if (a.action !== "approve" && a.action !== "deny") return;
+        if (a.action !== "approve" && a.action !== "deny") return t("desktop.answer.gone");
         this.approvals.resolve(a.ask.approval, a.action, { via: "web" });
-      } else if (a.action === "choose" && a.ask.kind === "choices" && a.index !== undefined) {
-        await this.runner.choose(a.ask.message, a.index, "web");
-      } else if (a.action === "reply" && a.text?.trim()) {
-        await this.runner.userMessage(a.ask.conversation, a.text.trim().slice(0, 8000), { channel: "web" });
+        return undefined;
       }
+      if (a.action === "choose" && a.ask.kind === "choices" && a.index !== undefined) {
+        // No message: the buttons were tapped elsewhere, or the message is gone.
+        return (await this.runner.choose(a.ask.message, a.index, "web")) ? undefined : t("desktop.answer.gone");
+      }
+      if (a.action === "reply" && a.text?.trim()) {
+        await this.runner.userMessage(a.ask.conversation, a.text.trim().slice(0, 8000), { channel: "web" });
+        return undefined;
+      }
+      return t("desktop.answer.gone");
     } catch (e) {
-      console.log(`[piomio] a banner's answer was not taken: ${(e as Error)?.message ?? e}`);
+      return errorText(e, hubLocale()) || t("desktop.answer.gone");
     }
   }
 
@@ -1853,7 +1870,11 @@ export class Hub {
     this.habits.started();
     this.runner.start();
     this.attention.start();
-    if (cfg.desktopNotify) process.stdout.write(desktopBadgeLine(this.attention.count()));
+    // The app this hub runs in shows its banners and its count from now on (and no longer the page's own: notify.rs).
+    if (cfg.desktopNotify) {
+      process.stdout.write(desktopFeedLine(true));
+      process.stdout.write(desktopBadgeLine(this.attention.count()));
+    }
     this.feeds.start();
     this.goals.start();
     this.streams.start();
@@ -1902,6 +1923,8 @@ export class Hub {
   async standby(o: { stale?: boolean } = {}): Promise<void> {
     if (!this.leading) return;
     this.leading = false;
+    // The leader's banners are not this hub's to show: the app takes them from the page in its window.
+    if (this.config.desktopNotify) process.stdout.write(desktopFeedLine(false));
     this.notifier.stop();
     this.feeds.stop();
     this.goals.stop();

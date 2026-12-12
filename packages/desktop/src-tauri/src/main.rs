@@ -44,8 +44,8 @@ fn main() {
     // Pio's native confirmation and its shortcuts (Esc while it drives, push-to-talk); no page gets their commands.
     .plugin(tauri_plugin_dialog::init())
     .plugin(tauri_plugin_global_shortcut::Builder::new().with_handler(pio::control::on_shortcut).build());
-  // The hub's notifications on Windows and Linux (notify.rs); macOS has its own.
-  #[cfg(not(target_os = "macos"))]
+  // The hub's notifications on Linux (notify.rs); macOS and Windows show the system's own.
+  #[cfg(not(any(target_os = "macos", windows)))]
   let builder = builder.plugin(tauri_plugin_notification::init());
   // The menu bar (menu.rs): macOS has one whatever window is in front; the windows elsewhere have none.
   #[cfg(target_os = "macos")]

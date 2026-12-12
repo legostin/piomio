@@ -22,6 +22,7 @@ import { ConnectionBadge, VaultBadge, WaitingBadge } from "./StatusBadges";
 import { AttentionDock } from "./AttentionDock";
 import { useWaiting } from "../state/attention";
 import { watchAttention } from "../state/attention-notify";
+import { watchBanners } from "../state/banners";
 import { CommandPalette, openPalette, paletteOpen } from "./CommandPalette";
 import { MOD, useShortcuts } from "./shortcuts";
 import { Icon } from "./icon";
@@ -287,6 +288,8 @@ export function Layout({ children, beside }: { children: ReactNode; /** The seco
   const [drawer, setDrawer] = useState(false);
   // A plain browser tab in the background says what started waiting with a system notification, if the person allowed it.
   useEffect(() => watchAttention(navigate), [navigate]);
+  // The desktop app's hub window hands the app what waits where no hub of the app's shows it, and answers its banners.
+  useEffect(() => watchBanners(navigate), [navigate]);
   const [pane, setPane] = useState<boolean>(() => {
     try {
       return localStorage.getItem("ob.pane") === "1";

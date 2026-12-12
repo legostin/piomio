@@ -1,7 +1,7 @@
 // One-time sign-in tickets of the desktop app and the commands it sends over the hub's stdin.
 import { describe, expect, it, vi } from "vitest";
 import { PassThrough } from "node:stream";
-import { DesktopTickets, parseDesktopAnswer, readDesktopCommands, type DesktopAnswer } from "../src/desktop-login.ts";
+import { DesktopTickets, desktopFeedLine, desktopUnansweredLine, parseDesktopAnswer, readDesktopCommands, type DesktopAnswer } from "../src/desktop-login.ts";
 
 const ticket = "a".repeat(43);
 
@@ -92,5 +92,17 @@ describe("desktop sign-in tickets", () => {
       expect(read(bad), JSON.stringify(bad)).toBeUndefined();
     }
     expect(parseDesktopAnswer("")).toBeUndefined();
+  });
+
+  it("writes the app a line for an answer that was not taken and for who shows the banners", () => {
+    // One line each, whatever the words: the app reads the hub's stdout line by line.
+    const line = desktopUnansweredLine("approval:apr_1", "This approval has already been handled (denied)\nsee the chat\u2028now");
+    expect(line.startsWith("\u001epiomio-unanswered ")).toBe(true);
+    expect(line.endsWith("\n")).toBe(true);
+    expect(line.slice(0, -1)).not.toMatch(/[\n\r\u2028\u2029]/);
+    expect(JSON.parse(line.slice("\u001epiomio-unanswered ".length))).toEqual({ id: "approval:apr_1", message: "This approval has already been handled (denied)\nsee the chat\u2028now" });
+    expect(JSON.parse(desktopUnansweredLine("n", "x".repeat(900)).slice("\u001epiomio-unanswered ".length)).message).toHaveLength(500);
+    expect(desktopFeedLine(true)).toBe('\u001epiomio-feed {"on":true}\n');
+    expect(desktopFeedLine(false)).toBe('\u001epiomio-feed {"on":false}\n');
   });
 });
