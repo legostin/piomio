@@ -10,6 +10,7 @@ import { useStore } from "../lib/store";
 import { api, errorText } from "../lib/api";
 import { ACTIVE_STATUSES, formatDateTime, formatTime, relativeTime, taskStatus } from "../lib/format";
 import { TRIGGERS_API } from "../lib/triggers";
+import { splitEarlier } from "../lib/task-list";
 import { agents, ensureAgents, refreshTasks, session, tasks } from "../state/app";
 import { askInChat, useAsk } from "../state/ask";
 import { toast } from "../state/toast";
@@ -111,6 +112,11 @@ export function TasksPage() {
       .filter((task) => !query || task.title.toLowerCase().includes(query) || task.goal.toLowerCase().includes(query))
       .sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1));
   }, [ofKind, filter, q]);
+  // Finished long ago: behind "Earlier" until asked for. Searching looks through everything.
+  const [earlierOpen, setEarlierOpen] = useState(false);
+  const cut = useMemo(() => splitEarlier(shown, ACTIVE_STATUSES), [shown]);
+  const rows = earlierOpen || q.trim() ? shown : cut.recent;
+  const earlier = shown.length - rows.length;
   const setUp = kind === "schedules" ? (triggers ?? []) : [];
   const empty = KIND_EMPTY[kind];
 
@@ -189,16 +195,16 @@ export function TasksPage() {
           </div>
         </section>
       )}
-      {list && shown.length === 0 && (setUp.length === 0 || ofKind.length > 0) && (
+      {list && rows.length === 0 && earlier === 0 && (setUp.length === 0 || ofKind.length > 0) && (
         <EmptyState
           icon={empty.icon}
           title={ofKind.length ? t("tasks.emptyFiltered") : t(empty.title)}
           hint={ofKind.length ? undefined : t(empty.hint)}
         />
       )}
-      {shown.length > 0 && (
+      {rows.length > 0 && (
         <div className="overflow-hidden rounded-2xl border border-hairline bg-surface shadow-card">
-          {shown.map((task, i) => {
+          {rows.map((task, i) => {
             const st = taskStatus(task.status, task.question);
             const by = CREATED_BY[task.createdBy] ?? CREATED_BY.user;
             const agent = agentList?.find((a) => a.id === task.agentId);
@@ -240,6 +246,11 @@ export function TasksPage() {
             );
           })}
         </div>
+      )}
+      {earlier > 0 && (
+        <button type="button" onClick={() => setEarlierOpen(true)} className="press mt-3 flex w-full items-center justify-center gap-1.5 rounded-xl px-4 py-2.5 text-[13px] font-medium text-muted hover:bg-surface-2 hover:text-fg">
+          {t("tasks.earlier", { n: earlier })}
+        </button>
       )}
 
       <CreateTaskModal open={creating} onClose={closeCreate} />

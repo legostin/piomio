@@ -1042,6 +1042,7 @@ export default {
   "tasks.searchLabel": "Search tasks",
   "tasks.empty": "No tasks yet",
   "tasks.emptyHint": "Create a task and an agent will pick it up on its own, then tell you when it's done.",
+  "tasks.earlier": "{n, plural, one {# earlier task, finished over a month ago} other {# earlier tasks, finished over a month ago}}",
   "tasks.emptyFiltered": "Nothing matches the filter",
   "tasks.background": "background",
   "tasks.by.user": "you",

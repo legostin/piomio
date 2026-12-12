@@ -94,7 +94,7 @@ To stop a task, say "stop that", or press **Cancel** on the task's page. **Stop*
 - **Channels**: every run of a channel's editor (see [Channels](channels.md));
 - **Schedules**: runs started by schedules and watched pages, and above them, under **Set up**, the schedules themselves. Tapping one opens the agent's chat to talk it over.
 
-Filter with **All**, **Active**, **Waiting**, **Done** and **Failed**, or search by title and goal. Each row shows the agent, who started it (**you**, **agent** or **trigger**), **background** for background tasks, and the status.
+Filter with **All**, **Active**, **Waiting**, **Done** and **Failed**, or search by title and goal. Each row shows the agent, who started it (**you**, **agent** or **trigger**), **background** for background tasks, and the status. Tasks that finished more than a month ago step behind a row at the end of the list (**12 earlier tasks, finished over a month ago**): tap it to see them, or search, which looks through all of them. A task that is still open stays in the list whatever its age.
 
 **New task** opens your default agent's chat with "I have a task for you": say what you need there, and the agent takes it or hands it to a teammate. **Fill in a form** next to it is the second way to the same thing: **What needs doing**, an optional **Title**, the **Agent**, and **Background task** (runs without you, within the agent's initiative). Ctrl+Enter or Cmd+Enter creates it.
 
