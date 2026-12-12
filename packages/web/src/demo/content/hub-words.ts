@@ -1,6 +1,7 @@
 // The hub's own words the demo hub writes into a task (the notes in its chat, the question it waits with, the lines on
 // its steps): copied from core's catalogs (packages/core/src/locales/{en,ru}.ts), which is server code the demo's
-// bundle cannot take whole. words.test.ts holds every line to core's, so the demo says what a real hub says.
+// bundle cannot take whole. hub-words.test.ts holds every line to core's, so the demo says what a real hub says. It
+// stands with the demo's other per-locale texts (the web UI keeps Russian out of every other folder).
 
 import { format, type Locale } from "@piomio/shared/i18n";
 

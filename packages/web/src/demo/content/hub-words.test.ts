@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import en from "../../../../core/src/locales/en.ts";
 import ru from "../../../../core/src/locales/ru.ts";
-import { HUB_WORDS, hubWords } from "./words";
+import { HUB_WORDS, hubWords } from "./hub-words";
 
 describe("the demo hub’s words", () => {
   it("are core’s own, in both languages", () => {

@@ -12,7 +12,7 @@ import { openDecisions, type JobRun, type ShipStep, type WorkflowNode, type Work
 import { iso, message, newId } from "../world";
 import type { ShipPlan } from "../projects";
 import type { DemoHub } from "./hub";
-import { hubWords, type HubWord } from "./words";
+import { hubWords, type HubWord } from "../content/hub-words";
 
 /** How long the hub's own steps take here (ms): the checks before delivery, then each step of the delivery. */
 const PROVE_MS = 1600;
