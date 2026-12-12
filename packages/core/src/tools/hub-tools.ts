@@ -1526,7 +1526,7 @@ export function registerHubTools(hub: Hub): void {
       effect: "local-write",
       description:
         "Make one hub replica the primary: it leads whenever it is up, and phones try its address right after the leader's. The others take over only while it is " +
-        "away (gone for about eight seconds) and give the lead back once it is back and caught up; one that sleeps and wakes (a laptop) no longer takes the lead " +
+        "away (gone for half an hour: while it naps or restarts, main-only work waits for it) and give the lead back once it is back and caught up; one that sleeps and wakes (a laptop) no longer takes the lead " +
         "from a primary that stays up (a server). Use it when the person wants the hub based on one machine, e.g. \"keep the hub on the VPS\". The lead moves within " +
         "a minute or two, once the running turns are done. See cluster_status for the replicas.",
       inputSchema: obj({ replica: { type: "string", description: "Replica id or name (cluster_status)" } }, ["replica"]),
