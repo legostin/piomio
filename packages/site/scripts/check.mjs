@@ -1,5 +1,5 @@
 // The website's checks, on the built site (npm run build:site first): the landing page, the server guide, the worked
-// examples and every docs page open without errors in every site language, and every chapter of the demo plays to its end in English and
+// examples, the pages for one kind of reader each and every docs page open without errors in every site language, and every chapter of the demo plays to its end in English and
 // Russian (the app UI the demo shows), fast, without the demo hub meeting a request it does not know. Pass --lang to
 // limit both. Simplified Chinese pages are checked; their embedded demo is still the English app.
 //
@@ -176,6 +176,67 @@ for (const lang of pageLangs) {
   }
   await page.close();
   console.log(`page ${path} checked (${seen.docs.length} docs links)`);
+}
+
+// 3b. The pages for one kind of reader each (/<lang>/for/<audience>/): prerendered, hydrated without a mismatch, every
+// block there and in the page's own list, the language switch on the same page, nothing wider than a phone's screen,
+// every docs link leading to a heading that page really has and every flow link to a flow of the flows page; the
+// landing page and every footer lead to all of them.
+const pagesSrc = readFileSync(resolve(import.meta.dirname, "../src/pages.ts"), "utf8");
+const audienceIds = [...(/AUDIENCE_IDS[^=]*=\s*\[([^\]]*)\]/.exec(pagesSrc)?.[1] ?? "").matchAll(/"([a-z-]+)"/g)].map((m) => m[1]);
+if (!audienceIds.length) failures.push("src/pages.ts: AUDIENCE_IDS not found");
+for (const lang of pageLangs) {
+  const flowsHtml = await (await context.request.get(`${origin}${base}${lang}/flows/`)).text();
+  const homeHtml = await (await context.request.get(`${origin}${base}${lang}/`)).text();
+  for (const id of audienceIds) {
+    const page = await context.newPage();
+    const path = `/${lang}/for/${id}/`;
+    const problems = watch(page, path);
+    const res = await page.goto(`${origin}${base}${lang}/for/${id}/`, { waitUntil: "networkidle" });
+    if (!res?.ok()) failures.push(`${path}: HTTP ${res?.status()}`);
+    const seen = await page.evaluate(() => ({
+      page: document.documentElement.dataset.page,
+      title: document.querySelector("article h1")?.textContent ?? "",
+      blocks: [...document.querySelectorAll("section[data-block]")].map((s) => s.id),
+      index: [...document.querySelectorAll("article > header nav a")].map((a) => a.getAttribute("href")),
+      other: [...document.querySelectorAll("header a[hreflang]")].map((a) => a.getAttribute("href")),
+      docs: [...new Set([...document.querySelectorAll("section[data-block] a[href*='/docs/']")].map((a) => a.href))],
+      flows: [...new Set([...document.querySelectorAll("a[data-flow-link]")].map((a) => a.href))],
+      others: [...document.querySelectorAll("a[data-audience-link]")].map((a) => a.getAttribute("href")),
+      footer: [...document.querySelectorAll("body footer a[href*='/for/']")].map((a) => a.getAttribute("href")),
+    }));
+    if (seen.page !== id || !seen.title || seen.blocks.length < 4) failures.push(`${path}: ${JSON.stringify({ page: seen.page, title: seen.title, blocks: seen.blocks })}`);
+    if (seen.index.join() !== seen.blocks.map((b) => `#${b}`).join()) failures.push(`${path}: the list of blocks links to ${seen.index.join(", ")}`);
+    if (!seen.other.length || !seen.other.every((h) => h?.endsWith(`/for/${id}/`))) failures.push(`${path}: language links ${seen.other.join(", ")}`);
+    if (seen.docs.length < seen.blocks.length) failures.push(`${path}: ${seen.docs.length} links into the docs for ${seen.blocks.length} blocks`);
+    if (!seen.flows.length) failures.push(`${path}: no links to the flows`);
+    if (seen.others.length !== audienceIds.length - 1) failures.push(`${path}: links to the other pages: ${seen.others.join(", ")}`);
+    for (const other of audienceIds) if (!seen.footer.some((h) => h?.endsWith(`/${lang}/for/${other}/`))) failures.push(`${path}: the footer has no link to /for/${other}/`);
+    failures.push(...problems());
+    page.removeAllListeners();
+    await page.setViewportSize({ width: 375, height: 800 });
+    const wide = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    if (wide > 0) failures.push(`${path}: ${wide}px wider than a 375px screen`);
+    await page.setViewportSize({ width: 1280, height: 860 });
+    for (const href of seen.flows) {
+      const flow = decodeURIComponent(new URL(href).hash.slice(1));
+      if (!flow || !flowsHtml.includes(` id="${flow}"`)) failures.push(`${path}: ${href} is not a flow of the flows page`);
+    }
+    // Each docs page once, with all the headings the blocks point at on it.
+    const byPage = new Map();
+    for (const href of seen.docs) {
+      const u = new URL(href);
+      byPage.set(u.pathname, [...(byPage.get(u.pathname) ?? []), decodeURIComponent(u.hash.slice(1))]);
+    }
+    for (const [pathname, ids] of byPage) {
+      const html = await context.request.get(`${origin}${pathname}`);
+      const text = html.ok() ? await html.text() : "";
+      for (const anchor of ids) if (!anchor || !text.includes(` id="${anchor}"`)) failures.push(`${path}: ${pathname}#${anchor} is not a heading of that page`);
+    }
+    if (!homeHtml.includes(`href="${base}${lang}/for/${id}/"`)) failures.push(`/${lang}/: no link to ${path}`);
+    await page.close();
+    console.log(`page ${path} checked (${seen.blocks.length} blocks, ${seen.docs.length} docs links, ${seen.flows.length} flow links)`);
+  }
 }
 
 // 4. The docs: every page of the newest line, prerendered and hydrated without a mismatch, its language links and its

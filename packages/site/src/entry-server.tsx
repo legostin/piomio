@@ -1,15 +1,16 @@
 // Prerendering (scripts/prerender.mjs): a page's markup and its <head> for one language (on the landing page with
-// structured data for search engines: the app and the FAQ; on the worked examples, their list), a docs page's, and
-// llms.txt for agents that read the site.
+// structured data for search engines: the app and the FAQ; on the worked examples, their list; on a page for one kind
+// of reader, its blocks), a docs page's, and llms.txt for agents that read the site.
 
 import { renderToString } from "react-dom/server";
 import { siteConfig, type Lang } from "../site.config";
 import { App } from "./App";
 import { data } from "./data";
-import { translator } from "./i18n";
+import { translator, type MessageKey } from "./i18n";
+import { audience } from "./audiences";
 import { FAQ } from "./sections/Sections";
 import { FLOWS } from "./flows";
-import { PAGES, pagePath, type Page } from "./pages";
+import { AUDIENCE_IDS, PAGES, isAudience, pagePath, type AudienceId, type Page } from "./pages";
 import { parseDoc } from "./docs/markdown";
 import { docHref, type DocPageData } from "./docs/page";
 
@@ -55,8 +56,8 @@ export function render(lang: Lang, which: Page = "home"): { html: string; head: 
   const home = which === "home";
   const head = headTags({
     lang,
-    title: t(home ? "meta.title" : `${which as "server" | "flows"}.meta.title`),
-    description: t(home ? "meta.description" : `${which as "server" | "flows"}.meta.description`),
+    title: t(home ? "meta.title" : isAudience(which) ? `for.${which}.meta.title` : `${which as "server" | "flows"}.meta.title`),
+    description: t(home ? "meta.description" : isAudience(which) ? `for.${which}.meta.description` : `${which as "server" | "flows"}.meta.description`),
     url: page,
     canonical: page(lang),
     article: !home,
@@ -95,6 +96,17 @@ export function render(lang: Lang, which: Page = "home"): { html: string; head: 
         itemListElement: FLOWS.map((f, i) => ({ "@type": "ListItem", position: i + 1, name: t(`flows.${f.id}.title`), url: `${page(lang)}#${f.id}` })),
       }),
     );
+  if (isAudience(which))
+    head.push(
+      ld({
+        "@context": "https://schema.org",
+        "@type": "ItemList",
+        name: t(`for.${which}.title`),
+        description: t(`for.${which}.meta.description`),
+        inLanguage: lang,
+        itemListElement: audience(which).blocks.map((b, i) => ({ "@type": "ListItem", position: i + 1, name: t(`for.${which}.${b.id}.title` as MessageKey), url: `${page(lang)}#${b.id}` })),
+      }),
+    );
   return { html: renderToString(<App lang={lang} page={which} />), head: head.join("\n    ") };
 }
 
@@ -119,6 +131,13 @@ export function renderDoc(doc: DocPageData): { html: string; head: string } {
   return { html: renderToString(<App lang={doc.lang} page="docs" doc={doc} />), head: head.join("\n    ") };
 }
 
+/** The pages for one kind of reader each, for llms.txt: the link's words and what the page holds (English, like everything written for models). */
+const LLMS_AUDIENCES: Record<AudienceId, [string, string]> = {
+  solo: ["For a solo engineer", "what the hub does for one engineer with several repositories (tasks side by side on their own branches and worktrees through one workflow, the limits on what runs at once, where a task stops for the person, what it costs on their own plans) and what it does not do"],
+  team: ["For an engineer on a team", "a hub belongs to one person (one password, no accounts, roles or shared workspace): what that person's hub does inside a team's process (pull requests on GitHub, GitLab or Bitbucket from their own account, a review on another brain before colleagues look, CI checks and trackers as signals), what colleagues see, and what is missing"],
+  "self-hosted": ["On your own server", "why and how to keep the hub on a Linux server (the three ways to use a server, replicas and who leads, what runs where, the link from anywhere and the ports, updates and backups) and what the server needs from its owner"],
+};
+
 /**
  * llms.txt: what Piomio is and where to read more, for agents (English, like everything written for models), with the
  * docs' pages as Markdown.
@@ -140,7 +159,7 @@ The same agents do personal chores (mail, a morning brief, browser tasks taught 
 
 ${docs.map((d) => `- [${d.title}](${data.origin}${data.base}en/docs/${d.slug}.md): ${d.description}`).join("\n")}
 
-The same pages as web pages: ${data.origin}${data.base}en/docs/ ([Russian](${data.origin}${data.base}ru/docs/)). Simplified Chinese ([简体中文](${data.origin}${data.base}zh/)) has the landing page, the server guide and the flows translated; ${data.origin}${data.base}zh/docs/ serves these English pages until the guide is translated.
+The same pages as web pages: ${data.origin}${data.base}en/docs/ ([Russian](${data.origin}${data.base}ru/docs/)). Simplified Chinese ([简体中文](${data.origin}${data.base}zh/)) has the landing page, the server guide, the flows and the pages for each kind of reader translated; ${data.origin}${data.base}zh/docs/ serves these English pages until the guide is translated.
 
 ## More
 
@@ -148,6 +167,7 @@ The same pages as web pages: ${data.origin}${data.base}en/docs/ ([Russian](${dat
 - [Releases](${repo}/releases): installers for macOS and Windows
 - [Website](${data.origin}${data.base}en/): live demo, features, FAQ ([Russian](${data.origin}${data.base}ru/), [简体中文](${data.origin}${data.base}zh/))
 - [Flows](${data.origin}${data.base}en/flows/): seven worked examples of handing off complex work, step by step (a change across two repositories, six tasks left overnight, a webhook whose script decides before any model runs, a coder and a reviewer on two brains, a stage on another computer, a chore shown once and run by its script, an answer from the phone): what the person types, what the hub does by itself, where it stops for them ([Russian](${data.origin}${data.base}ru/flows/), [简体中文](${data.origin}${data.base}zh/flows/))
+${AUDIENCE_IDS.map((id) => `- [${LLMS_AUDIENCES[id][0]}](${data.origin}${data.base}en/for/${id}/): ${LLMS_AUDIENCES[id][1]} ([Russian](${data.origin}${data.base}ru/for/${id}/), [简体中文](${data.origin}${data.base}zh/for/${id}/))`).join("\n")}
 - [On a server](${data.origin}${data.base}en/server/): the hub on a Linux server or the server as a computer of an existing hub, signing in to a CLI there, opening the chat ([Russian](${data.origin}${data.base}ru/server/), [简体中文](${data.origin}${data.base}zh/server/))
 - [Setup for agents](${siteConfig.setupGuide}): step-by-step instructions for a coding agent asked to install and set up Piomio on the machine it runs on (macOS, Windows, a Linux server)
 

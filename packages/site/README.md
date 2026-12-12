@@ -3,8 +3,9 @@
 The landing page per language (`/en/`, `/ru/`, `/zh/`) with the live demo: the real web UI (`packages/web`, demo entry
 `demo.html`, code in `packages/web/src/demo/`) running against a demo hub in the visitor's browser and playing one
 chapter of the story per section, the server guide (`/en/server/`, `/ru/server/`, `/zh/server/`), the worked examples
-(`/en/flows/`, `/ru/flows/`, `/zh/flows/`) and the docs (`/en/docs/`, `/ru/docs/`, `/zh/docs/`). Vite + React + Tailwind, prerendered with React's server renderer and hydrated.
-Simplified Chinese (`zh`, Open Graph `zh_CN`) translates the landing page, the server guide and the worked examples. The long guide under
+(`/en/flows/`, `/ru/flows/`, `/zh/flows/`), the pages for one kind of reader each (`/<lang>/for/solo/`,
+`/<lang>/for/team/`, `/<lang>/for/self-hosted/`) and the docs (`/en/docs/`, `/ru/docs/`, `/zh/docs/`). Vite + React + Tailwind, prerendered with React's server renderer and hydrated.
+Simplified Chinese (`zh`, Open Graph `zh_CN`) translates the landing page, the server guide, the worked examples and the audience pages. The long guide under
 `docs/guide/` has no `zh/` folder, so `/zh/docs/` shows the English pages with a translation notice, `article lang="en"`, and a canonical URL pointing to the English original. Only translated docs enter the sitemap and SEO language alternates. The live demo still shows the English app.
 Design: [docs/superpowers/specs/2026-10-31-website-design.md](../../docs/superpowers/specs/2026-10-31-website-design.md).
 
@@ -38,6 +39,15 @@ does not reach its end; `--only mail,send`, `--lang ru` and `--speed 4` narrow t
   and Russian); the words are `flows.*` in the catalogs. A flow says only what the product does: when a mechanism
   changes, change its flow, and when a docs heading is renamed, its anchor here. `src/flows.test.ts` checks the anchors
   against `docs/guide`, `npm run check:site` follows every docs link of the built page.
+- `src/audiences.ts` and `src/sections/Audiences.tsx`: the pages for one kind of reader each (a solo engineer, an
+  engineer on a team, someone who keeps the hub on a server) at `/<lang>/for/<audience>/`, their three cards on the
+  landing page ("Who it is for") and their links in the footer. A page is a list of blocks, each made of typed parts (what
+  the person types, a timeline, cards of points, a table, a figure from `src/components/AudienceFigures.tsx`, a command)
+  and ending with the flows that show it and the docs sections behind it; its last block says what the product does not
+  do. The words are `for.*` in the catalogs, one block of keys. Every claim there is checked against `docs/guide` or
+  the code: when a mechanism changes, change its block. A hub belongs to one person (one password, no accounts or
+  roles), and the team page says so: do not let it imply shared features. `src/audiences.test.ts` checks the anchors and
+  that no key is left unused; `npm run check:site` opens the pages and follows their docs and flow links.
 - The docs: Markdown in `docs/guide/{en,ru}/` at the repository's root (how to write it and how versions work:
   [docs/guide/README.md](../../docs/guide/README.md)), older release lines in `docs/versions/`. `scripts/docs.mjs` reads
   them; a site language with no folder is filled from English. `prerender.mjs` writes each page of each line in each

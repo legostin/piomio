@@ -1,9 +1,15 @@
 // The site's pages: the landing page (/<lang>/), the server guide (/<lang>/server/), the worked examples
-// (/<lang>/flows/) and the docs (/<lang>/docs/…, made from docs/guide by scripts/docs.mjs; PAGES lists only the fixed
-// ones).
+// (/<lang>/flows/), the pages for one kind of reader each (/<lang>/for/<audience>/, src/audiences.ts) and the docs
+// (/<lang>/docs/…, made from docs/guide by scripts/docs.mjs; PAGES lists only the fixed ones).
 
-export type Page = "home" | "server" | "flows" | "docs";
-export const PAGES: readonly Page[] = ["home", "server", "flows"];
+/** The readers a page is written for: a solo engineer, an engineer on a team, someone who runs the hub on a server. */
+export type AudienceId = "solo" | "team" | "self-hosted";
+export const AUDIENCE_IDS: readonly AudienceId[] = ["solo", "team", "self-hosted"];
 
-/** A fixed page's address under its language, without the base: "", "server/" or "flows/". */
-export const pagePath = (page: Page) => (page === "home" ? "" : `${page}/`);
+export type Page = "home" | "server" | "flows" | AudienceId | "docs";
+export const PAGES: readonly Page[] = ["home", "server", "flows", ...AUDIENCE_IDS];
+
+export const isAudience = (page: string): page is AudienceId => (AUDIENCE_IDS as readonly string[]).includes(page);
+
+/** A fixed page's address under its language, without the base: "", "server/", "flows/" or "for/solo/". */
+export const pagePath = (page: Page) => (page === "home" ? "" : isAudience(page) ? `for/${page}/` : `${page}/`);

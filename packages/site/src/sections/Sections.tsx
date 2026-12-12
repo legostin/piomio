@@ -11,6 +11,7 @@ import { ApprovalDiagram } from "../components/Diagrams";
 import { AgentFace, Apple, ArrowRight, Bell, Box, Brain, Chain, ChevronDown, FACE_COLORS, FaceId, Filter, GitHub, Globe, Lock, Mic, OwlMark, Server, Windows } from "../components/icons";
 import { Heading, Section } from "../components/Section";
 import { LOGOS } from "../logos";
+import { AUDIENCE_IDS } from "../pages";
 
 /** What an agent may do is decided outside the model: the three rules of a yes, the phishing email they stop, and the layers around them. */
 export function Security() {
@@ -364,6 +365,14 @@ export function Footer() {
           </a>
         </div>
       </div>
+      <nav aria-label={t("for.eyebrow")} className="mx-auto flex max-w-[1320px] flex-wrap gap-x-5 gap-y-2 px-4 pb-6 text-[14px] text-muted sm:px-6 lg:px-10">
+        <span className="text-fg-2">{t("for.eyebrow")}</span>
+        {AUDIENCE_IDS.map((id) => (
+          <a key={id} href={`${data.base}${lang}/for/${id}/`} className="hover:text-fg">
+            {t(`for.${id}.nav`)}
+          </a>
+        ))}
+      </nav>
       <p className="mx-auto max-w-[1320px] px-4 pb-10 text-[12.5px] text-muted sm:px-6 lg:px-10">{t("footer.disclaimer")}</p>
     </footer>
   );
