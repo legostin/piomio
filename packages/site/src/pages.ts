@@ -18,5 +18,5 @@ export const pagePath = (page: Page) => (page === "home" ? "" : isAudience(page)
  * The landing page's parts, top to bottom, by the id each one has in the page (links like `#install` lead to them).
  * The page (App.tsx), the top bar, home.test.ts and scripts/check.mjs keep to this list.
  */
-export const HOME_PARTS = ["demo", "flows", "for", "features", "machines", "security", "ways", "personal", "integrations", "iphone", "faq", "install"] as const;
+export const HOME_PARTS = ["demo", "flows", "for", "features", "machines", "security", "ways", "personal", "integrations", "iphone", "window", "faq", "install"] as const;
 export type HomePart = (typeof HOME_PARTS)[number];

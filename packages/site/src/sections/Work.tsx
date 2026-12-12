@@ -6,7 +6,7 @@ import type { ReactNode } from "react";
 import { useI18n, type MessageKey } from "../i18n";
 import { OwlMark } from "../components/icons";
 import { DemoChip, DocsLink, SeeAlso, type DocSlug } from "../components/DemoChip";
-import { BrainsDiagram, Face } from "../components/Diagrams";
+import { BrainsDiagram, Face, WindowDiagram } from "../components/Diagrams";
 import { Heading, Section } from "../components/Section";
 import type { ChapterId } from "../demo/protocol";
 import { LOGOS } from "../logos";
@@ -198,6 +198,34 @@ export function Personal() {
             </div>
           </article>
         ))}
+      </div>
+    </Section>
+  );
+}
+
+/** The app's own window: several conversations on screen, one search, answers where you are. */
+export function Window() {
+  const { t } = useI18n();
+  return (
+    <Section id="window">
+      <Heading eyebrow={t("window.eyebrow")} title={t("window.title")} lead={t("window.lead")} />
+      <div className="mt-10 grid items-start gap-8 lg:grid-cols-12 lg:gap-12">
+        <ul className="flex flex-col gap-6 lg:col-span-5">
+          {(["p1", "p2", "p3"] as const).map((p) => (
+            <li key={p} className="reveal">
+              <h3 className="text-[16.5px] leading-tight font-semibold tracking-[-0.015em]">{t(`window.${p}.title`)}</h3>
+              <p className="mt-2 text-[15px] leading-relaxed text-fg-2 text-pretty">{t(`window.${p}.text`)}</p>
+            </li>
+          ))}
+        </ul>
+        <div className="reveal lg:col-span-7">
+          <div className="mx-auto w-full max-w-[680px] lg:mr-0">
+            <WindowDiagram />
+          </div>
+          <div className="mt-4 flex justify-end">
+            <DocsLink slug="chat" />
+          </div>
+        </div>
       </div>
     </Section>
   );

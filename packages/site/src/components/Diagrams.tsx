@@ -188,6 +188,54 @@ export function WaitingDiagram({ sheet }: { sheet?: boolean } = {}) {
 }
 
 
+/** The app's window with two chats side by side, and the search that finds a setting, a task and a message by the same words. */
+export function WindowDiagram() {
+  const { t } = useI18n();
+  const chat = (who: Teammate, text: MessageKey, field: boolean) => (
+    <div className="flex min-w-0 flex-col rounded-xl bg-surface p-3 edge">
+      <div className="flex items-center gap-2.5">
+        <Face who={who} size={26} />
+        <b className="text-[13.5px] font-semibold">{t(`name.${who}`)}</b>
+      </div>
+      <p className="mt-2.5 text-[13.5px] leading-snug text-fg-2">{t(text)}</p>
+      <div className={`mt-auto pt-3 ${field ? "" : "opacity-60"}`}>
+        <div className="rounded-lg bg-surface-2 px-3 py-2 text-[12.5px] text-muted edge">{t("diagram.window.field")}</div>
+      </div>
+    </div>
+  );
+  const rows: Array<[MessageKey, MessageKey]> = [
+    ["diagram.window.r1", "diagram.window.r1g"],
+    ["diagram.window.r2", "diagram.window.r2g"],
+    ["diagram.window.r3", "diagram.window.r3g"],
+  ];
+  return (
+    <Frame>
+      <Label>{t("diagram.window.split")}</Label>
+      <div className="mt-2.5 grid grid-cols-2 gap-2.5">
+        {chat("bit", "diagram.window.left", true)}
+        {chat("leo", "diagram.window.right", false)}
+      </div>
+      <div className="mt-5">
+        <Label>{t("diagram.window.search")}</Label>
+      </div>
+      <div className="mt-2.5 rounded-xl bg-surface edge">
+        <p className="flex items-center gap-2.5 border-b border-hairline px-3.5 py-2.5 text-[14px]">
+          <span className="font-mono text-[11.5px] text-muted">⌘K</span>
+          {t("diagram.window.typed")}
+        </p>
+        <ul className="flex flex-col p-1.5">
+          {rows.map(([row, kind], i) => (
+            <li key={row} className={`flex items-baseline gap-3 rounded-lg px-2.5 py-2 text-[13.5px] leading-snug ${i === 0 ? "bg-surface-2" : ""}`}>
+              <span className={`min-w-0 ${i === 2 ? "text-fg-2" : "font-medium"}`}>{t(row)}</span>
+              <span className="ml-auto shrink-0 text-[12px] text-muted">{t(kind)}</span>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </Frame>
+  );
+}
+
 /**
  * A project task on its way: the workflow's stages as rows, each with who does it, where, and how long it took. The
  * task of the demo's "project" chapter, stopped at the person's decision with the checks behind it already run.
