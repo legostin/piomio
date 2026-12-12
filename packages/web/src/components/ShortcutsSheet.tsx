@@ -46,7 +46,7 @@ export function ShortcutsSheet() {
     [NEXT_WAITING_KEYS, t("shortcuts.nextWaiting")],
     [`${MOD}↑  ${MOD}↓`, t("shortcuts.prevNext")],
     [isMac ? "⌥⌘↑  ⌥⌘↓" : "Ctrl+Alt+↑  Ctrl+Alt+↓", t("shortcuts.prevNextWriting")],
-    ...(desktopApp() ? ([[`${MOD}1–9`, t("shortcuts.digits")]] as Array<[string, string]>) : []),
+    ...(desktopApp() ? ([[`${MOD}1–9`, t("shortcuts.digits")], [`${MOD}F`, t("palette.findInChat")]] as Array<[string, string]>) : []),
     // The desktop app's menu (macOS).
     ...(desktopApp() && isMac ? ([["⌘N", t("shortcuts.newWindow")], ["⌘[  ⌘]", t("shortcuts.backForward")]] as Array<[string, string]>) : []),
     ["Enter", t("shortcuts.send")],

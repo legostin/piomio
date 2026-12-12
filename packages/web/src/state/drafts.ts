@@ -19,14 +19,18 @@ function parse(raw: string | null | undefined): Record<string, string> {
   return out;
 }
 
-function read(): Record<string, string> {
+/** What a storage holds, nothing when the page has none (private mode, a test). */
+function stored(storage: () => Storage): Record<string, string> {
   try {
-    // Before 0.4.11 drafts lived for the tab only: one typed just before the update is not lost.
-    return { ...parse(localStorage.getItem(KEY)), ...parse(sessionStorage.getItem(KEY)) };
+    return parse(storage().getItem(KEY));
   } catch {
-    /* no storage: drafts last until reload */
     return {};
   }
+}
+
+function read(): Record<string, string> {
+  // Before 0.4.11 drafts lived for the tab only: one typed just before the update is not lost.
+  return { ...stored(() => localStorage), ...stored(() => sessionStorage) };
 }
 
 export const drafts = createStore<Record<string, string>>(read());

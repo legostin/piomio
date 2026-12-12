@@ -685,6 +685,11 @@ export default {
   "palette.hint.write": "написать агенту",
   "palette.hint.back": "назад",
   "palette.hint.close": "закрыть",
+  "palette.findInChat": "Найти в этом чате",
+  "palette.findInChatHint": "Слова из сообщения этого чата",
+  "palette.findInChatEmpty": "Введите слово или два: здесь появятся сообщения этого чата, где они есть.",
+  "palette.inChat": "В этом чате",
+  "palette.moreMessages": "Показать больше сообщений",
 
   // language
   "language.label": "Язык",

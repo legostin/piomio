@@ -27,7 +27,9 @@ The strip of icons along the left edge holds **Inbox**, **Tasks** (with a dot wh
 
 ### Search and keys
 
-**Search** above the team list (⌘K on a Mac, Ctrl+K elsewhere) finds agents, groups, settings sections and actions. From two letters on it also looks through the messages of every chat: what it finds is listed under **Messages** with the words marked, and Enter opens the chat at that message. In Russian, "е" finds "ё" too.
+**Search** above the team list (⌘K on a Mac, Ctrl+K elsewhere) finds agents, groups, settings sections and actions. Typing also finds what the empty list does not show: tasks (the ones going on first), channels, projects and archived agents. A settings section is found by what it holds: "quiet hours" or "time zone" lead to **General**. From two letters on it also looks through the messages of every chat: what it finds is listed under **Messages** with the words marked, and Enter opens the chat at that message. The eight best are shown; **Show more messages** at the end brings the rest. In Russian, "е" finds "ё" too.
+
+**Find in this chat** in the same search looks through the open chat only; in the desktop app it is ⌘F. Backspace in the empty field goes back to searching everything.
 
 It also writes to an agent without opening its chat:
 
@@ -40,20 +42,24 @@ The message goes to that agent's dialog, you stay where you are, and the reply w
 | --- | --- |
 | ⌘1–⌘9 | Open that chat of the sidebar's open tab, counting from the top |
 | ⌘↑ and ⌘↓ | The chat above and below the open one |
+| ⌥⌘↑ and ⌥⌘↓ | The same while you are writing a message |
+| ⌘F | Find in the open chat (the desktop app) |
 | ⌘⇧U | The chat where something has waited for you longest, then the next one |
 | ? | The list of keys (outside a text field) |
 | Esc | Closes the panel on the right: the settings, a live view, a plugin's pane |
 | ↑ in an empty field | Brings your last message back to correct and send again |
 
-On Windows and Linux hold Ctrl instead of ⌘. The number keys work in the desktop app; a browser keeps them for its own tabs. While the field has text, ⌘↑ and ⌘↓ move the caret as usual.
+On Windows and Linux hold Ctrl instead of ⌘. The number keys work in the desktop app; a browser keeps them for its own tabs. While the field has text, ⌘↑ and ⌘↓ move the caret as usual; add ⌥ (Alt) to switch chats without losing the place in the text.
+
+A chat opens where you were reading it: leave it above its end, look into another one, and it is at the same message when you come back. A chat you read to its end opens at its end.
 
 ### A chat in a window of its own
 
-**Open this page in its own window** in the search puts the chat or task you are looking at into a second window, without the sidebar, so two conversations stay side by side. In the desktop app on a Mac it is also **File** → **New Window** (⌘N); asking again for a page that already has a window brings that window forward. A browser opens a small window of its own.
+**Open this page in its own window** in the search puts the chat, task or project you are looking at into a second window, without the sidebar, so two conversations stay side by side. In the desktop app on a Mac it is also **File** → **New Window** (⌘N); asking again for a page that already has a window brings that window forward. A browser opens a small window of its own.
 
 ## Talking to an agent
 
-Type in the field at the bottom and press Enter. Shift+Enter starts a new line. On the phone Return is a new line and the arrow button sends. What you typed but did not send stays in the field when you switch chats.
+Type in the field at the bottom and press Enter. Shift+Enter starts a new line. On the phone Return is a new line and the arrow button sends. What you typed but did not send stays in the field when you switch chats, and is still there after the app restarts or updates; signing out forgets it.
 
 Opening a chat and starting to type gets the agent's brain ready, so the first reply comes sooner. The agent's face in the header looks at what you type and blinks when its reply lands.
 

@@ -685,6 +685,11 @@ export default {
   "palette.hint.write": "write to the agent",
   "palette.hint.back": "back",
   "palette.hint.close": "close",
+  "palette.findInChat": "Find in this chat",
+  "palette.findInChatHint": "Words from a message of this chat",
+  "palette.findInChatEmpty": "Type a word or two: the messages of this chat that have them come up here.",
+  "palette.inChat": "In this chat",
+  "palette.moreMessages": "Show more messages",
 
   // language
   "language.label": "Language",

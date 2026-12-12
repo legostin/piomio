@@ -96,7 +96,7 @@ To stop a task, say "stop that", or press **Cancel** on the task's page. **Stop*
 
 Filter with **All**, **Active**, **Waiting**, **Done** and **Failed**, or search by title and goal. Each row shows the agent, who started it (**you**, **agent** or **trigger**), **background** for background tasks, and the status.
 
-**New task** opens a form, the second way to the same thing: **What needs doing**, an optional **Title**, the **Agent**, and **Background task** (runs without you, within the agent's initiative). Ctrl+Enter or Cmd+Enter creates it.
+**New task** opens your default agent's chat with "I have a task for you": say what you need there, and the agent takes it or hands it to a teammate. **Fill in a form** next to it is the second way to the same thing: **What needs doing**, an optional **Title**, the **Agent**, and **Background task** (runs without you, within the agent's initiative). Ctrl+Enter or Cmd+Enter creates it.
 
 A task's page has **Cancel** while it runs and **Retry** once it is over. Its summary shows the **Goal** and the **Result**; **More** opens them in full, and a sub-task links to its parent. Below is the task's own conversation with a field to write in. Turn on **Show steps** in the **⋯** menu to see each tool call. Tasks stay in the list; there is no delete.
 
