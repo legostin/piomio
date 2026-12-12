@@ -1445,7 +1445,7 @@ export default {
   "skills.empty.skills": "No skills yet",
   "skills.empty.commands": "No commands yet",
   "skills.empty.tools": "No tools yet",
-  "skills.emptyHint": "Put a folder with a SKILL.md into /data/skills, or install a plugin with skills and commands.",
+  "skills.emptyHint": "Ask an agent in the chat to make a skill, or teach it one by showing the task in the browser. Plugins bring skills and commands too.",
   "skills.effect.read": "read",
   "skills.effect.localWrite": "local write",
   "skills.effect.external": "external action",

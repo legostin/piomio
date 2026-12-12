@@ -1445,7 +1445,7 @@ export default {
   "skills.empty.skills": "Скиллов пока нет",
   "skills.empty.commands": "Команд пока нет",
   "skills.empty.tools": "Инструментов пока нет",
-  "skills.emptyHint": "Положите папку со SKILL.md в /data/skills или установите плагин со скиллами и командами.",
+  "skills.emptyHint": "Попросите агента в чате сделать скилл или научите его, показав задачу в браузере. Скиллы и команды приходят и с плагинами.",
   "skills.effect.read": "чтение",
   "skills.effect.localWrite": "локальная запись",
   "skills.effect.external": "внешнее действие",
