@@ -38,6 +38,12 @@ does not reach its end; `--only mail,send`, `--lang ru` and `--speed 4` narrow t
   and Russian); the words are `flows.*` in the catalogs. A flow says only what the product does: when a mechanism
   changes, change its flow, and when a docs heading is renamed, its anchor here. `src/flows.test.ts` checks the anchors
   against `docs/guide`, `npm run check:site` follows every docs link of the built page.
+  A flow the demo can play has a chapter of its own (`packages/web/src/demo/scenarios/`, on `flow-kit.ts`) and a
+  "Watch it play" button in its part of the page: `FLOW_CHAPTERS` in `src/demo/order.ts` names the chapter and what of
+  the flow it leaves out (`flows.play.*`). The button loads the demo only when pressed, one window on the page at a
+  time; on a phone the flow opens full screen like the landing page's chapters. Two of these chapters also stand in
+  the landing page's row, the rest play only next to their flow. The chapter types the flow's own request
+  (`src/demo/order.test.ts` compares them) and must play what the flow says: change them together.
 - The docs: Markdown in `docs/guide/{en,ru}/` at the repository's root (how to write it and how versions work:
   [docs/guide/README.md](../../docs/guide/README.md)), older release lines in `docs/versions/`. `scripts/docs.mjs` reads
   them; a site language with no folder is filled from English. `prerender.mjs` writes each page of each line in each

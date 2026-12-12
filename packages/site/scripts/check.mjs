@@ -1,5 +1,6 @@
 // The website's checks, on the built site (npm run build:site first): the landing page, the server guide, the worked
-// examples and every docs page open without errors in every site language, and every chapter of the demo plays to its end in English and
+// examples and every docs page open without errors in every site language, the worked examples play their flow in the
+// demo's window when asked (and load nothing of it before), and every chapter of the demo plays to its end in English and
 // Russian (the app UI the demo shows), fast, without the demo hub meeting a request it does not know. Pass --lang to
 // limit both. Simplified Chinese pages are checked; their embedded demo is still the English app.
 //
@@ -140,6 +141,30 @@ for (const lang of pageLangs) {
 const flowsSrc = readFileSync(resolve(import.meta.dirname, "../src/flows.ts"), "utf8");
 const flowIds = [...(/FLOW_IDS[^=]*=\s*\[([^\]]*)\]/.exec(flowsSrc)?.[1] ?? "").matchAll(/"([a-z-]+)"/g)].map((m) => m[1]);
 if (!flowIds.length) failures.push("src/flows.ts: FLOW_IDS not found");
+// The flows the demo plays (src/demo/order.ts): each has a "Watch it play" button in its part of the page.
+const orderSrc = readFileSync(resolve(import.meta.dirname, "../src/demo/order.ts"), "utf8");
+const flowChapters = [...(/FLOW_CHAPTERS[^=]*=\s*\{([\s\S]*?)\n\};/.exec(orderSrc)?.[1] ?? "").matchAll(/(\w+):\s*\{\s*chapter:\s*"([a-z-]+)"/g)].map((m) => [m[1], m[2]]);
+if (!flowChapters.length) failures.push("src/demo/order.ts: FLOW_CHAPTERS not found");
+/** The demo frames on the page, each with the flow's part it stands in (none: full screen) and whether it came up. */
+const demoFrames = (page) =>
+  page.evaluate(() =>
+    [...document.querySelectorAll("iframe")].map((f) => ({
+      src: f.getAttribute("src") ?? "",
+      part: f.closest("section[data-flow]")?.id ?? null,
+      full: !!f.closest("[role=dialog]"),
+      said: f.contentWindow?.__demo?.last?.type ?? null,
+    })),
+  );
+const cameUp = (page, chapter) =>
+  page.waitForFunction(
+    (id) => {
+      const frames = [...document.querySelectorAll("iframe")];
+      const t = frames.length === 1 && frames[0].src.includes(`chapter=${id}&`) ? frames[0].contentWindow?.__demo?.last?.type : null;
+      return t === "ready" || t === "playing" || t === "ended";
+    },
+    chapter,
+    { timeout: 30_000 },
+  );
 for (const lang of pageLangs) {
   const page = await context.newPage();
   const path = `/${lang}/flows/`;
@@ -157,6 +182,32 @@ for (const lang of pageLangs) {
   if (seen.index.join() !== flowIds.map((id) => `#${id}`).join()) failures.push(`${path}: the list of flows links to ${seen.index.join(", ")}`);
   if (!seen.other.every((h) => h?.endsWith("/flows/"))) failures.push(`${path}: language links ${seen.other.join(", ")}`);
   if (!seen.docs.length) failures.push(`${path}: no links into the docs`);
+  // The demo in the page: nothing of it before the reader asks, then one window at a time in the flow's own part.
+  const buttons = await page.evaluate(() => [...document.querySelectorAll("button[data-flow-play]")].map((b) => [b.closest("section[data-flow]")?.id, b.getAttribute("data-flow-play")].join(":")));
+  if (buttons.join() !== flowChapters.map((f) => f.join(":")).join()) failures.push(`${path}: "Watch it play" stands in ${buttons.join(", ") || "no flow"}`);
+  if ((await demoFrames(page)).length) failures.push(`${path}: a demo frame is loaded before the reader asked for it`);
+  try {
+    for (const [flow, chapter] of flowChapters.slice(0, 2)) {
+      await page.click(`section#${flow} button[data-flow-play]`);
+      await cameUp(page, chapter);
+      const frames = await demoFrames(page);
+      if (frames.length !== 1 || frames[0].part !== flow) failures.push(`${path}: after "Watch it play" in ${flow}: ${JSON.stringify(frames)}`);
+    }
+    await page.click("[data-flow-demo] button");
+    if ((await demoFrames(page)).length) failures.push(`${path}: the demo stays after it was closed`);
+    // On a phone the flow plays full screen, like the landing page's chapters.
+    await page.setViewportSize({ width: 375, height: 800 });
+    const [flow, chapter] = flowChapters.at(-1);
+    await page.click(`section#${flow} button[data-flow-play]`);
+    await cameUp(page, chapter);
+    const frames = await demoFrames(page);
+    if (frames.length !== 1 || !frames[0].full) failures.push(`${path}: on a phone, after "Watch it play" in ${flow}: ${JSON.stringify(frames)}`);
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(() => !document.querySelector("iframe"), null, { timeout: 5000 });
+  } catch (e) {
+    failures.push(`${path}: the flows' demo: ${String(e.message ?? e).split("\n")[0]} ${JSON.stringify(await demoFrames(page))}`);
+  }
+  await page.setViewportSize({ width: 1280, height: 860 });
   failures.push(...problems());
   page.removeAllListeners();
   await page.setViewportSize({ width: 375, height: 800 });
