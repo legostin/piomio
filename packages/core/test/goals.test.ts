@@ -406,6 +406,19 @@ describe("the goals engine", () => {
     expect(paused.text).toBe("Waiting for the new release");
   });
 
+  it("sums up each agent's own work in a line for the phone", () => {
+    expect(engine.brief()).toEqual([]);
+    engine.setAutonomy("scout", { mode: "goals", parallel: 1 }, "user");
+    goals.reflected("scout");
+    const g = engine.propose({ agentId: "scout", conversationId: "x", background: true }, { title: "Watch prices", outcome: "Alerts", kind: "explore" }).goal!;
+    engine.propose({ agentId: "scout", conversationId: "x", background: true }, { title: "Book a table", outcome: "Booked", kind: "act" });
+    engine.tick();
+    expect(engine.brief()).toEqual([{ agentId: "scout", mode: "goals", working: { goalId: g.id, title: "Watch prices" }, sessions: 1, proposed: 1, open: 2 }]);
+    store.updateTask(sessions(g.id)[0]!.id, { status: "done" });
+    expect(engine.brief()[0]).toMatchObject({ sessions: 0, proposed: 1 });
+    expect(engine.brief()[0]!.working).toBeUndefined();
+  });
+
   it("answers the pane with autonomy, today, what runs and the goals", () => {
     engine.setAutonomy("scout", { mode: "goals", dailyUsd: 5 }, "user");
     engine.tick();
