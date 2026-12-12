@@ -2,9 +2,9 @@
 
 The landing page per language (`/en/`, `/ru/`, `/zh/`) with the live demo: the real web UI (`packages/web`, demo entry
 `demo.html`, code in `packages/web/src/demo/`) running against a demo hub in the visitor's browser and playing one
-chapter of the story per section, the server guide (`/en/server/`, `/ru/server/`, `/zh/server/`) and the docs (`/en/docs/`,
-`/ru/docs/`, `/zh/docs/`). Vite + React + Tailwind, prerendered with React's server renderer and hydrated.
-Simplified Chinese (`zh`, Open Graph `zh_CN`) translates the landing page and the server guide. The long guide under
+chapter of the story per section, the server guide (`/en/server/`, `/ru/server/`, `/zh/server/`), the worked examples
+(`/en/flows/`, `/ru/flows/`, `/zh/flows/`) and the docs (`/en/docs/`, `/ru/docs/`, `/zh/docs/`). Vite + React + Tailwind, prerendered with React's server renderer and hydrated.
+Simplified Chinese (`zh`, Open Graph `zh_CN`) translates the landing page, the server guide and the worked examples. The long guide under
 `docs/guide/` has no `zh/` folder, so `/zh/docs/` shows the English pages with a translation notice, `article lang="en"`, and a canonical URL pointing to the English original. Only translated docs enter the sitemap and SEO language alternates. The live demo still shows the English app.
 Design: [docs/superpowers/specs/2026-10-31-website-design.md](../../docs/superpowers/specs/2026-10-31-website-design.md).
 
@@ -32,6 +32,12 @@ does not reach its end; `--only mail,send`, `--lang ru` and `--speed 4` narrow t
 - `src/sections/ServerGuide.tsx`: the server guide at `/<lang>/server/` (`src/pages.ts` lists the pages; `prerender.mjs`
   writes each one per language and marks it on `<html data-page>`). The README's server section says the
   same in each language: change them together.
+- `src/flows.ts` and `src/sections/Flows.tsx`: the worked examples, as cards on the landing page (after the task by the
+  clock) and as the page `/<lang>/flows/`, one part per flow. `flows.ts` holds what does not translate: the clock, who
+  acts, the commands shown as chips, the numbers, and the docs sections each flow points at (page and anchor in English
+  and Russian); the words are `flows.*` in the catalogs. A flow says only what the product does: when a mechanism
+  changes, change its flow, and when a docs heading is renamed, its anchor here. `src/flows.test.ts` checks the anchors
+  against `docs/guide`, `npm run check:site` follows every docs link of the built page.
 - The docs: Markdown in `docs/guide/{en,ru}/` at the repository's root (how to write it and how versions work:
   [docs/guide/README.md](../../docs/guide/README.md)), older release lines in `docs/versions/`. `scripts/docs.mjs` reads
   them; a site language with no folder is filled from English. `prerender.mjs` writes each page of each line in each

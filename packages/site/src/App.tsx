@@ -2,6 +2,7 @@ import type { Lang } from "../site.config";
 import { LangContext, translator } from "./i18n";
 import { Faq, Footer, Install, Integrations, Iphone, Security } from "./sections/Sections";
 import { Features } from "./sections/Features";
+import { FlowsPage, FlowsTeaser } from "./sections/Flows";
 import { ServerGuide } from "./sections/ServerGuide";
 import { Stage } from "./sections/Stage";
 import { TopBar } from "./sections/TopBar";
@@ -20,12 +21,15 @@ export function App({ lang, page = "home", doc }: { lang: Lang; page?: Page; doc
           <DocsPage data={doc} />
         ) : page === "server" ? (
           <ServerGuide />
+        ) : page === "flows" ? (
+          <FlowsPage />
         ) : (
           <>
             <Stage />
             <Features />
             <Machines />
             <TaskDay />
+            <FlowsTeaser />
             <Ways />
             <Personal />
             <Security />

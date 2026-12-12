@@ -350,6 +350,9 @@ export function Footer() {
           <a href={`${data.base}${lang}/docs/`} className="hover:text-fg">
             {t("footer.docs")}
           </a>
+          <a href={`${data.base}${lang}/flows/`} className="hover:text-fg">
+            {t("footer.flows")}
+          </a>
           <a href={`${data.base}${lang}/server/`} className="hover:text-fg">
             {t("footer.server")}
           </a>
