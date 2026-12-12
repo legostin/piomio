@@ -10,6 +10,8 @@ import { chatLinkPath, isMobilePath, mobileConversationId, mobileMode, trackVisu
 import { native, nativeErrorText, openOutside, type NativeBridge } from "../lib/native";
 import { toast } from "../state/toast";
 import { openLibrary } from "../state/library";
+import { nowAgent, openNow } from "../state/goals";
+import { NowPane } from "../components/NowPane";
 import { setShowDetails } from "../state/prefs";
 import { agents, conversations, ensureAgents, ensureGroups, ensureTeam, groups, hubIsBack, session, team, useConversationMessages, useSelector } from "../state/app";
 import { useUiPlugins } from "../plugins/host";
@@ -160,6 +162,11 @@ function MobileChat({ conversationId }: { conversationId: string }) {
 
   // The app's "Library" menu item: the agent's library over the chat.
   useEffect(() => native?.onEvent((ev) => ev.type === "library" && agentId !== undefined && openLibrary(agentId)), [agentId]);
+  // The agent's goals and what it works on: the pane (full screen here) belongs to this chat's agent.
+  useEffect(() => {
+    if (agentId) nowAgent.set(agentId);
+  }, [agentId]);
+  useEffect(() => native?.onEvent((ev) => ev.type === "now" && agentId !== undefined && (nowAgent.set(agentId), openNow())), [agentId]);
 
   // Once the first page of messages (or its error) is on screen.
   const told = useRef(false);
@@ -223,6 +230,7 @@ export function MobileApp() {
           <EmptyState icon="message-square" title={t("mobile.noChat")} hint={t("mobile.noChatHint")} />
         </div>
       )}
+      <NowPane />
       {shell && <LiveViewWindow frame={shell} />}
     </div>
   );

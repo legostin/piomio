@@ -51,7 +51,7 @@ What you ask the agent yourself in its chat is not counted here.
 
 ## The Now pane
 
-In an agent's chat, the target button in its header opens the **Now** pane on the right (full screen on a phone). Its dot breathes while the agent works on a goal and is blue while a proposed goal waits for you. The pane shows:
+In an agent's chat, the target button in its header opens the **Now** pane on the right (full screen on a phone). Its dot breathes while the agent works on a goal and is blue while a proposed goal waits for you. In the iPhone app the same target button sits in the agent chat's header, and tapping a goal card in the chat opens that goal. The pane shows:
 
 - the mode switch and **Today**;
 - **Now**: each session at work with its live step (**Reading report.pdf**, **On the web…**), how long it has run and what it cost so far; when nothing runs, the next goal due and when the agent looks for new goals;

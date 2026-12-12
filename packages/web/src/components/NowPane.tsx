@@ -35,7 +35,7 @@ import { stepText, useWork } from "../pages/chat/LiveStep";
 import { AgentAvatar } from "./AgentAvatar";
 import { WindowTitlebar } from "./WindowTitlebar";
 import { Button, cx, IconButton, Segmented, Spinner } from "./ui";
-import { GoalKindIcon, GoalProgress, goalStatusText } from "./goal-bits";
+import { GoalKindIcon, GoalProgress, goalStatusText, logText } from "./goal-bits";
 import { t } from "../i18n";
 
 const act = (fn: () => Promise<unknown>) => void fn().catch((e) => toast(errorText(e), "error"));
@@ -524,7 +524,7 @@ function Log({ events }: { events: GoalEvent[] }) {
           <li key={e.id} className="relative flex gap-3 pb-3 pl-4 before:absolute before:top-2 before:bottom-0 before:left-[3px] before:w-px before:bg-hairline last:before:hidden">
             <span className={cx("absolute top-1.5 left-0 size-[7px] rounded-full", e.kind === "report" ? "bg-fg/70" : e.by === "person" ? "bg-link" : "bg-muted/50")} />
             <div className="min-w-0 flex-1">
-              <div className="text-[12.5px] leading-snug whitespace-pre-wrap [overflow-wrap:anywhere]">{e.text}</div>
+              <div className="text-[12.5px] leading-snug whitespace-pre-wrap [overflow-wrap:anywhere]">{logText(e)}</div>
               <div className="mt-0.5 text-[11px] text-muted tabular-nums">
                 {relativeTime(e.at)}
                 {e.usd ? ` · ${formatUsd(e.usd)}` : ""}

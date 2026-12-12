@@ -266,6 +266,8 @@ export type NativeEvent =
   | { type: "details"; on: boolean }
   | { type: "online" }
   | { type: "library" }
+  /** The app's "Now" button: the agent's goals and what it works on, over the chat. */
+  | { type: "now" }
   /** The app's "Ask Face ID for approvals" switch: while on, the page hands every yes on an approval card to `approve`. */
   | { type: "approvals"; faceID: boolean }
   /** The app hands a page it kept warm (at /m/) a chat to show: the page switches to it without loading again. */
