@@ -116,6 +116,13 @@ export async function registerApi(api: FastifyInstance, hub: Hub, opts: ApiOptio
   };
   const title = (v: unknown) => String(v ?? "").trim().slice(0, 120);
   api.get("/api/conversations", async () => hub.store.listConversations(200));
+  // One conversation, as the list gives it: the list is the latest ones only, and a chat quiet for long (an old
+  // group, a task's thread) is asked for by itself when a page opens it.
+  api.get("/api/conversations/:id", async (req) => {
+    const c = hub.store.getConversation((req.params as { id: string }).id);
+    if (!c) throw new HttpError(404, "conversation.notFound");
+    return c;
+  });
   api.post("/api/conversations", async (req) => {
     const b = (req.body ?? {}) as { kind?: string; title?: string; agentId?: string; members?: unknown };
     if (b.kind === "group") {
@@ -721,6 +728,15 @@ export async function registerApi(api: FastifyInstance, hub: Hub, opts: ApiOptio
   api.get("/api/agents", async (req) => {
     const locale = requestLocale(req);
     return hub.agents.all().map((a) => ({ ...localizedAgent(a, locale), ...(hub.agents.isArchived(a.id) ? { archived: true } : {}) }));
+  });
+  // An agent's dialog with the person, by the agent: an archived agent is off the team listing, and its dialog may be
+  // older than what the conversations list holds. Looking makes no dialog.
+  api.get("/api/agents/:id/dialog", async (req) => {
+    const id = (req.params as { id: string }).id;
+    if (!hub.agents.get(id)) throw new HttpError(404, "agent.notFound");
+    const c = hub.store.agentDialog(id);
+    if (!c) throw new HttpError(404, "conversation.notFound");
+    return c;
   });
   api.put("/api/agents/:id", async (req) => {
     const id = (req.params as any).id as string;
