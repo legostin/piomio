@@ -34,7 +34,7 @@ const leo = {
   source: "user",
 } as unknown as AgentDef;
 const view = (over: Partial<Parameters<typeof AgentSettingsView>[0]> = {}) =>
-  renderToStaticMarkup(createElement(AgentSettingsView, { agent: leo, tab: "profile", onTab() {}, onAsk() {}, ...over }, "BODY"));
+  renderToStaticMarkup(createElement(AgentSettingsView, { agent: leo, tab: "profile", onTab() {}, onAsk() {}, children: "BODY", ...over }));
 
 describe("an agent's page", () => {
   it("shows who it is, one way to the chat, and the five tabs in order with the open one marked", () => {
