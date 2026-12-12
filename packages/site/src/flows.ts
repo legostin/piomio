@@ -267,7 +267,7 @@ export const FLOWS: readonly Flow[] = [
   },
   {
     // What waits for the person reaches the phone: tasks.md "Waiting for you", phone.md "Notifications" and "Approvals
-    // with Face ID" (one tap by default; Face ID is a switch in the app, off by default), workflows.md "Ahead of your
+    // on the phone" (one tap by default; Face ID is a switch in the app, off by default), workflows.md "Ahead of your
     // decision".
     id: "phone",
     marks: ["iPhone", "13:21 → 13:29"],
