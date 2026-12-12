@@ -97,7 +97,7 @@ export interface GoalEvent {
 /** The hub's own log lines, as the interfaces' catalogs name them (`goals.logLine.<key>`). */
 export const GOAL_LOG_KEYS = [
   "budgetStopped", "cancelled", "noReport", "pausedMisses", "reported", "changed", "changedByPerson", "approved", "resumed",
-  "declined", "paused", "done", "dropped", "asked", "taken", "proposed",
+  "declined", "paused", "done", "dropped", "asked", "taken", "proposed", "stoppedOff",
 ] as const;
 export type GoalLogKey = (typeof GOAL_LOG_KEYS)[number];
 export interface GoalLogLine {

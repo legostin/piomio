@@ -33,7 +33,7 @@ The switch on top of the **Now** pane has three positions:
 
 | Mode | What the agent does |
 |---|---|
-| **Off** | Works only when asked. Its goals wait. This is where every agent starts. |
+| **Off** | Works only when asked. Its goals wait: a session at work stops and goes on as soon as autonomy is back on. This is where every agent starts. |
 | **Goals** | Works on its goals by itself. It takes up research goals on its own and proposes the rest: a goal that changes things waits for your **Start**. About once a day it looks over its goals for what to take up next. |
 | **Full** | Decides itself what to work on and starts its own goals, including ones that change things, within the daily budget. It looks over its goals every few hours. **Full** asks you once in the pane before it turns on. |
 

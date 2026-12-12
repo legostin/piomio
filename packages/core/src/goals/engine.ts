@@ -28,6 +28,8 @@ export const MAX_OPEN_GOALS = 12;
 export const MAX_MISSES = 2;
 /** When the agent names no time: a finite goal goes on soon, an ongoing one tomorrow. */
 const DEFAULT_NEXT_MS: Record<GoalHorizon, number> = { finite: 30 * 60_000, ongoing: 24 * 3600_000 };
+/** After a session someone stopped by hand, the goal's next look. */
+const STOPPED_WAIT_MS = 4 * 3600_000;
 /** The safety net: the engine looks every minute whatever else woke it. */
 const TICK_MS = 60_000;
 const OPEN_TASK = ["queued", "running", "waiting_approval", "waiting_input", "interrupted", "paused"] as const;
@@ -105,6 +107,8 @@ export class GoalEngine {
   private reported = new Set<string>();
   /** Sessions the runner stopped at today's budget. */
   private budgetStops = new Set<string>();
+  /** Sessions the hub stopped because their agent's autonomy was turned off: the goal is due again once it is back on. */
+  private offStops = new Set<string>();
 
   constructor(d: GoalEngineDeps) {
     this.d = d;
@@ -326,6 +330,7 @@ export class GoalEngine {
     if (!ENDED.has(task.status)) return;
     if (task.goalId === REFLECT) {
       this.budgetStops.delete(task.id);
+      this.offStops.delete(task.id);
       this.soon();
       return;
     }
@@ -355,6 +360,12 @@ export class GoalEngine {
       this.d.goals.event(g.id, "budget", t("goals.event.budgetStopped"), "hub", { taskId, usd, say: { key: "budgetStopped" } });
       return;
     }
+    // Stopped because autonomy went off: no miss and no wait, it goes on as soon as autonomy is back.
+    if (this.offStops.delete(taskId)) {
+      this.d.goals.update(g.id, { ...base, misses: 0, nextAt: null });
+      this.d.goals.event(g.id, "note", t("goals.event.stoppedOff"), "hub", { taskId, usd, say: { key: "stoppedOff" } });
+      return;
+    }
     const misses = cur.misses + 1;
     const failed = task?.status === "failed";
     const whyKey: GoalLogKey = task?.status === "cancelled" ? "cancelled" : "noReport";
@@ -362,8 +373,9 @@ export class GoalEngine {
     // A failure's own words stay as they are; the hub's are named for the person's screen.
     const said = failed ? undefined : { key: whyKey };
     if (task?.status === "cancelled") {
-      // Stopped on purpose: the goal waits a day (Work now starts it sooner) instead of starting again at once.
-      this.d.goals.update(g.id, { ...base, misses: 0, nextAt: new Date(Date.now() + DEFAULT_NEXT_MS.ongoing).toISOString() });
+      // Someone stopped this very session: the goal waits a few hours (Work now starts it sooner) instead of starting
+      // again at once.
+      this.d.goals.update(g.id, { ...base, misses: 0, nextAt: new Date(Date.now() + STOPPED_WAIT_MS).toISOString() });
       this.d.goals.event(g.id, "note", why, "hub", { taskId, usd, ...(said ? { say: said } : {}) });
       return;
     }
@@ -629,7 +641,12 @@ export class GoalEngine {
     const row = this.d.goals.setAutonomy(agentId, next);
     this.d.audit.append(by, "goal.autonomy", agentId, { from: { mode: was.mode, dailyUsd: was.dailyUsd, parallel: was.parallel }, to: next });
     // Off: what runs stops now; the goals stay.
-    if (next.mode === "off" && was.mode !== "off") for (const s of this.openSessions(agentId)) this.d.cancelTask(s.id);
+    if (next.mode === "off" && was.mode !== "off") {
+      for (const s of this.openSessions(agentId)) {
+        this.offStops.add(s.id);
+        this.d.cancelTask(s.id);
+      }
+    }
     this.soon();
     return row;
   }
