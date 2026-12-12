@@ -1,7 +1,7 @@
 ---
 title: Security model
 nav: Security model
-description: How Piomio guards your secrets and your computers: the chat and the security console, the vault, signing in, the sandbox in each kind of install, the network filter, other computers and phones, the audit log, and what leaves your machines.
+description: How Piomio guards your secrets and your computers: the chat and the security console, the vault, signing in, the sandbox in each kind of install, the network filter, other computers and phones, the audit log, and what leaves your computers.
 ---
 
 Piomio holds your conversations, your keys and your agents' work on your own computer or server. This page shows the walls between its parts, what each kind of install adds, and where the limits are. What agents may do without asking you is on [Approvals and auto mode](approvals.md).
@@ -72,7 +72,7 @@ The data key lives only in memory. After a restart the vault is sealed until you
 - tick **Unlock automatically after restarts (the passphrase is kept on this server)** when you create or unlock it in the chat: the password goes into `vault.passphrase` in the data folder, readable only by the hub's user;
 - or set `PIOMIO_VAULT_PASSPHRASE_FILE` to a file holding it.
 
-Either way, whoever can read that file can open the vault. **Seal** in the console wipes the key from memory at once. A replica of the hub on another computer (see [Machines and other computers](machines.md)) gets the data key from an unlocked one only after you tap yes on a card, and never writes it to disk.
+Either way, whoever can read that file can open the vault. **Seal** in the console wipes the key from memory at once. A replica of the hub on another computer (see [Your computers](machines.md)) gets the data key from an unlocked one only after you tap yes on a card, and never writes it to disk.
 
 ## The sandbox, by kind of install
 
@@ -135,7 +135,7 @@ Git worktrees also write the source repository's shared `.git` directory. A work
 
 - A computer joins with a one-time invite, valid for an hour. It makes an Ed25519 key; the hub keeps the public half and challenges the computer with it on every connect.
 - A command or a file write there is an external action, so your approvals and rules apply. So does that computer's own policy, `~/.piomio-node/policy.json`, which only its owner edits: which folders (by default `~/piomio-workspace`), whether commands may run at all (off by default) and which, and which brains. Both have to agree.
-- **Machines** → **Disconnect** revokes its key. See [Machines and other computers](machines.md).
+- **Computers** → **Disconnect** revokes its key. See [Your computers](machines.md).
 - Working in a Mac's apps goes through that Mac's Piomio desktop app: you allow each app on a card, terminals and password managers are closed to agents, and what sends or deletes asks first. See [Computer use](computer.md).
 
 ## Phones
@@ -156,7 +156,7 @@ The entries form a hash chain: each one includes the hash of the one before, so 
 
 The log lives in the hub's own database. The chain shows tampering; it can't stop someone who controls the computer from replacing the whole log.
 
-## What leaves your machines
+## What leaves your computers
 
 - **The brains.** What an agent works on goes to its brain's provider through the official CLI, under your own plan: Anthropic for Claude Code, OpenAI for Codex, Moonshot for Kimi Code. Auto mode's reviews go there too. Each CLI signs in on its own computer; Piomio never takes or stores their tokens. The hub turns off Claude Code's own telemetry for the agents' runs. If you turn on `PIOMIO_API_KEYS`, the API providers you add keys for get it as well.
 - **Composio.** Apps you connect through it carry a small badge with its name. Signing in and every request go through Composio's cloud, which keeps those apps' keys and sees what the agent reads and sends.

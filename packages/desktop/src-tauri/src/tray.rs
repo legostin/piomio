@@ -143,7 +143,7 @@ mod tests {
   fn describes_the_state() {
     let t = Texts::for_locale(Some("en"));
     assert_eq!(status_text(&t, &Status::Running, Some(Mode::Hub), None), "Running");
-    assert_eq!(status_text(&t, &Status::Running, Some(Mode::Node), Some("https://bot.example.com")), "Machine of https://bot.example.com");
+    assert_eq!(status_text(&t, &Status::Running, Some(Mode::Node), Some("https://bot.example.com")), "Computer of https://bot.example.com");
     assert_eq!(status_text(&t, &Status::PortBusy(8080), Some(Mode::Hub), None), "Port 8080 is taken");
   }
 

@@ -45,7 +45,7 @@ export default {
   "projects.deleteForget": "{computer} stops letting projects use {path}.",
   "projects.setupApproval": "Run these commands in each new worktree of “{name}” (sandboxed: writes only there, network only to package registries):\n{commands}",
   "projects.sandbox.missing": "The setup commands of “{name}” did not run: {computer} lacks what their sandbox needs. Install it there once: sudo apt install bubblewrap socat ripgrep",
-  "projects.sandbox.namespaces": "The setup commands of “{name}” did not run: the system on {computer} does not let their sandbox start (it refuses the user namespaces the sandbox makes). On Ubuntu that takes sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0, and some machines refuse them whatever the settings.",
+  "projects.sandbox.namespaces": "The setup commands of “{name}” did not run: the system on {computer} does not let their sandbox start (it refuses the user namespaces the sandbox makes). On Ubuntu that takes sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0, and some computers refuse them whatever the settings.",
   "projects.sandbox.platform": "The setup commands of “{name}” did not run: their sandbox does not work on {computer}.",
   "projects.sandbox.off": "The setup commands of “{name}” did not run: their sandbox is turned off on {computer}.",
   "projects.sandbox.server": "The setup commands of “{name}” did not run: their sandbox isn't set up on {computer} yet. Set it up once there, as root: {command}",

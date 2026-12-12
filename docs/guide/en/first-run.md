@@ -69,7 +69,7 @@ After the introduction, the assistant still has a few things to offer. It brings
 |---|---|
 | Telegram | Chat, notifications and approvals on your phone. You make a bot with @BotFather, and a card in the chat takes its token. See [Telegram](telegram.md). |
 | A backup brain | When a second CLI is installed (or can be), it offers to sign it in too, so agents carry on when the first one hits its limit. See [Brains and sign-in](brains.md). |
-| Other computers | A card with a one-time link to open on another computer or server, so agents can work there. See [Machines and other computers](machines.md). |
+| Other computers | A card with a one-time link to open on another computer or server, so agents can work there. See [Your computers](machines.md). |
 | Getting to know you | How to address you, your language, what you want help with. It keeps each fact in memory. |
 
 Say "not now" and that step is put aside: the assistant won't bring it up again. Say "let's continue the setup" any time to get back to what's left. A step counts as done by itself when you've already done it some other way, such as connecting Telegram from **Settings**.

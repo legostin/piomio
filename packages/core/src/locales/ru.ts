@@ -44,7 +44,7 @@ export default {
   "projects.deleteForget": "{computer} перестанет разрешать проектам {path}.",
   "projects.setupApproval": "Запускать эти команды в каждой новой рабочей копии «{name}» (в песочнице: запись только там, сеть только к реестрам пакетов):\n{commands}",
   "projects.sandbox.missing": "Команды подготовки «{name}» не выполнились: на {computer} нет того, что нужно их песочнице. Поставьте это там один раз: sudo apt install bubblewrap socat ripgrep",
-  "projects.sandbox.namespaces": "Команды подготовки «{name}» не выполнились: система на {computer} не даёт запустить их песочницу (запрещает пространства имён пользователей, которые она создаёт). На Ubuntu для этого нужно sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0, а некоторые машины запрещают их при любых настройках.",
+  "projects.sandbox.namespaces": "Команды подготовки «{name}» не выполнились: система на {computer} не даёт запустить их песочницу (запрещает пространства имён пользователей, которые она создаёт). На Ubuntu для этого нужно sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0, а некоторые компьютеры запрещают их при любых настройках.",
   "projects.sandbox.platform": "Команды подготовки «{name}» не выполнились: их песочница не работает на {computer}.",
   "projects.sandbox.off": "Команды подготовки «{name}» не выполнились: их песочница выключена на {computer}.",
   "projects.sandbox.server": "Команды подготовки «{name}» не выполнились: их песочница на {computer} ещё не настроена. Настройте её там один раз, от root: {command}",
@@ -415,7 +415,7 @@ export default {
   "plugin.ask.core": "действия в хабе: {methods}",
 
   // machines
-  "machines.execApproval": "Выполнить на машине {machine}: {command}",
+  "machines.execApproval": "Выполнить на компьютере {machine}: {command}",
   "vaultExec.approval": "Выполнить с секретами из хранилища ({env}): {command}",
   "machines.revokeApproval": "Отключить компьютер {machine} от Piomio",
   "agents.accessUnrestricted": "Снять с агента {agent} все ограничения: без карточек одобрения, песочницы и фильтра сети. Его интеллекты на компьютерах хаба будут выполнять любые команды, менять любые файлы и ходить по любым адресам без вопросов (как --dangerously-skip-permissions)",
@@ -449,7 +449,7 @@ export default {
   "machines.setupLimitMonth": "Лимит расхода {usd} в месяц",
   "machines.setupLimitDay": "Лимит расхода {usd} в день",
   "machines.setupNoLimit": "Без лимита расхода",
-  "machines.writeApproval": "Записать файл на машине {machine}: {path}",
+  "machines.writeApproval": "Записать файл на компьютере {machine}: {path}",
   "cluster.unlockAsk": "Разблокировать хранилище на {name}: он подхватывает работу, когда этот компьютер спит, и ключи с токенами ждут этого",
   "cluster.inviteApproval": "Сделать ссылку, по которой другой компьютер станет репликой хаба (он получит копию всего)",
   "cluster.removeApproval": "Навсегда убрать реплику {replica} из хаба",

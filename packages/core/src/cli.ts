@@ -197,7 +197,7 @@ async function main(): Promise<void> {
         return;
       }
       if (sub === "join" && args[1]) {
-        if (!urls.length) throw new Error("usage: piomio replica join <link> --name <name> --url https://<this machine>:<device port> [--node-url <url>] [--force]");
+        if (!urls.length) throw new Error("usage: piomio replica join <link> --name <name> --url https://<this computer>:<device port> [--node-url <url>] [--force]");
         const r = await joinCluster({ dataDir: config.dataDir, link: args[1], name, urls, nodeUrls, force: args.includes("--force") });
         console.log(cliT()("cli.replicaJoined", { id: r.id, dir: config.dataDir }));
         return;

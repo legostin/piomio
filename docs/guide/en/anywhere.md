@@ -22,7 +22,7 @@ Turning it on from the card needs a Piomio password, which every hub has after i
 - **The web UI.** Sign in with your Piomio password. Passkeys belong to the computer's own address, so through the link it is always the password.
 - **A new server's first-run setup**, with the setup code (the installer puts it in the link it prints). Until the first password is set nobody can do anything there without that code, and wrong codes count toward the same limits as wrong passwords.
 - **The iPhone app**, away from home. Phones reach the hub at the same name on port `8443`, where they see the hub's own certificate they pinned when pairing. A phone paired before the link existed learns it the next time it connects. See [The iPhone app](phone.md).
-- **Your other computers.** While the hub's own address works only on its computer, invite links for new computers point at the link, and `piomio-node` stays connected through it. Brains on those computers reach the hub's tools through the link with their own session tokens. See [Machines and other computers](machines.md).
+- **Your other computers.** While the hub's own address works only on its computer, invite links for new computers point at the link, and `piomio-node` stays connected through it. Brains on those computers reach the hub's tools through the link with their own session tokens. See [Your computers](machines.md).
 
 Never through the link:
 

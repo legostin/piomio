@@ -74,7 +74,7 @@ A new Piomio here:
 curl -fsSL https://piomio.io/install.sh | sh
 ```
 
-A computer of their Piomio (`PIOMIO_NAME` is what it's called in their Machines list):
+A computer of their Piomio (`PIOMIO_NAME` is what it's called in their Computers list):
 
 ```sh
 curl -fsSL https://piomio.io/install.sh | PIOMIO_NAME=<name> sh -s -- "<invite link>"
@@ -102,6 +102,6 @@ End with a short summary: what you installed and where, what they still have to 
 
 - Mac or PC, a new Piomio: the Piomio window is open; they pick a password there, and the assistant in the chat takes them through the rest (Telegram, other computers, getting to know them). The chat is also at http://localhost:41780 on this computer.
 - A server with a new Piomio: they open the link `piomio link` printed, `https://piomio.<tailnet>.ts.net/#setup=<code>`, on any phone or computer and pick a password; the assistant in the chat takes them through the rest. Without Tailscale: on their own computer they run the `ssh -N -L 8080:localhost:8080 -L 8081:localhost:8081 <user>@<server>` line the installer printed and keep it running, open http://localhost:8080, enter the setup code and pick a password.
-- A computer of their Piomio: it shows up in the Machines list of their Piomio; they decide there what agents may do on it.
+- A computer of their Piomio: it shows up in the Computers list of their Piomio; they decide there what agents may do on it.
 
 More: the docs at https://piomio.io/en/docs/ (each page also as Markdown: https://piomio.io/en/docs/server.md, …; the list is in https://piomio.io/llms.txt), the server guide at https://piomio.io/en/server/ and the README at https://github.com/legostin/piomio.
