@@ -74,7 +74,7 @@ export const signal: Chapter = {
     // The trigger's page: the address, the signature check, the script, the project and its workflow, and the journal.
     await d.go("/triggers");
     await d.press(() => [...document.querySelectorAll("button")].find((b) => b.textContent?.includes(t.name)), "the trigger in the list");
-    await d.wait(1800);
+    await d.wait(1500);
     const arrive = (kind: "green" | "branch" | "main", outcome: "drop" | "note" | "wake", extra: Partial<TriggerRun> = {}) => {
       const run: TriggerRun = {
         id: newId("run"),
@@ -94,19 +94,31 @@ export const signal: Chapter = {
       view.state = { lastRunAt: run.at, lastStatus: "ok" };
       changed();
     };
+    /** The person scrolls down to the journal, so that all of it shows (it is the last block of the page). */
+    const toJournal = async () => {
+      await d.wait(200);
+      const title = [...document.querySelectorAll("h4")].find((x) => x.textContent === ui("triggers.journal.title"));
+      title?.closest("section")?.scrollIntoView({ block: "end", behavior: clock.speed > 2 ? "auto" : "smooth" });
+    };
+    await toJournal();
+    await d.wait(500);
     // A green run: the script reads it and drops it. A red run on a branch: a note, nothing starts.
     arrive("green", "drop");
-    await d.wait(1050);
+    await toJournal();
+    await d.wait(900);
     arrive("branch", "note", { noteId: newId("note") });
-    await d.wait(1050);
+    await toJournal();
+    await d.wait(900);
     // A red run on main: wake. A task starts in the shop on its own branch, the failed run in its goal.
     const task = startTask(h, { title: t.title, goal: t.goal, branch: "piomio/fix-ci-main", workflow: w, tainted: true });
     p.ship[task.id] = { pr: PR };
     p.words[task.id] = { shipped: t.shipped };
     arrive("main", "wake", { taskId: task.id, taskStatus: "running" });
-    await d.wait(850);
+    await toJournal();
+    await d.wait(700);
     await d.press(() => [...document.querySelectorAll("button[aria-expanded]")].find((b) => b.textContent?.includes(ui("triggers.run.started"))), "the run that woke the agent");
-    await d.wait(1950);
+    await toJournal();
+    await d.wait(1900);
 
     // The task: Leo finds the cause and fixes it; the checks and the review on Codex pass.
     const shipped = h.hub.waitSignal(`flow:done:${task.id}`);
