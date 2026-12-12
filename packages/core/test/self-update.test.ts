@@ -181,6 +181,35 @@ describe("the hub's own update", () => {
     expect(execFileSync("ls", ["-A", l.versions]).toString().trim().split("\n").sort()).toEqual(["0.2.4", "0.3.0"]);
   });
 
+  it("waits for the agents' running turns before it switches and restarts, but not for ever", async () => {
+    // Two turns run, then none: the switch comes only after they ended.
+    let turns = 2;
+    const r = root("0.2.4");
+    const { fetchImpl, offer } = served("0.3.0");
+    const seen: string[] = [];
+    const { u, restart } = updates(r, {
+      fetch: fetchImpl,
+      busy: () => turns,
+      sleep: async () => {
+        seen.push(currentVersion(r)!);
+        turns--;
+      },
+    });
+    await u.install(offer);
+    expect(seen).toEqual(["0.2.4", "0.2.4"]);
+    expect(currentVersion(r)).toBe("0.3.0");
+    expect(restart).toHaveBeenCalledOnce();
+
+    // A turn that never ends: it goes on once the wait is over.
+    let clock = 0;
+    const r2 = root("0.2.4");
+    const s2 = served("0.3.0");
+    const two = updates(r2, { fetch: s2.fetchImpl, busy: () => 1, now: () => clock, idleWaitMs: 10_000, sleep: async (ms) => void (clock += ms) });
+    await two.u.install(s2.offer);
+    expect(clock).toBe(10_000);
+    expect(two.restart).toHaveBeenCalledOnce();
+  });
+
   it("leaves everything as it was when the signature or the new version is wrong, and says so", async () => {
     for (const over of [{ verify: async () => false }, { run: async (file: string, args: string[]) => (file === "tar" ? execFileSync(file, args).toString() : "0.2.9\n") }]) {
       const r = root("0.2.4");
@@ -339,6 +368,20 @@ describe("the desktop app's update", () => {
     u.desktopFailed("no network");
     expect(u.offerFor("local")).toEqual({ update: "0.3.0" });
     expect(told[1]).toContain("could not update (no network); it stays on 0.2.4");
+    u.stop();
+  });
+
+  it("asks the app only once the agents' running turns ended", async () => {
+    let turns = 1;
+    let wake = () => {};
+    const { u, launched } = desktop({ busy: () => turns, sleep: () => new Promise<void>((r) => (wake = r)) });
+    await u.check();
+    await u.update("local");
+    expect(u.offerFor("local")).toEqual({ update: "0.3.0", updating: true });
+    expect(launched).toHaveLength(0);
+    turns = 0;
+    wake();
+    await vi.waitFor(() => expect(launched).toHaveLength(1));
     u.stop();
   });
 
