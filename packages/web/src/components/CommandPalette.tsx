@@ -36,6 +36,9 @@ import { MOD, NEXT_WAITING_KEYS, nextWaiting } from "./shortcuts";
 import { addAgent, openPanel } from "../state/panel";
 import { openOwnWindow, soloWindow } from "../lib/desktop";
 import { showShortcuts } from "./ShortcutsSheet";
+import { besideToggle } from "../lib/beside";
+import { beside, closeBeside, openBeside } from "../state/beside";
+import { useWideEnough } from "./BesidePane";
 import { t, type MessageKey } from "../i18n";
 
 const open = createStore(false);
@@ -94,6 +97,8 @@ function Key({ children }: { children: React.ReactNode }) {
 export function CommandPalette() {
   const isOpen = useStore(open);
   const inChat = useStore(scope);
+  const besidePath = useStore(beside);
+  const roomy = useWideEnough();
   const chatsHere = useChatsShown();
   const [loc, navigate] = useLocation();
   const waitingCount = useWaiting();
@@ -206,6 +211,9 @@ export function CommandPalette() {
       });
     // The page that is open, in a window of its own beside this one (not from such a window).
     if (!soloWindow()) out.push({ id: "own-window", title: t("shortcuts.ownWindow"), group: actions, icon: "app-window", run: () => openOwnWindow(loc) });
+    // Two pages in this window: the page on screen moves beside, and the main one is free for another chat.
+    const split = roomy && !soloWindow() ? besideToggle(loc, besidePath) : undefined;
+    if (split) out.push({ id: "beside", title: t("close" in split ? "beside.close" : "beside.open"), group: actions, icon: "columns-2", keys: `${MOD}\\`, run: () => ("close" in split ? closeBeside() : openBeside(split.open)) });
     out.push({ id: "shortcuts", title: t("shortcuts.title"), group: actions, icon: "keyboard", keys: "?", run: showShortcuts });
     out.push({ id: "add-agent", title: t("team.add"), group: actions, icon: "plus", run: addAgent });
     // Chat first: the task is told to the default agent in the person's words (the form is on the Tasks page).
@@ -238,7 +246,7 @@ export function CommandPalette() {
       if (!r.path.includes(":") && !takenBySection(r.path)) out.push({ id: `route:${r.key}`, title: r.title, group: t("palette.group.plugins"), icon: r.icon, run: () => navigate(r.path.replace(/\/\*$/, "")) });
     for (const c of commands) out.push({ id: `cmd:${c.key}`, title: c.title, group: t("palette.group.command", { plugin: c.pluginId }), icon: "zap", run: c.run });
     return out;
-  }, [routes, commands, liveViews, s, agentList, members, groupList, taskList, feedList, projectList, tab, navigate, waitingCount, loc, chatsHere.length]);
+  }, [routes, commands, liveViews, s, agentList, members, groupList, taskList, feedList, projectList, tab, navigate, waitingCount, loc, chatsHere.length, besidePath, roomy]);
 
   const query = q.trim();
   // A message in the making: after Tab on an agent, or "name words" typed in one go.

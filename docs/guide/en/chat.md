@@ -44,6 +44,7 @@ The message goes to that agent's dialog, you stay where you are, and the reply w
 | ⌘↑ and ⌘↓ | The chat above and below the open one |
 | ⌥⌘↑ and ⌥⌘↓ | The same while you are writing a message |
 | ⌘F | Find in the open chat (the desktop app) |
+| ⌘\\ | Keeps the open page beside, so you go on in another chat; again closes it |
 | ⌘⇧U | The chat where something has waited for you longest, then the next one |
 | ? | The list of keys (outside a text field) |
 | Esc | Closes the panel on the right: the settings, a live view, a plugin's pane |
@@ -52,6 +53,10 @@ The message goes to that agent's dialog, you stay where you are, and the reply w
 On Windows and Linux hold Ctrl instead of ⌘. The number keys work in the desktop app; a browser keeps them for its own tabs. While the field has text, ⌘↑ and ⌘↓ move the caret as usual; add ⌥ (Alt) to switch chats without losing the place in the text.
 
 A chat opens where you were reading it: leave it above its end, look into another one, and it is at the same message when you come back. A chat you read to its end opens at its end.
+
+### Two chats side by side
+
+**Keep this page beside** in the search (⌘\\) moves the chat, task, project or channel you are looking at into a second column of the same window. The main part is then free: open another chat from the sidebar and both stay on screen, each with its own field to write in. What comes into either of them counts as seen, so no card or banner pops up for it. A link you follow inside the second column opens there. Close it with the cross in its top bar, the same key, or **Close the page beside** in the search. The window needs to be at least 1100 points wide; in a narrower one the second column steps aside and comes back when there is room. It is remembered on this device.
 
 ### A chat in a window of its own
 

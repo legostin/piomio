@@ -1,19 +1,26 @@
-import { beforeEach, describe, expect, it } from "vitest";
-import { forgetStage, rememberStage, stagePath } from "./stage";
+import { describe, expect, it } from "vitest";
+import { createStage } from "./stage";
 
 describe("the stage under the settings panel", () => {
-  beforeEach(forgetStage);
-
   it("is the start page when the app opens at a section's address", () => {
-    expect(stagePath()).toBe("/");
-    expect(stagePath("new=1")).toBe("/?new=1");
+    const stage = createStage();
+    expect(stage.path()).toBe("/");
+    expect(stage.path("new=1")).toBe("/?new=1");
   });
 
-  it("stays the chat the person was in", () => {
-    rememberStage("/agent/researcher");
-    expect(stagePath()).toBe("/agent/researcher");
-    expect(stagePath("new=1")).toBe("/agent/researcher?new=1");
-    rememberStage("/tasks/t_1");
-    expect(stagePath()).toBe("/tasks/t_1");
+  it("stays the page the person was on", () => {
+    const stage = createStage();
+    stage.remember("/agent/researcher");
+    expect(stage.path()).toBe("/agent/researcher");
+    expect(stage.path("new=1")).toBe("/agent/researcher?new=1");
+    stage.remember("/tasks/t_1");
+    expect(stage.path()).toBe("/tasks/t_1");
+  });
+
+  it("is its own for the second page of a split window", () => {
+    const main = createStage();
+    const side = createStage("/agent/leo");
+    main.remember("/agent/researcher");
+    expect(side.path()).toBe("/agent/leo");
   });
 });

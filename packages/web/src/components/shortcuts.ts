@@ -7,7 +7,9 @@
 
 import { useEffect } from "react";
 import { useLocation } from "wouter";
-import { desktopApp } from "../lib/desktop";
+import { desktopApp, soloWindow } from "../lib/desktop";
+import { BESIDE_MIN, besideToggle } from "../lib/beside";
+import { beside, closeBeside, openBeside } from "../state/beside";
 import { shortcutTarget, sidebarPaths } from "../lib/sidebar-nav";
 import { agents, groups, session, team } from "../state/app";
 import { feeds } from "../state/feeds";
@@ -57,6 +59,16 @@ export function useShortcuts(): void {
         if (!waits) return;
         e.preventDefault();
         navigate(waits);
+        return;
+      }
+      // Two pages in this window: the key puts the page on screen beside the main one, or closes the second page.
+      if (e.key === "\\" || e.code === "Backslash") {
+        if (e.altKey || soloWindow() || !window.matchMedia?.(BESIDE_MIN).matches) return;
+        const split = besideToggle(loc, beside.get());
+        if (!split) return;
+        e.preventDefault();
+        if ("close" in split) closeBeside();
+        else openBeside(split.open);
         return;
       }
       if (e.key.startsWith("Arrow") && !e.altKey && writing(e.target)) return;

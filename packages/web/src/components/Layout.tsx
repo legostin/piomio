@@ -34,6 +34,8 @@ import { OwlMark, type OwlMood } from "./OwlMark";
 import { TeamList } from "../pages/chat/TeamList";
 import { ProjectsColumn } from "../pages/projects/ProjectsColumn";
 import { t } from "../i18n";
+import { SideContext } from "./BesidePane";
+import { closeBeside } from "../state/beside";
 import { AppVersion } from "./AppVersion";
 
 interface Shell {
@@ -258,6 +260,17 @@ export function HeaderActions() {
 /** The slim bar at the top of a view: menu (phones), the view's own content, what needs attention. */
 export function TopBar({ children }: { children?: ReactNode }) {
   const shell = useContext(ShellContext);
+  const side = useContext(SideContext);
+  // The second page of a split window: its own content and a way to close it; the window's controls stay with the main page.
+  if (side)
+    return (
+      <header className="glass @container/top relative z-20 flex h-12 shrink-0 items-center gap-1.5 border-b border-hairline px-2 sm:px-3">
+        <div className="flex min-w-0 flex-1 items-center gap-1.5">{children}</div>
+        <IconButton label={t("beside.close")} onClick={closeBeside} className="size-8">
+          <X className="size-[18px]" />
+        </IconButton>
+      </header>
+    );
   return (
     <header {...dragRegion(true)} className="glass @container/top relative z-20 flex h-12 shrink-0 items-center gap-1.5 border-b border-hairline px-2 sm:px-3 titlebar:max-md:h-[55px] titlebar:max-md:pl-[88px] titlebar:solo:h-[55px] titlebar:solo:pl-[88px]">
       <IconButton label={t("layout.menu")} onClick={shell.openDrawer} className="size-8 md:hidden solo:hidden">
@@ -269,7 +282,7 @@ export function TopBar({ children }: { children?: ReactNode }) {
   );
 }
 
-export function Layout({ children }: { children: ReactNode }) {
+export function Layout({ children, beside }: { children: ReactNode; /** The second page of a split window (BesidePane). */ beside?: ReactNode }) {
   const [loc, navigate] = useLocation();
   const [drawer, setDrawer] = useState(false);
   // A plain browser tab in the background says what started waiting with a system notification, if the person allowed it.
@@ -328,6 +341,7 @@ export function Layout({ children }: { children: ReactNode }) {
           {children}
           <AttentionDock />
         </main>
+        {beside}
         <SettingsPanel />
         <NowPane />
         <RightPane open={pane && panes.length > 0} onClose={() => setPane(false)} />

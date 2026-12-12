@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useContext, useEffect } from "react";
 import { Route, Switch, useLocation, useSearch } from "wouter";
 import { useStore } from "./lib/store";
 import { agentPath } from "./lib/team";
@@ -29,7 +29,8 @@ import { LibrarySheet } from "./components/LibrarySheet";
 import { mobileMode } from "./lib/mobile";
 import { desktopApp, desktopInvoke } from "./lib/desktop";
 import { titleWithCount } from "./lib/attention";
-import { rememberStage, stagePath } from "./lib/stage";
+import { StageContext } from "./lib/stage";
+import { BesidePane } from "./components/BesidePane";
 import { useWaiting } from "./state/attention";
 import { t } from "./i18n";
 
@@ -80,7 +81,13 @@ function ReadyApp() {
   // The desktop app's Pio window shows nothing but a bare page: the rest of the app has no place in a bubble.
   if (overlayWindow) return <NoOverlay />;
   return (
-    <Layout>
+    <Layout
+      beside={
+        <BesidePane>
+          <Routes />
+        </BesidePane>
+      }
+    >
       <Routes />
     </Layout>
   );
@@ -124,10 +131,11 @@ function NoOverlay() {
 function OpenSection({ section }: { section: PanelSection }) {
   const [, navigate] = useLocation();
   const search = useSearch();
+  const stage = useContext(StageContext);
   useEffect(() => {
     openPanel(section);
-    navigate(stagePath(search), { replace: true });
-  }, [section, search, navigate]);
+    navigate(stage.path(search), { replace: true });
+  }, [section, search, navigate, stage]);
   return null;
 }
 
@@ -150,6 +158,7 @@ function ChatRoute({ id }: { id: string }) {
 
 function Routes() {
   const [location] = useLocation();
+  const stage = useContext(StageContext);
   const { routes } = usePluginRegistry();
   // A core section's address is the section's, even where a plugin has a page there too (the old Triggers page).
   const section = sectionForPath(location);
@@ -159,7 +168,7 @@ function Routes() {
     const navRoute = routes.find((r) => r.key === pluginRoute.key && r.nav && !r.path.includes(":"));
     if (navRoute) return <OpenSection section={`plugin:${navRoute.key}`} />;
     const C = pluginRoute.component;
-    rememberStage(location);
+    stage.remember(location);
     return (
       <>
         <TopBar>
@@ -174,7 +183,7 @@ function Routes() {
     );
   }
   if (section) return <OpenSection section={section} />;
-  rememberStage(location);
+  stage.remember(location);
   return (
     <Switch>
       <Route path="/">{() => <AgentPage />}</Route>
