@@ -9,6 +9,7 @@ import type { Message } from "@piomio/shared";
 import { useStore } from "../../lib/store";
 import { stickAfterScroll } from "../../lib/stick";
 import { goToPlace, keepPlace, placeIn, placeOf } from "../../lib/chat-place";
+import { sawThrough, seenThrough } from "../../lib/read-through";
 import { errorText } from "../../lib/api";
 import { agents, ensureAgents, groups, loadMessages, loadOlder, showingDialog, team, updateConversation, useConversation, useConversationMessages } from "../../state/app";
 import { newSince, unreadOf, unreadStart } from "../../lib/unread-line";
@@ -266,6 +267,24 @@ export function ChatView({
     setFresh(0);
   };
 
+  /** How far down the person has read: the read mark follows the newest message that was whole on screen. */
+  const reportSeen = () => {
+    const el = scroller.current;
+    // Not before the chat has settled where it opens: a chat with unread messages starts at its "New" line, and for a
+    // moment before that the view stands at the very end.
+    if (!el || !conv.loaded || openedAtLine.current !== conversationId || (!lineSeen.current && stick.current)) return;
+    const view = el.getBoundingClientRect();
+    const streaming = new Map(conv.messages.map((m) => [m.id, m] as const));
+    const nodes = el.querySelectorAll<HTMLElement>("[data-message-id]");
+    // From the end: the first one that ends in view is the answer, and the rest are above it.
+    for (let i = nodes.length - 1; i >= 0; i--) {
+      const m = streaming.get(nodes[i].dataset.messageId ?? "");
+      if (!m) continue;
+      const at = seenThrough([{ at: m.createdAt, bottom: nodes[i].getBoundingClientRect().bottom - view.top, streaming: m.status === "streaming" }], view.height);
+      if (at) return sawThrough(conversationId, at);
+    }
+  };
+
   const onScroll = () => {
     const el = scroller.current;
     if (!el) return;
@@ -275,6 +294,7 @@ export function ChatView({
     setShowDown(fromBottom > 400);
     if (stick.current && fromBottom < 8) caughtUp();
     if (!jumping.current && el.scrollTop < 60 && conv.hasMore && !conv.loadingOlder && prevHeight.current === null) older();
+    reportSeen();
   };
 
   const title = meta?.title || (meta?.kind === "main" ? t("chat.main") : t("chat.defaultTitle"));
@@ -348,6 +368,9 @@ export function ChatView({
     } else caughtUp();
     // Only when the line appears: later growth must not pull the view back to it.
   }, [line]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // What is on screen without a scroll counts too: a short chat, a reply that arrives while the person is at the end.
+  useEffect(reportSeen, [rows, line, conv.loaded, conversationId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     <div

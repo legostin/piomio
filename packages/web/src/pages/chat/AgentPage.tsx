@@ -1,7 +1,8 @@
 // An agent's long-lived dialog: "/" for the default agent, "/agent/:id" for everyone else on the team.
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Link } from "wouter";
+import { leftAfter, onReadThrough, readThrough } from "../../lib/read-through";
 import { useStore } from "../../lib/store";
 import { agents, conversations, ensureAgentDialog, ensureAgents, ensureTeam, keptUnread, markRead, refreshTeam, session, team, useConversationMessages } from "../../state/app";
 import { TopBar } from "../../components/Layout";
@@ -47,14 +48,26 @@ export function useReadMarker(conversationId: string | undefined, unread: number
     for (let i = conv.messages.length - 1; i >= 0; i--) if (conv.messages[i].status !== "streaming") return conv.messages[i].createdAt;
     return undefined;
   }, [conv.messages]);
+  // Read down to the newest message that was whole on screen (the chat's view says how far), not to the chat's end:
+  // thirty new messages and three of them read leave twenty-seven.
+  const through = useSyncExternalStore(onReadThrough, () => readThrough(conversationId));
   const sent = useRef("");
   useEffect(() => {
-    if (!conversationId || !visible || !newest || unread === 0 || keptUnread(conversationId, newest)) return;
-    const key = `${conversationId}|${newest}`;
+    if (!conversationId || !visible || !newest || !through || unread === 0 || keptUnread(conversationId, newest)) return;
+    const at = through < newest ? through : newest;
+    const key = `${conversationId}|${at}`;
     if (sent.current === key) return;
-    sent.current = key;
-    void markRead(conversationId, newest);
-  }, [conversationId, visible, newest, unread]);
+    // Scrolling through new messages moves the mark many times a second: the hub hears where it came to rest.
+    const timer = setTimeout(
+      () => {
+        sent.current = key;
+        const left = leftAfter(conv.messages.map((m) => ({ at: m.createdAt, counted: m.role !== "user" && m.status !== "streaming" && !m.quiet })), at);
+        void markRead(conversationId, at, left);
+      },
+      at === newest ? 0 : 400,
+    );
+    return () => clearTimeout(timer);
+  }, [conversationId, visible, newest, through, unread]); // eslint-disable-line react-hooks/exhaustive-deps
 }
 
 export function AgentPage({ agentId }: { agentId?: string }) {

@@ -116,7 +116,7 @@ describe("setting the primary", () => {
     const fixtures = join(import.meta.dirname, "fixtures");
     hub = new Hub(loadConfig(env, { dataDir: mkdtempSync(join(tmpdir(), "piomio-primary-")), builtinPluginsDir: join(fixtures, "plugins"), builtinAgentsDir: join(fixtures, "agents"), ownNode: false }));
     await hub.start();
-    expect(() => hub!.cluster.setPrimary("vps")).toThrow(/runs on one machine/);
+    expect(() => hub!.cluster.setPrimary("vps")).toThrow(/runs on one computer/);
 
     // A cluster of the Mac (it started it: first) and two replicas that never answer.
     hub.cluster.invite();

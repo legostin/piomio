@@ -860,8 +860,11 @@ function upsertMember(list: TeamMember[], m: TeamMember): TeamMember[] {
   return next;
 }
 
-/** When the user last marked each conversation read here (ms): a listing asked for before that is stale on unread. */
-const readHere = new Map<string, number>();
+/**
+ * When the user last marked each conversation read here (ms), and how many messages that left unread (read down to
+ * a message above the end): a listing asked for before that is stale on unread.
+ */
+const readHere = new Map<string, { at: number; left: number }>();
 
 /**
  * Dialogs the user marked unread here, with the newest message they had then: an open dialog does not read them again
@@ -871,7 +874,10 @@ const unreadHere = new Map<string, string>();
 
 /** A fetched list without unread counts the user cleared after the request went out. */
 function withoutStaleUnread<T extends { conversationId: string; unread: number }>(list: T[], askedAt: number): T[] {
-  return list.map((x) => (x.unread && (readHere.get(x.conversationId) ?? 0) >= askedAt ? { ...x, unread: 0 } : x));
+  return list.map((x) => {
+    const read = readHere.get(x.conversationId);
+    return x.unread && read && read.at >= askedAt ? { ...x, unread: Math.min(x.unread, read.left) } : x;
+  });
 }
 
 export async function refreshTeam(): Promise<TeamMember[] | null> {
@@ -943,12 +949,17 @@ export async function createGroup(title: string, members: string[]): Promise<Con
   return c;
 }
 
-/** The user has seen the dialog up to the message created at `at` (default: all of it). */
-export async function markRead(conversationId: string, at?: string): Promise<void> {
-  readHere.set(conversationId, Date.now());
+/**
+ * The user has seen the dialog up to the message created at `at` (default: all of it); `left` is how many newer
+ * messages stay unread then.
+ */
+export async function markRead(conversationId: string, at?: string, left = 0): Promise<void> {
+  readHere.set(conversationId, { at: Date.now(), left });
   unreadHere.delete(conversationId);
-  team.set((list) => (list ? list.map((m) => (m.conversationId === conversationId && m.unread ? { ...m, unread: 0 } : m)) : list));
-  groups.set((list) => (list ? list.map((g) => (g.conversationId === conversationId && g.unread ? { ...g, unread: 0 } : g)) : list));
+  // The count only goes down here: what came meanwhile is the hub's to add.
+  const read = <T extends { conversationId: string; unread: number }>(x: T): T => (x.conversationId === conversationId && x.unread > left ? { ...x, unread: left } : x);
+  team.set((list) => (list ? list.map(read) : list));
+  groups.set((list) => (list ? list.map(read) : list));
   try {
     await api.post(`/api/conversations/${encodeURIComponent(conversationId)}/read`, at ? { at } : {});
   } catch {
