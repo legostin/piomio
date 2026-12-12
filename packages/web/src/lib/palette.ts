@@ -4,10 +4,12 @@ export function filterItems<T extends { title: string; group: string; words?: st
   const query = q.trim().toLowerCase();
   if (!query) return items;
   const words = query.split(/\s+/);
+  // The words behind a row are searched once the typing says something: two letters are in every sentence.
+  const deep = words.every((w) => w.length >= 3);
   const seen = new Map<string, number>();
   return items
     .map((it) => {
-      const hay = `${it.title} ${it.group} ${it.words ?? ""}`.toLowerCase();
+      const hay = `${it.title} ${it.group} ${deep ? (it.words ?? "") : ""}`.toLowerCase();
       if (!words.every((w) => hay.includes(w))) return null;
       const title = it.title.toLowerCase();
       // The name starts so, the name has the words, only the words behind the row have them.

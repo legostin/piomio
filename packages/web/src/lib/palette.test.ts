@@ -25,6 +25,8 @@ describe("the search palette", () => {
     ];
     expect(filterItems(items, "quiet hours").map((i) => i.title)).toEqual(["General"]);
     expect(filterItems(items, "quiet").map((i) => i.title)).toEqual(["Quiet evening digest", "General"]);
+    // Two letters are in every sentence: they find names only.
+    expect(filterItems(items, "ho")).toEqual([]);
   });
 
   it("shows the best few rows of a long list", () => {

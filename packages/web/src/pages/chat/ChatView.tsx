@@ -8,6 +8,7 @@ import { ArrowDown, ArrowUp, Check, Paperclip, Pencil, X } from "lucide-react";
 import type { Message } from "@piomio/shared";
 import { useStore } from "../../lib/store";
 import { stickAfterScroll } from "../../lib/stick";
+import { goToPlace, keepPlace, placeIn, placeOf } from "../../lib/chat-place";
 import { errorText } from "../../lib/api";
 import { agents, conversations, ensureAgents, groups, loadMessages, loadOlder, showingDialog, team, updateConversation, useConversationMessages } from "../../state/app";
 import { newSince, unreadOf, unreadStart } from "../../lib/unread-line";
@@ -123,7 +124,15 @@ export function ChatView({
     return m;
   }, [conv.messages]);
   const scroller = useRef<HTMLDivElement>(null);
-  const stick = useRef(true);
+  // Left above the end a while ago (another chat was opened): the chat opens at that message, not at its end.
+  const restore = useRef(placeOf(conversationId));
+  const stick = useRef(restore.current === undefined);
+  const placeFor = useRef(conversationId);
+  if (placeFor.current !== conversationId) {
+    placeFor.current = conversationId;
+    restore.current = placeOf(conversationId);
+    stick.current = restore.current === undefined;
+  }
   const jumping = useRef(false);
   const prevHeight = useRef<number | null>(null);
   const content = useRef<HTMLDivElement>(null);
@@ -160,8 +169,15 @@ export function ChatView({
   // Dropped files go to the composer: without one (an archived agent's dialog) nothing is taken.
   const carriesFiles = (e: DragEvent) => !dock && [...e.dataTransfer.types].includes("Files");
 
+  // Leaving the chat (another one opens here, or the page goes): where the person was reading stays with it.
+  useLayoutEffect(
+    () => () => {
+      const el = scroller.current;
+      if (el && restore.current === undefined) keepPlace(conversationId, stick.current ? undefined : placeIn(el));
+    },
+    [conversationId],
+  );
   useEffect(() => {
-    stick.current = true;
     void loadMessages(conversationId);
     ensureAgents();
   }, [conversationId]);
@@ -207,6 +223,16 @@ export function ChatView({
       el.scrollTop += el.scrollHeight - prevHeight.current;
       prevHeight.current = null;
     } else if (prevHeight.current === null && stick.current) el.scrollTop = el.scrollHeight;
+    else if (restore.current !== undefined && !jumping.current && conv.messages.length) {
+      // Once, when the messages are in: what comes below afterwards leaves the view where it is. A place whose
+      // message is not here any more (an older page that was let go) gives way to the end of the chat.
+      if (!goToPlace(el, restore.current)) {
+        stick.current = true;
+        el.scrollTop = el.scrollHeight;
+      }
+      lastTop.current = el.scrollTop;
+      restore.current = undefined;
+    }
   }, [conv.messages]);
 
   // Content that grows after it rendered (plugin cards, images) and a list that shrinks (the phone's keyboard) keep
