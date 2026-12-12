@@ -10,7 +10,7 @@ import { useStore } from "../../lib/store";
 import { stickAfterScroll } from "../../lib/stick";
 import { goToPlace, keepPlace, placeIn, placeOf } from "../../lib/chat-place";
 import { errorText } from "../../lib/api";
-import { agents, conversations, ensureAgents, groups, loadMessages, loadOlder, showingDialog, team, updateConversation, useConversationMessages } from "../../state/app";
+import { agents, ensureAgents, groups, loadMessages, loadOlder, showingDialog, team, updateConversation, useConversation, useConversationMessages } from "../../state/app";
 import { newSince, unreadOf, unreadStart } from "../../lib/unread-line";
 import { showDetails } from "../../state/prefs";
 import { jumpToMessage, messageJumps } from "../../state/reply-navigation";
@@ -114,8 +114,9 @@ export function ChatView({
   placeholder?: string;
 }) {
   const conv = useConversationMessages(conversationId);
-  const convList = useStore(conversations);
-  const meta = convList.find((c) => c.id === conversationId);
+  // A chat the latest conversations do not hold (quiet for weeks) is asked from the hub: its header, members and
+  // read mark need it.
+  const meta = useConversation(conversationId);
   const agentList = useStore(agents);
   const agentById = useMemo(() => new Map((agentList ?? []).map((a) => [a.id, a])), [agentList]);
   const latestDrafts = useMemo(() => {

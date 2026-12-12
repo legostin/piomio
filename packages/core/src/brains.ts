@@ -114,6 +114,21 @@ export class BrainRegistry {
     return m && label && !m.peer.closed ? { peer: m.peer, label: `${label} @ ${m.name}`, host: `machine:${ref.machineId}` } : undefined;
   }
 
+  /**
+   * A brain's name for people ("Claude Code", "Codex @ vps"), also while its host is not connected; undefined for a
+   * brain nobody registered here.
+   */
+  labelOf(refStr: string): string | undefined {
+    const ref = parseBrainRef(refStr);
+    if (ref.machineId === "local") {
+      const b = this.pluginBrains.get(ref.brainId);
+      return b && (ref.variant ? `${b.label} (${ref.variant})` : b.label);
+    }
+    const m = this.machineHosts.get(ref.machineId);
+    const label = m?.brains.get(ref.brainId);
+    return m && label ? `${label} @ ${m.name}` : undefined;
+  }
+
   has(refStr: string): boolean {
     return !!this.resolve(parseBrainRef(refStr));
   }

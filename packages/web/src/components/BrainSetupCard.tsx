@@ -6,7 +6,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, CircleCheck, RefreshCw } from "lucide-react";
 import type { SetupState } from "@piomio/shared";
-import { api, errorText } from "../lib/api";
+import { api, ApiError, errorText } from "../lib/api";
+import { keepTrying, type Trying } from "../lib/backoff";
 import { useStore } from "../lib/store";
 import { cliRows, introDue, newest, showGate } from "../lib/setup";
 import { conversations, hubEvents, session, useConversationMessages } from "../state/app";
@@ -15,38 +16,59 @@ import { PluginSetupCard, VaultGate } from "./SecretCards";
 import { Button, Spinner } from "./ui";
 import { t } from "../i18n";
 
-/** The setup state of an agent (the default agent when none is given), reloaded when brains, keys or plugins change. */
+/**
+ * The setup state of an agent (the default agent when none is given), reloaded when brains, keys or plugins change.
+ * A request the hub did not answer is made again by itself, later each time: `failures` counts them in a row, `error`
+ * holds the hub's words for the last one, `retry` asks at once.
+ */
 export function useSetupState(agentId: string | undefined, enabled = true) {
   const [state, setState] = useState<SetupState | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [failures, setFailures] = useState(0);
   const query = agentId ? `?agent=${encodeURIComponent(agentId)}` : "";
   // Brains come in one by one as the hub starts, each with an event: only the newest answer counts.
   const ticket = useMemo(newest, []);
+  const trying = useRef<Trying>(undefined);
   const load = useCallback(() => {
     const current = ticket();
-    api.get<SetupState>(`/api/setup${query}`).then(
-      (s) => {
+    trying.current?.stop();
+    trying.current = keepTrying(() => api.get<SetupState>(`/api/setup${query}`), {
+      done: (s) => {
         if (!current()) return;
         setState(s);
         setError(null);
+        setFailures(0);
       },
-      (e) => current() && setError(errorText(e)),
-    );
+      failed: (e, n) => {
+        if (!current()) return;
+        setError(errorText(e));
+        setFailures(n);
+      },
+      // What the hub refused (a 4xx) it will refuse again: only no answer or a failure of its own is asked again.
+      again: (e) => !(e instanceof ApiError) || e.status === 0 || e.status >= 500,
+    });
   }, [query, ticket]);
   useEffect(() => {
     if (!enabled) return;
     load();
-    return hubEvents.on((e) => {
+    const off = hubEvents.on((e) => {
       // agents.updated: the user picked a brain for the agent in the chat header.
       if (e.type === "brains.updated" || e.type === "agents.updated" || e.type === "plugins.updated" || e.type === "vault.state" || (e.type === "brain.login" && e.data.status === "succeeded")) load();
     });
+    return () => {
+      off();
+      trying.current?.stop();
+    };
   }, [load, enabled]);
   const refresh = async () => {
     const current = ticket();
     const s = await api.post<SetupState>("/api/setup/refresh", agentId ? { agent: agentId } : {});
-    if (current()) setState(s);
+    if (!current()) return;
+    setState(s);
+    setError(null);
+    setFailures(0);
   };
-  return { state, error, refresh };
+  return { state, error, failures, refresh, retry: load };
 }
 
 /** The card a `brain_setup` part stands for, in the conversation it was added to. */

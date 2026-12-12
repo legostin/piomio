@@ -41,7 +41,7 @@ import { fingerprint, lifePlan, nextBase, type LifePlan } from "./session-life.t
 import { conversationSpend, recordSpend } from "./spend.ts";
 import { humanFailure } from "./notifier.ts";
 import { agentName } from "./agents.ts";
-import { hubLocale, LocalizedError, t } from "./i18n.ts";
+import { errorText, hubLocale, LocalizedError, t } from "./i18n.ts";
 import { captureNote, type CaptureResult, type SecretIntake } from "./secrets.ts";
 import { imageTypeOf, readWorkspaceImage } from "./media.ts";
 import { BrainImages, saveBrainImage } from "./brain-images.ts";
@@ -1706,7 +1706,9 @@ export class SessionRunner {
         if (!projects || !project) throw new LocalizedError("projects.notFound");
         projects.assertActive(project);
       } catch (e) {
-        this.d.store.updateTask(fresh.id, { status: "failed", error: (e as Error).message });
+        // The reason is shown to the person as it is kept: in the hub's language (a LocalizedError's own message is
+        // the catalog's default, English).
+        this.d.store.updateTask(fresh.id, { status: "failed", error: errorText(e, hubLocale()) });
         return;
       }
       const stage = fresh.flow?.stages[fresh.flow.at];
@@ -1715,7 +1717,7 @@ export class SessionRunner {
         Object.assign(fresh, w.made);
         setupNote = w.setupNote;
       } catch (e) {
-        this.d.store.updateTask(fresh.id, { status: "failed", error: (e as Error).message });
+        this.d.store.updateTask(fresh.id, { status: "failed", error: errorText(e, hubLocale()) });
         return;
       }
       // Cancelled while its worktree was made: that worktree goes too.
@@ -3729,7 +3731,7 @@ export class SessionRunner {
           fresh = opened.fresh;
         }
       } catch (e: any) {
-        lastError = `${ref}: ${e.message}`;
+        lastError = `${ref}: ${errorText(e, hubLocale())}`;
         this.d.brains.invalidate(ref);
         continue;
       }
@@ -4076,7 +4078,7 @@ export class SessionRunner {
     try {
       await live.handle.send(turn, onEvent);
     } catch (e: any) {
-      error = e.message;
+      error = errorText(e, hubLocale());
       fatal = true;
       lost = connectionLost(e);
     } finally {
@@ -4109,7 +4111,7 @@ export class SessionRunner {
     // leaves no line: the turn waits for it to come back, or goes on with another brain.
     if (!produced && (limited || fatal)) {
       if (quiet || (lost && !limited)) for (const id of made) this.d.store.deleteMessage(id);
-      else this.d.store.updateMessage(msg.id, { parts: [{ type: "error", message: t("chat.tryingOtherBrain", { ref: live.brainRef, error: error ?? t("chat.error") }) }], status: "error" });
+      else this.d.store.updateMessage(msg.id, { parts: [{ type: "error", message: t("chat.tryingOtherBrain", { brain: this.d.brains.labelOf(live.brainRef) ?? live.brainRef, error: error ?? t("chat.error") }) }], status: "error" });
       if (fatal && !limited) this.d.brains.invalidate(live.brainRef);
       return { text: "", error, limited, awaitingApproval: false, retry: true };
     }

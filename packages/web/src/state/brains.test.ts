@@ -31,3 +31,18 @@ describe("the brains list", () => {
     expect(fetch).toHaveBeenCalledTimes(3);
   });
 });
+
+describe("where a brain runs", () => {
+  it("is named by the plugin's or the computer's name, by the id only when the hub knows no name", async () => {
+    vi.stubGlobal("window", { addEventListener: () => {}, removeEventListener: () => {}, location: { pathname: "/", hash: "", search: "" } });
+    vi.stubGlobal("location", { pathname: "/", hash: "", search: "", href: "http://hub.local/", protocol: "http:", host: "hub.local" });
+    vi.stubGlobal("document", { addEventListener: () => {}, removeEventListener: () => {}, visibilityState: "visible", cookie: "", documentElement: { lang: "" } });
+    const { brainHost } = await import("./brains");
+    expect(brainHost({ host: "machine:mach_8Zk2", hostName: "vps" })).toEqual({ kind: "machine", name: "vps" });
+    expect(brainHost({ host: "plugin:brains", hostName: "Brains" })).toEqual({ kind: "plugin", name: "Brains" });
+    expect(brainHost({ host: "machine:mach_8Zk2" })).toEqual({ kind: "machine", name: "mach_8Zk2" });
+    expect(brainHost({ host: "plugin:brains" })).toEqual({ kind: "plugin", name: "brains" });
+    expect(brainHost({ host: "elsewhere" })).toEqual({ kind: "other", name: "elsewhere" });
+    expect(brainHost({})).toBeUndefined();
+  });
+});

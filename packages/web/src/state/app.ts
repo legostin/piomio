@@ -1,7 +1,7 @@
 // Global client state: auth/bootstrap, realtime connection, the team (agents and their dialogs), group chats,
 // conversations, messages, tasks.
 
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import type { AgentDef, Catalog, Conversation, GroupChat, Locale, MachineActivity, Message, Task, TeamMember, UiEvent, VaultState } from "@piomio/shared";
 import { api, ApiError, onUnauthorized, request, setCsrf } from "../lib/api";
 import { createStore, Emitter, type Store } from "../lib/store";
@@ -394,6 +394,8 @@ export async function logout(): Promise<void> {
   clearAttention();
   machineActivity.set(null);
   conversations.set([]);
+  openedHere.clear();
+  notThere.clear();
   await showLogin();
 }
 
@@ -642,12 +644,86 @@ function handleEvent(e: UiEvent): void {
 
 // ---------- conversations & messages ----------
 
-export async function refreshConversations(): Promise<void> {
-  try {
-    conversations.set(sortConversations(await api.get<Conversation[]>("/api/conversations")));
-  } catch {
-    /* keep previous */
+/**
+ * Conversations a page opened by themselves (ensureConversation): the hub's list is the latest ones only, so a later
+ * list may not hold them.
+ */
+const openedHere = new Set<string>();
+/** Asked for and not there (deleted, or never was): not asked again. */
+const notThere = new Set<string>();
+const askingOne = new Map<string, Promise<Conversation | undefined>>();
+let listing: Promise<void> | undefined;
+
+/** The hub's list of the latest conversations; the ones opened here that it does not hold stay, checked one by one. */
+export function refreshConversations(): Promise<void> {
+  listing ??= (async () => {
+    try {
+      const list = await api.get<Conversation[]>("/api/conversations");
+      const has = new Set(list.map((c) => c.id));
+      const older = conversations.get().filter((c) => openedHere.has(c.id) && !has.has(c.id));
+      conversations.set(sortConversations([...list, ...older]));
+      for (const c of older) void askConversation(c.id, `/api/conversations/${encodeURIComponent(c.id)}`);
+    } catch {
+      /* keep previous */
+    } finally {
+      listing = undefined;
+    }
+  })();
+  return listing;
+}
+
+/** One conversation from the hub into the store (out of it when the hub has none); one request at a time for each. */
+function askConversation(key: string, path: string): Promise<Conversation | undefined> {
+  let asking = askingOne.get(key);
+  if (!asking) {
+    asking = (async () => {
+      try {
+        const c = await api.get<Conversation>(path);
+        openedHere.add(c.id);
+        conversations.set((list) => sortConversations(upsertById(list, c)));
+        return c;
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 404) {
+          notThere.add(key);
+          conversations.set((list) => (list.some((c) => c.id === key) ? list.filter((c) => c.id !== key) : list));
+        }
+        return undefined;
+      } finally {
+        askingOne.delete(key);
+      }
+    })();
+    askingOne.set(key, asking);
   }
+  return asking;
+}
+
+/**
+ * The conversation a page needs: from the store, or asked from the hub by its id when the list does not hold it (a
+ * group chat quiet for weeks, an old task's thread). Undefined when the hub has none or does not answer.
+ */
+export async function ensureConversation(id: string): Promise<Conversation | undefined> {
+  openedHere.add(id);
+  const kept = () => conversations.get().find((c) => c.id === id);
+  if (!kept() && listing) await listing;
+  return kept() ?? (notThere.has(id) ? undefined : askConversation(id, `/api/conversations/${encodeURIComponent(id)}`));
+}
+
+/** The conversation as the store has it; one the list does not hold is asked for (ensureConversation). */
+export function useConversation(id: string | undefined): Conversation | undefined {
+  const c = useSelector(conversations, (list) => list.find((x) => x.id === id));
+  const missing = !!id && !c;
+  useEffect(() => {
+    if (id && missing) void ensureConversation(id);
+  }, [id, missing]);
+  return c;
+}
+
+/** An agent's dialog with the person, asked by the agent: an archived agent is off the team listing. */
+export async function ensureAgentDialog(agentId: string): Promise<Conversation | undefined> {
+  const kept = conversations.get().find((c) => c.kind === "main" && c.agentId === agentId);
+  if (kept) return (openedHere.add(kept.id), kept);
+  const key = `agent:${agentId}`;
+  return notThere.has(key) ? undefined : askConversation(key, `/api/agents/${encodeURIComponent(agentId)}/dialog`);
 }
 
 /** New `members` of a group also make its first member the lead. */

@@ -269,6 +269,8 @@ Rarely the hub stops doing its background work (reading files, finding hosts by 
 | A plugin | **Settings → Plugins**, the plugin, **Logs** |
 | What agents did | the **Audit** page of the security console |
 
+"Something went wrong on the hub. The log has the details." on a page means the hub itself failed at what you pressed, not that it refused you. The reason is in the hub's log, the first two rows of the table; pressing again a little later often works.
+
 ## Backups and starting over
 
 ### Make a backup

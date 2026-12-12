@@ -160,7 +160,7 @@ export class MachineHub {
   /** Sends a machine the hub's own daemon to replace itself with (node.update); it restarts and says hello again. */
   async sendUpdate(machineId: string, update: { version: string; sha256: string; bundle: string }): Promise<void> {
     const peer = this.peers.get(machineId);
-    if (!peer || peer.closed) throw new Error(`machine ${machineId} is offline`);
+    if (!peer || peer.closed) throw new LocalizedError("machine.offline", { name: this.name(machineId) ?? machineId }, 409);
     await peer.request("node.update", update, { timeoutMs: 120_000 });
     this.audit.append("core", "machine.update", machineId, { version: update.version });
   }
@@ -218,7 +218,7 @@ export class MachineHub {
   /** Has a machine inside the desktop app install the app's update (node.appUpdate); it restarts and says hello again. */
   async appUpdate(machineId: string): Promise<void> {
     const peer = this.peers.get(machineId);
-    if (!peer || peer.closed) throw new Error(`machine ${machineId} is offline`);
+    if (!peer || peer.closed) throw new LocalizedError("machine.offline", { name: this.name(machineId) ?? machineId }, 409);
     await peer.request("node.appUpdate", {}, { timeoutMs: 30_000 });
     this.audit.append("core", "machine.update", machineId, { app: true });
   }
@@ -487,7 +487,7 @@ export class MachineHub {
     if (!m && this.isHere(machine)) throw new Error(this.hereText());
     if (!m) throw new Error(`Machine ${machine} not found`);
     const peer = this.peers.get(m.id);
-    if (!peer) throw new Error(`Machine ${m.name} is offline`);
+    if (!peer) throw new LocalizedError("machine.offline", { name: m.name }, 409);
     return peer.request<T>(method, params, { timeoutMs });
   }
 

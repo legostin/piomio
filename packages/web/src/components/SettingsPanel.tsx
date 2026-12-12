@@ -128,7 +128,7 @@ function Home() {
                 key={r.key}
                 icon={<Icon name={r.icon} className="size-4" />}
                 label={r.title}
-                hint={t("panel.hint.plugin", { plugin: r.pluginId })}
+                hint={t("panel.hint.plugin", { plugin: s?.uiPlugins.find((p) => p.id === r.pluginId)?.name ?? r.pluginId })}
                 onClick={() => openPanel(`plugin:${r.key}`)}
               />
             ))}
