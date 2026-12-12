@@ -1747,6 +1747,7 @@ export default {
   "team.draft": "Черновик:",
   "team.dropFile": "Отпустите, чтобы прикрепить",
   "team.turnOn": "Включить «{name}»",
+  "team.ask.newGroup": "Давай сделаем групповой чат",
   "team.turnOnAsk": "Включи «{name}»",
   "team.companionIdle": "Всегда рядом",
   "team.presence.watching": "смотрит",

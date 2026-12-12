@@ -271,7 +271,7 @@ Other names in the list are commands from skills and plugins: a Markdown templat
 
 A group chat is you with two to eight agents of your team. The first member leads.
 
-Say "make a group with Researcher and the assistant for the trip plan" in any agent's dialog, and the group appears in the **Groups** tab. Ask in the group itself to rename it, add or remove someone, or change who leads. The same is in the form behind **New group** in the **Groups** tab (**Name**, **Members**, **Lead**) and behind the group's name in its header (**Group settings**). The tab needs at least two agents on the team.
+Say "make a group with Researcher and the assistant for the trip plan" in any agent's dialog, and the group appears in the **Groups** tab. Ask in the group itself to rename it, add or remove someone, or change who leads. **New group** in the **Groups** tab opens your default agent's chat with "Let's make a group chat", and the agent asks who goes in. The small button at the end of that row opens a form instead (**Name**, **Members**, **Lead**); the same form is behind the group's name in its header (**Group settings**). The tab needs at least two agents on the team.
 
 ### Who answers
 

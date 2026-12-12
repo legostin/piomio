@@ -1747,6 +1747,7 @@ export default {
   "team.draft": "Draft:",
   "team.dropFile": "Drop to attach",
   "team.turnOn": "Turn on {name}",
+  "team.ask.newGroup": "Let's make a group chat",
   "team.turnOnAsk": "Turn on {name}",
   "team.companionIdle": "Always next to you",
   "team.presence.watching": "watching",

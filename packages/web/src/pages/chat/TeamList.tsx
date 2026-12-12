@@ -9,9 +9,11 @@
 
 import { useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { Link, useLocation } from "wouter";
-import { Archive, ArrowLeft, ChevronRight, Hourglass, Pin, Plus, Sparkles, Star, UsersRound } from "lucide-react";
+import { Archive, ArrowLeft, ChevronRight, Hourglass, ListPlus, Pin, Plus, Sparkles, Star, UsersRound } from "lucide-react";
 import type { AgentDef, GroupChat, TeamMember } from "@piomio/shared";
 import { useStore } from "../../lib/store";
+import { errorText } from "../../lib/api";
+import { toast } from "../../state/toast";
 import { shortTime } from "../../lib/format";
 import { agentPath, companionOf, groupOrder, groupPath, teamOrder } from "../../lib/team";
 import { agents, ensureAgents, ensureGroups, ensureTeam, groups, session, team, useSelector } from "../../state/app";
@@ -365,14 +367,23 @@ function GroupRow({ group, byId, active, menu, onNavigate, waiting = 0 }: { grou
 }
 
 /** "Add agent", "New group", "New channel": quiet, at the end of the list; it opens the chat that makes the thing. */
-export function AddRow({ label, icon, onClick }: { label: string; icon: React.ReactNode; onClick: () => void }) {
-  return (
-    <button type="button" onClick={onClick} className="press group flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left text-[13px] text-muted hover:bg-row-hover hover:text-fg">
+export function AddRow({ label, icon, onClick, form }: { label: string; icon: React.ReactNode; onClick: () => void; /** The second way to the same thing: a form, behind a small button at the row's end. */ form?: () => void }) {
+  const row = (
+    <button type="button" onClick={onClick} className="press group flex w-full min-w-0 items-center gap-2.5 rounded-lg px-2 py-1.5 text-left text-[13px] text-muted hover:bg-row-hover hover:text-fg">
       <span className="flex size-[30px] shrink-0 items-center justify-center rounded-lg border border-dashed border-muted/40 transition-colors group-hover:border-muted">
         {icon}
       </span>
       {label}
     </button>
+  );
+  if (!form) return row;
+  return (
+    <div className="flex items-center gap-0.5">
+      {row}
+      <button type="button" onClick={form} title={t("triggers.useForm")} aria-label={t("triggers.useForm")} className="press flex size-7 shrink-0 items-center justify-center rounded-md text-muted/70 hover:bg-row-hover hover:text-fg">
+        <ListPlus className="size-3.5" />
+      </button>
+    </div>
   );
 }
 
@@ -488,7 +499,12 @@ export function TeamList({
     await askInChat(undefined, t("team.turnOnAsk", { name }), navigate);
   };
 
-  const addRow = (label: string, icon: React.ReactNode, onClick: () => void) => <AddRow label={label} icon={icon} onClick={onClick} />;
+  const addRow = (label: string, icon: React.ReactNode, onClick: () => void, form?: () => void) => <AddRow label={label} icon={icon} onClick={onClick} form={form} />;
+  // "New group" is a request to the default agent (it has the tool for it); the form stays as the second way.
+  const newGroup = async () => {
+    onNavigate?.();
+    await askInChat(undefined, t("team.ask.newGroup"), navigate);
+  };
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -533,7 +549,7 @@ export function TeamList({
             {groupRows.map((g) => (
               <GroupRow key={g.conversationId} group={g} byId={byId} active={g.conversationId === activeConversationId} menu={groupMenu} onNavigate={onNavigate} waiting={waits.groups.get(g.conversationId)} />
             ))}
-            {canGroup ? addRow(t("team.newGroup"), <UsersRound className="size-4" />, () => setCreating(true)) : agentList && <p className="px-3 pt-2 text-xs leading-relaxed text-muted">{t("team.groupsNeedTwo")}</p>}
+            {canGroup ? addRow(t("team.newGroup"), <UsersRound className="size-4" />, () => void newGroup().catch((e) => toast(errorText(e), "error")), () => setCreating(true)) : agentList && <p className="px-3 pt-2 text-xs leading-relaxed text-muted">{t("team.groupsNeedTwo")}</p>}
             {archivedGroups.length > 0 && <ArchiveRow n={archivedGroups.length} onOpen={() => setGroupArchiveOpen(true)} />}
           </>
         )}
