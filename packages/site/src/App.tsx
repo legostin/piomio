@@ -8,7 +8,7 @@ import { FlowsPage } from "./sections/Flows";
 import { ServerGuide } from "./sections/ServerGuide";
 import { Stage } from "./sections/Stage";
 import { TopBar } from "./sections/TopBar";
-import { Machines, Personal, Ways, Window } from "./sections/Work";
+import { Attention, Machines, Personal, Ways, Window } from "./sections/Work";
 import { DocsPage } from "./docs/DocsPage";
 import { docHref, type DocPageData } from "./docs/page";
 import { data } from "./data";
@@ -40,6 +40,7 @@ export function App({ lang, page = "home", doc }: { lang: Lang; page?: Page; doc
             <Integrations />
             <Iphone />
             <Window />
+            <Attention />
             <Faq />
             <Install />
           </>
