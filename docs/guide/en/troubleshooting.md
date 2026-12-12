@@ -58,7 +58,7 @@ The agent moves on to the next brain in its list, if it has one. The **Brains** 
 
 ### "Piomio tools did not start in Codex on this computer"
 
-Codex on that computer could not reach the hub's tools: the hub was restarting, or the computer lost its link to it for longer than a minute. Piomio starts Codex once more before it says so, and never runs the step without the tools. Check that the computer is online on the **Machines** page and ask the agent to go on.
+Codex on that computer could not reach the hub's tools: the hub was restarting, or the computer lost its link to it for longer than a minute. Piomio starts Codex once more before it says so, and never runs the step without the tools. Check that the computer is online on the **Computers** page and ask the agent to go on.
 
 ### I pasted a token from `claude setup-token`
 

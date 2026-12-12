@@ -12,10 +12,10 @@ The Piomio app for iPhone is your hub in your pocket: the team, every chat with 
 
 | Tab | What you find there |
 |---|---|
-| **Team** | your agents' chats, group chats and channels, the default agent at the top |
-| **Tasks** | **Work** (what runs now and what ended recently), **Channels**, **Schedules** |
+| **Team** | your agents' chats, group chats and channels, the default agent at the top. Pin a group with a swipe to the right on its row, or a long press |
+| **Tasks** | **Work** (what runs now and what ended recently), **Channels**, **Schedules**. Swipe a task's row to cancel one that runs, or to retry or delete one that is over |
 | **Inbox** | what waits for your answer, then reports, digests and notes from your agents |
-| **Hub** | the connection, **Memory**, **Schedules**, **Catalog**, **Machines**, **Brains**, **Vault**, location and this phone |
+| **Hub** | the connection, **Memory**, **Schedules**, **Catalog**, **Computers**, **Brains**, **Vault**, location and this phone |
 
 A chat on the phone is the same chat as on the computer, cards included: sign-in cards, forms, maps, pages, approvals. You can dictate instead of typing and change how an agent thinks from its header. Settings, new agents, brains and plugins you change by asking the assistant in the chat, or on the computer.
 
@@ -92,7 +92,9 @@ The **Inbox** tab opens with **Waiting for you**: everything your agents wait fo
 
 **Done** on a question puts it away without an answer. **Earlier · N**, folded under the list, keeps what waited before and how it ended: allowed or denied, answered, put away, expired, and where the answer came from when the hub knows (the phone, Telegram). The number on the tab counts what waits and what is unread.
 
-With a hub older than 0.4.14 the tab shows approvals and unread questions as before, without **Done** and **Earlier**.
+**Later** in a card's menu puts it off for an hour or until the morning: it leaves the list and the number on every device and comes back by itself; the **Put off: N** line under the list brings it back sooner. An action auto mode stopped comes as a card with its reason and **Allow**. A task that has waited over ten minutes for a brain or a computer shows as a quiet card and is not counted.
+
+With a hub older than 0.4.14 the tab shows approvals and unread questions as before, without **Done** and **Earlier**; **Later** and the quiet cards come with a hub that has them.
 
 ## Approvals on the phone
 

@@ -128,6 +128,16 @@ describe("with the MacBook as the primary, the VPS", () => {
     expect(p.awaySince).toBe(0);
   });
 
+  it("listens for the VPS a while after a wake before it takes the lead itself", () => {
+    // A dark wake at night: the network is back, the link to the VPS (which leads) not yet.
+    expect(leadStep(view(mac, { me: { id: "rep_mac", priority: -1 }, awakeMs: 3_000 }))).toEqual({ do: "stay" });
+    expect(leadStep(view(mac, { me: { id: "rep_mac", priority: -1 }, awakeMs: 29_000 }))).toEqual({ do: "stay" });
+    // The link came back: the VPS leads, and the MacBook asks for the lead only once it stays awake.
+    expect(leadStep(view(mac, { me: { id: "rep_mac", priority: -1 }, awakeMs: 20_000, peers: [peer(vps, { priority: 0, role: "leader" })] }))).toEqual({ do: "stay", wantLead: false });
+    // No one answers half a minute after the wake: the VPS is really gone, and the MacBook leads.
+    expect(leadStep(view(mac, { me: { id: "rep_mac", priority: -1 }, awakeMs: 30_000 }))).toEqual({ do: "lead", why: "no other replica answers" });
+  });
+
   it("counts a replica it never heard from as away since it started itself", () => {
     expect(awayClock({ online: false, lastSeen: 0, upSince: 0, awaySince: 0 }, 9_000, 3_000).awaySince).toBe(3_000);
   });
