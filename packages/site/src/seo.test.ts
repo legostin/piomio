@@ -22,7 +22,7 @@ describe("sitemap and robots", () => {
     expect(xml.startsWith('<?xml version="1.0" encoding="UTF-8"?>')).toBe(true);
     expect(xml).toContain('xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"');
     expect(xml).toContain('xmlns:xhtml="http://www.w3.org/1999/xhtml"');
-    for (const path of ["", "server/", "docs/", "docs/install/", "docs/troubleshooting/"])
+    for (const path of ["", "server/", "flows/", "docs/", "docs/install/", "docs/troubleshooting/"])
       for (const lang of languages) {
         const loc = `https://piomio.io/${lang}/${path}`;
         expect(xml, loc).toContain(`<loc>${loc}</loc>`);

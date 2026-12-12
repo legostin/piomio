@@ -1,5 +1,6 @@
 // Prerendering (scripts/prerender.mjs): a page's markup and its <head> for one language (on the landing page with
-// structured data for search engines: the app and the FAQ), a docs page's, and llms.txt for agents that read the site.
+// structured data for search engines: the app and the FAQ; on the worked examples, their list), a docs page's, and
+// llms.txt for agents that read the site.
 
 import { renderToString } from "react-dom/server";
 import { siteConfig, type Lang } from "../site.config";
@@ -7,6 +8,7 @@ import { App } from "./App";
 import { data } from "./data";
 import { translator } from "./i18n";
 import { FAQ } from "./sections/Sections";
+import { FLOWS } from "./flows";
 import { PAGES, pagePath, type Page } from "./pages";
 import { parseDoc } from "./docs/markdown";
 import { docHref, type DocPageData } from "./docs/page";
@@ -53,8 +55,8 @@ export function render(lang: Lang, which: Page = "home"): { html: string; head: 
   const home = which === "home";
   const head = headTags({
     lang,
-    title: t(home ? "meta.title" : "server.meta.title"),
-    description: t(home ? "meta.description" : "server.meta.description"),
+    title: t(home ? "meta.title" : `${which as "server" | "flows"}.meta.title`),
+    description: t(home ? "meta.description" : `${which as "server" | "flows"}.meta.description`),
     url: page,
     canonical: page(lang),
     article: !home,
@@ -82,6 +84,16 @@ export function render(lang: Lang, which: Page = "home"): { html: string; head: 
       inLanguage: lang,
       mainEntity: FAQ.map((n) => ({ "@type": "Question", name: t(`faq.q${n}`), acceptedAnswer: { "@type": "Answer", text: t(`faq.a${n}`) } })),
     }),
+    );
+  if (which === "flows")
+    head.push(
+      ld({
+        "@context": "https://schema.org",
+        "@type": "ItemList",
+        name: t("flows.title"),
+        inLanguage: lang,
+        itemListElement: FLOWS.map((f, i) => ({ "@type": "ListItem", position: i + 1, name: t(`flows.${f.id}.title`), url: `${page(lang)}#${f.id}` })),
+      }),
     );
   return { html: renderToString(<App lang={lang} page={which} />), head: head.join("\n    ") };
 }
@@ -128,13 +140,14 @@ The same agents do personal chores (mail, a morning brief, browser tasks taught 
 
 ${docs.map((d) => `- [${d.title}](${data.origin}${data.base}en/docs/${d.slug}.md): ${d.description}`).join("\n")}
 
-The same pages as web pages: ${data.origin}${data.base}en/docs/ ([Russian](${data.origin}${data.base}ru/docs/)). Simplified Chinese ([简体中文](${data.origin}${data.base}zh/)) has the landing page and the server guide translated; ${data.origin}${data.base}zh/docs/ serves these English pages until the guide is translated.
+The same pages as web pages: ${data.origin}${data.base}en/docs/ ([Russian](${data.origin}${data.base}ru/docs/)). Simplified Chinese ([简体中文](${data.origin}${data.base}zh/)) has the landing page, the server guide and the flows translated; ${data.origin}${data.base}zh/docs/ serves these English pages until the guide is translated.
 
 ## More
 
 - [README](${repo}#readme): what it does, install, configuration
 - [Releases](${repo}/releases): installers for macOS and Windows
 - [Website](${data.origin}${data.base}en/): live demo, features, FAQ ([Russian](${data.origin}${data.base}ru/), [简体中文](${data.origin}${data.base}zh/))
+- [Flows](${data.origin}${data.base}en/flows/): seven worked examples of handing off complex work, step by step (a change across two repositories, six tasks left overnight, a webhook whose script decides before any model runs, a coder and a reviewer on two brains, a stage on another computer, a chore shown once and run by its script, an answer from the phone): what the person types, what the hub does by itself, where it stops for them ([Russian](${data.origin}${data.base}ru/flows/), [简体中文](${data.origin}${data.base}zh/flows/))
 - [On a server](${data.origin}${data.base}en/server/): the hub on a Linux server or the server as a computer of an existing hub, signing in to a CLI there, opening the chat ([Russian](${data.origin}${data.base}ru/server/), [简体中文](${data.origin}${data.base}zh/server/))
 - [Setup for agents](${siteConfig.setupGuide}): step-by-step instructions for a coding agent asked to install and set up Piomio on the machine it runs on (macOS, Windows, a Linux server)
 

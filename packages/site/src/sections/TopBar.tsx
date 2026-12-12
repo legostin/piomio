@@ -1,4 +1,5 @@
-// The top bar: the mark and the name, the page's parts and the docs, the language, GitHub and the download.
+// The top bar: the mark and the name, the page's parts, the worked examples and the docs, the language, GitHub and the
+// download.
 
 import { siteConfig, type Lang } from "../../site.config";
 import { data } from "../data";
@@ -32,6 +33,9 @@ export function TopBar({ page = "home", hrefFor }: { page?: Page; hrefFor?: (lan
               {label}
             </a>
           ))}
+          <a href={`${data.base}${lang}/flows/`} aria-current={page === "flows" ? "page" : undefined} className="rounded-md px-2.5 py-1.5 text-[14px] text-muted transition-colors hover:text-fg aria-[current=page]:text-fg">
+            {t("nav.flows")}
+          </a>
           <a href={docs} aria-current={page === "docs" ? "page" : undefined} className="rounded-md px-2.5 py-1.5 text-[14px] text-muted transition-colors hover:text-fg aria-[current=page]:text-fg">
             {t("nav.docs")}
           </a>

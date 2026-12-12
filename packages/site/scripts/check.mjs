@@ -1,5 +1,5 @@
-// The website's checks, on the built site (npm run build:site first): the landing page, the server guide and every docs
-// page open without errors in every site language, and every chapter of the demo plays to its end in English and
+// The website's checks, on the built site (npm run build:site first): the landing page, the server guide, the worked
+// examples and every docs page open without errors in every site language, and every chapter of the demo plays to its end in English and
 // Russian (the app UI the demo shows), fast, without the demo hub meeting a request it does not know. Pass --lang to
 // limit both. Simplified Chinese pages are checked; their embedded demo is still the English app.
 //
@@ -135,7 +135,50 @@ for (const lang of pageLangs) {
   console.log(`page /${lang}/server/ checked`);
 }
 
-// 3. The docs: every page of the newest line, prerendered and hydrated without a mismatch, its language links and its
+// 3. The worked examples: prerendered, hydrated without a mismatch, every flow there, the language switch on the same
+// page, nothing wider than a phone's screen, and every docs link leading to a heading that page really has.
+const flowsSrc = readFileSync(resolve(import.meta.dirname, "../src/flows.ts"), "utf8");
+const flowIds = [...(/FLOW_IDS[^=]*=\s*\[([^\]]*)\]/.exec(flowsSrc)?.[1] ?? "").matchAll(/"([a-z-]+)"/g)].map((m) => m[1]);
+if (!flowIds.length) failures.push("src/flows.ts: FLOW_IDS not found");
+for (const lang of pageLangs) {
+  const page = await context.newPage();
+  const path = `/${lang}/flows/`;
+  const problems = watch(page, path);
+  const res = await page.goto(`${origin}${base}${lang}/flows/`, { waitUntil: "networkidle" });
+  if (!res?.ok()) failures.push(`${path}: HTTP ${res?.status()}`);
+  const seen = await page.evaluate(() => ({
+    page: document.documentElement.dataset.page,
+    flows: [...document.querySelectorAll("section[data-flow]")].map((s) => s.id),
+    index: [...document.querySelectorAll("article > header nav a")].map((a) => a.getAttribute("href")),
+    other: [...document.querySelectorAll("a[hreflang]")].map((a) => a.getAttribute("href")),
+    docs: [...new Set([...document.querySelectorAll("section[data-flow] a[href*='/docs/']")].map((a) => a.href))],
+  }));
+  if (seen.page !== "flows" || seen.flows.join() !== flowIds.join()) failures.push(`${path}: ${JSON.stringify({ page: seen.page, flows: seen.flows })}`);
+  if (seen.index.join() !== flowIds.map((id) => `#${id}`).join()) failures.push(`${path}: the list of flows links to ${seen.index.join(", ")}`);
+  if (!seen.other.every((h) => h?.endsWith("/flows/"))) failures.push(`${path}: language links ${seen.other.join(", ")}`);
+  if (!seen.docs.length) failures.push(`${path}: no links into the docs`);
+  failures.push(...problems());
+  page.removeAllListeners();
+  await page.setViewportSize({ width: 375, height: 800 });
+  const wide = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  if (wide > 0) failures.push(`${path}: ${wide}px wider than a 375px screen`);
+  await page.setViewportSize({ width: 1280, height: 860 });
+  // Each docs page once, with all the headings the flows point at on it.
+  const byPage = new Map();
+  for (const href of seen.docs) {
+    const u = new URL(href);
+    byPage.set(u.pathname, [...(byPage.get(u.pathname) ?? []), decodeURIComponent(u.hash.slice(1))]);
+  }
+  for (const [pathname, ids] of byPage) {
+    const html = await context.request.get(`${origin}${pathname}`);
+    const text = html.ok() ? await html.text() : "";
+    for (const id of ids) if (!id || !text.includes(` id="${id}"`)) failures.push(`${path}: ${pathname}#${id} is not a heading of that page`);
+  }
+  await page.close();
+  console.log(`page ${path} checked (${seen.docs.length} docs links)`);
+}
+
+// 4. The docs: every page of the newest line, prerendered and hydrated without a mismatch, its language links and its
 // sidebar on the same page, its Markdown next to it; the versioned copy of the overview.
 const slugs = docs.slugs;
 for (const lang of pageLangs) {
@@ -192,7 +235,7 @@ await cacheProbe.evaluate(async () => {
 });
 await cacheProbe.close();
 
-// 4. Every chapter, in every language, to its end.
+// 5. Every chapter, in every language, to its end.
 for (const lang of chapterLangs)
   for (const chapter of chapters) {
     const page = await context.newPage();

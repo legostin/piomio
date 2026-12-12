@@ -80,7 +80,8 @@ const STEPS: Step[] = [
   { time: "15:01", who: "hub", text: "task.r8", code: ["PR #42"] },
 ];
 
-function Who({ who }: { who: Actor }) {
+/** Who acted in a step of a timeline: the person as a dark tag, the hub with its mark, a teammate with its face. */
+export function Who({ who }: { who: Actor | "pio" }) {
   const { t } = useI18n();
   if (who === "hub")
     return (
