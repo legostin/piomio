@@ -1,5 +1,6 @@
 // Tools implemented by the core itself (owner "core").
 
+import { repeatedText, repeatedWork } from "../repeat-guard.ts";
 import { existsSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import type { BehindEntry, ImageItem, InboxEntry, LibraryItem, LibraryKind, MapIcon, MapMarker, MapRoute, MessagePart, ModelSkill, RouteMode, Rule, ThinkingChoice, ToolCallContext, ToolDescriptor, ToolResult } from "@piomio/shared";
@@ -427,6 +428,11 @@ export function registerCoreTools(d: CoreToolDeps): void {
       const { effort, error: noEffort } = effortOf(i.effort);
       if (noEffort) return text(noEffort, true);
       if (depthOf(ctx.taskId) >= MAX_TASK_DEPTH) return text("Tasks are already nested too deep here: do this part yourself.", true);
+      // The same work started again and again on its own waits for the person (repeat-guard.ts).
+      if (i.quick !== true) {
+        const again = repeatedWork(d.store.db, { conversationId: ctx.conversationId, agentId, title: String(i.title ?? i.goal).slice(0, 200) });
+        if (again) return text(repeatedText(again), true);
+      }
       let goal = String(i.goal);
       let place: { machineId: string; machineName: string; note?: string; offline?: boolean } | undefined;
       if (i.machine) {

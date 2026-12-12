@@ -419,6 +419,8 @@ export class Hub {
       replicas: () => this.cluster.replicaPeers(),
       askReplica: (id, version) => this.cluster.askUpdate(id, version),
       selfName: () => (this.cluster.identity && this.cluster.replicaPeers().length ? this.cluster.identity.name : undefined),
+      // An update waits for the agents' running turns: a restart would cut them off.
+      busy: () => this.runner.busyTurns(),
     });
     this.activity.updates = this.updates;
     this.keepAwake = new KeepAwakeHub({ dataDir: config.dataDir, bus: this.bus, machines: this.machines });
@@ -588,6 +590,7 @@ export class Hub {
       machineName: (id) => this.machines.name(id) ?? this.replicaName(id),
       machines: () => this.machines.list(),
       canonicalMachine: (id) => this.machines.canonical(id),
+      homeMachine: () => this.cluster.homeMachine(),
       projects: () => this.projects,
       goals: () => this.goals,
       library: (q) => this.library(q),

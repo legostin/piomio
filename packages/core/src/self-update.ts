@@ -45,6 +45,8 @@ const LOOK_GAP_MS = 10 * 60_000;
 const OFFER_EVERY_MS = 24 * 3600_000;
 /** The desktop app has not restarted with the new version by then: the button comes back. */
 const DESKTOP_INSTALL_MS = 20 * 60_000;
+/** The longest an update waits for the agents' running turns to end before it restarts the hub anyway. */
+export const IDLE_WAIT_MS = 15 * 60_000;
 const OFFERED = "update_offered";
 const OFFERED_AT = "update_offered_at";
 /** A version the launcher had to go back from: never offered again (a newer one is). */
@@ -331,6 +333,14 @@ export interface HubUpdatesDeps {
   now?: () => number;
   arch?: string;
   platform?: NodeJS.Platform;
+  /**
+   * Agents' turns running now (runner.busyTurns). A restart cuts them off mid-work (2026-12: tasks broken by updates),
+   * so an update waits for a moment with none, at most IDLE_WAIT_MS.
+   */
+  busy?: () => number;
+  /** Waits that long (tests make it instant). */
+  sleep?: (ms: number) => Promise<void>;
+  idleWaitMs?: number;
 }
 
 /**
@@ -747,6 +757,27 @@ export class HubUpdates {
     this.installingTo = version ?? this.offer?.version;
     this.failure = undefined;
     this.d.bus.emit("updates.changed", {});
+    if (!this.d.busy?.()) this.launchDesktop();
+    else void this.untilIdle().then(() => this.launchDesktop());
+  }
+
+  /**
+   * Resolves once no agent's turn runs (the restart would cut it off), or after IDLE_WAIT_MS: an update the person
+   * asked for is not put off for ever by a long task.
+   */
+  private async untilIdle(): Promise<void> {
+    const busy = this.d.busy;
+    if (!busy || busy() === 0) return;
+    const sleep = this.d.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+    const now = this.d.now ?? Date.now;
+    const until = now() + (this.d.idleWaitMs ?? IDLE_WAIT_MS);
+    console.log(`[piomio] the update waits for ${busy()} running turn(s) to end`);
+    while (busy() > 0 && now() < until) await sleep(2_000);
+    if (busy() > 0) console.log(`[piomio] the update goes on after ${Math.round((this.d.idleWaitMs ?? IDLE_WAIT_MS) / 60_000)} min with ${busy()} turn(s) still running`);
+  }
+
+  private launchDesktop(): void {
+    if (!this.installing) return;
     clearTimeout(this.desktopTimer);
     this.desktopTimer = setTimeout(() => this.desktopDone(), DESKTOP_INSTALL_MS);
     this.desktopTimer.unref?.();
@@ -806,6 +837,8 @@ export class HubUpdates {
       renameSync(join(unpack, top), dest);
       const said = (await run(join(dest, "runtime", "bin", "node"), [join(dest, "packaging", "linux", "start.mjs"), "version"], 120_000)).trim();
       if (said !== v) throw new Error(`the new version says it is ${said || "nothing"}`);
+      // Everything is ready: the switch and the restart wait for the agents' running turns.
+      await this.untilIdle();
       rmSync(l.snapshot, { force: true });
       this.d.db.exec(`vacuum into '${l.snapshot.replace(/'/g, "''")}'`);
       writeFileSync(l.trial, `${currentVersion(root) ?? this.d.config.version} ${v} 0\n`);

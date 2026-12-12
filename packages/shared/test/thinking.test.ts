@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { AgentDef } from "../src/types.ts";
 import { modelLabel } from "../src/models.ts";
-import { brainsFor, brainSpeed, expandBrains, fitEffort, onMachines, parseThinking, patchChoice, resolveThinking, taskThinking, thinkingFor, withChoice, workKind } from "../src/thinking.ts";
+import { brainsFor, brainSpeed, expandBrains, fitEffort, onMachines, parseThinking, patchChoice, resolveThinking, taskThinking, thinkingFor, withChoice, workKind, homeRefs } from "../src/thinking.ts";
 
 const presets = { fast: { model: "sonnet", effort: "low" }, balanced: { model: "opus", effort: "medium" }, deep: { model: "opus", effort: "xhigh" } };
 const claude = { presets, efforts: ["low", "medium", "high", "xhigh", "max"] };
@@ -159,5 +159,18 @@ describe("agents bound to computers", () => {
     // Bound to the Mac while the VPS leads: nothing here is the Mac.
     expect(onMachines(refs, ["rep_mac"], "rep_vps")).toEqual([]);
     expect(onMachines(["codex"], ["local"], "local")).toEqual(["codex"]);
+  });
+});
+
+// The VPS leads for the Mac, which is asleep: "this computer" in an agent's brains is the Mac, not the VPS (which has no
+// Claude Code: the channel runs failed there every night).
+describe("an agent's brains on a replica that leads in the primary's place", () => {
+  it("are the primary's computer's for a CLI, the hub's for the rest", () => {
+    expect(homeRefs(["claude-code@local", "codex", "codex@mach_vps", "api:openai@local", "api:*"], "mach_mac")).toEqual(["claude-code@mach_mac", "codex@mach_mac", "codex@mach_vps", "api:openai@local", "api:*"]);
+  });
+
+  it("keep each brain once and stay as they are on the primary", () => {
+    expect(homeRefs(["claude-code@local", "claude-code@mach_mac"], "mach_mac")).toEqual(["claude-code@mach_mac"]);
+    expect(homeRefs(["claude-code@local", "codex"], undefined)).toEqual(["claude-code@local", "codex"]);
   });
 });

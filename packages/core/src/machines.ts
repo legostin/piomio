@@ -293,7 +293,8 @@ export class MachineHub {
 
   /** Accepts a machine id or a (case-insensitive) name. */
   find(idOrName: string): Machine | undefined {
-    return this.get(idOrName) ?? this.list().find((m) => m.name.toLowerCase() === idOrName.toLowerCase());
+    // A hub replica's id names the machine that serves its computer (replicas.machine_id): one computer, one answer.
+    return this.get(idOrName) ?? this.list().find((m) => m.name.toLowerCase() === idOrName.toLowerCase() || (idOrName.startsWith("rep_") && !this.sameHost.has(m.id) && this.replicaOf(m.id) === idOrName));
   }
 
   name(id: string): string | undefined {
@@ -511,6 +512,8 @@ export class MachineHub {
       }
     };
     const machineProp = { type: "string", description: "Machine id or name (see machine_list)" };
+    // Commands there: off is what agents ran into again and again (machine_exec refused, the brains' shell refused).
+    const commandsOn = (i: MachineInfo) => (i.commands === false ? "commands: off (machine_exec and its brains' shell refuse; the person turns them on with hub_machine_commands)" : "commands: on");
     // A daemon from before 0.2.5 does not say its version.
     const app = (i: MachineInfo) => {
       const older = !!this.version && (!i.version || compareVersions(this.version, i.version) > 0);
@@ -530,7 +533,8 @@ export class MachineHub {
         if (!ms.length) return text([hereLine, "No other machines are paired. The user can connect a computer on the Machines page.", ...behind].filter(Boolean).join("\n"));
         return text(
           [hereLine, ...ms
-            .map((m) => `- ${m.name} (${m.id}) — ${m.status}${m.info ? `, ${m.info.os}/${m.info.arch}${m.info.gpus?.length ? `, GPU: ${m.info.gpus.join(", ")}` : ""}, brains: ${m.info.clis.filter((c) => c.available).map((c) => c.brainId).join(", ") || "none"}, folders: ${m.info.allowedDirs.join(", ") || "—"}${app(m.info)}` : ""}`),
+            .map((m) => `- ${m.name} (${m.id}) — ${m.status}${m.info ? `, ${m.info.os}/${m.info.arch}${m.info.gpus?.length ? `, GPU: ${m.info.gpus.join(", ")}` : ""}, brains: ${m.info.clis.filter((c) => c.available).map((c) => c.brainId).join(", ") || "none"}, ${commandsOn(m.info)}, folders: ${m.info.allowedDirs.join(", ") || "—"}${m.info.computerUse ? ", apps: agents may work in its apps (computer use)" : ""}${app(m.info)}` : ""}`),
+          "Before you start work on a computer, check that it can do it: commands, folders and brains above. What is not there will not work by trying again: ask the person (hub_machine_commands, hub_access).",
           ...behind,
           ].filter(Boolean).join("\n"),
         );

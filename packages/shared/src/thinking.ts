@@ -170,6 +170,28 @@ export function expandBrains(refs: readonly string[], listed: readonly string[])
   return out;
 }
 
+/** The brains that are a CLI on a computer (a machine's daemon runs them: packages/node BRAIN_IDS). */
+export const COMPUTER_BRAINS: readonly string[] = ["claude-code", "codex", "kimi"];
+
+/**
+ * An agent's brains as a hub that leads in its primary's place reads them: "this computer" (`@local`, or no machine)
+ * is the primary's computer, served by `home` (its machine), not the replica that happens to lead. The person set the
+ * agent up on that computer: its work waits for it there, or goes to the same brain on another machine of the pool,
+ * never to a brain this replica does not have. Each brain once, in order.
+ */
+export function homeRefs(refs: readonly string[], home: string | undefined): string[] {
+  if (!home) return [...refs];
+  const out: string[] = [];
+  for (const r of refs) {
+    const at = r.lastIndexOf("@");
+    const id = at > 0 ? r.slice(0, at) : r;
+    // Only a CLI runs on a computer; the hub's own brains (the API, plugins') think wherever the hub leads.
+    const ref = (at > 0 && r.slice(at + 1) !== "local") || !COMPUTER_BRAINS.includes(id) ? r : `${id}@${home}`;
+    if (!out.some((o) => sameBrain(o, ref))) out.push(ref);
+  }
+  return out;
+}
+
 /** Whether an agent is bound to computers (AgentDef.machines). */
 export function bound(machines: readonly string[] | undefined): machines is readonly string[] {
   return !!machines?.length;
