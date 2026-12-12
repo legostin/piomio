@@ -85,7 +85,21 @@ pub fn safe_path(path: &str) -> bool {
 /// host, query or backslash, 512 characters at most), with no `//` further in and no escaped backslash either, so
 /// that nothing a browser or a server might read as another host gets through.
 fn safe_place(path: &str) -> bool {
-  safe_path(path) && !path.contains("//") && !path.to_ascii_lowercase().contains("%5c")
+  safe_path(path) && !path.contains("//") && !path.to_ascii_lowercase().contains("%5c") && is_page(path)
+}
+
+/// One of the web app's own pages (packages/web/src/App.tsx): the start page, a chat, a task, a channel, a project.
+/// Anything else the hub serves at its address (its API, sign-in callbacks, downloads, plugin files) is not a place
+/// a link from outside may send the window to.
+fn is_page(path: &str) -> bool {
+  let mut parts = path.trim_start_matches('/').split('/');
+  let (first, rest) = (parts.next().unwrap_or(""), parts.count());
+  match first {
+    "" => rest == 0,
+    "agent" | "chat" | "tasks" | "channels" => rest == 1,
+    "projects" => rest <= 4,
+    _ => false,
+  }
 }
 
 /// `<scheme>://open?path=<a page of the hub>`: the page to show the hub window on. The one link besides `pair` that
@@ -245,6 +259,13 @@ mod tests {
       assert_eq!(l(bad), None, "{bad}");
     }
     assert_eq!(l(&format!("piomio://open?path=%2F{}", "a".repeat(600))), None);
+    // Only the web app's own pages: nothing else the hub serves at its address.
+    for page in ["/", "/agent/ada", "/chat/c_1", "/tasks/t_1", "/channels/ch_1", "/projects", "/projects/p1", "/projects/p1/t_9", "/projects/p1/t_9/review/r_2"] {
+      assert_eq!(l(&format!("piomio://open?path={page}")), Some(page.to_string()), "{page}");
+    }
+    for other in ["/api/auth/state", "/api/inbox", "/oauth/callback", "/oauth/mcp", "/download/piomio-node.mjs", "/mcp", "/node/ws", "/plugins/x/ui.js", "/pages/p_1", "/agent", "/agent/a/b", "/tasks", "/tasks/t_1/x", "/settings"] {
+      assert_eq!(l(&format!("piomio://open?path={other}")), None, "{other}");
+    }
     // Each build takes its own links.
     assert_eq!(l("piomio-test://open?path=%2Ftasks%2Ft_1"), None);
     assert_eq!(place(&Url::parse("piomio-test://open?path=%2Ftasks%2Ft_1").unwrap(), "piomio-test"), Some("/tasks/t_1".into()));
