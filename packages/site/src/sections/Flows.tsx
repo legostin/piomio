@@ -7,20 +7,20 @@ import { useI18n, type MessageKey, type T } from "../i18n";
 import { ArrowRight, Check, OwlMark } from "../components/icons";
 import { Rich } from "../components/Rich";
 import { Heading } from "../components/Section";
-import { DOCS, FLOWS, type DocKey, type Flow, type FlowAmount, type FlowStep } from "../flows";
+import { DOCS, FLOWS, type DocRef, type Flow, type FlowAmount, type FlowStep } from "../flows";
 import { Who } from "./Work";
 
 const num = (i: number) => String(i + 1).padStart(2, "0");
 
 /** A number of the ledger in the page's language: "45 min", "1 h 4 min", "8 s", "2". */
-function amount(t: T, a: FlowAmount): string {
+export function amount(t: T, a: FlowAmount): string {
   if ("h" in a) return `${t("flows.h", { n: a.h })} ${t("diagram.min", { n: a.min })}`;
   if ("min" in a) return t("diagram.min", { n: a.min });
   if ("sec" in a) return t("flows.sec", { n: a.sec });
   return String(a.n);
 }
 
-const Chip = ({ children }: { children: string }) => <span className="rounded-md bg-surface-2 px-2 py-1 font-mono text-[11.5px] text-fg-2">{children}</span>;
+export const Chip = ({ children }: { children: string }) => <span className="rounded-md bg-surface-2 px-2 py-1 font-mono text-[11.5px] text-fg-2">{children}</span>;
 
 /** On the landing page: one card per flow and a last one for the page with all of them. */
 export function FlowsTeaser() {
@@ -63,7 +63,7 @@ export function FlowsTeaser() {
 }
 
 /** The steps by the clock, in the look of the landing page's task: the person's rows stand out, the rest is the hub's. */
-function Timeline({ steps }: { steps: FlowStep[] }) {
+export function Timeline({ steps }: { steps: FlowStep[] }) {
   const { t } = useI18n();
   // A flow that runs over days has a day before the time, so its first column is wider.
   const days = steps.some((s) => s.day);
@@ -106,7 +106,7 @@ function Timeline({ steps }: { steps: FlowStep[] }) {
   );
 }
 
-function Points({ title, items, check }: { title: string; items: MessageKey[]; check?: boolean }) {
+export function Points({ title, items, check }: { title: string; items: MessageKey[]; check?: boolean }) {
   const { t } = useI18n();
   return (
     <section className="reveal rounded-2xl bg-surface p-5 edge">
@@ -191,9 +191,8 @@ function Compare({ rows }: { rows: Flow["rows"] }) {
 }
 
 /** A section of the docs, at its heading. A language that has no docs of its own reads the English pages. */
-function DocLink({ id }: { id: DocKey }) {
+export function DocLink({ doc: d }: { doc: DocRef }) {
   const { lang, t } = useI18n();
-  const d = DOCS[id];
   const anchor = lang === "ru" ? d.anchor.ru : d.anchor.en;
   return (
     <a href={`${data.base}${lang}/docs/${d.slug}/#${anchor}`} className="inline-flex items-center gap-1.5 rounded-lg bg-surface px-2.5 py-1.5 text-[13px] font-medium text-fg-2 edge transition-colors hover:bg-surface-2 hover:text-fg">
@@ -256,7 +255,7 @@ function FlowPart({ flow, index }: { flow: Flow; index: number }) {
           <div className="reveal flex flex-wrap items-center gap-2">
             <span className="mr-1 px-1 text-[13px] text-muted">{t("flows.docs")}</span>
             {flow.docs.map((id) => (
-              <DocLink key={id} id={id} />
+              <DocLink key={id} doc={DOCS[id]} />
             ))}
           </div>
         </div>

@@ -6,7 +6,7 @@ import type { ReactNode } from "react";
 import { useI18n, type MessageKey } from "../i18n";
 import { AgentFace, Bell, Brain, Check, FACE_COLORS, Globe, Home, Laptop, Lock, Mail, Replay } from "./icons";
 
-function Node({ title, sub, icon, tone = "plain", badge }: { title: string; sub: string; icon?: ReactNode; tone?: "plain" | "live" | "muted"; badge?: string }) {
+export function Node({ title, sub, icon, tone = "plain", badge }: { title: string; sub: string; icon?: ReactNode; tone?: "plain" | "live" | "muted"; badge?: string }) {
   const tones = {
     plain: "bg-surface edge",
     // The one in use: an ink outline.
@@ -25,20 +25,20 @@ function Node({ title, sub, icon, tone = "plain", badge }: { title: string; sub:
   );
 }
 
-const Down = () => <div className="mx-auto h-5 w-px bg-[repeating-linear-gradient(var(--muted)_0_3px,transparent_3px_6px)] opacity-70" aria-hidden="true" />;
+export const Down = () => <div className="mx-auto h-5 w-px bg-[repeating-linear-gradient(var(--muted)_0_3px,transparent_3px_6px)] opacity-70" aria-hidden="true" />;
 
 /** A diagram's ground: the canvas grey on the white sheet; `sheet` for a diagram that stands on a grey band. */
-const Frame = ({ children, sheet = false }: { children: ReactNode; sheet?: boolean }) => <div className={`rounded-2xl p-4 edge sm:p-5 ${sheet ? "bg-bg" : "bg-canvas"}`}>{children}</div>;
+export const Frame = ({ children, sheet = false }: { children: ReactNode; sheet?: boolean }) => <div className={`rounded-2xl p-4 edge sm:p-5 ${sheet ? "bg-bg" : "bg-canvas"}`}>{children}</div>;
 
-const Label = ({ children }: { children: ReactNode }) => <p className="eyebrow">{children}</p>;
+export const Label = ({ children }: { children: ReactNode }) => <p className="eyebrow">{children}</p>;
 
 /** Something technical in a line: a command, a branch, an exit code. */
-const Code = ({ children, className = "" }: { children: ReactNode; className?: string }) => (
+export const Code = ({ children, className = "" }: { children: ReactNode; className?: string }) => (
   <span className={`rounded-md bg-surface-2 px-1.5 py-0.5 font-mono text-[11.5px] text-fg-2 [overflow-wrap:anywhere] ${className}`}>{children}</span>
 );
 
 /** A button as the app draws it, as a picture: ink for the one that goes on, a hairline for the other. */
-const Press = ({ children, primary = false }: { children: ReactNode; primary?: boolean }) => (
+export const Press = ({ children, primary = false }: { children: ReactNode; primary?: boolean }) => (
   <span className={`inline-flex items-center rounded-lg px-3.5 py-1.5 text-[13.5px] font-medium ${primary ? "bg-fg text-bg" : "bg-surface edge"}`}>{children}</span>
 );
 

@@ -1,5 +1,6 @@
 import type { Lang } from "../site.config";
 import { LangContext, translator } from "./i18n";
+import { AudiencePage, AudiencesTeaser } from "./sections/Audiences";
 import { Faq, Footer, Install, Integrations, Iphone, Security } from "./sections/Sections";
 import { Features } from "./sections/Features";
 import { FlowsPage, FlowsTeaser } from "./sections/Flows";
@@ -10,7 +11,7 @@ import { Machines, Personal, TaskDay, Ways } from "./sections/Work";
 import { DocsPage } from "./docs/DocsPage";
 import { docHref, type DocPageData } from "./docs/page";
 import { data } from "./data";
-import type { Page } from "./pages";
+import { isAudience, type Page } from "./pages";
 
 export function App({ lang, page = "home", doc }: { lang: Lang; page?: Page; doc?: DocPageData }) {
   return (
@@ -23,6 +24,8 @@ export function App({ lang, page = "home", doc }: { lang: Lang; page?: Page; doc
           <ServerGuide />
         ) : page === "flows" ? (
           <FlowsPage />
+        ) : isAudience(page) ? (
+          <AudiencePage id={page} />
         ) : (
           <>
             <Stage />
@@ -30,6 +33,7 @@ export function App({ lang, page = "home", doc }: { lang: Lang; page?: Page; doc
             <Machines />
             <TaskDay />
             <FlowsTeaser />
+            <AudiencesTeaser />
             <Ways />
             <Personal />
             <Security />
