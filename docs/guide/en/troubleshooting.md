@@ -135,7 +135,7 @@ Allow incoming connections to the phones' port in the computer's firewall: 8082 
 
 ### The chat on the phone doesn't update by itself
 
-Replies show only after you leave the chat and open it again. This happened when the phone reached the hub at a standby hub's address (a server that stands by for your computer): before 0.4.9 a standby refused the chat's live connection. Update every hub to 0.4.9 or newer: your computer in **Machines**, the standby with the **Update** button next to it. See [Updates](updates.md).
+Replies show only after you leave the chat and open it again. This happened when the phone reached the hub at the address of a replica that stands by (a server next to the computer that leads): before 0.4.9 a standby replica refused the chat's live connection. Update the hub on every computer to 0.4.9 or newer: the one that leads with **Update** in the sidebar, each replica with **Update** on its row. See [Updates](updates.md).
 
 ### "Phones cannot reach the hub"
 
