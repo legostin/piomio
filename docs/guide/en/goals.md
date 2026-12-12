@@ -33,7 +33,7 @@ The switch on top of the **Now** pane has three positions:
 
 | Mode | What the agent does |
 |---|---|
-| **Off** | Works only when asked. Its goals wait. This is where every agent starts. |
+| **Off** | Works only when asked. Its goals wait: a session at work stops and goes on as soon as autonomy is back on. This is where every agent starts. |
 | **Goals** | Works on its goals by itself. It takes up research goals on its own and proposes the rest: a goal that changes things waits for your **Start**. About once a day it looks over its goals for what to take up next. |
 | **Full** | Decides itself what to work on and starts its own goals, including ones that change things, within the daily budget. It looks over its goals every few hours. **Full** asks you once in the pane before it turns on. |
 
@@ -43,7 +43,7 @@ Whatever the mode, the agent's work on its goals keeps every limit it has: its a
 
 ## The daily budget
 
-**Today** in the pane shows what the agent's own work cost today against its daily budget, in API prices (as on [Spend](spend.md)): its goal sessions, its looks for new goals and the tasks they started. The day ends at midnight in your time zone. **Limits** sets the budget per day ($1 to $25; say another amount in the chat) and how many goals it works on at once (1 to 3). The defaults are **Off**, $3 a day and 2 at once.
+**Today** in the pane shows what the agent's own work cost today against its daily budget, in API prices (as on [Spend](spend.md)): its goal sessions, its looks for new goals and the tasks they started. The day ends at midnight in your time zone. **Limits** sets the budget per day (tap $10, $25, $50 or $100, or type any amount up to $500), how many goals it works on at once (1 to 3) and **+$N today**, a little more for today only. The same controls are on the agent's page in **Settings → Agents**, on the **Access** tab, and you can name a budget in the chat. The defaults are **Off**, $10 a day and 2 at once.
 
 When the budget is spent, a session at work stops once its current turn ends, no new session starts, and its goals wait for tomorrow. **Waiting for you** in the **Inbox** says so, with **+$N today** for a little more today. A turn already under way finishes, so the day can end slightly over the budget.
 

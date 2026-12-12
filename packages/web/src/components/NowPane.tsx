@@ -6,7 +6,7 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import { ArrowLeft, Check, ChevronDown, ChevronRight, Pause, Play, Plus, Sparkles, Target, X, Zap } from "lucide-react";
-import type { AutonomyMode, Goal, GoalEvent, GoalSession, GoalsView } from "@piomio/shared";
+import type { Goal, GoalEvent, GoalSession, GoalsView } from "@piomio/shared";
 import { useStore } from "../lib/store";
 import { errorText } from "../lib/api";
 import { formatUsd } from "../lib/spend";
@@ -16,7 +16,6 @@ import { panel } from "../state/panel";
 import { toast } from "../state/toast";
 import { useAsk } from "../state/ask";
 import {
-  addToday,
   closeNow,
   ensureGoal,
   ensureGoals,
@@ -27,15 +26,15 @@ import {
   nowPane,
   openNow,
   runGoal,
-  setAutonomy,
   showGoal,
   type GoalAction,
 } from "../state/goals";
 import { stepText, useWork } from "../pages/chat/LiveStep";
 import { AgentAvatar } from "./AgentAvatar";
 import { WindowTitlebar } from "./WindowTitlebar";
-import { Button, cx, IconButton, Segmented, Spinner } from "./ui";
+import { Button, cx, IconButton, Spinner } from "./ui";
 import { GoalKindIcon, GoalProgress, goalStatusText, logText } from "./goal-bits";
+import { AutonomyControls } from "./AutonomyControls";
 import { t } from "../i18n";
 
 const act = (fn: () => Promise<unknown>) => void fn().catch((e) => toast(errorText(e), "error"));
@@ -139,7 +138,7 @@ function Overview({ view, name }: { view: GoalsView; name: string }) {
 
   return (
     <div className="flex flex-col gap-5 px-3 pt-3 pb-6">
-      <AutonomyBar view={view} />
+      <AutonomyControls view={view} />
 
       {empty && (
         <div className="animate-in flex flex-col items-center gap-2 px-4 py-6 text-center">
@@ -213,112 +212,6 @@ function Overview({ view, name }: { view: GoalsView; name: string }) {
           {t("goals.suggest")}
         </Button>
       </div>
-    </div>
-  );
-}
-
-const MODES: AutonomyMode[] = ["off", "goals", "full"];
-const DAILY = [1, 3, 10, 25];
-
-/** How freely it works and what today cost. Full autonomy asks once, in place. */
-function AutonomyBar({ view }: { view: GoalsView }) {
-  const [confirm, setConfirm] = useState(false);
-  const [limits, setLimits] = useState(false);
-  const a = view.autonomy;
-  const spent = view.today.usd;
-  const share = a.dailyUsd > 0 ? Math.min(1, spent / a.dailyUsd) : 0;
-  const over = spent >= a.dailyUsd && a.mode !== "off";
-  const set = (patch: Parameters<typeof setAutonomy>[1]) => act(() => setAutonomy(view.agentId, patch));
-  const held = view.goals.some((g) => g.held === "budget");
-  return (
-    <div className="flex flex-col gap-2.5 rounded-xl border border-hairline bg-surface p-3 shadow-card">
-      <Segmented<AutonomyMode>
-        compact
-        className="w-full [&>button]:flex-1"
-        value={a.mode}
-        onChange={(m) => {
-          setConfirm(false);
-          if (m === "full") setConfirm(true);
-          else set({ mode: m });
-        }}
-        options={MODES.map((m) => ({ value: m, label: t(`goals.mode.${m}`), dot: m === a.mode && m !== "off" && view.now.length > 0 }))}
-      />
-      {confirm ? (
-        <div className="animate-in flex flex-col gap-2 text-[12.5px] leading-snug">
-          <p className="text-fg">{t("goals.fullConfirm", { usd: formatUsd(a.dailyUsd) })}</p>
-          <div className="flex gap-2">
-            <Button
-              size="sm"
-              variant="primary"
-              onClick={() => {
-                setConfirm(false);
-                set({ mode: "full" });
-              }}
-            >
-              {t("goals.fullOn")}
-            </Button>
-            <Button size="sm" variant="ghost" onClick={() => setConfirm(false)}>
-              {t("common.cancel")}
-            </Button>
-          </div>
-        </div>
-      ) : (
-        <p className="text-[12px] leading-snug text-muted">{t(`goals.modeHint.${a.mode}`)}</p>
-      )}
-      <div className="flex flex-col gap-1.5">
-        <div className="flex items-baseline gap-2 text-[12px]">
-          <span className="text-muted">{t("goals.today")}</span>
-          <span className={cx("font-medium tabular-nums", over ? "text-warning" : "text-fg")}>{t("goals.spentOf", { spent: formatUsd(spent), cap: formatUsd(a.dailyUsd) })}</span>
-          <button type="button" onClick={() => setLimits((v) => !v)} className="ml-auto rounded px-1 text-[12px] font-medium text-muted hover:text-fg" aria-expanded={limits}>
-            {t("goals.limits")}
-          </button>
-        </div>
-        <div className="h-1 overflow-hidden rounded-full bg-surface-2" role="meter" aria-valuemin={0} aria-valuemax={a.dailyUsd} aria-valuenow={spent} aria-label={t("goals.today")}>
-          <div className={cx("h-full rounded-full transition-[width] duration-500", over ? "bg-warning" : "bg-fg/70")} style={{ width: `${Math.max(share * 100, spent > 0 ? 2 : 0)}%` }} />
-        </div>
-        {held && (
-          <div className="flex items-center gap-2 pt-1 text-[12px] text-warning">
-            <span className="min-w-0 flex-1">{t("goals.heldToday")}</span>
-            <Button size="sm" onClick={() => act(() => addToday(view.agentId, Math.max(1, Math.round(a.dailyUsd / 2))))}>
-              {t("goals.addToday", { usd: formatUsd(Math.max(1, Math.round(a.dailyUsd / 2))) })}
-            </Button>
-          </div>
-        )}
-      </div>
-      {limits && (
-        <div className="animate-fade flex flex-col gap-2 border-t border-hairline pt-2.5 text-[12px]">
-          <div className="flex items-center gap-2">
-            <span className="w-24 shrink-0 text-muted">{t("goals.perDay")}</span>
-            <div className="flex flex-wrap gap-1">
-              {DAILY.map((usd) => (
-                <button
-                  key={usd}
-                  type="button"
-                  onClick={() => set({ dailyUsd: usd })}
-                  className={cx("press h-7 rounded-md px-2.5 font-medium tabular-nums", a.dailyUsd === usd ? "candy" : "bg-surface-2 text-muted hover:text-fg")}
-                >
-                  ${usd}
-                </button>
-              ))}
-            </div>
-          </div>
-          <div className="flex items-center gap-2">
-            <span className="w-24 shrink-0 text-muted">{t("goals.atOnce")}</span>
-            <div className="flex gap-1">
-              {[1, 2, 3].map((n) => (
-                <button
-                  key={n}
-                  type="button"
-                  onClick={() => set({ parallel: n })}
-                  className={cx("press h-7 min-w-7 rounded-md px-2 font-medium tabular-nums", a.parallel === n ? "candy" : "bg-surface-2 text-muted hover:text-fg")}
-                >
-                  {n}
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

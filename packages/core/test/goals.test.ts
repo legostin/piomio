@@ -30,7 +30,7 @@ describe("goal helpers", () => {
 
   it("clamps autonomy and knows when a change gives more room", () => {
     expect(normalizeAutonomy({ mode: "full", dailyUsd: 1e6, parallel: 9 })).toEqual({ mode: "full", dailyUsd: 500, parallel: 3 });
-    expect(normalizeAutonomy({ mode: "sideways" as never, dailyUsd: -1, parallel: 0 })).toEqual({ mode: "off", dailyUsd: 3, parallel: 2 });
+    expect(normalizeAutonomy({ mode: "sideways" as never, dailyUsd: -1, parallel: 0 })).toEqual({ mode: "off", dailyUsd: 10, parallel: 2 });
     const base = { mode: "goals" as const, dailyUsd: 3, parallel: 2 };
     expect(autonomyWidens(base, { ...base, mode: "full" })).toBe(true);
     expect(autonomyWidens(base, { ...base, dailyUsd: 4 })).toBe(true);
@@ -222,7 +222,8 @@ describe("the goals engine", () => {
     const item = engine.attention().find((i) => i.id.startsWith("goal-budget:scout"));
     expect(item?.budget).toMatchObject({ cap: 1, step: 1 });
     engine.addToday("scout", 2);
-    expect(engine.view("scout").autonomy.dailyUsd).toBe(3);
+    expect(engine.view("scout").today).toMatchObject({ cap: 3, extra: 2 });
+    expect(engine.view("scout").autonomy.dailyUsd).toBe(1);
     engine.tick();
     expect(sessions(g.id)).toHaveLength(2);
     expect(goals.get(g.id)!.held).toBeUndefined();
@@ -318,7 +319,7 @@ describe("the goals engine", () => {
     expect(reflections().at(-1)!.tainted).toBe(true);
   });
 
-  it("waits a day after a session the person stopped", () => {
+  it("waits a few hours after a session someone stopped", () => {
     engine.setAutonomy("scout", { mode: "goals", parallel: 1 }, "user");
     goals.reflected("scout");
     const g = engine.propose({ agentId: "scout", conversationId: "x", background: true }, { title: "Watch prices", outcome: "Alerts", kind: "explore" }).goal!;
@@ -326,7 +327,26 @@ describe("the goals engine", () => {
     store.updateTask(sessions(g.id)[0]!.id, { status: "cancelled" });
     engine.tick();
     expect(sessions(g.id)).toHaveLength(1);
-    expect(Date.parse(goals.get(g.id)!.nextAt!) - Date.now()).toBeGreaterThan(23 * 3600_000);
+    const wait = Date.parse(goals.get(g.id)!.nextAt!) - Date.now();
+    expect(wait).toBeGreaterThan(3.5 * 3600_000);
+    expect(wait).toBeLessThan(4.5 * 3600_000);
+  });
+
+  it("goes on at once when autonomy is turned off and back on", () => {
+    engine.setAutonomy("scout", { mode: "goals", parallel: 1 }, "user");
+    goals.reflected("scout");
+    const g = engine.propose({ agentId: "scout", conversationId: "x", background: true }, { title: "Watch prices", outcome: "Alerts", kind: "explore" }).goal!;
+    engine.tick();
+    expect(sessions(g.id)).toHaveLength(1);
+    engine.setAutonomy("scout", { mode: "off" }, "user");
+    engine.tick();
+    expect(goals.get(g.id)!.taskId).toBeUndefined();
+    expect(goals.get(g.id)!.misses).toBe(0);
+    expect(goals.get(g.id)!.nextAt).toBeUndefined();
+    expect(goals.events(g.id)[0]!.say).toEqual({ key: "stoppedOff" });
+    engine.setAutonomy("scout", { mode: "full" }, "user");
+    engine.tick();
+    expect(sessions(g.id)).toHaveLength(2);
   });
 
   it("checks the budget before Work now changes anything", () => {

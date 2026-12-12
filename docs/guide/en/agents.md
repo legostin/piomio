@@ -95,7 +95,7 @@ The same is on the **Agents** page: **Settings** → **Agents**. Each card shows
 - **Character**: **Prompt**, **Initiative** and, for an agent that works on its own, **Background runs per day**; **Triggers** leads to what starts it.
 - **Thinking**: **Where it thinks** and **How it thinks**, a preset for each kind of work: chats, tasks, channels and schedules.
 - **Abilities**: **Its own skills**, **Tools** (**All tools** or **Only chosen**) and **Code mode**.
-- **Access**: **Folders**, **Strict mode**, where every change the agent makes on the computer asks you first, and **No limits** (see [No limits](#no-limits)).
+- **Access**: **Folders**, **Strict mode**, where every change the agent makes on the computer asks you first, **No limits** (see [No limits](#no-limits)) and **Autonomy and budget**: how freely it works on its goals and what that may cost a day (see [Goals](goals.md)).
 
 There is no Save button: a choice is saved when you make it, a text when you leave its field (Esc puts back what was there). **Change in the chat** at the top opens the agent's dialog instead.
 

@@ -146,7 +146,7 @@ export function registerRoutes(hub: DemoHub, notInDemo: string): void {
     if (!w().agents.some((a) => a.id === params.id)) refuse();
     const end = new Date();
     end.setHours(24, 0, 0, 0);
-    return { agentId: params.id, autonomy: { mode: "off", dailyUsd: 3, parallel: 2 }, today: { usd: 0, resetsAt: end.toISOString() }, goals: [], now: [] };
+    return { agentId: params.id, autonomy: { mode: "off", dailyUsd: 10, parallel: 2 }, today: { usd: 0, cap: 10, resetsAt: end.toISOString() }, goals: [], now: [] };
   });
   r.route("PUT", "/api/agents/:id/autonomy", refuse);
   r.route("POST", "/api/agents/:id/autonomy/today", refuse);
