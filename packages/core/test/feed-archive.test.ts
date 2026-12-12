@@ -1,5 +1,5 @@
-// Archiving and deleting channels (feeds.ts, Hub.archiveFeed / deleteFeed): the channel's menu in the list (the API)
-// and the agents' feed tools in the chat, where a delete always waits for the person's yes on a card.
+// Pinning, archiving and deleting channels (feeds.ts, Hub.pinFeed / archiveFeed / deleteFeed): the channel's menu in
+// the list (the API) and the agents' feed tools in the chat, where a delete always waits for the person's yes on a card.
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { freePort } from "@piomio/testkit";
@@ -57,14 +57,14 @@ class Client {
   }
 }
 
-describe("archiving and deleting channels", () => {
+describe("pinning, archiving and deleting channels", () => {
   let hub: Hub;
   let web: Client;
   let dataDir: string;
 
   const list = async (all = false): Promise<Feed[]> => web.req("GET", all ? "/api/feeds?all=1" : "/api/feeds");
   const make = (title: string) => hub.feeds.create({ title, brief: `News about ${title}`, times: ["08:00"] }, { run: false });
-  const call = async (name: string, input: unknown, ctx: { conversationId?: string; background?: boolean } = {}) => {
+  const call = async (name: string, input: unknown, ctx: { conversationId?: string; background?: boolean; taskId?: string } = {}) => {
     const r = await hub.tools.get(name)!.invoke(input, {
       sessionId: "s",
       agentId: "assistant",
@@ -74,6 +74,7 @@ describe("archiving and deleting channels", () => {
       workspace: "",
       machineId: "local",
       conversationId: ctx.conversationId ?? hub.store.agentConversation("assistant").id,
+      ...(ctx.taskId ? { taskId: ctx.taskId } : {}),
     });
     return { text: r.content.map((c) => (c.type === "text" ? c.text : "")).join(""), isError: !!r.isError };
   };
@@ -179,6 +180,67 @@ describe("archiving and deleting channels", () => {
     expect(hub.feeds.isArchived(f.id)).toBe(true);
     hub.archiveFeed(f.id, false, "user");
     expect(hub.tools.get("feed_archive")!.descriptor.askWhenTainted).toBe(true);
+  });
+
+  it("pins a channel to the top of the list, in the order pinned, from the menu and from the chat", async () => {
+    const chat = hub.store.createConversation({ kind: "setup", purpose: "feed", title: "New channel", agentId: "assistant" });
+    const [a, b] = [make("Alpha"), make("Beta")];
+    const c = hub.feeds.create({ title: "Gamma", brief: "Gamma", times: ["08:00"] }, { run: false, chatId: chat.id });
+    const d = make("Delta");
+    const mine = (l: Feed[]) => l.filter((f) => [a.id, b.id, c.id].includes(f.id));
+    const pins = async () => Object.fromEntries(mine(await list(true)).map((f) => [f.title, f.pinned]));
+    expect(await pins()).toEqual({ Alpha: undefined, Beta: undefined, Gamma: undefined });
+    const events: Feed[] = [];
+    const off = hub.bus.on("feed.updated", (e) => events.push(e));
+    try {
+      expect(await web.req("POST", `/api/feeds/${b.id}/pin`, { pinned: true })).toMatchObject({ id: b.id, pinned: 0 });
+      expect(events.some((e) => e.id === b.id && e.pinned === 0)).toBe(true);
+      // An agent pins when the person asks: by name, or as the channel whose settings chat this is.
+      expect((await call("feed_update", { feed: "gamma", pinned: true })).text).toBe(`Channel “Gamma” (${c.id}) is pinned to the top of the Channels list.`);
+      expect((await call("feed_update", { pinned: true }, { conversationId: chat.id })).isError).toBe(false);
+      expect((await call("feed_update", { feed: "Alpha", pinned: true })).isError).toBe(false);
+      expect(await pins()).toEqual({ Alpha: 2, Beta: 0, Gamma: 1 });
+      // Pinned again, a channel keeps its place and nobody is told.
+      events.length = 0;
+      expect(await web.req("POST", `/api/feeds/${b.id}/pin`, {})).toMatchObject({ pinned: 0 });
+      expect(events).toHaveLength(0);
+      // The lists come with the pinned first, in the order pinned, then the rest as they were made.
+      expect(mine(await list()).map((f) => f.title)).toEqual(["Beta", "Gamma", "Alpha"]);
+      expect((await list()).map((f) => f.id).indexOf(d.id)).toBeGreaterThan((await list()).map((f) => f.id).indexOf(a.id));
+      expect((await call("feed_list", {})).text).toMatch(/“Beta”.*\(pinned\)/);
+      // Unpinned, the ones after it move up, and their rows hear of it.
+      events.length = 0;
+      expect((await web.req("POST", `/api/feeds/${b.id}/pin`, { pinned: false })).pinned).toBeUndefined();
+      expect(await pins()).toEqual({ Alpha: 1, Beta: undefined, Gamma: 0 });
+      expect(events.filter((e) => e.pinned !== undefined).map((e) => [e.title, e.pinned]).sort()).toEqual([["Alpha", 1], ["Gamma", 0]]);
+      expect(events.some((e) => e.id === b.id && e.pinned === undefined)).toBe(true);
+      // Together with another change, one call does both and the card shows the channel.
+      expect((await call("feed_update", { feed: "Alpha", title: "Alpha news", pinned: false })).text).toBe("Channel “Alpha news” updated; it is no longer pinned.");
+      expect(await pins()).toEqual({ "Alpha news": undefined, Beta: undefined, Gamma: 0 });
+      expect((await call("feed_update", { feed: "Alpha news", pinned: true })).isError).toBe(false);
+      // The archive keeps the pin for when the channel comes back; a deleted channel leaves the pins, and the next moves up.
+      hub.archiveFeed(c.id, true, "user");
+      expect((await list(true)).find((f) => f.id === c.id)).toMatchObject({ archived: true, pinned: 0 });
+      hub.archiveFeed(c.id, false, "user");
+      expect(hub.feeds.pinnedIds()).toEqual([c.id, a.id]);
+      events.length = 0;
+      hub.deleteFeed(c.id, "user");
+      expect(hub.feeds.pinnedIds()).toEqual([a.id]);
+      expect(events.some((e) => e.id === a.id && e.pinned === 0)).toBe(true);
+    } finally {
+      off();
+    }
+    // A channel's own run gathers news: it does not move the channel in the person's list.
+    const gathering = run(a, "running");
+    expect((await call("feed_update", { pinned: false }, { taskId: gathering.id, background: true })).text).toMatch(/does not pin or unpin/);
+    expect(hub.feeds.pinnedIds()).toEqual([a.id]);
+    expect((await call("feed_update", { feed: "nope", pinned: true })).isError).toBe(true);
+    expect((await web.raw("POST", "/api/feeds/f_nope/pin", { pinned: true })).status).toBe(404);
+    // The pins live next to the archive in the settings every replica shares.
+    expect(hub.settings.getKey("feeds", {})).toMatchObject({ pinned: [a.id] });
+    expect(hub.audit.list({ limit: 200 }).map((e) => e.action)).toEqual(expect.arrayContaining(["feed.pin", "feed.unpin"]));
+    for (const f of [a, b, d]) hub.deleteFeed(f.id, "user");
+    expect(hub.feeds.pinnedIds()).toEqual([]);
   });
 
   it("deletes from the chat only after the person's yes on a card", async () => {

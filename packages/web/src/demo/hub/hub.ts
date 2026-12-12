@@ -409,6 +409,23 @@ export class DemoHub implements ApiPeer, SocketPeer {
     this.emit({ type: "feed.updated", data: f });
   }
 
+  /** A channel to the top of the Channels list, after the ones pinned before it, or back among the rest (core/src/feeds.ts pin). */
+  pinFeed(id: string, pinned: boolean): Feed | undefined {
+    const f = this.world.feeds.find((x) => x.id === id);
+    if (!f) return undefined;
+    const before = this.world.feeds.filter((x) => x.pinned !== undefined).sort((a, b) => a.pinned! - b.pinned!);
+    if (pinned === before.includes(f)) return f;
+    const after = pinned ? [...before, f] : before.filter((x) => x !== f);
+    for (const x of new Set([...before, f])) {
+      const at = after.indexOf(x);
+      if (at === (x.pinned ?? -1)) continue;
+      if (at < 0) delete x.pinned;
+      else x.pinned = at;
+      this.emit({ type: "feed.updated", data: x });
+    }
+    return f;
+  }
+
   post(p: FeedPost): void {
     this.world.posts.push(p);
     const f = this.world.feeds.find((x) => x.id === p.feedId);

@@ -79,6 +79,14 @@ export async function archiveFeed(id: string, archived: boolean): Promise<Feed> 
   return f;
 }
 
+/** To the top of the Channels list, after the ones pinned before it, or back among the rest. The other pinned
+ * channels' places come with the hub's "feed.updated". */
+export async function pinFeed(id: string, pinned: boolean): Promise<Feed> {
+  const f = await api.post<Feed>(`/api/feeds/${encodeURIComponent(id)}/pin`, { pinned });
+  feeds.set((list) => (list ? upsert(list, f) : list));
+  return f;
+}
+
 /** Gone for good with its posts, runs and settings chat. `gone` runs once the hub has deleted it, before the list forgets it (to leave its page first). */
 export async function deleteFeed(id: string, gone?: () => void): Promise<void> {
   await api.del(`/api/feeds/${encodeURIComponent(id)}`);

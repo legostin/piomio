@@ -967,6 +967,7 @@ export class Hub {
       timezone: () => this.settings.get().timezone,
       attachPart: (conversationId, part) => this.runner.attachPart(conversationId, part),
       archive: (id, archived) => this.archiveFeed(id, archived, "agent"),
+      pin: (id, pinned) => this.pinFeed(id, pinned, "agent"),
       remove: (id, opts) => this.deleteFeed(id, "agent", opts),
       approvals: this.approvals,
       approvalWaitMs: () => Math.max(120_000, this.settings.get().approvalInlineWaitSec * 1000),
@@ -1763,6 +1764,16 @@ export class Hub {
     const f = this.feeds.archive(id, archived);
     this.audit.append(actor, archived ? "feed.archive" : "feed.restore", id, { title: f.title });
     return f;
+  }
+
+  /**
+   * Pinned channels sit at the top of the Channels list, in the order they were pinned (feeds.ts), whatever is posted
+   * elsewhere; the other pinned channels hear of a change too ("feed.updated").
+   */
+  pinFeed(id: string, pinned: boolean, actor: string): Feed {
+    const { feed, changed } = this.feeds.pin(id, pinned);
+    if (changed) this.audit.append(actor, pinned ? "feed.pin" : "feed.unpin", id, { title: feed.title });
+    return feed;
   }
 
   /**

@@ -353,6 +353,11 @@ export async function registerApi(api: FastifyInstance, hub: Hub, opts: ApiOptio
     const archived = (req.body as { archived?: unknown } | undefined)?.archived !== false;
     return hub.archiveFeed(feed(req).id, archived, "user");
   });
+  // "Pin" / "Unpin" in the same menu: to the top of the Channels list, after the ones pinned before it.
+  api.post("/api/feeds/:id/pin", async (req) => {
+    const pinned = (req.body as { pinned?: unknown } | undefined)?.pinned !== false;
+    return hub.pinFeed(feed(req).id, pinned, "user");
+  });
   api.delete("/api/feeds/:id", async (req) => {
     hub.deleteFeed(feed(req).id, "user");
     return { ok: true };
