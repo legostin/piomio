@@ -376,6 +376,8 @@ export async function registerApi(api: FastifyInstance, hub: Hub, opts: ApiOptio
     if (!g) throw new HttpError(404, "goals.notFound");
     return g;
   };
+  // Each agent's own work in a line: the phone's team list and chat headers.
+  api.get("/api/goals/brief", async () => hub.goals.brief());
   // The "Now" pane: autonomy, today's spend, what runs, the goals.
   api.get("/api/agents/:id/goals", async (req) => hub.goals.view(goalAgent(req).id));
   // The person's own switch in the pane: the person is the one who says yes here.

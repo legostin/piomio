@@ -137,6 +137,25 @@ export interface GoalsView {
   nextReflection?: ISODate;
 }
 
+/**
+ * One agent's own work in a line, for lists of agents (the phone's team list, a chat's header):
+ * GET /api/goals/brief, kept current by `goals.updated`.
+ */
+export interface GoalBrief {
+  agentId: string;
+  mode: AutonomyMode;
+  /** The goal a session works on now (the first one, when several run). */
+  working?: { goalId: string; title: string; step?: string };
+  /** Sessions running now, a reflection included. */
+  sessions: number;
+  /** Goals it proposed that wait for the person's Start. */
+  proposed: number;
+  /** Today's budget is spent and goals wait for tomorrow or "+$N today". */
+  budgetSpent?: boolean;
+  /** Open goals: active, paused or proposed. */
+  open: number;
+}
+
 export interface GoalSession {
   taskId: string;
   goalId?: string;
