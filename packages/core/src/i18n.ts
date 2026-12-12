@@ -77,6 +77,20 @@ export function errorText(err: unknown, locale: Locale): string {
   return String((err as { message?: string })?.message ?? err ?? "error");
 }
 
+/**
+ * What an HTTP caller reads for an error answered with `status`. A catalog message comes in the reader's language,
+ * also when a computer or a plugin answered with one over JSON-RPC (its key when the core has it, else its own text).
+ * What the hub refused (4xx) keeps its words. A failure of the hub (5xx) with no message for people is one plain
+ * line: its internals ("Cannot read properties of undefined") belong in the log, where the caller writes them.
+ */
+export function httpErrorText(err: unknown, status: number, locale: Locale): string {
+  if (err instanceof LocalizedError) return err.localized(locale);
+  const data = (err as { data?: { key?: unknown; params?: Params; text?: unknown } } | undefined)?.data;
+  if (data && typeof data.key === "string" && typeof data.text === "string") return catalogLookup(coreCatalog, locale)(data.key) !== undefined ? tFor(locale)(data.key, data.params) : data.text;
+  if (status >= 500) return tFor(locale)("hub.failed");
+  return errorText(err, locale);
+}
+
 /** A plugin manifest (or any value from it) with "%key%" strings resolved from the plugin's locales. */
 export function localizePluginValue<T>(layout: PluginLayout | undefined, value: T, locale: Locale): T {
   if (!layout?.messages) return value;

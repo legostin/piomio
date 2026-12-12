@@ -41,7 +41,7 @@ import { fingerprint, lifePlan, nextBase, type LifePlan } from "./session-life.t
 import { conversationSpend, recordSpend } from "./spend.ts";
 import { humanFailure } from "./notifier.ts";
 import { agentName } from "./agents.ts";
-import { hubLocale, LocalizedError, t } from "./i18n.ts";
+import { errorText, hubLocale, LocalizedError, t } from "./i18n.ts";
 import { captureNote, type CaptureResult, type SecretIntake } from "./secrets.ts";
 import { imageTypeOf, readWorkspaceImage } from "./media.ts";
 import { BrainImages, saveBrainImage } from "./brain-images.ts";
@@ -449,7 +449,7 @@ export class SessionRunner {
       reportDone: (task) => this.reportTaskDone(task),
       reportReviewing: (task) => this.reportReviewing(task),
       notifyStopped: async (task, question) =>
-        void await this.d.notifier.notify({ level: "notify", title: t("workflow.stoppedTitle", { title: task.title }), body: question, agentId: task.agentId, taskId: task.id }),
+        void await this.d.notifier.notify({ level: "notify", wait: true, title: t("workflow.stoppedTitle", { title: task.title }), body: question, agentId: task.agentId, taskId: task.id }),
       spent: (conversationId, since) => conversationSpend(this.d.store.db, conversationId, since),
       tainted: (task) => this.flowTainted(task),
     });
@@ -470,7 +470,7 @@ export class SessionRunner {
         this.d.store.updateTask(id, { status: "queued" });
         setImmediate(() => this.scheduleTasks());
       },
-      notify: (task, question) => void this.d.notifier.notify({ level: "notify", title: t("workflow.stoppedTitle", { title: task.title }), body: question, agentId: task.agentId, taskId: task.id }).catch(() => {}),
+      notify: (task, question) => void this.d.notifier.notify({ level: "notify", wait: true, title: t("workflow.stoppedTitle", { title: task.title }), body: question, agentId: task.agentId, taskId: task.id }).catch(() => {}),
     });
     deps.projects?.()?.overlap.attach({ store: deps.store, lock: flowLock, steer: (task, text) => this.steerInto(task.conversationId, text) });
     this.rules = new WorkRules(deps.settings, () => deps.bus.emit("settings.updated", { keys: ["workRules"] }));
@@ -501,14 +501,27 @@ export class SessionRunner {
       this.scheduleTasks();
       this.d.projects?.()?.overlap.sweep();
       this.tidyErrands();
-      const s = this.d.settings.get();
-      const { remind } = this.d.approvals.sweep(s.approvalExpireHours);
-      for (const a of remind) {
-        void this.d.notifier.notify({ level: "notify", kind: "approval", title: t("notify.awaitingApproval"), body: a.summary, agentId: a.agentId, taskId: a.taskId });
-      }
+      this.sweepApprovals();
     }, 15_000);
     this.timer.unref();
     this.kickoff = setTimeout(() => this.scheduleTasks(), 1000).unref();
+  }
+
+  /**
+   * Cards nobody answered: one reminder after an hour (after quiet hours, when the hour ran out in them), and an end
+   * after settings.approvalExpireHours.
+   */
+  sweepApprovals(): void {
+    const s = this.d.settings.get();
+    const { remind, expired } = this.d.approvals.sweep(s.approvalExpireHours, { holdReminders: this.d.notifier.quiet() });
+    for (const a of remind) {
+      void this.d.notifier.notify({ level: "notify", kind: "approval", title: t("notify.awaitingApproval"), body: a.summary, agentId: a.agentId, taskId: a.taskId });
+    }
+    // The person hears once which request ran out (a network card has its own end and says so itself).
+    for (const a of expired) {
+      if (a.ask?.kind === "network") continue;
+      void this.d.notifier.notify({ level: "notify", title: t("notify.approvalExpired"), body: a.summary, agentId: a.agentId, taskId: a.taskId }).catch(() => {});
+    }
   }
 
   /**
@@ -922,6 +935,24 @@ export class SessionRunner {
     parts[at] = { ...part, chosen: index };
     this.d.store.updateMessage(m.id, { parts });
     return this.userMessage(m.conversationId, part.options[index], { channel, choice: index });
+  }
+
+  /**
+   * The person put a question's quick replies away with no answer ("Done" in the list of what waits for them): the
+   * message no longer waits there. The buttons stay as they are, and a later tap is still their answer. False when the
+   * message has no buttons left to put away.
+   */
+  dismissChoices(messageId: string): boolean {
+    const m = this.d.store.getMessage(messageId);
+    const at = m?.parts.findIndex((p) => p.type === "choices") ?? -1;
+    const part = at >= 0 ? (m!.parts[at] as Extract<MessagePart, { type: "choices" }>) : undefined;
+    if (!m || !part || part.chosen !== undefined || part.dismissed) return false;
+    const parts = m.parts.slice();
+    parts[at] = { ...part, dismissed: true };
+    this.d.store.updateMessage(m.id, { parts });
+    // A question its turn is still held on is in a message being written, whose changes the list does not follow.
+    this.d.bus.emit("attention.touched", {});
+    return true;
   }
 
   /**
@@ -1693,7 +1724,9 @@ export class SessionRunner {
         if (!projects || !project) throw new LocalizedError("projects.notFound");
         projects.assertActive(project);
       } catch (e) {
-        this.d.store.updateTask(fresh.id, { status: "failed", error: (e as Error).message });
+        // The reason is shown to the person as it is kept: in the hub's language (a LocalizedError's own message is
+        // the catalog's default, English).
+        this.d.store.updateTask(fresh.id, { status: "failed", error: errorText(e, hubLocale()) });
         return;
       }
       const stage = fresh.flow?.stages[fresh.flow.at];
@@ -1702,7 +1735,7 @@ export class SessionRunner {
         Object.assign(fresh, w.made);
         setupNote = w.setupNote;
       } catch (e) {
-        this.d.store.updateTask(fresh.id, { status: "failed", error: (e as Error).message });
+        this.d.store.updateTask(fresh.id, { status: "failed", error: errorText(e, hubLocale()) });
         return;
       }
       // Cancelled while its worktree was made: that worktree goes too.
@@ -2724,10 +2757,14 @@ export class SessionRunner {
     if (a.tool === SHIP_CARD) return this.flows.cardAnswered(a, false);
     const conv = this.d.store.getConversation(a.conversationId);
     if (!conv) return;
-    const note = `[System] The user declined the action “${a.summary}”.`;
+    // A card nobody answered in time ends like a no, and says which of the two it was.
+    const expired = a.status === "expired";
+    const note = expired
+      ? `[System] The request to approve the action “${a.summary}” expired: the user did not answer it in ${this.d.settings.get().approvalExpireHours} hours. It was not carried out.`
+      : `[System] The user declined the action “${a.summary}”.`;
     this.d.store.addMessage({ conversationId: conv.id, role: "system", parts: [{ type: "text", text: note }], status: "complete", taskId: a.taskId });
     const task = a.taskId ? this.d.store.getTask(a.taskId) : undefined;
-    if (task && task.status === "waiting_approval") this.d.store.updateTask(task.id, { status: "done", result: (task.result ?? "") + `\n\n${t("task.declinedSuffix")}` });
+    if (task && task.status === "waiting_approval") this.d.store.updateTask(task.id, { status: "done", result: (task.result ?? "") + `\n\n${t(expired ? "task.expiredSuffix" : "task.declinedSuffix")}` });
   }
 
   private attachApprovalPart(a: Approval): void {
@@ -3712,7 +3749,7 @@ export class SessionRunner {
           fresh = opened.fresh;
         }
       } catch (e: any) {
-        lastError = `${ref}: ${e.message}`;
+        lastError = `${ref}: ${errorText(e, hubLocale())}`;
         this.d.brains.invalidate(ref);
         continue;
       }
@@ -4059,7 +4096,7 @@ export class SessionRunner {
     try {
       await live.handle.send(turn, onEvent);
     } catch (e: any) {
-      error = e.message;
+      error = errorText(e, hubLocale());
       fatal = true;
       lost = connectionLost(e);
     } finally {
@@ -4092,7 +4129,7 @@ export class SessionRunner {
     // leaves no line: the turn waits for it to come back, or goes on with another brain.
     if (!produced && (limited || fatal)) {
       if (quiet || (lost && !limited)) for (const id of made) this.d.store.deleteMessage(id);
-      else this.d.store.updateMessage(msg.id, { parts: [{ type: "error", message: t("chat.tryingOtherBrain", { ref: live.brainRef, error: error ?? t("chat.error") }) }], status: "error" });
+      else this.d.store.updateMessage(msg.id, { parts: [{ type: "error", message: t("chat.tryingOtherBrain", { brain: this.d.brains.labelOf(live.brainRef) ?? live.brainRef, error: error ?? t("chat.error") }) }], status: "error" });
       if (fatal && !limited) this.d.brains.invalidate(live.brainRef);
       return { text: "", error, limited, awaitingApproval: false, retry: true };
     }

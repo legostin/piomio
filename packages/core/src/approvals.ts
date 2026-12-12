@@ -62,6 +62,7 @@ export class ApprovalService {
   private secret: Buffer;
   /** Called when an approval is approved but nobody is waiting inline: the core executes and reports back. */
   onDeferredApproved?: (a: Approval) => Promise<void>;
+  /** A no with nobody waiting inline, or a card that expired unanswered (status "expired"): what waited for it ends. */
   onDeferredDenied?: (a: Approval) => Promise<void>;
   /** The person allowed an action auto mode had stopped: the agent hears it may try again. */
   onBlockedAllowed?: (a: Approval) => Promise<void>;
@@ -302,8 +303,11 @@ export class ApprovalService {
     return createHmac("sha256", this.secret).update(payload).digest("base64url").slice(0, 12);
   }
 
-  /** Expire stale approvals; returns those that need a reminder. */
-  sweep(expireHours: number): { expired: Approval[]; remind: Approval[] } {
+  /**
+   * Expire stale approvals; returns those that need a reminder. `holdReminders` (quiet hours): a reminder that is due
+   * is not spent on a push nobody would hear; it goes out with the first sweep after, if the card still waits.
+   */
+  sweep(expireHours: number, opts: { holdReminders?: boolean } = {}): { expired: Approval[]; remind: Approval[] } {
     const pending = this.list(["pending"], 1000);
     const now = Date.now();
     const expired: Approval[] = [];
@@ -316,9 +320,13 @@ export class ApprovalService {
         const w = this.waiters.get(a.id) ?? [];
         this.waiters.delete(a.id);
         w.forEach((fn) => fn("denied"));
-        expired.push(this.get(a.id)!);
-        this.bus.emit("approval.resolved", this.get(a.id));
-      } else if (age > 3600_000) {
+        const gone = this.get(a.id)!;
+        expired.push(gone);
+        this.bus.emit("approval.resolved", gone);
+        // Nobody waits inline any more (the turn ended long ago): what waited for the card ends as on a no. A network
+        // card is never replayed or answered late, as in resolve().
+        if (!w.length && a.ask?.kind !== "network") void this.onDeferredDenied?.(gone).catch(() => {});
+      } else if (age > 3600_000 && !opts.holdReminders) {
         const r = this.db.prepare("select reminded from approvals where id = ?").get(a.id) as { reminded: number };
         if (!r.reminded) {
           this.db.prepare("update approvals set reminded = 1 where id = ?").run(a.id);

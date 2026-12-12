@@ -1,7 +1,8 @@
 // "Waiting for you" and message search, the parts that only compute: which item the floating card shows, which rows
 // of the sidebar have something waiting, where "next waiting" leads, how a found message's snippet is cut by its marks.
 
-import type { AttentionItem, SearchHit } from "@piomio/shared";
+import type { AttentionItem, AttentionPast, SearchHit } from "@piomio/shared";
+import type { MessageKey } from "../i18n";
 
 /**
  * What may come up by itself (the floating card, a system notification): everything but a decision. A decision
@@ -51,10 +52,14 @@ export function waitingByRow(items: readonly AttentionItem[], groupIds: Readonly
 
 /**
  * Where "next waiting" leads from `loc`: the chat of the item that has waited longest; from a chat that has one, the
- * next chat after it (round and round). Undefined when nothing waits anywhere else.
+ * next chat after it (round and round). Undefined when nothing waits anywhere else. `defaultAgent`: whose dialog "/" is.
  */
-export function nextWaitingPath(items: readonly AttentionItem[], loc: string): string | undefined {
-  const paths = [...new Set(items.map((i) => i.path))];
+export function nextWaitingPath(items: readonly AttentionItem[], loc: string, defaultAgent?: string): string | undefined {
+  // The hub names every agent's dialog "/agent/<id>"; the page shows the default agent's at "/". Compared as the hub
+  // wrote them, the key "led" from that dialog to itself.
+  const own = defaultAgent ? `/agent/${encodeURIComponent(defaultAgent)}` : undefined;
+  const paths = [...new Set(items.map((i) => (i.path === own ? "/" : i.path)))];
+  if (loc === own) loc = "/";
   const here = paths.indexOf(loc);
   if (here < 0) return paths[0];
   return paths.length > 1 ? paths[(here + 1) % paths.length] : undefined;
@@ -63,6 +68,23 @@ export function nextWaitingPath(items: readonly AttentionItem[], loc: string): s
 /** The notification a "notice" item speaks for (its id is "notice:<notification id>"). */
 export function noticeOf(item: Pick<AttentionItem, "id" | "kind">): string | undefined {
   return item.kind === "notice" ? item.id.slice("notice:".length) : undefined;
+}
+
+/**
+ * What "Done" puts away with no answer: a notification's question, and an agent's quick replies nobody tapped (the
+ * question on their message). The rest leaves only with its own answer.
+ */
+export function canPutAway(item: Pick<AttentionItem, "kind" | "messageId">): boolean {
+  return item.kind === "notice" || (item.kind === "question" && !!item.messageId);
+}
+
+/** Where an answer came from, as far as the page has a word for it. */
+const SURFACES = new Set(["web", "phone", "telegram", "console"]);
+
+/** The catalog keys of an "Earlier" row: what waited, how it ended, and from where it was answered when that is known. */
+export function pastKeys(e: Pick<AttentionPast, "kind" | "outcome" | "via">): { kind: MessageKey; outcome: MessageKey; via?: MessageKey } {
+  const via = e.via && SURFACES.has(e.via) ? (`inbox.earlier.via.${e.via}` as MessageKey) : undefined;
+  return { kind: `inbox.earlier.kind.${e.kind}`, outcome: `inbox.earlier.outcome.${e.outcome}`, ...(via ? { via } : {}) };
 }
 
 /** A decision's options with the agent's own pick first. */

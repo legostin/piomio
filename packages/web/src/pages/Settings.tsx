@@ -8,6 +8,7 @@ import { api, errorText } from "../lib/api";
 import { fileSize } from "../lib/format";
 import { desktopAction, desktopApp } from "../lib/desktop";
 import { useStore } from "../lib/store";
+import { changedKeys, hasUnsaved } from "../lib/settings-form";
 import { agents, ensureAgents, hubEvents, logout, refreshBootstrap, session } from "../state/app";
 import { toast } from "../state/toast";
 import { openPanelItem } from "../state/panel";
@@ -64,10 +65,13 @@ type NumKey = "notifyRatePerHour" | "brainConcurrency" | "approvalInlineWaitSec"
 
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 
-/** Keys whose JSON differs between two settings objects. */
-export function changedKeys(a: Record<string, unknown>, b: Record<string, unknown>): string[] {
-  return Object.keys(b).filter((k) => JSON.stringify(a[k]) !== JSON.stringify(b[k]));
-}
+export { changedKeys };
+
+/**
+ * Edits that were not saved when the panel closed (Esc, a click beside it, another section): they are in the form
+ * again when it opens, for as long as the page lives and the hub's settings are the ones they were made over.
+ */
+let unsaved: { over: string; form: CoreSettings; nums: Record<NumKey, string> } | undefined;
 
 export function SettingsPage() {
   const s = useStore(session);
@@ -95,19 +99,24 @@ export function SettingsPage() {
     setError(undefined);
     try {
       const r = await api.get<CoreSettings>("/api/settings");
+      // What was typed before the panel closed comes back, unless the settings changed under it meanwhile.
+      const kept = unsaved?.over === JSON.stringify(r) ? unsaved : undefined;
+      unsaved = undefined;
       setOrig(r);
-      setForm(r);
+      setForm(kept?.form ?? r);
       loadVoiceEngine();
       loadSpeech();
-      setNums({
-        notifyRatePerHour: String(r.notifyRatePerHour),
-        brainConcurrency: String(r.brainConcurrency),
-        approvalInlineWaitSec: String(r.approvalInlineWaitSec),
-        approvalExpireHours: String(r.approvalExpireHours),
-        dialogContextCap: String(r.dialogContextCap),
-        taskContextCap: String(r.taskContextCap),
-        recapMaxChars: String(r.recapMaxChars),
-      });
+      setNums(
+        kept?.nums ?? {
+          notifyRatePerHour: String(r.notifyRatePerHour),
+          brainConcurrency: String(r.brainConcurrency),
+          approvalInlineWaitSec: String(r.approvalInlineWaitSec),
+          approvalExpireHours: String(r.approvalExpireHours),
+          dialogContextCap: String(r.dialogContextCap),
+          taskContextCap: String(r.taskContextCap),
+          recapMaxChars: String(r.recapMaxChars),
+        },
+      );
     } catch (e) {
       setError(errorText(e));
     }
@@ -115,6 +124,17 @@ export function SettingsPage() {
   // The assistant can change settings from chat: pick that up unless the user is in the middle of editing.
   const dirty = useRef(false);
   dirty.current = !!form && !!orig && changedKeys(orig as unknown as Record<string, unknown>, form as unknown as Record<string, unknown>).length > 0;
+  const latest = useRef({ orig, form, nums });
+  latest.current = { orig, form, nums };
+  useEffect(
+    () => () => {
+      const { orig, form, nums } = latest.current;
+      // Not loaded yet: what was kept before stays for the load to take.
+      if (!orig || !form) return;
+      unsaved = hasUnsaved(orig as unknown as Record<string, unknown>, form as unknown as Record<string, unknown>, nums) ? { over: JSON.stringify(orig), form, nums } : undefined;
+    },
+    [],
+  );
   useEffect(() => {
     void load();
     ensureAgents();

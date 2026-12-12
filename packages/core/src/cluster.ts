@@ -50,6 +50,8 @@ export const MAIN_TABLES: ReplTable[] = [
   { name: "rules", pk: ["id"] },
   { name: "approved_targets", pk: ["value"] },
   { name: "notifications", pk: ["id"] },
+  // What waited for the person and how it ended (attention-log.ts): the leader writes it, any replica may show it.
+  { name: "attention_log", pk: ["id"] },
   { name: "plugins", pk: ["id"] },
   { name: "plugin_kv", pk: ["plugin_id", "key"] },
   { name: "machines", pk: ["id"] },

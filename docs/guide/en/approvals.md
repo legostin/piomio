@@ -40,8 +40,8 @@ A task's card also shows in the dialog you started the task from, under the task
 How long it waits:
 
 - The agent holds its turn for 45 seconds (**Settings** → **General** → **Approvals** → **Wait for a decision, sec**). If you answer later, the hub carries out the action itself and hands the agent the result.
-- After an hour without an answer you get a reminder.
-- After **Approval lifetime, h** (24 by default) the request expires and nothing is done.
+- After an hour without an answer you get a reminder. When that hour ends in quiet hours, the reminder comes once they are over, if the request still waits.
+- After **Approval lifetime, h** (24 by default) the request expires and nothing is done. It ends like a no: the agent is told the request expired, a task that waited for it ends, and you get a notification saying which request it was.
 - A brain's own request (its commands and files, see below) waits up to 10 minutes; then the brain hears "no" and asks you in its reply.
 
 ### Network permission

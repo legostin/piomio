@@ -89,6 +89,14 @@ describe("next waiting", () => {
     expect(nextWaitingPath(items, "/tasks/t1")).toBe("/agent/marta");
   });
 
+  it("knows the default agent's dialog by its own address", () => {
+    // Only Marta's dialog has something, Marta is the default agent and her dialog is open at "/": nowhere to go.
+    expect(nextWaitingPath([items[0]], "/", "marta")).toBeUndefined();
+    expect(nextWaitingPath(items, "/", "marta")).toBe("/tasks/t1");
+    expect(nextWaitingPath(items, "/tasks/t1", "marta")).toBe("/");
+    expect(nextWaitingPath(items, "/agent/marta", "marta")).toBe("/tasks/t1");
+  });
+
   it("leads nowhere when nothing waits, or only in the chat that is open", () => {
     expect(nextWaitingPath([], "/")).toBeUndefined();
     expect(nextWaitingPath([items[1]], "/tasks/t1")).toBeUndefined();
@@ -164,5 +172,30 @@ describe("the page's title", () => {
     expect(titleWithCount("(1) Piomio", 0)).toBe("Piomio");
     expect(titleWithCount("Piomio", 250)).toBe("(99+) Piomio");
     expect(titleWithCount("(99+) Piomio", 0)).toBe("Piomio");
+  });
+});
+
+describe("an Earlier row", () => {
+  it("says its kind and how it ended, and where the answer came from when the page has a word for that", async () => {
+    const { pastKeys } = await import("./attention");
+    expect(pastKeys({ kind: "approval", outcome: "allowed", via: "phone" })).toEqual({ kind: "inbox.earlier.kind.approval", outcome: "inbox.earlier.outcome.allowed", via: "inbox.earlier.via.phone" });
+    expect(pastKeys({ kind: "question", outcome: "timed_out" })).toEqual({ kind: "inbox.earlier.kind.question", outcome: "inbox.earlier.outcome.timed_out" });
+    // A channel the page has no word for is not shown as a raw id.
+    expect(pastKeys({ kind: "question", outcome: "answered", via: "matrix" })).toEqual({ kind: "inbox.earlier.kind.question", outcome: "inbox.earlier.outcome.answered" });
+  });
+
+  it("has every kind, outcome and surface in both catalogs", async () => {
+    const en = (await import("../i18n/en")).default;
+    const ru = (await import("../i18n/ru")).default;
+    const keys = [
+      "inbox.earlier",
+      ...["approval", "question", "task", "secret", "notice", "decision", "goal"].map((k) => `inbox.earlier.kind.${k}`),
+      ...["allowed", "denied", "answered", "done", "expired", "timed_out", "withdrawn"].map((k) => `inbox.earlier.outcome.${k}`),
+      ...["web", "phone", "telegram", "console"].map((k) => `inbox.earlier.via.${k}`),
+    ];
+    for (const k of keys) {
+      expect((en as Record<string, string>)[k], k).toBeTruthy();
+      expect((ru as Record<string, string>)[k], k).toBeTruthy();
+    }
   });
 });

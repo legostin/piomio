@@ -110,7 +110,8 @@ import { buildConsoleApp } from "./server/console-app.ts";
 import { buildDeviceApp } from "./server/device-app.ts";
 import { RealtimeSockets } from "./server/realtime.ts";
 import { DevicePushes, PushRelay, desktopBadgeLine, desktopClearLine, desktopNotifyLine, messageNote, pushNote, watchAgentMessages } from "./push.ts";
-import { Attention, attentionNote, Presence } from "./attention.ts";
+import { askOf, Attention, attentionNote, openChoices, Presence, QUESTION_WAIT_MS } from "./attention.ts";
+import { AttentionLog } from "./attention-log.ts";
 import type { DesktopAnswer } from "./desktop-login.ts";
 import { pageReader } from "./signals/extract.ts";
 import { scriptSandbox } from "./signals/sandbox.ts";
@@ -242,6 +243,8 @@ export class Hub {
   secrets: SecretIntake;
   /** What waits for the person, in one list (attention.ts), and which chats they have in front of them. */
   attention: Attention;
+  /** "Earlier": what waited and how it ended (attention-log.ts). */
+  earlier: AttentionLog;
   presence = new Presence();
   agentDrafts: AgentDrafts;
   brainLogins: BrainLogins;
@@ -442,10 +445,13 @@ export class Hub {
       on: (m, c) => {
         // A standby replica hears the leader's messages too: only the leader wakes anyone.
         if (this.cluster && !this.cluster.leads()) return;
-        const note = messageNote(m, c, this.notifier.agentName, t("push.file"));
-        if (!note) return;
+        const said = messageNote(m, c, this.notifier.agentName, t("push.file"));
+        if (!said) return;
         // The person is reading that chat right now: nothing to wake them for.
         if (this.presence.watching(c.id)) return;
+        // A message that ends with quick replies is a question that waits (attention.ts): its banner takes the answer.
+        const ask = openChoices(m) ? askOf(this.attention.question(m.id)) : undefined;
+        const note = ask ? { ...said, ask } : said;
         const s = this.settings.get();
         const silent = inQuietHours(s.quietHours, localHHMM(s.timezone));
         void this.pushes.send(note, { silent, badge: this.store.unreadChats() });
@@ -453,14 +459,37 @@ export class Hub {
       },
     });
     this.secrets = new SecretIntake({ db: this.db, bus: this.bus, audit: this.audit, vault: this.vault, plugins: () => this.plugins });
-    this.attention = new Attention({ bus: this.bus, store: this.store, approvals: this.approvals, secrets: this.secrets, notifier: this.notifier, runner: () => this.runner, goals: () => this.goals });
+    this.earlier = new AttentionLog({
+      db: this.db,
+      bus: this.bus,
+      store: this.store,
+      approvals: this.approvals,
+      secrets: this.secrets,
+      goals: () => this.goalStore,
+      goalEngine: () => this.goals,
+      questionWaitMs: QUESTION_WAIT_MS,
+    });
+    this.attention = new Attention({
+      bus: this.bus,
+      store: this.store,
+      approvals: this.approvals,
+      secrets: this.secrets,
+      notifier: this.notifier,
+      runner: () => this.runner,
+      goals: () => this.goals,
+      asleep: (c) => (c.kind === "group" ? this.groupsState.isArchived(c.id) : !this.agents.get(c.agentId) || this.agents.isArchived(c.agentId)),
+      ended: (items) => this.earlier.ended(items),
+    });
     // A card or a question that starts waiting reaches the person at once, wherever they are: their phone, and a
     // banner on this computer that takes the answer in place. Not when they have its chat in front of them, and not
-    // for what the notifier already delivered (a task's wait, a notification's question).
+    // for what the notifier delivers itself (a task's wait, which it never holds back: NotifyInput.wait; a
+    // notification's question), nor for quick replies under a finished message, whose own banner carries the answer.
     this.attention.onAdded = (item) => {
       // A decision stops nobody (the work goes on with the coder's pick): it is in the list, and the person hears
       // once the task holds for it.
       if (item.kind === "task" || item.kind === "notice" || item.kind === "decision" || item.kind === "goal") return;
+      // A held question is asked in a message still being written; the buttons under a finished one came with it.
+      if (item.kind === "question" && item.messageId && this.store.getMessage(item.messageId)?.status !== "streaming") return;
       if (this.presence.watching(item.conversationId) || this.presence.watching(this.runner.dialogOf(item.taskId)?.id)) return;
       const note = attentionNote(item, this.notifier.agentName);
       const s = this.settings.get();
@@ -469,7 +498,14 @@ export class Hub {
       if (config.desktopNotify) process.stdout.write(desktopNotifyLine(note, silent));
     };
     this.attention.onRemoved = (items) => {
-      if (config.desktopNotify) process.stdout.write(desktopClearLine(items.map((i) => i.id)));
+      if (!config.desktopNotify) return;
+      // What the notifier showed for a wait that is over goes with it: a task's stop (its banner carries the
+      // notification's id, not the item's) and a notification's own question.
+      const spoke = this.notifier.spokeFor(items.filter((i) => i.kind === "task" && i.taskId).map((i) => i.taskId!));
+      const notices = items.filter((i) => i.kind === "notice").map((i) => i.id.slice("notice:".length));
+      // A question with quick replies was shown by its message's banner, under the message's id.
+      const asked = items.filter((i) => i.kind === "question" && i.messageId).map((i) => i.messageId!);
+      process.stdout.write(desktopClearLine([...items.map((i) => i.id), ...spoke, ...notices, ...asked]));
     };
     if (config.desktopNotify) this.bus.on("attention.changed", (e) => process.stdout.write(desktopBadgeLine(e.count)));
     this.agentDrafts = new AgentDrafts({ db: this.db, bus: this.bus });
@@ -1764,6 +1800,8 @@ export class Hub {
       void this.channels.broadcast({
         kind: "approval",
         text,
+        // At night the card arrives without a sound, like everything else the hub sends then.
+        silent: this.notifier.quiet(),
         link: `${this.config.consoleUrl}/#/approvals/${a.id}`,
         approval: { id: a.id, summary: a.summary, approveToken: this.approvals.token(a.id, "approve"), denyToken: this.approvals.token(a.id, "deny") },
       });

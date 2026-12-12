@@ -221,8 +221,12 @@ fn install(app: &AppHandle) {
   // The hub (or machine) stops cleanly: its tasks wait in the queue for the new version.
   st.supervisor.stop();
   match ready.update.install(&ready.bytes) {
-    // macOS: the new app is in place; Windows: the installer took over and this process is ending.
-    Ok(()) => app.restart(),
+    // macOS: the new app is in place; Windows: the installer took over and this process is ending. The app comes back
+    // with the windows it has now (on the main thread a restart tells nobody).
+    Ok(()) => {
+      crate::window::leave(app);
+      app.restart()
+    }
     Err(e) => {
       eprintln!("piomio: update install: {e}");
       if let Some(mode) = st.settings.lock().unwrap().mode {

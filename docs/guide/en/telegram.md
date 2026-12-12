@@ -70,8 +70,9 @@ turn that off. Other agents' chats and group chats are not mirrored to Telegram.
 - **Notifications**, with the title in bold. Those from your reminders and watches have buttons: **👍 Useful**,
   **🔉 Less often** and **🔕 Turn off**. In quiet hours they come without a sound.
 - **The digest** (see [Tasks, schedules and the Inbox](tasks.md)).
-- **Approval cards** with **✅ Approve** and **❌ Deny**. After your tap the message shows the outcome; if you already
-  answered elsewhere, it says so.
+- **Approval cards** with **✅ Approve** and **❌ Deny**. After your tap the message shows the outcome. When you answer
+  somewhere else (the app, a banner, the console) or the request runs out, the message changes by itself: it shows the
+  outcome and loses its buttons. In quiet hours the cards come without a sound.
 
 Notifications and the digest also get an **Open** button when the hub's address (`PIOMIO_PUBLIC_URL`) is a public https
 address, and approval cards an **🔐 Open the console** button when the console's (`PIOMIO_CONSOLE_URL`) is. See

@@ -529,9 +529,13 @@ describe("hub (integration)", () => {
       expect(r).toEqual({ ok: true, unread: view.unread - 2 });
       expect((await web.req("GET", "/api/bootstrap")).inboxUnread).toBe(r.unread);
       const after = await web.req("GET", "/api/inbox");
-      expect(after.questions.map((e: any) => e.id)).not.toContain(q.id);
+      // Read is not answered: the question still waits, without its dot.
+      expect(after.questions.find((e: any) => e.id === q.id)).toMatchObject({ unread: false });
       expect(after.entries.find((e: any) => e.id === a.id)).toMatchObject({ unread: false });
       expect(after.unread).toBe(r.unread);
+      expect(await web.req("POST", "/api/inbox/done", { ids: [q.id] })).toEqual({ ok: true, unread: r.unread });
+      expect((await web.req("GET", "/api/inbox")).questions.map((e: any) => e.id)).not.toContain(q.id);
+      expect((await web.raw("POST", "/api/inbox/done", {})).status).toBe(400);
 
       expect(Array.isArray(await web.req("GET", "/api/inbox/behind"))).toBe(true);
       expect((await web.raw("POST", "/api/inbox/read", { ids: "x" })).status).toBe(400);

@@ -18,6 +18,7 @@ const plugin: PluginModule = {
     ctx.http.handle((req) => b.http(req));
     ctx.events.on("vault.state", (p) => b.onVaultState(p));
     ctx.events.on("vault.updated", (p) => b.onVaultUpdated(p));
+    ctx.events.on("approval.resolved", (p) => void b.onApprovalResolved(p).catch((e) => ctx.log.warn(`approval message not updated: ${e?.message ?? e}`)));
     ctx.onSettingsChange((s) => b.updateSettings(s));
     ctx.i18n.onChange(() => b.onLocaleChange());
     await b.start();

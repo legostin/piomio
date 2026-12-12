@@ -8,6 +8,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { createPortal } from "react-dom";
 import { ChevronLeft, ChevronRight, Download, ExternalLink, ImageOff, Loader2, PenLine, RotateCcw, X, ZoomIn, ZoomOut } from "lucide-react";
 import { createStore, useStore, type Store } from "../../lib/store";
+import { trapFocus } from "../../lib/focus";
 import { fitSize, type Size } from "../../lib/zoom";
 import type { MediaItem } from "../../lib/gallery";
 import { native, openOutside } from "../../lib/native";
@@ -380,7 +381,7 @@ function Viewer({ state }: { state: ViewerState }) {
       else if (e.key === "-" || e.key === "_") s.zoomBy(1 / 1.6);
       else if (e.key === "0") s.fit();
       else if (e.key === "1") s.actualSize();
-      else if (e.key === "Tab") trapFocus(e, root.current);
+      else if (e.key === "Tab") trapFocus(e, root.current, { selector: "button:not([disabled]), a[href], textarea, video[controls]", layers: null });
       else handled = false;
       if (handled && e.key !== "Tab") {
         e.preventDefault();
@@ -558,25 +559,6 @@ function ZoomPill({ store, stage, fitted, natural }: { store: Store<number>; sta
       </button>
     </div>
   );
-}
-
-/** Tab stays inside the viewer. */
-function trapFocus(e: KeyboardEvent, root: HTMLElement | null): void {
-  if (!root) return;
-  const focusable = [...root.querySelectorAll<HTMLElement>("button:not([disabled]), a[href], textarea, video[controls]")].filter((el) => el.offsetParent !== null);
-  if (!focusable.length) return;
-  const first = focusable[0];
-  const last = focusable[focusable.length - 1];
-  if (e.shiftKey && document.activeElement === first) {
-    e.preventDefault();
-    last.focus();
-  } else if (!e.shiftKey && document.activeElement === last) {
-    e.preventDefault();
-    first.focus();
-  } else if (!root.contains(document.activeElement)) {
-    e.preventDefault();
-    first.focus();
-  }
 }
 
 // ---------- one item ----------

@@ -13,12 +13,17 @@ import type { AgentDef, GroupChat, SearchHit, SearchView, TeamMember } from "@pi
 import { createStore, useStore } from "../lib/store";
 import { api, errorText } from "../lib/api";
 import { hitHref, snippetParts } from "../lib/attention";
-import { shortTime } from "../lib/format";
+import { ACTIVE_STATUSES, shortTime, taskStatus } from "../lib/format";
 import { useWaiting } from "../state/attention";
-import { agentMessage, filterItems } from "../lib/palette";
+import { chatOnScreen, useChatsShown } from "../state/chat-on-screen";
+import { agentMessage, filterItems, tasksToFind } from "../lib/palette";
+import { feedPath } from "../lib/feeds";
 import { agentPath, companionOf, groupOrder, groupPath, teamOrder } from "../lib/team";
 import { desktopApp } from "../lib/desktop";
-import { agents, clearCacheNow, ensureAgents, ensureGroups, ensureTeam, groups, logout, refreshTeam, sendMessage, session, team } from "../state/app";
+import { agents, clearCacheNow, ensureAgents, ensureGroups, ensureTasks, ensureTeam, groups, logout, refreshTeam, sendMessage, session, tasks, team } from "../state/app";
+import { askInChat } from "../state/ask";
+import { ensureFeeds, feeds } from "../state/feeds";
+import { ensureProjects, projects } from "../state/projects";
 import { sidebarTab } from "../state/prefs";
 import { toast } from "../state/toast";
 import { usePluginRegistry } from "../plugins/slots";
@@ -31,11 +36,27 @@ import { MOD, NEXT_WAITING_KEYS, nextWaiting } from "./shortcuts";
 import { addAgent, openPanel } from "../state/panel";
 import { openOwnWindow, soloWindow } from "../lib/desktop";
 import { showShortcuts } from "./ShortcutsSheet";
-import { t } from "../i18n";
+import { besideToggle } from "../lib/beside";
+import { beside, closeBeside, openBeside } from "../state/beside";
+import { useWideEnough } from "./BesidePane";
+import { t, type MessageKey } from "../i18n";
 
 const open = createStore(false);
-export const openPalette = () => open.set(true);
+/** The chat the palette looks through ("Find in this chat"); undefined: everything. */
+const scope = createStore<string | undefined>(undefined);
+export const openPalette = () => {
+  scope.set(undefined);
+  open.set(true);
+};
 export const paletteOpen = () => open.get();
+/** The palette as the search of the chat on screen. False when no chat is. */
+export function findInChat(): boolean {
+  const chat = chatOnScreen()?.conversationId;
+  if (!chat) return false;
+  scope.set(chat);
+  open.set(true);
+  return true;
+}
 
 interface Item {
   id: string;
@@ -48,15 +69,26 @@ interface Item {
   chat?: GroupChat;
   /** The keys that open it from anywhere ("⌘1"). */
   keys?: string;
-  /** Only found by typing, not listed in the empty palette (archived agents). */
+  /** Only found by typing, not listed in the empty palette (archived agents, tasks, channels, projects). */
   hidden?: boolean;
+  /** Words it is found by besides its title (a section's fields: "time zone" finds General). Never shown. */
+  words?: string;
+  /** The long list it belongs to ("tasks"): only the best few of one list are shown. */
+  found?: string;
+  /** A quiet word after the title (a task's state). */
+  note?: string;
   run: () => void | Promise<void>;
 }
+
+/** The fields of General that "Go to → General" is found by. */
+const SETTINGS_WORDS: MessageKey[] = ["settings.language.title", "settings.timezone", "settings.quietHours", "settings.digestTimes", "settings.notifications", "settings.approvals", "settings.defaultAgent", "settings.voice.title", "settings.security"];
 
 /** Messages are looked for once the person has stopped typing for this long, and from this many letters. */
 const SEARCH_WAIT_MS = 200;
 const SEARCH_MIN = 2;
 const SEARCH_LIMIT = 8;
+/** After "Show more", and in one chat's search from the start. */
+const SEARCH_MORE = 40;
 
 function Key({ children }: { children: React.ReactNode }) {
   return <kbd className="rounded border border-border bg-surface px-1 py-px font-mono text-[10px] leading-4 text-muted">{children}</kbd>;
@@ -64,6 +96,10 @@ function Key({ children }: { children: React.ReactNode }) {
 
 export function CommandPalette() {
   const isOpen = useStore(open);
+  const inChat = useStore(scope);
+  const besidePath = useStore(beside);
+  const roomy = useWideEnough();
+  const chatsHere = useChatsShown();
   const [loc, navigate] = useLocation();
   const waitingCount = useWaiting();
   const { routes, commands, liveViews } = usePluginRegistry();
@@ -71,6 +107,9 @@ export function CommandPalette() {
   const agentList = useStore(agents);
   const members = useStore(team);
   const groupList = useStore(groups);
+  const taskList = useStore(tasks);
+  const feedList = useStore(feeds);
+  const projectList = useStore(projects);
   const tab = useStore(sidebarTab);
   const [q, setQ] = useState("");
   const [sel, setSel] = useState(0);
@@ -79,14 +118,21 @@ export function CommandPalette() {
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
   /** The messages found, and the words they were found by. */
-  const [found, setFound] = useState<{ q: string; hits: SearchHit[] } | null>(null);
+  const [found, setFound] = useState<{ q: string; hits: SearchHit[]; more: boolean } | null>(null);
+  /** "Show more" was asked for these words. */
+  const [wide, setWide] = useState("");
   const asked = useRef(0);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "k") {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
+      if (e.key.toLowerCase() === "k") {
         e.preventDefault();
-        open.set(!open.get());
+        if (open.get()) open.set(false);
+        else openPalette();
+      } else if (e.key.toLowerCase() === "f" && desktopApp() && !open.get() && !document.querySelector("[role=dialog][aria-modal=true]")) {
+        // The app's window has no page search of its own: the key finds in the chat on screen. A browser keeps its own.
+        if (findInChat()) e.preventDefault();
       }
     };
     window.addEventListener("keydown", onKey);
@@ -98,9 +144,13 @@ export function CommandPalette() {
       ensureAgents();
       ensureTeam();
       ensureGroups();
+      ensureTasks();
+      ensureFeeds();
+      ensureProjects();
       setQ("");
       setSel(0);
       setTo(undefined);
+      setWide("");
       setTimeout(() => input.current?.focus(), 0);
     }
   }, [isOpen]);
@@ -145,6 +195,7 @@ export function CommandPalette() {
       out.push({ id: `group:${g.conversationId}`, title: g.title, group: t("team.groups"), chat: g, keys: keys("groups", i), run: () => navigate(groupPath(g.conversationId)) }),
     );
     // Only while something waits: the chat of what has waited longest (from there, the next one); the Inbox when it is this chat.
+    if (chatsHere.length) out.push({ id: "find-in-chat", title: t("palette.findInChat"), group: actions, icon: "search", keys: keyed ? `${MOD}F` : undefined, run: () => void setTimeout(findInChat, 0) });
     if (waitingCount > 0)
       out.push({
         id: "next-waiting",
@@ -158,16 +209,35 @@ export function CommandPalette() {
           else openPanel("notifications");
         },
       });
-    // The page that is open, in a window of its own beside this one (not from such a window, and not the bare start page).
-    if (!soloWindow() && loc !== "/") out.push({ id: "own-window", title: t("shortcuts.ownWindow"), group: actions, icon: "app-window", run: () => openOwnWindow(loc) });
+    // The page that is open, in a window of its own beside this one (not from such a window).
+    if (!soloWindow()) out.push({ id: "own-window", title: t("shortcuts.ownWindow"), group: actions, icon: "app-window", run: () => openOwnWindow(loc) });
+    // Two pages in this window: the page on screen moves beside, and the main one is free for another chat.
+    const split = roomy && !soloWindow() ? besideToggle(loc, besidePath) : undefined;
+    if (split) out.push({ id: "beside", title: t("close" in split ? "beside.close" : "beside.open"), group: actions, icon: "columns-2", keys: `${MOD}\\`, run: () => ("close" in split ? closeBeside() : openBeside(split.open)) });
     out.push({ id: "shortcuts", title: t("shortcuts.title"), group: actions, icon: "keyboard", keys: "?", run: showShortcuts });
     out.push({ id: "add-agent", title: t("team.add"), group: actions, icon: "plus", run: addAgent });
-    out.push({ id: "new-task", title: t("tasks.new"), group: actions, icon: "list-todo", run: () => navigate("/tasks?new=1") });
+    // Chat first: the task is told to the default agent in the person's words (the form is on the Tasks page).
+    out.push({ id: "new-task", title: t("tasks.new"), group: actions, icon: "list-todo", run: () => askInChat(undefined, t("tasks.ask.new"), navigate) });
     for (const v of liveViews) out.push({ id: `live:${v.key}`, title: t("liveView.command", { title: v.title }), group: actions, icon: v.icon, run: () => liveWindowActions.expand(v.key) });
     out.push({ id: "clear-cache", title: t("common.clearCache"), group: actions, icon: "eraser", run: () => void clearCacheNow() });
     out.push({ id: "logout", title: t("common.logout"), group: actions, icon: "power", run: () => logout() });
     out.push({ id: "settings", title: t("nav.settings"), group: goTo, icon: "settings", run: () => openPanel("home") });
-    for (const n of SECTIONS) out.push({ id: `section:${n.id}`, title: t(n.label), group: goTo, run: () => openPanel(n.id), icon: undefined });
+    // A section is found by what it holds too: "quiet hours" and "time zone" lead to General.
+    for (const n of SECTIONS) out.push({ id: `section:${n.id}`, title: t(n.label), group: goTo, words: `${t(n.hint)} ${n.id === "settings" ? SETTINGS_WORDS.map((k) => t(k)).join(" ") : ""}`, run: () => openPanel(n.id), icon: undefined });
+    // Found by typing only: channels, projects, and tasks (what is going on first).
+    for (const f of feedList ?? []) out.push({ id: `feed:${f.id}`, title: f.title, group: t("team.tab.channels"), icon: "newspaper", hidden: true, found: "channels", run: () => navigate(feedPath(f.id)) });
+    for (const p of projectList ?? []) out.push({ id: `project:${p.id}`, title: p.name, group: t("nav.projects"), icon: "folder", hidden: true, found: "projects", run: () => navigate(`/projects/${encodeURIComponent(p.id)}`) });
+    for (const task of tasksToFind(taskList ?? [], ACTIVE_STATUSES))
+      out.push({
+        id: `task:${task.id}`,
+        title: task.title,
+        group: t("nav.tasks"),
+        icon: "list-todo",
+        hidden: true,
+        found: "tasks",
+        note: taskStatus(task.status, task.question).label,
+        run: () => navigate(task.projectId ? `/projects/${encodeURIComponent(task.projectId)}/${task.id}` : `/tasks/${task.id}`),
+      });
     if (s) {
       out.push({ id: "console", title: t("common.securityConsole"), group: goTo, icon: "shield-check", run: () => void window.open(s.consoleUrl, "_blank", "noopener") });
       out.push({ id: "approvals", title: t("palette.approvals"), group: goTo, icon: "shield", run: () => void window.open(`${s.consoleUrl}/#/approvals`, "_blank", "noopener") });
@@ -176,37 +246,41 @@ export function CommandPalette() {
       if (!r.path.includes(":") && !takenBySection(r.path)) out.push({ id: `route:${r.key}`, title: r.title, group: t("palette.group.plugins"), icon: r.icon, run: () => navigate(r.path.replace(/\/\*$/, "")) });
     for (const c of commands) out.push({ id: `cmd:${c.key}`, title: c.title, group: t("palette.group.command", { plugin: c.pluginId }), icon: "zap", run: c.run });
     return out;
-  }, [routes, commands, liveViews, s, agentList, members, groupList, tab, navigate, waitingCount, loc]);
+  }, [routes, commands, liveViews, s, agentList, members, groupList, taskList, feedList, projectList, tab, navigate, waitingCount, loc, chatsHere.length, besidePath, roomy]);
 
   const query = q.trim();
   // A message in the making: after Tab on an agent, or "name words" typed in one go.
-  const typed = useMemo(() => (to ? undefined : agentMessage(q, (agentList ?? []).filter((a) => !a.archived))), [to, q, agentList]);
+  const typed = useMemo(() => (to || inChat ? undefined : agentMessage(q, (agentList ?? []).filter((a) => !a.archived))), [to, inChat, q, agentList]);
   const message = to ? (query ? { agent: to, text: query } : undefined) : typed;
-  const filtered = useMemo(() => (to ? [] : query ? filterItems(items, q) : items.filter((it) => !it.hidden)), [items, q, query, to]);
+  const filtered = useMemo(() => (to || inChat ? [] : query ? filterItems(items, q) : items.filter((it) => !it.hidden)), [items, q, query, to, inChat]);
   // Messages are looked for a moment after the typing stops. An answer to older words never replaces a newer one;
   // a search that failed just finds nothing.
   const searchable = isOpen && !to && query.length >= SEARCH_MIN;
   useEffect(() => {
     const mine = ++asked.current;
     if (!searchable) return setFound(null);
+    const limit = inChat || wide === query ? SEARCH_MORE : SEARCH_LIMIT;
     const timer = setTimeout(() => {
       api
-        .get<SearchView>(`/api/search?q=${encodeURIComponent(query)}&limit=${SEARCH_LIMIT}`)
-        .then((v) => (Array.isArray(v?.hits) ? v.hits : []))
-        .catch(() => [] as SearchHit[])
-        .then((hits) => {
-          if (mine === asked.current) setFound({ q: query, hits });
+        .get<SearchView>(`/api/search?q=${encodeURIComponent(query)}&limit=${limit}${inChat ? `&conversation=${encodeURIComponent(inChat)}` : ""}`)
+        .then((v) => ({ hits: Array.isArray(v?.hits) ? v.hits : [], more: v?.more === true }))
+        .catch(() => ({ hits: [] as SearchHit[], more: false }))
+        .then((r) => {
+          if (mine === asked.current) setFound({ q: query, ...r });
         });
     }, SEARCH_WAIT_MS);
     return () => clearTimeout(timer);
-  }, [searchable, query]);
+  }, [searchable, query, inChat, wide]);
   // What was found by the words before stays until the new answer is in: the list does not blink at every letter.
   const hits = searchable ? (found?.hits ?? []) : [];
   const searching = searchable && found?.q !== query;
+  // More matched than is shown: one row asks for the rest (once; then the words have to say more).
+  const more = searchable && !inChat && !!found?.more && found.q === query && wide !== query;
 
   // The rows Enter and the arrows walk: the message first, when there is one; the found messages last.
   const offset = message ? 1 : 0;
-  const count = offset + filtered.length + hits.length;
+  const count = offset + filtered.length + hits.length + (more ? 1 : 0);
+  const onMore = more && sel >= count - 1;
   const active = Math.min(sel, Math.max(0, count - 1));
   const picked = active < offset ? undefined : filtered[active - offset];
   const pickedHit = active < offset + filtered.length ? undefined : hits[active - offset - filtered.length];
@@ -277,6 +351,7 @@ export function CommandPalette() {
           {it.title}
           {running && <span className="ml-2 text-[12px] text-working">{t("team.working")}</span>}
           {it.agent?.archived && <span className="ml-2 text-[12px] text-muted">{t("team.archive")}</span>}
+          {it.note && <span className="ml-2 text-[12px] text-muted">{it.note}</span>}
         </span>
         {query && <span className="shrink-0 text-[12px] text-muted">{it.group}</span>}
         {on && it.agent && !it.agent.archived ? (
@@ -337,6 +412,11 @@ export function CommandPalette() {
               <AgentAvatar avatar={to.avatar} id={to.id} name={to.name} size={18} />
               {to.name}
             </span>
+          ) : inChat ? (
+            <span className="flex shrink-0 items-center gap-1.5 rounded-md bg-row-active px-2 py-1 text-[13px] font-medium">
+              <Search className="size-3.5 text-muted" />
+              {t("palette.inChat")}
+            </span>
           ) : (
             <Search className="size-4 shrink-0 text-muted" />
           )}
@@ -354,6 +434,10 @@ export function CommandPalette() {
                 e.preventDefault();
                 if (to) return lock(undefined);
                 open.set(false);
+              } else if (e.key === "Backspace" && inChat && !q) {
+                // Out of the chat's search, into the search of everything.
+                e.preventDefault();
+                scope.set(undefined);
               } else if (e.key === "ArrowDown") {
                 e.preventDefault();
                 setSel(Math.min(count - 1, active + 1));
@@ -369,11 +453,12 @@ export function CommandPalette() {
               } else if (e.key === "Enter") {
                 e.preventDefault();
                 if (message && active === 0) void write(message);
+                else if (onMore) setWide(query);
                 else if (pickedHit) openHit(pickedHit);
                 else if (!to) void run(picked);
               }
             }}
-            placeholder={to ? t("palette.messageFor", { name: to.name }) : t("palette.placeholder")}
+            placeholder={to ? t("palette.messageFor", { name: to.name }) : inChat ? t("palette.findInChatHint") : t("palette.placeholder")}
             aria-label={t("palette.title")}
             className="h-full min-w-0 flex-1 bg-transparent text-[14.5px] outline-none placeholder:text-muted"
           />
@@ -400,7 +485,8 @@ export function CommandPalette() {
             </button>
           )}
           {to && !message && <div className="px-3 py-6 text-center text-[13px] text-muted">{t("palette.messageHint")}</div>}
-          {!to && count === 0 && !searching && <div className="px-3 py-6 text-center text-[13px] text-muted">{t("common.nothingFound")}</div>}
+          {inChat && !searchable && <div className="px-3 py-6 text-center text-[13px] text-muted">{t("palette.findInChatEmpty")}</div>}
+          {!to && count === 0 && !searching && (!inChat || searchable) && <div className="px-3 py-6 text-center text-[13px] text-muted">{t("common.nothingFound")}</div>}
           {filtered.map((it, i) => (
             <Fragment key={it.id}>
               {/* Empty: by kind, each under its name. Typing: one ranked list, the kind at the row's end. */}
@@ -412,6 +498,20 @@ export function CommandPalette() {
           ))}
           {hits.length > 0 && <div className={cx("px-2.5 pb-1 text-[11px] font-medium text-muted", offset + filtered.length === 0 ? "pt-1" : "pt-3")}>{t("palette.group.messages")}</div>}
           {hits.map((hit, i) => hitRow(hit, offset + filtered.length + i))}
+          {more && (
+            <button
+              type="button"
+              data-idx={count - 1}
+              onMouseMove={() => setSel(count - 1)}
+              onClick={() => setWide(query)}
+              className={cx("flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[13px] text-muted", onMore ? "bg-row-active text-fg" : "")}
+            >
+              <span className="flex w-6 shrink-0 justify-center">
+                <Search className="size-4" />
+              </span>
+              {t("palette.moreMessages")}
+            </button>
+          )}
         </div>
         <div className="flex h-9 shrink-0 items-center gap-3.5 border-t border-hairline px-3.5 text-[11.5px] text-muted max-sm:hidden">
           {!to && (
@@ -429,7 +529,7 @@ export function CommandPalette() {
               {message && active === 0 ? t("palette.hint.send") : t("palette.hint.open")}
             </span>
           )}
-          {!to && !message && (
+          {!to && !message && !inChat && (
             <span className="flex items-center gap-1">
               <Key>Tab</Key>
               {t("palette.hint.write")}

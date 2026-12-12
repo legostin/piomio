@@ -1,7 +1,7 @@
 // Global client state: auth/bootstrap, realtime connection, the team (agents and their dialogs), group chats,
 // conversations, messages, tasks.
 
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import type { AgentDef, Catalog, Conversation, GroupChat, Locale, MachineActivity, Message, Task, TeamMember, UiEvent, VaultState } from "@piomio/shared";
 import { api, ApiError, onUnauthorized, request, setCsrf } from "../lib/api";
 import { createStore, Emitter, type Store } from "../lib/store";
@@ -12,10 +12,12 @@ import { applyDelta, askSince, joinLatest, mergeChanges, newestChange, prependOl
 import { desktopReauth, desktopTicketFrom } from "../lib/desktop";
 import { mobileMode } from "../lib/mobile";
 import { toastWorthy } from "../lib/notifications";
+import { atThePage, PRESENCE_CHECK_MS, presenceDue } from "../lib/presence";
 import { native } from "../lib/native";
 import { cacheDelete, cacheGet, cachePut, clearCache } from "../lib/cache";
 import { adoptHubLocale, t } from "../i18n";
 import { toast } from "./toast";
+import { forgetDrafts } from "./drafts";
 import { clearFeeds, feeds, onFeedEvent, refreshFeeds } from "./feeds";
 import { clearStreams } from "./streams";
 import { clearPages, onPageEvent } from "./pages";
@@ -379,6 +381,7 @@ export async function logout(): Promise<void> {
   }
   stopSocket();
   await forgetDevice();
+  forgetDrafts();
   session.set(null);
   messages.set({});
   tasks.set(null);
@@ -391,6 +394,8 @@ export async function logout(): Promise<void> {
   clearAttention();
   machineActivity.set(null);
   conversations.set([]);
+  openedHere.clear();
+  notThere.clear();
   await showLogin();
 }
 
@@ -443,10 +448,12 @@ function startSocket(): void {
   });
   socket.start();
   // Queued until the socket opens.
-  sendPresence();
-  window.addEventListener("focus", sendPresence);
+  personIsHere();
+  window.addEventListener("focus", personIsHere);
   window.addEventListener("blur", sendPresence);
   document.addEventListener("visibilitychange", sendPresence);
+  for (const ev of INPUT_EVENTS) window.addEventListener(ev, onInput, { capture: true, passive: true });
+  presenceTimer = setInterval(checkPresence, PRESENCE_CHECK_MS);
 }
 
 /**
@@ -462,9 +469,13 @@ export function hubIsBack(): void {
 function stopSocket(): void {
   window.removeEventListener("focus", lookForUpdates);
   document.removeEventListener("visibilitychange", lookForUpdates);
-  window.removeEventListener("focus", sendPresence);
+  window.removeEventListener("focus", personIsHere);
   window.removeEventListener("blur", sendPresence);
   document.removeEventListener("visibilitychange", sendPresence);
+  for (const ev of INPUT_EVENTS) window.removeEventListener(ev, onInput, { capture: true });
+  clearInterval(presenceTimer);
+  presenceTimer = undefined;
+  told = undefined;
   socket?.stop();
   socket = undefined;
   connection.set("connecting");
@@ -474,15 +485,49 @@ export function sendToHub(msg: unknown): void {
   socket?.send(msg);
 }
 
+/** What tells that somebody is at the page (lib/presence.ts): a pointer, a key, a touch, a scroll. */
+const INPUT_EVENTS = ["pointerdown", "pointermove", "keydown", "touchstart", "wheel", "scroll"] as const;
+let lastInput = Date.now();
+/** What the hub was last told, and when (undefined: nothing yet on this socket's page). */
+let told: boolean | undefined;
+let toldAt = 0;
+let presenceTimer: ReturnType<typeof setInterval> | undefined;
+
+/** Somebody is at this page now: it is on screen in the window in front, and it had input in the last few minutes. */
+function presenceClaim(now: number): boolean {
+  const focused = typeof document.hasFocus !== "function" || document.hasFocus();
+  return atThePage({ visible: document.visibilityState === "visible", focused, lastInput }, now);
+}
+
 /**
- * Presence: the chats this page shows, and whether its window is the one in front. The hub sends no banner and no
- * push for what comes into a chat the person is looking at. Said again whenever either changes, and to every new socket.
+ * Presence: the chats this page shows, and whether somebody is at it. The hub sends no banner and no push for what
+ * comes into a chat the person is looking at. Said again whenever either changes, to every new socket, and every
+ * minute while it holds (the hub lets a page that went silent lapse); taken back after three minutes without input.
  */
 function sendPresence(): void {
-  const focused = document.visibilityState === "visible" && (typeof document.hasFocus !== "function" || document.hasFocus());
-  sendToHub({ type: "presence", conversations: chatsShown.get(), focused });
+  const now = Date.now();
+  told = presenceClaim(now);
+  toldAt = now;
+  sendToHub({ type: "presence", conversations: chatsShown.get(), focused: told });
 }
 chatsShown.subscribe(sendPresence);
+
+/** The window came to the front: that is the person's doing, like any input. */
+function personIsHere(): void {
+  lastInput = Date.now();
+  sendPresence();
+}
+
+/** Input on the page: the person is here. The hub hears it only when that is news (they were away) or due again. */
+function onInput(): void {
+  lastInput = Date.now();
+  checkPresence();
+}
+
+function checkPresence(): void {
+  const now = Date.now();
+  if (presenceDue({ claim: presenceClaim(now), told, toldAt, now })) sendPresence();
+}
 
 // The count on the session follows the list (an answer given here takes its item away before the hub says so).
 waiting.subscribe(() => session.set((s) => (s && (s.attention ?? 0) !== waiting.get() ? { ...s, attention: waiting.get() } : s)));
@@ -599,12 +644,86 @@ function handleEvent(e: UiEvent): void {
 
 // ---------- conversations & messages ----------
 
-export async function refreshConversations(): Promise<void> {
-  try {
-    conversations.set(sortConversations(await api.get<Conversation[]>("/api/conversations")));
-  } catch {
-    /* keep previous */
+/**
+ * Conversations a page opened by themselves (ensureConversation): the hub's list is the latest ones only, so a later
+ * list may not hold them.
+ */
+const openedHere = new Set<string>();
+/** Asked for and not there (deleted, or never was): not asked again. */
+const notThere = new Set<string>();
+const askingOne = new Map<string, Promise<Conversation | undefined>>();
+let listing: Promise<void> | undefined;
+
+/** The hub's list of the latest conversations; the ones opened here that it does not hold stay, checked one by one. */
+export function refreshConversations(): Promise<void> {
+  listing ??= (async () => {
+    try {
+      const list = await api.get<Conversation[]>("/api/conversations");
+      const has = new Set(list.map((c) => c.id));
+      const older = conversations.get().filter((c) => openedHere.has(c.id) && !has.has(c.id));
+      conversations.set(sortConversations([...list, ...older]));
+      for (const c of older) void askConversation(c.id, `/api/conversations/${encodeURIComponent(c.id)}`);
+    } catch {
+      /* keep previous */
+    } finally {
+      listing = undefined;
+    }
+  })();
+  return listing;
+}
+
+/** One conversation from the hub into the store (out of it when the hub has none); one request at a time for each. */
+function askConversation(key: string, path: string): Promise<Conversation | undefined> {
+  let asking = askingOne.get(key);
+  if (!asking) {
+    asking = (async () => {
+      try {
+        const c = await api.get<Conversation>(path);
+        openedHere.add(c.id);
+        conversations.set((list) => sortConversations(upsertById(list, c)));
+        return c;
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 404) {
+          notThere.add(key);
+          conversations.set((list) => (list.some((c) => c.id === key) ? list.filter((c) => c.id !== key) : list));
+        }
+        return undefined;
+      } finally {
+        askingOne.delete(key);
+      }
+    })();
+    askingOne.set(key, asking);
   }
+  return asking;
+}
+
+/**
+ * The conversation a page needs: from the store, or asked from the hub by its id when the list does not hold it (a
+ * group chat quiet for weeks, an old task's thread). Undefined when the hub has none or does not answer.
+ */
+export async function ensureConversation(id: string): Promise<Conversation | undefined> {
+  openedHere.add(id);
+  const kept = () => conversations.get().find((c) => c.id === id);
+  if (!kept() && listing) await listing;
+  return kept() ?? (notThere.has(id) ? undefined : askConversation(id, `/api/conversations/${encodeURIComponent(id)}`));
+}
+
+/** The conversation as the store has it; one the list does not hold is asked for (ensureConversation). */
+export function useConversation(id: string | undefined): Conversation | undefined {
+  const c = useSelector(conversations, (list) => list.find((x) => x.id === id));
+  const missing = !!id && !c;
+  useEffect(() => {
+    if (id && missing) void ensureConversation(id);
+  }, [id, missing]);
+  return c;
+}
+
+/** An agent's dialog with the person, asked by the agent: an archived agent is off the team listing. */
+export async function ensureAgentDialog(agentId: string): Promise<Conversation | undefined> {
+  const kept = conversations.get().find((c) => c.kind === "main" && c.agentId === agentId);
+  if (kept) return (openedHere.add(kept.id), kept);
+  const key = `agent:${agentId}`;
+  return notThere.has(key) ? undefined : askConversation(key, `/api/agents/${encodeURIComponent(agentId)}/dialog`);
 }
 
 /** New `members` of a group also make its first member the lead. */

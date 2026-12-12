@@ -139,6 +139,9 @@ pub struct AppState {
   pub supervisor: Supervisor,
   pub status: Mutex<Status>,
   pub link: Mutex<Option<PairLink>>,
+  /// The page the hub window was asked to show (a notification, a link to a place) while it was not open yet: it
+  /// opens there, whichever request gets to open it.
+  pub place: Mutex<Option<String>>,
   pub error: Mutex<Option<UiError>>,
   /// The hub window's address is being fetched: the setup window says "starting".
   pub starting: Mutex<bool>,
@@ -192,6 +195,7 @@ pub fn setup(app: &mut tauri::App, args: Args) -> Result<(), Box<dyn std::error:
     supervisor,
     status: Mutex::new(Status::Stopped),
     link: Mutex::new(None),
+    place: Mutex::new(None),
     error: Mutex::new(damaged.then_some(UiError { key: "app.error.noRuntime", port: None })),
     starting: Mutex::new(false),
     reset: Mutex::new(false),
@@ -221,10 +225,13 @@ pub fn setup(app: &mut tauri::App, args: Args) -> Result<(), Box<dyn std::error:
       on_link(&h, &url);
     }
   });
-  let mut linked = false;
-  if let Ok(Some(urls)) = handle.deep_link().get_current() {
-    for url in urls {
-      linked |= on_link(&handle, &url);
+  // The link the app was started with: a pairing link shows in the setup window; a link to a place waits until
+  // the hub is started, and the hub window then opens on it.
+  let (mut linked, mut place) = (false, None);
+  for url in handle.deep_link().get_current().ok().flatten().unwrap_or_default() {
+    match deeplink::place(&url, state.paths.flavor.scheme()) {
+      Some(path) => place = Some(path),
+      None => linked |= on_link(&handle, &url),
     }
   }
   match settings.mode {
@@ -234,10 +241,12 @@ pub fn setup(app: &mut tauri::App, args: Args) -> Result<(), Box<dyn std::error:
       if settings.pio {
         crate::pio::start(&handle);
       }
-      if !args.background && !linked {
-        open_ui(&handle);
-      } else if !linked {
-        window::dock(&handle, false);
+      match place {
+        // A pairing link has the setup window up already.
+        _ if linked => {}
+        Some(path) => open_place(&handle, path),
+        None if !args.background => open_ui(&handle),
+        None => window::dock(&handle, false),
       }
     }
     _ if !linked => window::open_setup(&handle)?,
@@ -384,6 +393,18 @@ pub fn open_ui(app: &AppHandle) {
 
 /// Shows what the user should see now, the hub window on `path` (a notification's dialog or task) when it opens.
 pub fn open_ui_at(app: &AppHandle, path: Option<String>) {
+  show_ui(app, path, true);
+}
+
+/// A link to a place (`<scheme>://open?path=…`, deeplink.rs `place`): the hub window comes forward on that page of
+/// the hub. It only goes there; while the app has something to settle first (no hub chosen, an error, a pairing
+/// link), its setup window shows instead.
+pub fn open_place(app: &AppHandle, path: String) {
+  show_ui(app, Some(path), false);
+}
+
+/// `own`: a page that has a window of its own shows there instead of in the hub window.
+fn show_ui(app: &AppHandle, path: Option<String>, own: bool) {
   let st = app.state::<AppState>();
   let mode = st.settings.lock().unwrap().mode;
   let pending = st.error.lock().unwrap().is_some() || st.link.lock().unwrap().is_some();
@@ -393,13 +414,18 @@ pub fn open_ui_at(app: &AppHandle, path: Option<String>) {
   };
   if let Some(p) = &path {
     // A conversation that has a window of its own shows there.
-    if window::show_chat(app, p) {
+    if own && window::show_chat(app, p) {
       return;
     }
     window::navigate_main(app, p);
   }
   if window::show_main(app) {
     return;
+  }
+  // The window is not open yet, and another request may be opening it already (the app started, and the link it was
+  // started with arrives a moment later): whichever opens it takes the page asked for last.
+  if path.is_some() {
+    *st.place.lock().unwrap() = path;
   }
   *st.starting.lock().unwrap() = true;
   let _ = window::open_setup(app);
@@ -411,23 +437,55 @@ pub fn open_ui_at(app: &AppHandle, path: Option<String>) {
       Mode::Node => settings::existing_node(&st.paths.node_home).and_then(|e| Url::parse(&e.hub).ok()),
     }
     .map(|mut u| {
-      if let Some(p) = &path {
-        u.set_path(p);
+      // Where it was asked to open, else where it was left. Not over the form that asks for the hub's first password.
+      let asked = st.place.lock().unwrap().take();
+      if let Some(p) = asked.or_else(|| window::left_page(&app).filter(|_| !first_password(&u))) {
+        u.set_path(&p);
       }
       u
     });
     *st.starting.lock().unwrap() = false;
     match url {
       Some(url) => {
-        let _ = window::open_main(&app, url);
+        let fresh = app.get_webview_window(window::MAIN).is_none();
+        let opened = window::open_main(&app, url.clone());
         window::close_setup(&app);
+        if fresh && opened.is_ok() && !first_password(&url) {
+          restore_windows(&app, &url);
+        }
+        // Asked for after the window's address was made: its page goes there.
+        if let Some(p) = st.place.lock().unwrap().take() {
+          window::navigate_main(&app, &p);
+        }
       }
       None => {
+        *st.place.lock().unwrap() = None;
         st.error.lock().unwrap().get_or_insert(UiError { key: "app.error.notStarted", port: None });
         let _ = window::open_setup(&app);
       }
     }
   });
+}
+
+/// The hub's address still carries its setup code: its page asks for the first password, and there is nothing to
+/// come back to yet.
+fn first_password(url: &Url) -> bool {
+  url.fragment().is_some_and(|f| f.starts_with("setup="))
+}
+
+/// The conversation windows that were open when the app last quit come back with the hub window (at `main`), each
+/// on its page and where it stood (window.rs). The hub window stays the one in front.
+fn restore_windows(app: &AppHandle, main: &Url) {
+  let left = window::take_left(app);
+  if left.is_empty() {
+    return;
+  }
+  let st = app.state::<AppState>();
+  for own in &left {
+    let _ = window::restore_chat(app, own_url(&st, main, &own.path), own);
+  }
+  window::save_left(app);
+  window::show_main(app);
 }
 
 /// The first-run (or "Set up again…") choice: saved, start at login applied the first time, the mode's process
@@ -490,9 +548,15 @@ pub fn last_lines(s: &str, n: usize) -> String {
   lines[lines.len().saturating_sub(n)..].join("\n")
 }
 
-/// Remembers a pairing link and shows it in the setup window; false when it is not one.
+/// A link from the system: a link to a place shows the hub window there; a pairing link is remembered and shown in
+/// the setup window. False when it is neither: nothing else is taken from outside the app.
 fn on_link(app: &AppHandle, url: &Url) -> bool {
-  let Some(link) = deeplink::parse(url, app.state::<AppState>().paths.flavor.scheme()) else { return false };
+  let scheme = app.state::<AppState>().paths.flavor.scheme();
+  if let Some(path) = deeplink::place(url, scheme) {
+    open_place(app, path);
+    return true;
+  }
+  let Some(link) = deeplink::parse(url, scheme) else { return false };
   *app.state::<AppState>().link.lock().unwrap() = Some(link);
   let _ = window::open_setup(app);
   true
@@ -508,6 +572,7 @@ pub fn on_window_link(app: &AppHandle, from: &str, url: &Url) {
     Some(WindowAction::Quit) => app.exit(0),
     Some(WindowAction::Pio(show)) => crate::pio::set_shown(&app, show),
     Some(WindowAction::Open) => open_ui(&app),
+    Some(WindowAction::Place(path)) => open_place(&app, path),
     Some(WindowAction::Window(path)) => open_window(&app, &from, &path),
     Some(WindowAction::Reauth) => reauth(&app, &from),
     Some(WindowAction::Notifications(what)) => crate::notify::on_page(&app, &from, what),
@@ -522,13 +587,18 @@ pub fn on_window_link(app: &AppHandle, from: &str, url: &Url) {
 /// password form (the windows share their cookies, but the hub window's may have run out).
 fn open_window(app: &AppHandle, from: &str, path: &str) {
   let st = app.state::<AppState>();
-  let Some(mut url) = app.get_webview_window(from).filter(|_| window::is_hub(from)).and_then(|w| w.url().ok()) else { return };
+  let Some(at) = app.get_webview_window(from).filter(|_| window::is_hub(from)).and_then(|w| w.url().ok()) else { return };
+  let _ = window::open_chat(app, from, own_url(&st, &at, path), path);
+}
+
+/// The address of the hub's page `path` for a window of its own, on the hub that `at` (a hub window's address) is on.
+fn own_url(st: &AppState, at: &Url, path: &str) -> Url {
+  let mut url = at.clone();
   url.set_path(path);
   url.set_query(Some("solo=1"));
   url.set_fragment(None);
   let hub = st.settings.lock().unwrap().mode == Some(Mode::Hub);
-  let url = hub.then(|| signed_in(&st, url.as_str())).flatten().unwrap_or(url);
-  let _ = window::open_chat(app, from, url, path);
+  hub.then(|| signed_in(st, url.as_str())).flatten().unwrap_or(url)
 }
 
 /// A window signs in again at most this often: a page that asks over and over (its ticket did not let it in) is
@@ -620,6 +690,7 @@ pub fn reset(app: &AppHandle, quit: bool) -> Result<(), String> {
   *st.reset.lock().unwrap() = false;
   *st.error.lock().unwrap() = None;
   *st.link.lock().unwrap() = None;
+  *st.place.lock().unwrap() = None;
   if quit {
     app.exit(0);
   } else {
@@ -706,8 +777,10 @@ pub fn on_run_event(app: &AppHandle, event: RunEvent) {
   match event {
     // The last window was closed: the app stays in the tray. Quit and --quit exit with a code.
     RunEvent::ExitRequested { code: None, api, .. } => api.prevent_exit(),
+    // Quit, `--quit` and an update's restart: the windows can still say what they show.
+    RunEvent::ExitRequested { code: Some(_), .. } => window::leave(app),
     RunEvent::Exit => {
-      window::save_frame(app);
+      window::leave(app);
       crate::computer::stop();
       if let Some(st) = app.try_state::<AppState>() {
         st.supervisor.stop();

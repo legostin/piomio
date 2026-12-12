@@ -1,6 +1,7 @@
 // How notifications read: a part's kind (parts saved before kinds read by level), source labels, the Inbox's days and paging.
 
-import type { BehindEntry, InboxEntry, InboxView, Notification, NotificationKind, NotificationSource, NotifyLevel } from "@piomio/shared";
+import type { AttentionItem, BehindEntry, InboxEntry, InboxView, Notification, NotificationKind, NotificationSource, NotifyLevel } from "@piomio/shared";
+import { noticeOf } from "./attention";
 
 export function partKind(p: { kind?: NotificationKind; level: NotifyLevel }): NotificationKind {
   if (p.kind) return p.kind;
@@ -47,24 +48,15 @@ export function reloadLimit(loaded: number): number {
   return Math.min(Math.max(loaded, INBOX_PAGE), INBOX_PAGE_MAX);
 }
 
-/** Remember the questions the view holds under "Waiting for you" (the rows themselves): for the rest of the visit they stay there. */
-export function pinWaiting(pinned: Map<string, InboxEntry>, view: Pick<InboxView, "questions">): void {
-  for (const q of view.questions) pinned.set(q.id, q);
-}
-
-const newestFirst = (a: InboxEntry, b: InboxEntry): number => (a.createdAt === b.createdAt ? (a.id < b.id ? 1 : a.id > b.id ? -1 : 0) : a.createdAt < b.createdAt ? 1 : -1);
-
 /**
- * The view as the page shows it: "Waiting for you" and the by-day list. Reading a question makes the hub list it by its time
- * instead of under Waiting; one that was under Waiting earlier in this visit (`pinned`) stays there, newest first, and is not
- * in the by-day list. A pinned question comes from the view's entries when it is there (fresher), else as it was stored: with
- * enough newer rows it falls off the first page and is in neither list.
+ * The Inbox's rows: under "Waiting for you" the open questions that do not already stand there as cards (`cards`: what
+ * waits for the person, state/attention.ts), and the list by day. A question waits until it is answered or put away,
+ * on every device alike: the hub says which ones, and seeing one changes nothing here.
  */
-export function splitWaiting(view: Pick<InboxView, "questions" | "entries">, pinned: ReadonlyMap<string, InboxEntry>): { waiting: InboxEntry[]; byDay: InboxEntry[] } {
+export function waitingRows(view: Pick<InboxView, "questions" | "entries">, cards: ReadonlyArray<Pick<AttentionItem, "id" | "kind">>): { waiting: InboxEntry[]; byDay: InboxEntry[] } {
+  const asCards = new Set(cards.map(noticeOf));
   const asked = new Set(view.questions.map((q) => q.id));
-  const listed = new Map(view.entries.map((e) => [e.id, e]));
-  const held = [...pinned].filter(([id]) => !asked.has(id)).map(([id, stored]) => listed.get(id) ?? stored);
-  return { waiting: [...view.questions, ...held].sort(newestFirst), byDay: view.entries.filter((e) => !pinned.has(e.id) && !asked.has(e.id)) };
+  return { waiting: view.questions.filter((q) => !asCards.has(q.id)), byDay: view.entries.filter((e) => !asked.has(e.id)) };
 }
 
 /**
@@ -88,7 +80,10 @@ export function behindMayHaveMore(page: readonly unknown[], limit: number = INBO
   return page.length >= limit;
 }
 
-/** What the Inbox shows that the person has not been counted as seeing: unread and not yet sent to the hub as read. */
+/**
+ * What the Inbox shows that the person has not been counted as seeing: unread and not yet sent to the hub as read.
+ * Reading takes a row's dot and its place in the unread count; a question still waits until it is answered or put away.
+ */
 export function idsToMarkRead(view: Pick<InboxView, "questions" | "entries">, fresh: ReadonlySet<string>): string[] {
   return [...view.questions, ...view.entries].filter((e) => e.unread && !fresh.has(e.id)).map((e) => e.id);
 }

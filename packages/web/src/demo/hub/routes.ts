@@ -115,6 +115,7 @@ export function registerRoutes(hub: DemoHub, notInDemo: string): void {
   r.route("DELETE", "/api/groups/:id", refuse);
   r.route("GET", "/api/agents", () => w().agents);
   r.route("GET", "/api/agents/:id", ({ params }) => w().agents.find((a) => a.id === params.id) ?? refuse());
+  r.route("GET", "/api/agents/:id/dialog", ({ params }) => w().conversations.find((c) => c.kind === "main" && c.agentId === params.id) ?? refuse());
   // How an agent thinks (the header's picker): its brains first, every kind of work on "auto".
   r.route("GET", "/api/agents/:id/thinking", ({ params }) => {
     const a = w().agents.find((x) => x.id === params.id) ?? refuse();
@@ -201,8 +202,14 @@ export function registerRoutes(hub: DemoHub, notInDemo: string): void {
   // What waits for the person (the Inbox's cards, the floating card, the counts), and the Inbox itself: nothing has
   // come in there, and nothing is behind the scenes.
   r.route("GET", "/api/attention", () => ({ items: hub.attention() }));
+  r.route("GET", "/api/attention/earlier", () => ({ entries: [] }));
   r.route("GET", "/api/inbox", () => ({ questions: [], entries: [], hasMore: false, behindCount: 0, unread: 0 }));
   r.route("POST", "/api/inbox/read", () => ({ ok: true }));
+  r.route("POST", "/api/inbox/done", () => ({ ok: true }));
+  r.route("POST", "/api/messages/:id/dismiss", ({ params }) => {
+    hub.putAway(params.id);
+    return { ok: true };
+  });
   r.route("GET", "/api/inbox/behind", () => []);
   r.route("GET", "/api/search", ({ query }) => {
     const limit = Number(query.get("limit") ?? 30);

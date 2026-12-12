@@ -224,6 +224,12 @@ export class DemoHub implements ApiPeer, SocketPeer {
     return c.kind === "main" ? `/agent/${encodeURIComponent(c.agentId)}` : `/chat/${c.id}`;
   }
 
+  /** "Done" on a question: it leaves the list with no answer, and its buttons stay. */
+  putAway(messageId: string): void {
+    for (const [conversationId, q] of this.questions) if (q.messageId === messageId) this.questions.delete(conversationId);
+    this.attentionChanged();
+  }
+
   /**
    * GET /api/attention: the approval cards, the questions a turn is held on (holdQuestion) and the secrets that
    * wait, the oldest first. A quick reply left unanswered in the other stories is not on it (no turn is held on one

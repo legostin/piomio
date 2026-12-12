@@ -1,6 +1,7 @@
 // The desktop app (packages/desktop) opens its window at `/#desktop=<ticket>`, a one-time sign-in ticket (see
 // packages/core/src/desktop-login.ts), and connects its computer to a hub from an `piomio://pair` link. Its hub window
 // announces itself as `window.piomioDesktop` and runs links of its scheme itself: `<scheme>://reset`, `<scheme>://quit`.
+// `<scheme>://open?path=…` is a link to a page that works from other apps too (pageLink).
 
 export interface DesktopApp {
   /** "piomio", or "piomio-test" in the test build. */
@@ -52,6 +53,16 @@ export function openOwnWindow(path: string, app = desktopApp()): void {
   const clean = path.split(/[?#]/)[0];
   if (app) location.href = `${app.scheme}://window?path=${encodeURIComponent(clean)}`;
   else window.open(`${clean}?solo=1`, "_blank", "popup=yes,width=560,height=780");
+}
+
+/**
+ * The link to `path` (a chat, a task) for the clipboard. In the desktop app it is the app's own `<scheme>://open?path=…`,
+ * which brings its window forward on that page from anywhere on this computer (its hub's address is the computer's
+ * alone, and a browser there would ask for the password); in a browser it is the page's address.
+ */
+export function pageLink(path: string, app = desktopApp(), origin = location.origin): string {
+  const clean = path.split(/[?#]/)[0];
+  return app ? `${app.scheme}://open?path=${encodeURIComponent(clean)}` : `${origin}${clean}`;
 }
 
 /** The session ran out in the desktop app's own window: asks the app to sign the page in again. At most once a minute
