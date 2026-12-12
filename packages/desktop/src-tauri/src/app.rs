@@ -573,7 +573,14 @@ pub fn on_window_link(app: &AppHandle, from: &str, url: &Url) {
   let (app, from, url) = (app.clone(), from.to_string(), url.clone());
   std::thread::spawn(move || match deeplink::window_action(&url, app.state::<AppState>().paths.flavor.scheme()) {
     Some(WindowAction::Reset) => on_menu(&app, "reset"),
-    Some(WindowAction::Quit) => app.exit(0),
+    // Only the window's own page may quit the app: the link fires for any frame of the window, an agent's sandboxed
+    // page among them, and the key is given to the main frame alone. (Reset asks in its own window first.)
+    Some(WindowAction::Quit) => {
+      let key = url.query_pairs().find(|(k, _)| k == "key").map(|(_, v)| v.into_owned()).unwrap_or_default();
+      if window::has_key(&from, &key) {
+        app.exit(0)
+      }
+    }
     Some(WindowAction::Pio(show)) => crate::pio::set_shown(&app, show),
     Some(WindowAction::Open) => open_ui(&app),
     Some(WindowAction::Place(path)) => open_place(&app, path),

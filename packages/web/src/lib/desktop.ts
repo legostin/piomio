@@ -149,5 +149,6 @@ export function desktopInvoke<T = unknown>(cmd: string, args?: Record<string, un
 
 /** Asks the desktop app around this page to quit, or to reset (it confirms that in its own window first). */
 export function desktopAction(app: DesktopApp, what: "reset" | "quit"): void {
-  location.href = `${app.scheme}://${what}`;
+  // The window's key says the link comes from the app's own page, not from a page an agent made inside it.
+  location.href = `${app.scheme}://${what}${app.banners ? `?key=${encodeURIComponent(app.banners)}` : ""}`;
 }
