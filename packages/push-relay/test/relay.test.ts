@@ -68,6 +68,46 @@ describe("relay", () => {
     expect(quiet.headers["apns-priority"]).toBe("5");
   });
 
+  it("takes delivered pushes down with a background push that names only their ids", async () => {
+    const { handle } = (await post("/v1/register", { token: TOKEN, environment: "sandbox" })).body;
+    const before = sent.length;
+    const r = await post("/v1/clear", { handle, ids: ["i-approval-a1", "m_2"], badge: 4, title: "secret words" });
+    expect(r).toEqual({ status: 200, body: { ok: true } });
+    expect(sent.slice(before)).toEqual([
+      {
+        environment: "sandbox",
+        token: TOKEN,
+        // No alert, sound or badge: Apple wakes the app and shows nothing. Not stored for a phone that is away.
+        payload: { aps: { "content-available": 1 }, clear: ["i-approval-a1", "m_2"], b: 4 },
+        headers: { "apns-push-type": "background", "apns-priority": "5", "apns-expiration": "0" },
+      },
+    ]);
+    await post("/v1/clear", { handle, ids: ["m_2"] });
+    expect(sent.at(-1)!.payload).toEqual({ aps: { "content-available": 1 }, clear: ["m_2"] });
+
+    // Nothing but ids goes through, and not many at once.
+    const count = sent.length;
+    expect((await post("/v1/clear", { handle })).status).toBe(400);
+    expect((await post("/v1/clear", { handle, ids: [] })).status).toBe(400);
+    expect((await post("/v1/clear", { handle, ids: ["approval:a1"] })).status).toBe(400);
+    expect((await post("/v1/clear", { handle, ids: ["ok", "words with spaces"] })).status).toBe(400);
+    expect((await post("/v1/clear", { handle, ids: Array.from({ length: 21 }, (_, i) => `m_${i}`) })).status).toBe(400);
+    expect((await post("/v1/clear", { handle: "nope", ids: ["m_2"] })).status).toBe(400);
+    expect(sent).toHaveLength(count);
+
+    answer = { status: 410, reason: "Unregistered" };
+    expect(await post("/v1/clear", { handle, ids: ["m_2"] })).toEqual({ status: 410, body: { gone: true } });
+    answer = { status: 200 };
+  });
+
+  it("takes the id of something that waits as the hub sends it", async () => {
+    const { handle } = (await post("/v1/register", { token: TOKEN })).body;
+    expect((await post("/v1/push", { handle, id: "i-approval-a1", kind: "approval" })).status).toBe(200);
+    expect(sent.at(-1)!.payload).toEqual({ aps: { alert: { "loc-key": "Waiting for your answer" }, "mutable-content": 1, sound: "default" }, n: "i-approval-a1" });
+    // The hub's own id for it never passes: this is why the hub sends the other form.
+    expect((await post("/v1/push", { handle, id: "approval:a1", kind: "approval" })).status).toBe(400);
+  });
+
   it("refuses what it did not make and says when a phone is gone", async () => {
     expect((await post("/v1/register", { token: "zz" })).status).toBe(400);
     expect((await post("/v1/push", { handle: "nope" })).status).toBe(400);

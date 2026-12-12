@@ -15,7 +15,7 @@ import type { Device } from "@piomio/shared";
 import { httpErrorText, LocalizedError, requestLocale, tFor } from "../i18n.ts";
 import type { Hub } from "../app.ts";
 import { agentName } from "../agents.ts";
-import { messageNote, pushNote } from "../push.ts";
+import { fromPushId, messageNote, pushNote } from "../push.ts";
 import { attentionNote } from "../attention.ts";
 import type { DeviceTls } from "../devices-tls.ts";
 import { DEVICE_COOKIE } from "../devices.ts";
@@ -202,10 +202,12 @@ export async function buildDeviceApp(hub: Hub, tls: DeviceTls, opts: { remote?: 
         if (note) return note;
       }
       // Something that waits for the person (an approval card, a held question): attention.ts.
-      const waiting = hub.attention.get(id) ?? hub.attention.list().find((i) => i.id === id);
+      // Its id travels in the push's own spelling (push.ts pushId): an app that does not turn it back asks with that.
+      const own = fromPushId(id);
+      const waiting = hub.attention.get(own) ?? hub.attention.list().find((i) => i.id === own);
       if (waiting) return attentionNote(waiting, name);
       // A note that spoke for several cards one task asked in a row (attention-burst.ts).
-      const burst = hub.burstNotes.get(id);
+      const burst = hub.burstNotes.get(own);
       if (burst) return burst;
       const n = hub.notifier.get(id);
       if (!n?.deliveredAt) throw new HttpError(404, "push.notFound");
