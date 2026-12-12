@@ -143,7 +143,7 @@ In a dialog, the brain you chose stays first. Tap the picker next to the agent's
 
 ## Pin, archive, delete
 
-Every agent has a menu: right-click it in the team list, long-press on the phone, or **⋯**. It has **Pin**, **Mark unread**, **Make default**, **Agent settings**, **Archive** and **Delete**. The default agent has no **Pin** or **Make default**.
+Every agent has a menu: right-click it in the team list, long-press on the phone, or **⋯**. It has **Pin**, **Mark unread**, **Make default**, **Copy link**, **Agent settings**, **Archive** and **Delete**. The default agent has no **Pin** or **Make default**. **Copy link** puts a link to the agent's dialog on the clipboard (see [A link to a chat or a task](chat.md#a-link-to-a-chat-or-a-task)).
 
 **Archive** puts the agent to sleep. It leaves the team list and its teammates' lists; its running work stops; its schedules and channels don't run; its dialog takes no messages. Its dialog, memory and settings stay. Archived agents wait behind **Archive · N** at the end of the team list; **Restore** brings one back with everything it had. `/archive` in an agent's dialog shows the same as a card.
 

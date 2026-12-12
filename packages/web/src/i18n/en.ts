@@ -50,6 +50,8 @@ export default {
   "common.search": "Search",
   "common.copy": "Copy",
   "common.copied": "Copied",
+  "common.copyLink": "Copy link",
+  "common.linkCopied": "Link copied",
   "common.nothingFound": "Nothing found",
   "common.settingsSaved": "Settings saved",
   "common.logout": "Sign out",

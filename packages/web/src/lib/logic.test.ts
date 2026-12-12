@@ -208,21 +208,21 @@ describe("team sidebar", () => {
   });
 
   it("offers what fits the agent in its menu", () => {
-    expect(agentMenuActions({ isDefault: false, unread: 0, hasMessages: true })).toEqual(["pin", "unread", "default", "settings", "archive", "delete"]);
-    expect(agentMenuActions({ isDefault: false, pinned: true, unread: 2, hasMessages: true })).toEqual(["unpin", "read", "default", "settings", "archive", "delete"]);
+    expect(agentMenuActions({ isDefault: false, unread: 0, hasMessages: true })).toEqual(["pin", "unread", "default", "link", "settings", "archive", "delete"]);
+    expect(agentMenuActions({ isDefault: false, pinned: true, unread: 2, hasMessages: true })).toEqual(["unpin", "read", "default", "link", "settings", "archive", "delete"]);
     // An empty dialog has nothing to mark unread.
-    expect(agentMenuActions({ isDefault: false, unread: 0, hasMessages: false })).toEqual(["pin", "default", "settings", "archive", "delete"]);
+    expect(agentMenuActions({ isDefault: false, unread: 0, hasMessages: false })).toEqual(["pin", "default", "link", "settings", "archive", "delete"]);
     // The default agent is always on top and already the default.
-    expect(agentMenuActions({ isDefault: true, unread: 0, hasMessages: true })).toEqual(["unread", "settings", "archive", "delete"]);
+    expect(agentMenuActions({ isDefault: true, unread: 0, hasMessages: true })).toEqual(["unread", "link", "settings", "archive", "delete"]);
     expect(agentMenuActions({ isDefault: false, archived: true, unread: 0, hasMessages: true })).toEqual(["restore", "delete"]);
     // The companion comes and goes with its plugin: no pin, default, archive or delete.
     expect(agentMenuActions({ isDefault: false, companion: true, unread: 1, hasMessages: true })).toEqual(["read", "settings"]);
   });
 
   it("offers what fits the group chat in its menu", () => {
-    expect(groupMenuActions({ unread: 0, hasMessages: true })).toEqual(["unread", "settings", "archive", "delete"]);
-    expect(groupMenuActions({ unread: 3, hasMessages: true })).toEqual(["read", "settings", "archive", "delete"]);
-    expect(groupMenuActions({ unread: 0, hasMessages: false })).toEqual(["settings", "archive", "delete"]);
+    expect(groupMenuActions({ unread: 0, hasMessages: true })).toEqual(["unread", "link", "settings", "archive", "delete"]);
+    expect(groupMenuActions({ unread: 3, hasMessages: true })).toEqual(["read", "link", "settings", "archive", "delete"]);
+    expect(groupMenuActions({ unread: 0, hasMessages: false })).toEqual(["link", "settings", "archive", "delete"]);
     // In the archive it only comes back or goes for good.
     expect(groupMenuActions({ archived: true, unread: 0, hasMessages: true })).toEqual(["restore", "delete"]);
   });

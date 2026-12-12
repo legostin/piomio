@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { desktopApp, desktopInvoke, desktopTicketFrom, dragRegion, guardFileDrops, onAnotherComputer, pairLink, soloWindow } from "./desktop";
+import { desktopApp, desktopInvoke, desktopTicketFrom, dragRegion, guardFileDrops, onAnotherComputer, pageLink, pairLink, soloWindow } from "./desktop";
 
 describe("desktop app links", () => {
   it("reads a sign-in ticket from the address fragment", () => {
@@ -13,6 +13,20 @@ describe("desktop app links", () => {
   it("builds the pairing link the app opens", () => {
     expect(pairLink("https://bot.example.com", "AB12CD34")).toBe("piomio://pair?hub=https%3A%2F%2Fbot.example.com&code=AB12CD34");
     expect(pairLink("http://localhost:41790", "x", "piomio-test")).toBe("piomio-test://pair?hub=http%3A%2F%2Flocalhost%3A41790&code=x");
+  });
+
+  it("gives a page the link that opens it: the app's own in the app, its address in a browser", () => {
+    const app = { scheme: "piomio", test: false, overlayTitleBar: true, pio: false };
+    expect(pageLink("/tasks/t_123", app, "http://127.0.0.1:41780")).toBe("piomio://open?path=%2Ftasks%2Ft_123");
+    expect(pageLink("/chat/c_1", { ...app, scheme: "piomio-test", test: true }, "http://127.0.0.1:41790")).toBe("piomio-test://open?path=%2Fchat%2Fc_1");
+    // An agent's id keeps its own escapes: the app reads the path back as the page has it.
+    expect(pageLink("/agent/my%20agent", app, "http://127.0.0.1:41780")).toBe("piomio://open?path=%2Fagent%2Fmy%2520agent");
+    expect(new URL(pageLink("/agent/my%20agent", app, "http://127.0.0.1:41780")).searchParams.get("path")).toBe("/agent/my%20agent");
+    expect(pageLink("/tasks/t_123", undefined, "https://bot.example.com")).toBe("https://bot.example.com/tasks/t_123");
+    expect(pageLink("/", undefined, "https://bot.example.com")).toBe("https://bot.example.com/");
+    // The page alone: not the window it was in, nor a sign-in ticket.
+    expect(pageLink("/chat/c_1?solo=1#desktop=abc", app, "http://127.0.0.1:41780")).toBe("piomio://open?path=%2Fchat%2Fc_1");
+    expect(pageLink("/chat/c_1?solo=1", undefined, "https://bot.example.com")).toBe("https://bot.example.com/chat/c_1");
   });
 
   it("knows the app window it runs in", () => {
