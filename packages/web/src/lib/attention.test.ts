@@ -174,3 +174,28 @@ describe("the page's title", () => {
     expect(titleWithCount("(99+) Piomio", 0)).toBe("Piomio");
   });
 });
+
+describe("an Earlier row", () => {
+  it("says its kind and how it ended, and where the answer came from when the page has a word for that", async () => {
+    const { pastKeys } = await import("./attention");
+    expect(pastKeys({ kind: "approval", outcome: "allowed", via: "phone" })).toEqual({ kind: "inbox.earlier.kind.approval", outcome: "inbox.earlier.outcome.allowed", via: "inbox.earlier.via.phone" });
+    expect(pastKeys({ kind: "question", outcome: "timed_out" })).toEqual({ kind: "inbox.earlier.kind.question", outcome: "inbox.earlier.outcome.timed_out" });
+    // A channel the page has no word for is not shown as a raw id.
+    expect(pastKeys({ kind: "question", outcome: "answered", via: "matrix" })).toEqual({ kind: "inbox.earlier.kind.question", outcome: "inbox.earlier.outcome.answered" });
+  });
+
+  it("has every kind, outcome and surface in both catalogs", async () => {
+    const en = (await import("../i18n/en")).default;
+    const ru = (await import("../i18n/ru")).default;
+    const keys = [
+      "inbox.earlier",
+      ...["approval", "question", "task", "secret", "notice", "decision", "goal"].map((k) => `inbox.earlier.kind.${k}`),
+      ...["allowed", "denied", "answered", "done", "expired", "timed_out", "withdrawn"].map((k) => `inbox.earlier.outcome.${k}`),
+      ...["web", "phone", "telegram", "console"].map((k) => `inbox.earlier.via.${k}`),
+    ];
+    for (const k of keys) {
+      expect((en as Record<string, string>)[k], k).toBeTruthy();
+      expect((ru as Record<string, string>)[k], k).toBeTruthy();
+    }
+  });
+});

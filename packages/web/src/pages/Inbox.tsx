@@ -2,15 +2,17 @@
 // the rest behind "Behind the scenes". The same view as the phone's Inbox tab. What waits is the hub's one list
 // (state/attention.ts), each item answered right here; under it, the questions of notifications that list leaves out
 // (one that speaks for a task listed there). A question waits until it is answered or put away ("Done"): showing it
-// here reads it, which only takes its dot and its place in the unread count.
+// here reads it, which only takes its dot and its place in the unread count. Under what waits, folded: "Earlier", what
+// waited before and how it ended (read-only).
 
 import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "wouter";
 import { ChevronDown, Sparkles } from "lucide-react";
-import type { AttentionItem, BehindEntry, InboxEntry, InboxView } from "@piomio/shared";
+import type { AttentionItem, AttentionPast, AttentionPastView, BehindEntry, InboxEntry, InboxView } from "@piomio/shared";
 import { api, errorText } from "../lib/api";
 import { appendPage, behindMayHaveMore, behindWhy, dayLabel, groupByDay, idsToMarkRead, INBOX_PAGE, mergeBehind, reloadLimit, waitingRows } from "../lib/notifications";
-import { formatTime } from "../lib/format";
+import { formatDateTime, formatTime, shortTime } from "../lib/format";
+import { pastKeys } from "../lib/attention";
 import { useStore } from "../lib/store";
 import { agents, ensureAgents, hubEvents, reconnected, session } from "../state/app";
 import { toast } from "../state/toast";
@@ -125,6 +127,20 @@ function BehindRow({ b, onOpenDigest }: { b: BehindEntry; onOpenDigest?: (id: st
   );
 }
 
+/** Something that waited and no longer does: what it was, how it ended, when. It opens where it was asked. */
+function EarlierRow({ e }: { e: AttentionPast }) {
+  const a = useStore(agents)?.find((x) => x.id === e.agentId);
+  const says = pastKeys(e);
+  return (
+    <Link href={e.path} className="flex flex-col gap-0.5 px-3 py-2 hover:bg-row-hover">
+      <span className="truncate text-[13.5px] text-fg/90">{e.title}</span>
+      <span className="truncate text-xs text-muted" title={formatDateTime(e.endedAt)}>
+        {[a?.name ?? e.agentId, t(says.kind), says.via ? `${t(says.outcome)} ${t(says.via)}` : t(says.outcome), shortTime(e.endedAt)].join(" · ")}
+      </span>
+    </Link>
+  );
+}
+
 export function InboxPage() {
   const s = useStore(session);
   const [view, setView] = useState<InboxView | null>(null);
@@ -132,6 +148,9 @@ export function InboxPage() {
   const [open, setOpen] = useState<string>();
   const [behind, setBehind] = useState<BehindEntry[] | null>(null);
   const [behindMore, setBehindMore] = useState(false);
+  // What waited before and how it ended: read with the page, shown when the person unfolds it.
+  const [earlier, setEarlier] = useState<AttentionPast[]>([]);
+  const [earlierOpen, setEarlierOpen] = useState(false);
   const [collecting, setCollecting] = useState(false);
   // A digest opened from a row behind the scenes: scrolled into view once its row is open.
   const [reveal, setReveal] = useState<string>();
@@ -159,6 +178,9 @@ export function InboxPage() {
     try {
       const v = await api.get<InboxView>(`/api/inbox?limit=${reloadLimit(shown.current?.entries.length ?? 0)}`);
       if (mine === latest.current) setView(v);
+      // An older hub has no such list: the fold just does not show.
+      const past = await api.get<AttentionPastView>("/api/attention/earlier").catch(() => undefined);
+      if (mine === latest.current && Array.isArray(past?.entries)) setEarlier(past.entries);
     } catch (e) {
       if (mine === latest.current) setError(errorText(e));
     }
@@ -289,6 +311,21 @@ export function InboxPage() {
             </div>
           )}
         </Section>
+      )}
+      {earlier.length > 0 && (
+        <div className="mb-4">
+          <button type="button" onClick={() => setEarlierOpen((v) => !v)} aria-expanded={earlierOpen} className="flex w-full items-center gap-2 px-1 py-1 text-[13px] text-muted hover:text-fg">
+            <span className="flex-1 text-left">{t("inbox.earlier", { n: earlier.length })}</span>
+            <ChevronDown className={cx("size-4 transition-transform", earlierOpen && "rotate-180")} />
+          </button>
+          {earlierOpen && (
+            <div className="mt-1 flex flex-col divide-y divide-border overflow-hidden rounded-2xl border border-hairline bg-surface">
+              {earlier.map((e) => (
+                <EarlierRow key={e.id} e={e} />
+              ))}
+            </div>
+          )}
+        </div>
       )}
       {view &&
         groupByDay(byDay, tz).map((g) => (

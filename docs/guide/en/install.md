@@ -85,7 +85,7 @@ The hub's **Settings** page has the same **Quit Piomio** and **Reset Piomio…**
 While you are not looking at Piomio's window, the app shows what your agents write to you as the computer's own notifications. What waits for your answer can be answered from the banner:
 
 - an approval has **Allow** and **Deny**;
-- a question takes a typed reply (**Reply**), and one with buttons offers its first three options too;
+- a question takes a typed reply (**Reply**), and one with buttons offers its first three options too; a message an agent ends with buttons is such a question;
 - a click on the banner opens the window at that chat (the chat's own window, if it has one).
 
 When you answer somewhere else (the window, the phone, Telegram), the banner goes away by itself. The Dock icon carries the number of things waiting for you, and the menu bar icon's menu says **Waiting for you: 3**.

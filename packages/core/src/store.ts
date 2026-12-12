@@ -446,6 +446,34 @@ export class Store {
     return rows.map(msgFrom).reverse();
   }
 
+  /**
+   * The messages with quick replies that stand last in a chat of these kinds: an agent's finished message, not older
+   * than `since`, with nothing after it from the agent or the person. A quiet look and the hub's own lines are not
+   * "after": the buttons are still the last thing said.
+   */
+  lastWithChoices(kinds: Array<Conversation["kind"]>, since: string): Message[] {
+    return this.db
+      .prepare(
+        "select m.* from conversations c join messages m on m.id = (" +
+          "select x.id from messages x where x.conversation_id = c.id and x.role != 'system' and x.quiet = 0 order by x.created_at desc, x.rowid desc limit 1) " +
+          `where c.kind in (${kinds.map(() => "?").join(", ")}) and c.updated_at >= ? and m.role = 'assistant' and m.status = 'complete' and m.created_at >= ? ` +
+          "and instr(m.parts, '\"choices\"') > 0 order by m.created_at, m.rowid",
+      )
+      .all(...kinds, since, since)
+      .map(msgFrom);
+  }
+
+  /** The person's first message in the conversation after `after` (a message there): what answered it, and from where (`channel`). */
+  personWroteAfter(after: Pick<Message, "id" | "conversationId" | "createdAt">): Message | undefined {
+    const r = this.db
+      .prepare(
+        "select u.* from messages u where u.conversation_id = ? and u.role = 'user' and u.agent_id is null and u.id != ? " +
+          "and (u.created_at > ? or (u.created_at = ? and u.rowid > (select rowid from messages where id = ?))) order by u.created_at, u.rowid limit 1",
+      )
+      .get(after.conversationId, after.id, after.createdAt, after.createdAt, after.id);
+    return r ? msgFrom(r) : undefined;
+  }
+
   /** Whether any message of the conversation has `text` in its parts' JSON (a file's path). */
   messagesMention(conversationId: string, text: string): boolean {
     return !!this.db.prepare("select 1 from messages where conversation_id = ? and instr(parts, ?) > 0 limit 1").get(conversationId, text);

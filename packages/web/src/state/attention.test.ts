@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AttentionItem } from "@piomio/shared";
-import { answerApproval, answerBudget, answerDecision, answerReply, approveGate, attention, chooseOption, clearAttention, confirmAll, dismissNotice, hubCount, itemsFor, refreshAttention, replyDraft, setReplyDraft, waiting } from "./attention";
+import { answerApproval, answerBudget, answerDecision, answerReply, approveGate, attention, chooseOption, clearAttention, confirmAll, hubCount, itemsFor, putAway, refreshAttention, replyDraft, setReplyDraft, waiting } from "./attention";
 import { toasts } from "./toast";
 
 const item = (id: string, over: Partial<AttentionItem> = {}): AttentionItem => ({
@@ -160,12 +160,29 @@ describe("each kind's own answer", () => {
     const notice = item("notice:n_8", { kind: "notice", reply: true });
     hub.list = [notice, approval];
     await refreshAttention();
-    expect(await dismissNotice(notice)).toBe(true);
+    expect(await putAway(notice)).toBe(true);
     expect(hub.posted).toEqual([{ path: "/api/inbox/done", body: { ids: ["n_8"] } }]);
     expect(attention.get()).toEqual([approval]);
-    expect(await dismissNotice(approval)).toBe(false);
+    expect(await putAway(approval)).toBe(false);
     expect(hub.posted).toHaveLength(1);
     expect(attention.get()).toEqual([approval]);
+  });
+
+  it("an agent's quick replies are tapped on their message, or put away there with no answer", async () => {
+    const asked = item("question:m_5", { messageId: "m_5", options: ["Tea", "Coffee"], reply: true });
+    const other = item("question:m_6", { messageId: "m_6", options: ["Yes", "No"], reply: true });
+    hub.list = [asked, other, approval];
+    await refreshAttention();
+    expect(await chooseOption(asked, "Coffee")).toBe(true);
+    expect(await putAway(other)).toBe(true);
+    expect(hub.posted).toEqual([
+      { path: "/api/messages/m_5/choose", body: { index: 1 } },
+      { path: "/api/messages/m_6/dismiss", body: {} },
+    ]);
+    expect(attention.get()).toEqual([approval]);
+    // A question with no message of its own has nothing to put away.
+    expect(await putAway(item("question:c9", { reply: true }))).toBe(false);
+    expect(hub.posted).toHaveLength(2);
   });
 
   it("a gate is approved on its task; words go to its chat and send the work back", async () => {

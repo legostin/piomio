@@ -202,9 +202,14 @@ export function registerRoutes(hub: DemoHub, notInDemo: string): void {
   // What waits for the person (the Inbox's cards, the floating card, the counts), and the Inbox itself: nothing has
   // come in there, and nothing is behind the scenes.
   r.route("GET", "/api/attention", () => ({ items: hub.attention() }));
+  r.route("GET", "/api/attention/earlier", () => ({ entries: [] }));
   r.route("GET", "/api/inbox", () => ({ questions: [], entries: [], hasMore: false, behindCount: 0, unread: 0 }));
   r.route("POST", "/api/inbox/read", () => ({ ok: true }));
   r.route("POST", "/api/inbox/done", () => ({ ok: true }));
+  r.route("POST", "/api/messages/:id/dismiss", ({ params }) => {
+    hub.putAway(params.id);
+    return { ok: true };
+  });
   r.route("GET", "/api/inbox/behind", () => []);
   r.route("GET", "/api/search", ({ query }) => {
     const limit = Number(query.get("limit") ?? 30);

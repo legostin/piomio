@@ -206,6 +206,11 @@ export async function registerApi(api: FastifyInstance, hub: Hub, opts: ApiOptio
     if (!sent) throw new HttpError(409, "choice.unavailable");
     return sent;
   });
+  // Quick replies put away with no answer ("Done" under "Waiting for you"): the message's question leaves the list of what waits.
+  api.post("/api/messages/:id/dismiss", async (req) => {
+    if (!hub.runner.dismissChoices((req.params as { id: string }).id)) throw new HttpError(409, "choice.unavailable");
+    return { ok: true };
+  });
   // A position of the agent's cards chosen (a `cards` part, the message's part `part`): its title becomes the person's message.
   api.post("/api/messages/:id/pick", async (req) => {
     const b = (req.body ?? {}) as { part?: unknown; index?: unknown };
@@ -1318,6 +1323,8 @@ export async function registerApi(api: FastifyInstance, hub: Hub, opts: ApiOptio
   api.get("/api/approvals/pending-count", async () => ({ count: hub.approvals.pendingCount() }));
   // Everything that waits for the person, the oldest first: every client shows it and answers in place.
   api.get("/api/attention", async () => ({ items: hub.attention.list() }));
+  // "Earlier" under "Waiting for you": what waited and how it ended, the most recent first. Read-only.
+  api.get("/api/attention/earlier", async () => ({ entries: hub.earlier.list() }));
 
   // ----- workspace files (artifacts) -----
   api.get("/api/files", async (req, reply) => {
