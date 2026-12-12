@@ -845,6 +845,17 @@ export class Cluster {
     return this.switching;
   }
 
+  /**
+   * When this replica leads but is not the primary: the machine that serves the primary's computer (replicas.machine_id),
+   * which "this computer" in agents' brains means (homeRefs). Undefined on the primary, in a hub of one, or when the
+   * primary has no machine of its own.
+   */
+  homeMachine(): string | undefined {
+    if (!this.identity) return undefined;
+    const p = this.hub.db.prepare("select id, machine_id from replicas where revoked = 0 order by priority, id limit 1").get() as { id: string; machine_id: string | null } | undefined;
+    return p && p.id !== this.identity.id && p.machine_id ? p.machine_id : undefined;
+  }
+
   /** The leader to forward clients to, when this replica is standby (`webUi`, `console`: it takes this replica's web UI, its console too). */
   leaderTarget(): { url?: string; name: string; link?: RpcPeer; webUi?: boolean; console?: boolean } | undefined {
     if (this.leads()) return undefined;
