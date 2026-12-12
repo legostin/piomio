@@ -66,10 +66,10 @@ pub struct Settings {
   /// Light or dark whatever the system shows; none follows the system. A word this app does not know follows it too.
   #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "known_appearance")]
   pub appearance: Option<Appearance>,
-  /// macOS has answered this app's question about notifications at least once (notify.rs): only then is its "denied"
-  /// the person's no.
+  /// This app has put macOS's question about notifications at least once (notify.rs): only then is the system's
+  /// "denied" taken as said.
   #[serde(default, skip_serializing_if = "is_false")]
-  pub notify_answered: bool,
+  pub notify_asked: bool,
 }
 
 fn is_false(b: &bool) -> bool {
@@ -86,7 +86,7 @@ fn on() -> bool {
 
 impl Default for Settings {
   fn default() -> Self {
-    Settings { mode: None, autostart: true, pio: false, pio_pos: None, main_frame: None, zoom: None, appearance: None, notify_answered: false }
+    Settings { mode: None, autostart: true, pio: false, pio_pos: None, main_frame: None, zoom: None, appearance: None, notify_asked: false }
   }
 }
 
@@ -132,7 +132,7 @@ mod tests {
 
   #[test]
   fn first_run_has_no_mode_and_autostart_on() {
-    assert_eq!(load(&dir("none")), Settings { mode: None, autostart: true, pio: false, pio_pos: None, main_frame: None, zoom: None, appearance: None, notify_answered: false });
+    assert_eq!(load(&dir("none")), Settings { mode: None, autostart: true, pio: false, pio_pos: None, main_frame: None, zoom: None, appearance: None, notify_asked: false });
   }
 
   #[test]
@@ -146,7 +146,7 @@ mod tests {
       main_frame: Some(Frame { x: -1400.0, y: 60.5, w: 1100.0, h: 760.0 }),
       zoom: Some(1.25),
       appearance: Some(Appearance::Dark),
-      notify_answered: true,
+      notify_asked: true,
     };
     save(&d, &s).unwrap();
     assert_eq!(load(&d), s);
@@ -169,12 +169,12 @@ mod tests {
     fs::create_dir_all(&d).unwrap();
     fs::write(file(&d), r#"{"mode":"hub","autostart":false}"#).unwrap();
     assert_eq!(load(&d), Settings { mode: Some(Mode::Hub), autostart: false, ..Settings::default() });
-    assert!(!load(&d).notify_answered);
-    // Kept once the system has answered about notifications, and left out of the file until then.
-    save(&d, &Settings { mode: Some(Mode::Hub), notify_answered: true, ..Settings::default() }).unwrap();
-    assert!(load(&d).notify_answered);
+    assert!(!load(&d).notify_asked);
+    // Kept once the app has asked the system about notifications, and left out of the file until then.
+    save(&d, &Settings { mode: Some(Mode::Hub), notify_asked: true, ..Settings::default() }).unwrap();
+    assert!(load(&d).notify_asked);
     save(&d, &Settings { mode: Some(Mode::Hub), ..Settings::default() }).unwrap();
-    assert!(!fs::read_to_string(file(&d)).unwrap().contains("notify_answered"));
+    assert!(!fs::read_to_string(file(&d)).unwrap().contains("notify_asked"));
     save(&d, &load(&d)).unwrap();
     let text = fs::read_to_string(file(&d)).unwrap();
     assert!(!text.contains("pio_pos") && !text.contains("main_frame") && !text.contains("zoom") && !text.contains("appearance"), "{text}");
