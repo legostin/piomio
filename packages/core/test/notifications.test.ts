@@ -210,6 +210,27 @@ describe("notification intake", () => {
     expect(events).toEqual([]);
   });
 
+  it("keeps the news of an agent the person asked to keep quiet for the digest, and still delivers what waits for an answer", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-10-31T12:00:00Z"));
+    try {
+      const { notifier, row, sent } = setup({ settings: { quietAgents: ["assistant"] } });
+      const news = await notifier.notify({ level: "notify", title: "Build finished", body: "All green", agentId: "assistant" });
+      expect(news).toMatchObject({ effectiveLevel: "digest", kind: "item" });
+      expect(row(news.id).reason).toMatch(/kept for the digest/);
+      expect(sent).toHaveLength(0);
+      // Another agent's news interrupts as before.
+      const other = await notifier.notify({ level: "notify", title: "Report ready", body: "Open it", agentId: "researcher" });
+      expect(other.effectiveLevel).toBe("notify");
+      // A question, a task that stopped for the person and an approval are not news.
+      expect((await notifier.notify({ level: "ask", title: "Which day?", body: "Tuesday or Thursday", agentId: "assistant" })).effectiveLevel).toBe("ask");
+      expect((await notifier.notify({ level: "notify", wait: true, title: "Stopped: Ship", body: "Approve the preview", agentId: "assistant", taskId: "t_1" })).effectiveLevel).toBe("notify");
+      expect((await notifier.notify({ level: "notify", kind: "approval", title: "Waiting for approval", body: "Send the mail", agentId: "assistant" })).effectiveLevel).toBe("notify");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("always delivers the word that a task waits for the person: without a sound at night, over the limit, or said before", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-10-31T03:00:00Z"));

@@ -12,6 +12,7 @@ Just say it: "turn on quiet hours from 22:00", "my time zone is Europe/Berlin", 
 
 - the time zone, the hub language and the default agent;
 - quiet hours, digest times and notifications per hour;
+- which agents keep their news for the digest ("keep Leo's news for the digest");
 - parallel sessions per brain;
 - whether the default agent's replies to what you type in the web UI also go to Telegram;
 - auto mode, or asking you every time (turning auto mode on shows you a card first, see [Approvals and auto mode](approvals.md));

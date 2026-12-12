@@ -48,6 +48,7 @@ export const AGENT_SETTABLE = [
   "defaultAgent",
   "language",
   "quietHours",
+  "quietAgents",
   "digestTimes",
   "notifyRatePerHour",
   "brainConcurrency",
@@ -417,7 +418,7 @@ export function registerHubTools(hub: Hub): void {
       effect: "local-write",
       description:
         `Change hub settings when the user asks. Allowed keys: ${AGENT_SETTABLE.join(", ")}. ` +
-        'Shapes: timezone "Europe/Berlin"; language "en"|"ru"; quietHours {enabled, start:"23:00", end:"08:00"}; digestTimes ["09:00","19:00"]; notifyRatePerHour number; brainConcurrency number; defaultAgent agent id; ' +
+        'Shapes: timezone "Europe/Berlin"; language "en"|"ru"; quietHours {enabled, start:"23:00", end:"08:00"}; digestTimes ["09:00","19:00"]; quietAgents ["agent-id", …] (agents whose news waits for the digest instead of interrupting: the whole list, [] for none; approvals and questions still reach the person); notifyRatePerHour number; brainConcurrency number; defaultAgent agent id; ' +
         "channelMirror true|false (the default agent's replies to messages typed in the web UI also go to Telegram); " +
         "habits true|false (the hub notes what the person asks an agent for, so the agent can offer to keep a repeated job as a skill; false stops the notes and the offers); " +
         'approvalMode "ask" (the person answers every approval card: when they say "ask me everything") or "auto" (auto mode: a reviewer model decides instead of a card; turning it on shows the person a card); ' +
@@ -2532,6 +2533,7 @@ function validateSettings(p: Record<string, unknown>): string | undefined {
     if (!q || typeof q !== "object" || typeof q.enabled !== "boolean" || !hhmm(q.start) || !hhmm(q.end)) return 'quietHours must be {enabled: boolean, start: "HH:MM", end: "HH:MM"}.';
   }
   if ("digestTimes" in p && (!Array.isArray(p.digestTimes) || !p.digestTimes.every(hhmm))) return 'digestTimes must be a list of "HH:MM".';
+  if ("quietAgents" in p && (!Array.isArray(p.quietAgents) || p.quietAgents.length > 200 || !p.quietAgents.every((id: unknown) => typeof id === "string" && /^[a-zA-Z0-9_-]{1,64}$/.test(id)))) return "quietAgents must be a list of agent ids.";
   if ("channelMirror" in p && typeof p.channelMirror !== "boolean") return "channelMirror must be true or false.";
   if ("habits" in p && typeof p.habits !== "boolean") return "habits must be true or false.";
   if ("approvalMode" in p && p.approvalMode !== "auto" && p.approvalMode !== "ask") return 'approvalMode must be "auto" or "ask".';

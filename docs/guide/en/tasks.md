@@ -310,4 +310,6 @@ Say "turn on quiet hours from 22:00" or "my time zone is Asia/Almaty", and the a
 - **Time zone**: for schedules, quiet hours and digests. At first it is the `TZ` environment variable or the computer's own zone.
 - **Quiet hours**: on by default, 23:00 to 08:00. Urgent notifications go into the digest instead, questions still come, and Telegram messages arrive without a sound.
 - **Digest times**: when digests go out.
+
+One agent can be kept quiet by itself: say "keep Leo's news for the digest", and what Leo notifies no longer interrupts you and waits for the next digest. An approval, a question and a task that stopped for you still reach you at once. "Let Leo notify me again" turns it back.
 - **Notifications per hour**: the limit on urgent notifications per schedule (4 by default). Over it, they go into the digest. The same notification within six hours is kept silent.

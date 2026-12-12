@@ -235,6 +235,7 @@ export default {
   "digest.from": "From:",
   "notify.reason.triggerOff": "the trigger is muted by the user",
   "notify.reason.duplicate": "duplicate",
+  "notify.reason.agentQuiet": "this agent's news is kept for the digest",
   "notify.reason.rateLimited": "rate limit — moved to the digest",
   "notify.reason.quietHours": "quiet hours — moved to the digest",
   "notify.reason.rateLimitedSilent": "rate limit — not pushed",

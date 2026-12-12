@@ -234,6 +234,7 @@ export default {
   "digest.from": "Из чего:",
   "notify.reason.triggerOff": "триггер выключен пользователем",
   "notify.reason.duplicate": "повтор",
+  "notify.reason.agentQuiet": "новости этого агента ждут сводки",
   "notify.reason.rateLimited": "лимит частоты — в сводку",
   "notify.reason.quietHours": "тихие часы — в сводку",
   "notify.reason.rateLimitedSilent": "лимит частоты — без уведомления",

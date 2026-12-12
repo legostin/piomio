@@ -1095,6 +1095,11 @@ export class Hub {
       p.language = l;
     }
     if ("defaultAgent" in p && !this.agents.get(String(p.defaultAgent))) throw new LocalizedError("agent.notFound", undefined, 400);
+    if ("quietAgents" in p) {
+      // The list as the person's agents are named: ids that are no agent's are dropped, each one stays once.
+      if (!Array.isArray(p.quietAgents)) throw new LocalizedError("agent.notFound", undefined, 400);
+      p.quietAgents = [...new Set(p.quietAgents.filter((id): id is string => typeof id === "string" && !!this.agents.get(id)))];
+    }
     if ("defaultAgent" in p && this.agents.isArchived(String(p.defaultAgent))) throw new LocalizedError("agent.archivedDefault", undefined, 400);
     if ("defaultAgent" in p && this.agents.get(String(p.defaultAgent))?.companion) throw new LocalizedError("agent.companionDefault", undefined, 400);
     if ("transcription" in p) {

@@ -309,6 +309,12 @@ export class Notifier {
       }
     }
 
+    // News from an agent the person asked to keep quiet waits for the digest; what waits for their answer does not.
+    if (level === "notify" && !input.wait && input.kind !== "approval" && input.agentId && this.settings.get().quietAgents?.includes(input.agentId)) {
+      level = "digest";
+      reason = t("notify.reason.agentQuiet");
+    }
+
     if (level === "notify") {
       const held = this.held(input);
       if (held && input.wait) hushed = true;
