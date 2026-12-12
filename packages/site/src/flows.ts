@@ -71,7 +71,7 @@ export const DOCS = {
   noModel: doc("agents", "flows.doc.noModel", "runs-with-no-model", "запуски-без-модели"),
   showMac: doc("computer", "flows.doc.showMac", "show-a-task-once", "покажи-один-раз"),
   phoneNotes: doc("phone", "flows.doc.phoneNotes", "notifications", "уведомления"),
-  faceId: doc("phone", "flows.doc.faceId", "approvals-with-face-id", "подтверждения-по-face-id"),
+  faceId: doc("phone", "flows.doc.faceId", "approvals-on-the-phone", "подтверждения-на-телефоне"),
   outside: doc("approvals", "flows.doc.outside", "after-outside-content", "после-внешнего-контента"),
 } as const satisfies Record<string, DocRef>;
 

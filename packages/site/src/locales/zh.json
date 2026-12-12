@@ -322,7 +322,7 @@
   "flows.doc.noModel": "不用模型的运行",
   "flows.doc.showMac": "在 Mac 应用里示范一次",
   "flows.doc.phoneNotes": "iPhone 上的通知",
-  "flows.doc.faceId": "在 iPhone 上批准",
+  "flows.doc.faceId": "在手机上批准",
   "flows.doc.outside": "读过外部内容之后",
   "flows.repos.title": "一次改动，跨两个仓库",
   "flows.repos.card": "API 里的一个字段和用它的页面，作为一个任务：两个仓库用同一个分支名，一个检查页面，两个互相关联、按顺序合并的拉取请求。",

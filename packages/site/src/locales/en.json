@@ -322,7 +322,7 @@
   "flows.doc.noModel": "Runs with no model",
   "flows.doc.showMac": "Show a task once in a Mac app",
   "flows.doc.phoneNotes": "Notifications on the iPhone",
-  "flows.doc.faceId": "Approvals on the iPhone",
+  "flows.doc.faceId": "Approvals on the phone",
   "flows.doc.outside": "After outside content",
   "flows.repos.title": "One change across two repositories",
   "flows.repos.card": "An API field and the page that uses it, as one task: the same branch name in both repositories, one page to check, two linked pull requests merged in order.",
