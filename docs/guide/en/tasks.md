@@ -253,7 +253,7 @@ Below the **Acts** initiative, a background run can only read and suggest (see [
 - Then everything by day. Click a row to read it; **Open in chat** jumps to the card, and **task →** to the task behind it.
 - **Behind the scenes** holds what didn't reach you directly, each with why: went into a digest, silent, a duplicate, quiet hours, the rate limit, a muted schedule.
 
-Opening the Inbox marks what you see as read, and reading the chat it came to counts too.
+Opening the Inbox marks what you see as read, and reading the chat it came to counts too. Read is not answered: a question stays under **Waiting for you** until you answer it or press **Done**.
 
 Notifications and questions also come as cards in the dialog of the agent that raised them, and to Telegram when it is connected (see [Telegram](telegram.md)). The app shows a short toast for each one. The desktop app that runs your hub shows them, and every message an agent writes to you in a chat, as the computer's own notifications while you're not looking at its window; a connected iPhone gets them as pushes ([The iPhone app](phone.md#notifications)).
 
@@ -265,6 +265,7 @@ You answer where you see it, without opening the chat:
 
 - an approval has **Allow** and **Deny**, with a warning when the agent has read outside content;
 - a question has its buttons and a field for your own words;
+- a notification that asks something has the field and **Done**, which puts it away without an answer; writing in its chat after it answers it too, and only looking at it changes nothing;
 - a **You decide** stage has **Approve** and a field to say what to change, with the results of what already ran after it;
 - a choice a project task's coder left to you shows its options with the coder's pick marked **going with this** (see [Workflows](workflows.md#questions-that-do-not-stop-the-work)); these never interrupt, they only wait in the list;
 - a secret is typed only into its card in the chat: **Open** takes you there.
@@ -279,7 +280,9 @@ Where it shows:
 - **The iPhone** gets a push for a new approval or question ([The iPhone app](phone.md#notifications)), and Telegram gets approval cards ([Telegram](telegram.md)).
 - **A browser tab in the background** can show the browser's own notification: the Inbox offers **Turn on** once.
 
-Nothing is announced for a chat you are looking at in a window that has focus: the card is in front of you already.
+A task that stops for you (a **You decide** stage, a review, a spent budget) is announced whatever the hour: in quiet hours, or when the agent has already used up its notifications for the hour, it comes without a sound instead of waiting for the digest. Its banner on the desktop goes away once you answer.
+
+Nothing is announced for a chat you are looking at in a window that has focus: the card is in front of you already. A chat left open counts as looked at for three minutes after you last moved the pointer, typed, touched or scrolled there; after that banners and pushes come again, until you are back.
 
 In the chat: "what is waiting for me?".
 

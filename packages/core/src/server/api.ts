@@ -1282,6 +1282,13 @@ export async function registerApi(api: FastifyInstance, hub: Hub, opts: ApiOptio
     hub.notifier.markInboxRead(ids.filter((x): x is string => typeof x === "string"));
     return { ok: true, unread: hub.notifier.unreadCount() };
   });
+  // A notification's question is dealt with (answered in place, or put away): it leaves "Waiting for you" everywhere.
+  api.post("/api/inbox/done", async (req) => {
+    const ids = (req.body as { ids?: unknown } | undefined)?.ids;
+    if (!Array.isArray(ids)) throw new HttpError(400, "inbox.badIds");
+    hub.notifier.markDone(ids.filter((x): x is string => typeof x === "string"));
+    return { ok: true, unread: hub.notifier.unreadCount() };
+  });
   api.get("/api/approvals/pending-count", async () => ({ count: hub.approvals.pendingCount() }));
   // Everything that waits for the person, the oldest first: every client shows it and answers in place.
   api.get("/api/attention", async () => ({ items: hub.attention.list() }));

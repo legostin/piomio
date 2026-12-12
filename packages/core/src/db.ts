@@ -272,6 +272,11 @@ const MIGRATIONS: string[] = [
   create index tasks_goal on tasks(goal_id);`,
   // A goal's log line in the hub's own words also names them (GoalEvent.say): each screen shows it in its own language.
   `alter table goal_events add column say text;`,
+  // A notification's question stands in "Waiting for you" until it is answered or dismissed (done_at), not until it is
+  // seen. The ones already seen left the list under the old rule: they stay out of it.
+  `alter table notifications add column done_at text;
+  update notifications set done_at = coalesce(read_at, delivered_at, created_at) where kind = 'question' and (read_at is not null
+    or exists (select 1 from messages m join conversations c on c.id = m.conversation_id where m.id = notifications.message_id and c.read_at is not null and m.created_at <= c.read_at));`,
 ];
 
 /**

@@ -256,7 +256,7 @@ const text = (t: string, isError = false): ToolResult => ({ content: [{ type: "t
 /** How many Inbox entries and behind-the-scenes rows inbox_view reads to the agent: the newest. */
 const INBOX_VIEW_ROWS = 20;
 
-/** The Inbox as the agent reads it (English, for the model): unread questions, the next digest, what came in, what stayed behind the scenes and why. */
+/** The Inbox as the agent reads it (English, for the model): questions not answered yet, the next digest, what came in, what stayed behind the scenes and why. */
 function inboxViewText(n: Notifier): string {
   const tz = n.settings.get().timezone;
   const fmt = new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
@@ -282,8 +282,8 @@ function inboxViewText(n: Notifier): string {
   const entries = view.entries.slice(0, INBOX_VIEW_ROWS);
   const lines = [`The user's Inbox (times are ${tz}).`];
   const questions = view.questions.slice(0, INBOX_VIEW_ROWS);
-  if (questions.length) lines.push(`Unread questions (${view.questions.length}):`, ...questions.map((q) => `- ${head(q)}`));
-  else lines.push("Unread questions: none.");
+  if (questions.length) lines.push(`Questions waiting for the user's answer (${view.questions.length}):`, ...questions.map((q) => `- ${head(q)}`));
+  else lines.push("Questions waiting for the user's answer: none.");
   const next = view.next;
   lines.push(
     !next
@@ -369,7 +369,7 @@ export function registerCoreTools(d: CoreToolDeps): void {
     {
       name: "inbox_view",
       description:
-        "Read the user's Inbox: unread questions waiting for their answer, when the next digest goes out and how many items wait for it, the newest entries (reports, digests, alerts, questions) with read state, and what stayed behind the scenes and why (waits for the digest, went into which digest, silent and why, replaced). Read-only.",
+        "Read the user's Inbox: questions still waiting for their answer (seen or not), when the next digest goes out and how many items wait for it, the newest entries (reports, digests, alerts, questions) with read state, and what stayed behind the scenes and why (waits for the digest, went into which digest, silent and why, replaced). Read-only.",
       effect: "read",
       inputSchema: { type: "object", properties: {} },
     },

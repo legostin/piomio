@@ -1,5 +1,5 @@
 // What waits for the person (GET /api/attention): approval cards, questions a turn is held on, tasks that wait for
-// them, secrets to type, questions notifications asked, choices an agent went on without. One list for the Inbox, the
+// them, secrets to type, questions notifications asked (until answered or put away), choices an agent went on without. One list for the Inbox, the
 // floating card, the counts and the sidebar's marks; each item is answered in place with the route that already
 // answers its kind. An answer takes the item away at once; if it did not go through, the person is told and the hub's
 // list comes back.
@@ -147,7 +147,7 @@ export function answerDecision(item: AttentionItem, text?: string): Promise<bool
 
 /**
  * Typed words: the person's message in the item's chat (for a gate that sends the work back), or a decision's own
- * answer. A notification's question is read with that: nothing else would take it off the list.
+ * answer. A notification's question is done with that.
  */
 export function answerReply(item: AttentionItem, text: string): Promise<boolean> {
   const words = text.trim();
@@ -156,8 +156,15 @@ export function answerReply(item: AttentionItem, text: string): Promise<boolean>
   const notice = noticeOf(item);
   return answer(item, async () => {
     await say(item.conversationId, words);
-    if (notice) await api.post("/api/inbox/read", { ids: [notice] }).catch(() => {});
+    if (notice) await api.post("/api/inbox/done", { ids: [notice] }).catch(() => {});
   });
+}
+
+/** A notification's question put away with no answer: seeing it does not take it off the list, this does. */
+export function dismissNotice(item: AttentionItem): Promise<boolean> {
+  const notice = noticeOf(item);
+  if (!notice) return Promise.resolve(false);
+  return answer(item, () => api.post("/api/inbox/done", { ids: [notice] }));
 }
 
 /** A workflow's gate: passed. */

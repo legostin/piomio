@@ -449,7 +449,7 @@ export class SessionRunner {
       reportDone: (task) => this.reportTaskDone(task),
       reportReviewing: (task) => this.reportReviewing(task),
       notifyStopped: async (task, question) =>
-        void await this.d.notifier.notify({ level: "notify", title: t("workflow.stoppedTitle", { title: task.title }), body: question, agentId: task.agentId, taskId: task.id }),
+        void await this.d.notifier.notify({ level: "notify", wait: true, title: t("workflow.stoppedTitle", { title: task.title }), body: question, agentId: task.agentId, taskId: task.id }),
       spent: (conversationId, since) => conversationSpend(this.d.store.db, conversationId, since),
       tainted: (task) => this.flowTainted(task),
     });
@@ -470,7 +470,7 @@ export class SessionRunner {
         this.d.store.updateTask(id, { status: "queued" });
         setImmediate(() => this.scheduleTasks());
       },
-      notify: (task, question) => void this.d.notifier.notify({ level: "notify", title: t("workflow.stoppedTitle", { title: task.title }), body: question, agentId: task.agentId, taskId: task.id }).catch(() => {}),
+      notify: (task, question) => void this.d.notifier.notify({ level: "notify", wait: true, title: t("workflow.stoppedTitle", { title: task.title }), body: question, agentId: task.agentId, taskId: task.id }).catch(() => {}),
     });
     deps.projects?.()?.overlap.attach({ store: deps.store, lock: flowLock, steer: (task, text) => this.steerInto(task.conversationId, text) });
     this.rules = new WorkRules(deps.settings, () => deps.bus.emit("settings.updated", { keys: ["workRules"] }));
@@ -501,14 +501,27 @@ export class SessionRunner {
       this.scheduleTasks();
       this.d.projects?.()?.overlap.sweep();
       this.tidyErrands();
-      const s = this.d.settings.get();
-      const { remind } = this.d.approvals.sweep(s.approvalExpireHours);
-      for (const a of remind) {
-        void this.d.notifier.notify({ level: "notify", kind: "approval", title: t("notify.awaitingApproval"), body: a.summary, agentId: a.agentId, taskId: a.taskId });
-      }
+      this.sweepApprovals();
     }, 15_000);
     this.timer.unref();
     this.kickoff = setTimeout(() => this.scheduleTasks(), 1000).unref();
+  }
+
+  /**
+   * Cards nobody answered: one reminder after an hour (after quiet hours, when the hour ran out in them), and an end
+   * after settings.approvalExpireHours.
+   */
+  sweepApprovals(): void {
+    const s = this.d.settings.get();
+    const { remind, expired } = this.d.approvals.sweep(s.approvalExpireHours, { holdReminders: this.d.notifier.quiet() });
+    for (const a of remind) {
+      void this.d.notifier.notify({ level: "notify", kind: "approval", title: t("notify.awaitingApproval"), body: a.summary, agentId: a.agentId, taskId: a.taskId });
+    }
+    // The person hears once which request ran out (a network card has its own end and says so itself).
+    for (const a of expired) {
+      if (a.ask?.kind === "network") continue;
+      void this.d.notifier.notify({ level: "notify", title: t("notify.approvalExpired"), body: a.summary, agentId: a.agentId, taskId: a.taskId }).catch(() => {});
+    }
   }
 
   /**
@@ -2724,10 +2737,14 @@ export class SessionRunner {
     if (a.tool === SHIP_CARD) return this.flows.cardAnswered(a, false);
     const conv = this.d.store.getConversation(a.conversationId);
     if (!conv) return;
-    const note = `[System] The user declined the action “${a.summary}”.`;
+    // A card nobody answered in time ends like a no, and says which of the two it was.
+    const expired = a.status === "expired";
+    const note = expired
+      ? `[System] The request to approve the action “${a.summary}” expired: the user did not answer it in ${this.d.settings.get().approvalExpireHours} hours. It was not carried out.`
+      : `[System] The user declined the action “${a.summary}”.`;
     this.d.store.addMessage({ conversationId: conv.id, role: "system", parts: [{ type: "text", text: note }], status: "complete", taskId: a.taskId });
     const task = a.taskId ? this.d.store.getTask(a.taskId) : undefined;
-    if (task && task.status === "waiting_approval") this.d.store.updateTask(task.id, { status: "done", result: (task.result ?? "") + `\n\n${t("task.declinedSuffix")}` });
+    if (task && task.status === "waiting_approval") this.d.store.updateTask(task.id, { status: "done", result: (task.result ?? "") + `\n\n${t(expired ? "task.expiredSuffix" : "task.declinedSuffix")}` });
   }
 
   private attachApprovalPart(a: Approval): void {

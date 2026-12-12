@@ -10,7 +10,7 @@ import { decisionOptions } from "../lib/attention";
 import { formatDateTime, shortTime } from "../lib/format";
 import { useStore } from "../lib/store";
 import { agents, ensureAgents } from "../state/app";
-import { answerApproval, answerBudget, answerGoal, answerReply, approveGate, chooseOption, confirmAll, replyDraft, setReplyDraft } from "../state/attention";
+import { answerApproval, answerBudget, answerGoal, answerReply, approveGate, chooseOption, confirmAll, dismissNotice, replyDraft, setReplyDraft } from "../state/attention";
 import { t } from "../i18n";
 import { AgentAvatar } from "./AgentAvatar";
 import { Button, cx, Spinner } from "./ui";
@@ -170,6 +170,12 @@ export function AttentionCard({
               </span>
             )}
           </span>
+          {/* A notification's question waits until it is answered or put away: looking at it is neither. */}
+          {item.kind === "notice" && (
+            <button type="button" onClick={() => act(dismissNotice)} className="shrink-0 rounded font-medium hover:text-fg hover:underline">
+              {t("common.done")}
+            </button>
+          )}
           <Link href={item.path} onClick={onDone} className="shrink-0 rounded font-medium text-link hover:underline">
             {t("attention.open")}
           </Link>
