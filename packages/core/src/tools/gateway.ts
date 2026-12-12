@@ -2,7 +2,7 @@
 // A trigger's script takes a narrower one (callRead): no closed family → its agent's list → reads only → hooks → only its
 // hosts in the input → policy, no approval → invoke → redact → audit.
 
-import type { AgentDef, Approval, ToolCallContext, ToolDescriptor, ToolResult } from "@piomio/shared";
+import type { AgentDef, Approval, Task, ToolCallContext, ToolDescriptor, ToolResult } from "@piomio/shared";
 import { hostMatches, matchesAny, newId, parseBrainRef, renderTemplate, truncate } from "@piomio/shared";
 import type { Store, SessionRow } from "../store.ts";
 import type { ToolRegistry } from "./registry.ts";
@@ -20,6 +20,7 @@ import { picturesIn, type Pictures } from "../policy/pictures.ts";
 import { NATIVE_PERMISSION_TOOL } from "./native-permission.ts";
 import { HUB_TOOL_PREFIX, HUB_TOOLS_FOR_EVERY_AGENT, OWN_CARD_TOOLS } from "./hub-tools.ts";
 import { CODE_TOOLS, codeModeOf, listedInCodeFirst } from "../code-mode.ts";
+import { GOAL_TOOLS } from "../goals/tools.ts";
 
 export interface AgentLookup {
   get(id: string): AgentDef | undefined;
@@ -60,6 +61,8 @@ export interface GatewayDeps {
    * whose brain runs on another computer does not get them, so its work uses that computer's own app.
    */
   hubOnly?: (owner: string) => boolean;
+  /** The agent as a session of its own goal work runs it (goals/engine.ts sessionAgent): read-only for an explore goal. */
+  sessionAgent?: (agent: AgentDef, task: Task) => AgentDef;
 }
 
 /** How far back the person's words count as asking for an action (ToolSpec.asked): this request, not last week's. */
@@ -148,7 +151,9 @@ export class ToolGateway {
   private agentFor(s: SessionRow): AgentDef {
     const a = this.d.agents.get(s.agentId);
     if (!a) throw new Error(`unknown agent ${s.agentId}`);
-    return a;
+    // A session of the agent's own work on a goal runs as that goal allows (goals/engine.ts sessionAgent).
+    const task = s.taskId && this.d.sessionAgent ? this.d.store.getTask(s.taskId) : undefined;
+    return task?.goalId ? this.d.sessionAgent!(a, task) : a;
   }
 
   /** Tools this session may see. */
@@ -211,7 +216,7 @@ export class ToolGateway {
     if (t.owner === "core" && CODE_TOOLS.includes(t.name)) return !trigger && codeModeOf(agent) !== "off";
     const onList = matchesAny(t.name, agent.tools.length ? agent.tools : ["*"]);
     if (trigger) return onList && !SHOW_TOOLS.includes(t.name);
-    return onList || SHOW_TOOLS.includes(t.name) || (t.owner === "core" && STREAM_TOOLS.includes(t.name)) || (this.d.jobTools?.(s) ?? []).includes(t.name) || forEveryAgent(t);
+    return onList || SHOW_TOOLS.includes(t.name) || (t.owner === "core" && (STREAM_TOOLS.includes(t.name) || GOAL_TOOLS.includes(t.name))) || (this.d.jobTools?.(s) ?? []).includes(t.name) || forEveryAgent(t);
   }
 
   contextFor(s: SessionRow, callId: string): ToolCallContext {

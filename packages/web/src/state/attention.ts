@@ -174,6 +174,18 @@ export function confirmAll(item: AttentionItem): Promise<boolean> {
 
 /** A task stopped at its budget: it goes on with the budget's step more, or stays stopped. */
 export function answerBudget(item: AttentionItem, action: "extend" | "stop"): Promise<boolean> {
+  // An agent's own work stopped at today's budget: "+$N today" for its goals.
+  if (item.kind === "goal" && item.budget) {
+    if (action !== "extend") return Promise.resolve(false);
+    const usd = item.budget.step;
+    return answer(item, () => api.post(`/api/agents/${enc(item.agentId)}/autonomy/today`, { usd }));
+  }
   if (!item.taskId) return Promise.resolve(false);
   return answer(item, () => api.post(`/api/tasks/${enc(item.taskId!)}/budget`, { action }));
+}
+
+/** A goal the agent proposed: started, or "not now". */
+export function answerGoal(item: AttentionItem, action: "approve" | "decline"): Promise<boolean> {
+  if (!item.goal) return Promise.resolve(false);
+  return answer(item, () => api.post(`/api/goals/${enc(item.goal!.id)}/status`, { action }));
 }

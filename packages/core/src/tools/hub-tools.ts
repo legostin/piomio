@@ -13,8 +13,8 @@
 // The one exception is profile_update at the end: every agent may change its own profile when the user asks.
 
 import { isAbsolute, join, relative, resolve } from "node:path";
-import type { AgentDef, AgentDraft, AgentFolder, ComputerApp, IntegrationView, JsonSchema, Locale, MachineSettings, SpeechStatus, SpendPeriod, ToolCallContext, ToolDescriptor, ToolResult } from "@piomio/shared";
-import { AVATAR_COLORS, AVATAR_SHAPES, connectionToolPrefix, defaultAvatar, exactStarters, expandBrains, formatBrainRef, KEY_PROVIDERS, keyProvider, onMachines, parseAvatar, parseBrainRef, parseThinking, SPEND_PERIODS, STARTER_MAX_LENGTH, STARTERS_MAX, UNRESTRICTED_PROFILE } from "@piomio/shared";
+import type { AgentDef, AgentDraft, Autonomy, AgentFolder, ComputerApp, IntegrationView, JsonSchema, Locale, MachineSettings, SpeechStatus, SpendPeriod, ToolCallContext, ToolDescriptor, ToolResult } from "@piomio/shared";
+import { AVATAR_COLORS, AVATAR_SHAPES, connectionToolPrefix, defaultAvatar, exactStarters, expandBrains, formatBrainRef, KEY_PROVIDERS, keyProvider, normalizeAutonomy, onMachines, parseAvatar, parseBrainRef, parseThinking, SPEND_PERIODS, STARTER_MAX_LENGTH, STARTERS_MAX, UNRESTRICTED_PROFILE } from "@piomio/shared";
 import { normalizeSettings, SetupError } from "../machine-setup.ts";
 import { siteDomain, withApp } from "../secrets.ts";
 import type { Hub } from "../app.ts";
@@ -75,7 +75,7 @@ function isHubComputer(hub: Hub, name: string): boolean {
 /** Tools that only put a card in front of the user, who then decides: fine even after outside content was read. */
 const CARDS = new Set(["network_request", "secret_request", "plugin_setup", "agent_draft", "brain_login", "connect_device", "integration_connect"]);
 /** Tools that ask the person on a card of their own (what it installs, what it allows): no second card in front of it. */
-const OWN_CARD = new Set(["plugin_install", "permission_always", "skill_save", "agent_delete", "machine_commands", "agent_folder_add", "agent_access", "brain_connection_set", "secret_app"]);
+const OWN_CARD = new Set(["plugin_install", "permission_always", "skill_save", "agent_delete", "machine_commands", "agent_folder_add", "agent_access", "agent_autonomy", "brain_connection_set", "secret_app"]);
 /** A change that only records the person's own no and gives the agent nothing: it runs after outside content too, with no card. */
 const NO_GUARD = new Set(["habit_dismiss"]);
 /**
@@ -114,6 +114,8 @@ export const HUB_TOOLS_FOR_EVERY_AGENT = [
   "hub_agent_folder_remove",
   // How much it asks first is said to the agent itself; freeing it of limits waits for the person's tap.
   "hub_agent_access",
+  // How freely it picks its own work and what it may spend on it: more room waits for the person's tap (goals/).
+  "hub_agent_autonomy",
 ];
 
 /** The person said "always" (or "don't ask") in their own words. */
@@ -673,6 +675,76 @@ export function registerHubTools(hub: Hub): void {
   const accessMode = (a: AgentDef): (typeof ACCESS_MODES)[number] => (ACCESS_MODES as readonly string[]).includes(a.policyProfile) ? (a.policyProfile as (typeof ACCESS_MODES)[number]) : "default";
   const accessCard = (a: AgentDef, mode: string): string =>
     tFor(hubLocale())(mode === UNRESTRICTED_PROFILE ? "agents.accessUnrestricted" : "agents.accessDefault", { agent: agentName(a, hubLocale()) });
+
+  const autonomyCard = (a: AgentDef, x: Autonomy): string =>
+    tFor(hubLocale())(`goals.card.${x.mode}`, { agent: agentName(a, hubLocale()), usd: `$${x.dailyUsd}`, n: x.parallel });
+
+  reg(
+    {
+      name: "agent_autonomy",
+      effect: "local-write",
+      description:
+        "Change how freely an agent picks its own work (its goals, see goal_list) and what that work may spend a day, when the person asks for it. " +
+        'mode "off": it works only when asked; "goals": it works on its goals by itself, takes up explore goals (reading and research) itself and proposes the rest; "full": it decides itself what to work on and starts its own goals, limited by the daily budget. ' +
+        "daily_usd: API-price dollars its own work may spend a day; parallel: goals worked on at once (1-3). " +
+        "More room (a higher mode, a bigger budget, more at once) waits for the person's yes on a card; less takes effect at once. Never raise it on your own: only when the person asks. The default agent may pass agent to change a teammate.",
+      inputSchema: obj({
+        mode: { type: "string", enum: ["off", "goals", "full"] },
+        daily_usd: { type: "number", minimum: 0, description: "Dollars a day for its own work" },
+        parallel: { type: "integer", minimum: 1, maximum: 3 },
+        agent: { type: "string", description: "Another agent's id (only the default agent); omit for yourself" },
+      }),
+    },
+    async (i, ctx) => {
+      const agent = folderAgent(i, ctx);
+      if (typeof agent === "string") return text(agent.replace("folders", "autonomy"), true);
+      const patch: Partial<Autonomy> = {
+        ...(typeof i.mode === "string" ? { mode: i.mode as Autonomy["mode"] } : {}),
+        ...(i.daily_usd !== undefined ? { dailyUsd: Number(i.daily_usd) } : {}),
+        ...(i.parallel !== undefined ? { parallel: Number(i.parallel) } : {}),
+      };
+      if (!Object.keys(patch).length) return text("Pass mode, daily_usd or parallel.", true);
+      const name = agentName(agent, hubLocale());
+      const was = hub.goalStore.autonomy(agent.id);
+      const target = normalizeAutonomy(patch, was);
+      const save = (via: string): ToolResult => {
+        const row = hub.goals.setAutonomy(agent.id, patch, `agent:${ctx.agentId}`);
+        hub.audit.append(`agent:${ctx.agentId}`, "agent.autonomy", agent.id, { ...target, via });
+        return text(`${name}'s autonomy is ${row.mode} now, $${row.dailyUsd} a day, ${row.parallel} goal(s) at once. Tell the person in a sentence.`);
+      };
+      if (!hub.goals.widens(agent.id, patch)) return save("narrowed");
+      if (ctx.approved) return save("approved on its card");
+      const approval = hub.approvals.create({
+        sessionId: ctx.sessionId,
+        conversationId: ctx.conversationId,
+        taskId: ctx.taskId,
+        agentId: ctx.agentId,
+        tool: HUB_TOOL_PREFIX + "agent_autonomy",
+        input: i,
+        summary: autonomyCard(agent, target),
+        effect: "external",
+        tainted: ctx.tainted,
+      });
+      const outcome = await hub.approvals.wait(approval.id, hub.settings.get().approvalInlineWaitSec * 1000);
+      if (outcome === "approved") {
+        let r: ToolResult;
+        try {
+          r = save("approved on its card");
+        } catch (e: any) {
+          r = text(e?.message ?? String(e), true);
+        }
+        hub.approvals.markExecuted(approval.id, r);
+        return r;
+      }
+      if (outcome === "timeout") {
+        return text(
+          `The card waits for the person's tap (approvalId=${approval.id}): the autonomy changes only after it. Do not call again; end your turn ` +
+            "with a sentence that the card is there. When they tap, the hub changes it and tells you.",
+        );
+      }
+      return text(`The person declined: ${name}'s autonomy stays ${was.mode}.`, true);
+    },
+  );
 
   reg(
     {

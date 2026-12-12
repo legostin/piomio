@@ -27,6 +27,7 @@ import { MOD, useShortcuts } from "./shortcuts";
 import { Icon } from "./icon";
 import { LiveViewWindow } from "./LiveViewWindow";
 import { SettingsPanel } from "./SettingsPanel";
+import { NowPane } from "./NowPane";
 import { ShortcutsSheet } from "./ShortcutsSheet";
 import { AppUpdateButton, MachinesBlock } from "./MachinesBlock";
 import { OwlMark, type OwlMood } from "./OwlMark";
@@ -328,6 +329,7 @@ export function Layout({ children }: { children: ReactNode }) {
           <AttentionDock />
         </main>
         <SettingsPanel />
+        <NowPane />
         <RightPane open={pane && panes.length > 0} onClose={() => setPane(false)} />
         <LiveViewWindow />
         <CommandPalette />

@@ -141,6 +141,20 @@ export function registerRoutes(hub: DemoHub, notInDemo: string): void {
   r.route("PUT", "/api/agents/:id/thinking/:kind", refuse);
   // The agent's page saves at once: the demo's agents stay as they are, and the page says so.
   r.route("PUT", "/api/agents/:id", refuse);
+  // Goals: the demo's agents work only when asked (an empty "Now" pane); changing that is for a real hub.
+  r.route("GET", "/api/agents/:id/goals", ({ params }) => {
+    if (!w().agents.some((a) => a.id === params.id)) refuse();
+    const end = new Date();
+    end.setHours(24, 0, 0, 0);
+    return { agentId: params.id, autonomy: { mode: "off", dailyUsd: 3, parallel: 2 }, today: { usd: 0, resetsAt: end.toISOString() }, goals: [], now: [] };
+  });
+  r.route("PUT", "/api/agents/:id/autonomy", refuse);
+  r.route("POST", "/api/agents/:id/autonomy/today", refuse);
+  r.route("POST", "/api/agents/:id/goals/reflect", refuse);
+  r.route("GET", "/api/goals/:id", refuse);
+  r.route("PATCH", "/api/goals/:id", refuse);
+  r.route("POST", "/api/goals/:id/status", refuse);
+  r.route("POST", "/api/goals/:id/run", refuse);
   r.route("GET", "/api/conversations", () => w().conversations.slice().sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1)));
   r.route("GET", "/api/conversations/:id", ({ params }) => hub.conversation(params.id) ?? w().projects.conversations.find((c) => c.id === params.id) ?? refuse());
   r.route("PATCH", "/api/conversations/:id", refuse);

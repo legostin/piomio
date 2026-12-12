@@ -6,7 +6,7 @@
 // has to say yes, the hub shows the same approval card as for an external action and waits for it. What Claude Code
 // puts to the person rather than asks leave for (AskUserQuestion, a plan to approve: native-questions.ts) goes to
 // them in the chat, and the answer is the call's result.
-import type { ApprovalAsk, ToolResult } from "@piomio/shared";
+import type { AgentDef, ApprovalAsk, Task, ToolResult } from "@piomio/shared";
 import { parseBrainRef, truncate, UNRESTRICTED_PROFILE } from "@piomio/shared";
 import { homedir } from "node:os";
 import type { ToolRegistry } from "./registry.ts";
@@ -59,6 +59,8 @@ export interface NativePermissionDeps {
   askPerson?: (ctx: import("@piomio/shared").ToolCallContext, text: string, options: string[], waitMs: number) => Promise<PersonAnswer | Unanswered>;
   /** What the brain passed to its own tool in the call asked about, as its reply shows it (SessionRunner.toolCallInput). */
   callInput?: (ctx: import("@piomio/shared").ToolCallContext, toolUseId: string) => unknown;
+  /** The agent as a session of its own goal work runs it (goals/engine.ts sessionAgent). */
+  sessionAgent?: (agent: AgentDef, task: Task) => AgentDef;
 }
 
 const answer = (o: unknown): ToolResult => ({ content: [{ type: "text", text: JSON.stringify(o) }] });
@@ -220,7 +222,10 @@ export function registerNativePermission(d: NativePermissionDeps): NativeDecider
       if (!r.conditions.some((c) => c.field === "command" && c.op === "glob")) return ruleMatches(r, tool, ctx.agentId, input);
       return simpleCommand(command) && ruleMatches(r, tool, ctx.agentId, spaced);
     });
-    const agent = d.agents.get(ctx.agentId);
+    const own = d.agents.get(ctx.agentId);
+    // A session of the agent's own goal work runs as that goal allows (goals/engine.ts sessionAgent).
+    const goalTask = own && ctx.taskId && d.sessionAgent ? d.store.getTask(ctx.taskId) : undefined;
+    const agent = own && goalTask?.goalId ? d.sessionAgent!(own, goalTask) : own;
     if (rules.some((r) => r.decision === "deny")) decided = { decision: "deny", reason: "denied by the person's rule" };
     // Nothing limits this agent (UNRESTRICTED_PROFILE): what the person's own rules do not forbid goes ahead, the
     // hub's own refusals too.

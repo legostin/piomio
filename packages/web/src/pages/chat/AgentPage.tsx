@@ -15,6 +15,7 @@ import { ChatView } from "./ChatView";
 import { SetupGate } from "../../components/BrainSetupCard";
 import { ArchivedBar } from "./AgentMenu";
 import { LibraryButton } from "../../components/LibrarySheet";
+import { NowButton } from "../../components/NowPane";
 import { mobileMode } from "../../lib/mobile";
 
 /**
@@ -113,6 +114,7 @@ export function AgentPage({ agentId }: { agentId?: string }) {
       <TopBar>
         <AgentHeader agentId={id} />
         <div className="ml-auto flex shrink-0 items-center gap-0.5">
+          {agent && !archived && <NowButton agentId={id} />}
           <LibraryButton agentId={id} />
           <ChatMenu onSettings={agent ? () => editAgent(agent.id) : undefined} />
         </div>

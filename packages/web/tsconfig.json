@@ -28,6 +28,7 @@
       "@piomio/shared/workflows": ["../shared/src/workflows.ts"],
       "@piomio/shared/workflow-templates": ["../shared/src/workflow-templates.ts"],
       "@piomio/shared/reviews": ["../shared/src/reviews.ts"],
+      "@piomio/shared/goals": ["../shared/src/goals.ts"],
       "@piomio/ui": ["../ui-sdk/src/index.ts"]
     }
   },

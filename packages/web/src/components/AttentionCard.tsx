@@ -10,7 +10,7 @@ import { decisionOptions } from "../lib/attention";
 import { formatDateTime, shortTime } from "../lib/format";
 import { useStore } from "../lib/store";
 import { agents, ensureAgents } from "../state/app";
-import { answerApproval, answerBudget, answerReply, approveGate, chooseOption, confirmAll, replyDraft, setReplyDraft } from "../state/attention";
+import { answerApproval, answerBudget, answerGoal, answerReply, approveGate, chooseOption, confirmAll, replyDraft, setReplyDraft } from "../state/attention";
 import { t } from "../i18n";
 import { AgentAvatar } from "./AgentAvatar";
 import { Button, cx, Spinner } from "./ui";
@@ -119,6 +119,7 @@ function caption(item: AttentionItem): string | undefined {
   if (item.kind === "secret") return t("attention.kind.secret");
   if (item.held) return t("attention.kind.held");
   if (item.budget) return t("attention.kind.budget");
+  if (item.goal) return t("attention.kind.goal");
   return undefined;
 }
 
@@ -224,12 +225,27 @@ export function AttentionCard({
           </div>
         )}
 
+        {item.goal && (
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant="primary" className="h-8" onClick={() => act((i) => answerGoal(i, "approve"))}>
+              {t("goals.start")}
+            </Button>
+            <Button variant="secondary" className="h-8" onClick={() => act((i) => answerGoal(i, "decline"))}>
+              {t("goals.notNow")}
+            </Button>
+            <span className="ml-auto text-xs text-muted">{t(item.goal.kind === "explore" ? "goals.kind.explore" : "goals.kind.act")}</span>
+          </div>
+        )}
+
         {item.budget && (
           <div className="flex flex-wrap gap-2">
             <Button variant="primary" className="h-8" onClick={() => act((i) => answerBudget(i, "extend"))}>
-              {t("flow.budget.extend", { more: "$" + (Number.isInteger(item.budget.step) ? item.budget.step : item.budget.step.toFixed(2)) })}
+              {t(item.kind === "goal" ? "goals.addToday" : "flow.budget.extend", {
+                more: "$" + (Number.isInteger(item.budget.step) ? item.budget.step : item.budget.step.toFixed(2)),
+                usd: "$" + (Number.isInteger(item.budget.step) ? item.budget.step : item.budget.step.toFixed(2)),
+              })}
             </Button>
-            {!item.budget.declined && (
+            {!item.budget.declined && item.kind !== "goal" && (
               <Button variant="secondary" className="h-8" onClick={() => act((i) => answerBudget(i, "stop"))}>
                 {t("flow.budget.stop")}
               </Button>
