@@ -342,6 +342,51 @@ export function registerHubTools(hub: Hub): void {
 
   reg({ name: "settings_get", effect: "read", description: "Read the hub settings: timezone, language, default agent, quiet hours, digest times, limits.", inputSchema: obj({}) }, () => json(hub.settings.get()));
 
+  // ---------- what waits for the person ----------
+
+  reg(
+    {
+      name: "waiting",
+      effect: "read",
+      description:
+        "What waits for the person right now, the oldest first: approval cards, questions, tasks stopped for them, secrets to type, " +
+        "actions auto mode stopped (kind stop) and long waits for a brain or a computer (kind stall); then what they put off with “Later” and until when (not waiting until then). " +
+        "Call it when they ask what is waiting for them or what they put off. You cannot answer these for them; hub_waiting_later puts one off or brings it back when they ask.",
+      inputSchema: obj({}),
+    },
+    () => {
+      const line = (i: { id: string; kind: string; agentId: string; title: string; createdAt: string; path: string }) => `- ${i.id} [${i.kind}] ${hub.agentLabel(i.agentId) ?? i.agentId}: ${i.title} (since ${i.createdAt}, ${i.path})`;
+      const items = hub.attention.list();
+      const later = hub.attention.later();
+      return text(
+        [
+          items.length ? `Waiting for the person (${items.length}):` : "Nothing waits for the person.",
+          ...items.map(line),
+          ...(later.length ? [`Put off with “Later” (${later.length}), not waiting until the time given:`, ...later.map((x) => `${line(x.item)} — until ${x.until}`)] : []),
+        ].join("\n"),
+      );
+    },
+  );
+
+  reg(
+    {
+      name: "waiting_later",
+      effect: "local-write",
+      description:
+        "Put off one thing that waits for the person, when they ask (“remind me of this later”, “not now”): it leaves their list and badges on every device and comes back by itself. " +
+        'until: "hour" (an hour, the default), "morning" (when quiet hours end), or "now" to bring back what was put off (no id: everything). ' +
+        "What it waits for is not stopped: an approval that runs out meanwhile still runs out. Ids come from hub_waiting.",
+      inputSchema: obj({ id: { type: "string", description: "The item's id from hub_waiting" }, until: { type: "string", enum: ["hour", "morning", "now"] } }),
+    },
+    (i) => {
+      const id = typeof i.id === "string" && i.id.trim() ? i.id.trim() : undefined;
+      if (i.until === "now") return text(hub.attention.bringBack(id) ? "Back in the person's list." : "Nothing was put off.");
+      if (!id) return text("id is required: which item to put off (hub_waiting lists them).", true);
+      const until = hub.attention.putOff(id, i.until === "morning" ? "morning" : "hour");
+      return text(`Put off until ${until}: it is out of the person's list and comes back by itself then.`);
+    },
+  );
+
   reg(
     {
       name: "usage_report",

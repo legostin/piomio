@@ -593,12 +593,56 @@ export class Store {
     return this.db.prepare(q).all(agentId, limit).map(taskFrom);
   }
 
+  /**
+   * The task's open question went to whoever started it (task_ask), not to the person. Kept with the task: after a
+   * restart the question is still the starter's, and the list of what waits for the person does not show it twice
+   * (the task's own item and the quick replies of the dialog that passed it on).
+   */
+  taskAsksStarter(id: string): boolean {
+    return !!(this.db.prepare("select asks_starter as a from tasks where id = ?").get(id) as { a: number } | undefined)?.a;
+  }
+
+  setTaskAsksStarter(id: string, on: boolean): void {
+    this.db.prepare("update tasks set asks_starter = ? where id = ?").run(on ? 1 : 0, id);
+  }
+
+  /**
+   * The tasks that may start now, the oldest first: every queued one, and paused ones that have a time to go on at
+   * (the caller compares it). Oldest first with no cut-off by age, so a long line of newer tasks cannot starve one.
+   */
+  startableTasks(limit = 2000): Task[] {
+    return this.db
+      .prepare("select * from tasks where status = 'queued' or (status = 'paused' and resume_at is not null) order by created_at, rowid limit ?")
+      .all(limit)
+      .map(taskFrom);
+  }
+
+  /** The message that carries an approval's card or line in a conversation (the newest, if it was shown twice). */
+  approvalMessage(conversationId: string, approvalId: string): Message | undefined {
+    const r = this.db
+      .prepare("select * from messages where conversation_id = ? and instr(parts, ?) > 0 order by created_at desc, rowid desc limit 1")
+      .get(conversationId, `"approvalId":${JSON.stringify(approvalId)}`);
+    return r ? msgFrom(r) : undefined;
+  }
+
+  /** An agent wrote in the conversation after this message (a later turn): the conversation went on. */
+  agentWroteAfter(after: Pick<Message, "id" | "conversationId" | "createdAt">): boolean {
+    return !!this.db
+      .prepare(
+        "select 1 from messages u where u.conversation_id = ? and u.role = 'assistant' and u.id != ? " +
+          "and (u.created_at > ? or (u.created_at = ? and u.rowid > (select rowid from messages where id = ?))) limit 1",
+      )
+      .get(after.conversationId, after.id, after.createdAt, after.createdAt, after.id);
+  }
+
   updateTask(id: string, patch: Partial<Pick<Task, "status" | "brainRef" | "machineId" | "result" | "error" | "resumeAt" | "title" | "question" | "tainted" | "rounds" | "kind" | "rule" | "thinking" | "progress" | "owesReply" | "branch" | "worktree" | "flow" | "repos">>): Task | undefined {
     const cols: Record<string, string> = { status: "status", brainRef: "brain_ref", machineId: "machine_id", result: "result", error: "error", resumeAt: "resume_at", title: "title", question: "question", rounds: "rounds", kind: "kind", rule: "rule", branch: "branch", worktree: "worktree" };
     for (const [k, col] of Object.entries(cols)) {
       if (k in patch) this.db.prepare(`update tasks set ${col} = ? where id = ?`).run((patch as any)[k] ?? null, id);
     }
     if ("thinking" in patch) this.db.prepare("update tasks set thinking = ? where id = ?").run(patch.thinking && Object.keys(patch.thinking).length ? JSON.stringify(patch.thinking) : null, id);
+    // A question set or cleared here is nobody's in particular: task_ask marks its own after this (taskAsksStarter).
+    if ("question" in patch) this.db.prepare("update tasks set asks_starter = 0 where id = ? and asks_starter != 0").run(id);
     if (patch.tainted !== undefined) this.db.prepare("update tasks set tainted = ? where id = ?").run(patch.tainted ? 1 : 0, id);
     if ("progress" in patch) this.db.prepare("update tasks set progress = ?, progress_at = ? where id = ?").run(patch.progress?.text ?? null, patch.progress?.at ?? null, id);
     if (patch.owesReply !== undefined) this.db.prepare("update tasks set owes_reply = ? where id = ?").run(patch.owesReply ? 1 : 0, id);

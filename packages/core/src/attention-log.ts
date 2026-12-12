@@ -31,6 +31,10 @@ export interface AttentionLogDeps {
   goalEngine?: () => GoalEngine | undefined;
   /** How long quick replies wait before they count as left behind (attention.ts). */
   questionWaitMs: number;
+  /** How long an action auto mode stopped stays the person's to allow (attention.ts). */
+  stopWaitMs: number;
+  /** The person put this quiet row away themselves (Attention.putAwayByPerson). */
+  putAway?: (itemId: string) => boolean;
   now?: () => number;
 }
 
@@ -109,6 +113,20 @@ export class AttentionLog {
       // Neither answered nor put away: a task that waits speaks for it now (attention.ts), nothing ended.
       return n.done_at ? { outcome: "done" } : undefined;
     }
+    if (item.kind === "stop") {
+      // An action auto mode stopped: the person allowed it, put the row away, or its day ran out; else the chat went
+      // on without it (they wrote there, the task took another turn).
+      const a = item.stop ? this.d.approvals.get(item.stop.id) : undefined;
+      if (!a) return undefined;
+      if (a.status !== "blocked") {
+        const via = surface(a.resolvedVia);
+        return { outcome: "allowed", ...(via ? { via } : {}) };
+      }
+      if (this.d.putAway?.(item.id)) return { outcome: "done" };
+      return { outcome: Date.parse(a.createdAt) <= this.now() - this.d.stopWaitMs ? "expired" : "withdrawn" };
+    }
+    // A wait for a brain or a computer is news, not a question: when it is over nothing is recorded.
+    if (item.kind === "stall") return undefined;
     if (item.kind === "goal") {
       if (item.goal) {
         const g = this.d.goals?.()?.get(item.goal.id);

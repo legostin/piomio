@@ -6,7 +6,7 @@ import { NetworkDenied, networkPattern, privatePattern } from "./egress.ts";
 import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { userInfo } from "node:os";
 import { join } from "node:path";
-import type { AgentDef, AgentFolder, CatalogEntryState, Computer, ConnectionAccount, CoreMethod, DeviceNetwork, DevicePairing, Feed, GroupChat, Invite, MachineInfo, RuleCondition, SpendPeriod, SpendReport, TaskStatus, ThinkingView, WorkRuleView } from "@piomio/shared";
+import type { AgentDef, AgentFolder, Approval, AttentionItem, CatalogEntryState, Computer, ConnectionAccount, CoreMethod, DeviceNetwork, DevicePairing, Feed, GroupChat, Invite, MachineInfo, RuleCondition, SpendPeriod, SpendReport, TaskStatus, ThinkingView, WorkRuleView } from "@piomio/shared";
 import { workflowFor, DEFAULT_LOCALE, catalogLookup, formatBrainRef, localizeValue, modelLabel, normalizeLocale, parseBrainRef, toolPrefixOf, UNRESTRICTED_PROFILE } from "@piomio/shared";
 import type { Config } from "./config.ts";
 import { hubDbFile, openDb, type Db } from "./db.ts";
@@ -110,7 +110,9 @@ import { buildConsoleApp } from "./server/console-app.ts";
 import { buildDeviceApp } from "./server/device-app.ts";
 import { RealtimeSockets } from "./server/realtime.ts";
 import { DevicePushes, PushRelay, desktopBadgeLine, desktopClearLine, desktopNotifyLine, messageNote, pushNote, watchAgentMessages } from "./push.ts";
-import { askOf, Attention, attentionNote, openChoices, Presence, QUESTION_WAIT_MS } from "./attention.ts";
+import type { PushNote } from "./push.ts";
+import { askOf, Attention, attentionNote, openChoices, Presence, QUESTION_WAIT_MS, STOP_WAIT_MS } from "./attention.ts";
+import { burstNote, BurstNotes, Bursts, BURST_MS } from "./attention-burst.ts";
 import { AttentionLog } from "./attention-log.ts";
 import type { DesktopAnswer } from "./desktop-login.ts";
 import { pageReader } from "./signals/extract.ts";
@@ -243,6 +245,13 @@ export class Hub {
   secrets: SecretIntake;
   /** What waits for the person, in one list (attention.ts), and which chats they have in front of them. */
   attention: Attention;
+  /** Several cards from one task in a row are told of once (attention-burst.ts): on the devices, and in the channels. */
+  private cardBursts!: Bursts<AttentionItem>;
+  private channelBursts?: Bursts<Approval>;
+  /** The notes that spoke for several cards at once: a phone asks what its push said by the note's id. */
+  burstNotes = new BurstNotes();
+  /** How long after a card the same task's next cards are folded into one note. */
+  burstMs = BURST_MS;
   /** "Earlier": what waited and how it ended (attention-log.ts). */
   earlier: AttentionLog;
   presence = new Presence();
@@ -468,6 +477,8 @@ export class Hub {
       goals: () => this.goalStore,
       goalEngine: () => this.goals,
       questionWaitMs: QUESTION_WAIT_MS,
+      stopWaitMs: STOP_WAIT_MS,
+      putAway: (id) => this.attention.putAwayByPerson(id),
     });
     this.attention = new Attention({
       bus: this.bus,
@@ -479,25 +490,52 @@ export class Hub {
       goals: () => this.goals,
       asleep: (c) => (c.kind === "group" ? this.groupsState.isArchived(c.id) : !this.agents.get(c.agentId) || this.agents.isArchived(c.agentId)),
       ended: (items) => this.earlier.ended(items),
+      db: this.db,
+      hours: () => this.settings.get(),
     });
     // A card or a question that starts waiting reaches the person at once, wherever they are: their phone, and a
     // banner on this computer that takes the answer in place. Not when they have its chat in front of them, and not
     // for what the notifier delivers itself (a task's wait, which it never holds back: NotifyInput.wait; a
     // notification's question), nor for quick replies under a finished message, whose own banner carries the answer.
-    this.attention.onAdded = (item) => {
+    const watched = (item: AttentionItem) => this.presence.watching(item.conversationId) || this.presence.watching(this.runner.dialogOf(item.taskId)?.id);
+    const tell = (note: PushNote, quietly = false) => {
+      const silent = quietly || this.notifier.quiet();
+      void this.pushes.send(note, { silent, badge: this.store.unreadChats() });
+      if (config.desktopNotify) process.stdout.write(desktopNotifyLine(note, silent));
+    };
+    // Several cards from one task in a row: the first is told at once, the rest together when the burst's time is up
+    // (attention-burst.ts). By then some may be answered, and the person may have opened the chat.
+    this.cardBursts = new Bursts<AttentionItem>({
+      windowMs: () => this.burstMs,
+      flush: (held) => {
+        const still = held.filter((i) => this.attention.get(i.id));
+        if (!still.length || watched(still[0])) return;
+        if (still.length === 1) return tell(attentionNote(still[0], this.notifier.agentName));
+        const note = burstNote(still, this.notifier.agentName, t("attention.burst", { n: still.length }));
+        this.burstNotes.add(note, still);
+        tell(note);
+      },
+    });
+    this.attention.onAdded = (item, o) => {
+      // A quiet row reaches nobody by itself: it stands in the list.
+      if (item.quiet) return;
+      // Put off with "Later" and back now: told once, without a sound, whatever its kind.
+      if (o?.back) {
+        if (item.kind !== "decision" && !watched(item)) tell(attentionNote(item, this.notifier.agentName), true);
+        return;
+      }
       // A decision stops nobody (the work goes on with the coder's pick): it is in the list, and the person hears
       // once the task holds for it.
       if (item.kind === "task" || item.kind === "notice" || item.kind === "decision" || item.kind === "goal") return;
       // A held question is asked in a message still being written; the buttons under a finished one came with it.
       if (item.kind === "question" && item.messageId && this.store.getMessage(item.messageId)?.status !== "streaming") return;
-      if (this.presence.watching(item.conversationId) || this.presence.watching(this.runner.dialogOf(item.taskId)?.id)) return;
-      const note = attentionNote(item, this.notifier.agentName);
-      const s = this.settings.get();
-      const silent = inQuietHours(s.quietHours, localHHMM(s.timezone));
-      void this.pushes.send(note, { silent, badge: this.store.unreadChats() });
-      if (config.desktopNotify) process.stdout.write(desktopNotifyLine(note, silent));
+      if (watched(item)) return;
+      if (item.kind === "approval" && !this.cardBursts.take(item.taskId ?? item.conversationId, item)) return;
+      tell(attentionNote(item, this.notifier.agentName));
     };
     this.attention.onRemoved = (items) => {
+      // A note that spoke for several cards goes when the last of them does.
+      const bursts = this.burstNotes.left(items.map((i) => i.id));
       if (!config.desktopNotify) return;
       // What the notifier showed for a wait that is over goes with it: a task's stop (its banner carries the
       // notification's id, not the item's) and a notification's own question.
@@ -505,7 +543,7 @@ export class Hub {
       const notices = items.filter((i) => i.kind === "notice").map((i) => i.id.slice("notice:".length));
       // A question with quick replies was shown by its message's banner, under the message's id.
       const asked = items.filter((i) => i.kind === "question" && i.messageId).map((i) => i.messageId!);
-      process.stdout.write(desktopClearLine([...items.map((i) => i.id), ...spoke, ...notices, ...asked]));
+      process.stdout.write(desktopClearLine([...items.map((i) => i.id), ...spoke, ...notices, ...asked, ...bursts]));
     };
     if (config.desktopNotify) this.bus.on("attention.changed", (e) => process.stdout.write(desktopBadgeLine(e.count)));
     this.agentDrafts = new AgentDrafts({ db: this.db, bus: this.bus });
@@ -670,6 +708,7 @@ export class Hub {
       timezone: () => this.settings.get().timezone,
       createTask: (task) => this.runner.createTask(task),
       cancelTask: (id) => void this.runner.cancelTask(id),
+      settled: (goalId) => void this.notifier.settleNews({ goalId }),
       activity: () => this.activity.view(),
       agentName: (id) => {
         const a = this.agents.get(id);
@@ -757,6 +796,10 @@ export class Hub {
       skillScript: (name) => noModelProblem(this.skills, name),
       skillMachines: (name) => this.skills.machines!.get(name).map((id) => this.taskMachine(id)),
       project: (key, o) => this.triggerProject(key, o),
+      news: {
+        tell: (n) => void this.notifier.news(n),
+        settle: (triggerId) => void this.notifier.settleNews({ triggerId, engineOnly: true }),
+      },
       // Page loads go through the egress proxy, checked and audited like the plugin process's were: a token per start,
       // revoked with its connections when the engine stops (as the plugin's went with its process).
       fetch: () => {
@@ -1788,15 +1831,21 @@ export class Hub {
     }
   }
 
-  /** Approval cards also go to channels (Telegram) with signed buttons. */
+  /**
+   * Approval cards also go to channels (Telegram) with signed buttons. Several from one task in a row: the first at
+   * once, the rest when the burst's time is up (attention-burst.ts): one more as its own card, several as one message
+   * that leads to the cards (each is answered there, or in the app).
+   */
   private wireChannelsForApprovals(): void {
-    this.bus.on("approval.created", (a) => {
+    const name = (agentId: string) => {
+      const agent = this.agents.get(agentId);
+      return agent ? agentName(agent, hubLocale()) : agentId;
+    };
+    const send = (a: Approval) => {
       const s = this.settings.get();
-      const agent = this.agents.get(a.agentId);
-      const name = agent ? agentName(agent, hubLocale()) : a.agentId;
       const text = s.channelApprovalDetails
-        ? `${t("approval.channelAsk", { agent: name, summary: a.summary })}${a.tainted ? `\n\n${t("approval.taintedNote")}` : ""}`
-        : `${t("approval.channelAskTool", { agent: name, tool: a.tool })}${a.tainted ? `\n${t("approval.taintedNote")}` : ""}`;
+        ? `${t("approval.channelAsk", { agent: name(a.agentId), summary: a.summary })}${a.tainted ? `\n\n${t("approval.taintedNote")}` : ""}`
+        : `${t("approval.channelAskTool", { agent: name(a.agentId), tool: a.tool })}${a.tainted ? `\n${t("approval.taintedNote")}` : ""}`;
       void this.channels.broadcast({
         kind: "approval",
         text,
@@ -1805,6 +1854,21 @@ export class Hub {
         link: `${this.config.consoleUrl}/#/approvals/${a.id}`,
         approval: { id: a.id, summary: a.summary, approveToken: this.approvals.token(a.id, "approve"), denyToken: this.approvals.token(a.id, "deny") },
       });
+    };
+    this.channelBursts = new Bursts<Approval>({
+      windowMs: () => this.burstMs,
+      flush: (held) => {
+        const still = held.filter((a) => this.approvals.get(a.id)?.status === "pending");
+        if (still.length === 1) return send(still[0]);
+        if (!still.length) return;
+        const title = t("approval.channelBurst", { agent: name(still[0].agentId), n: still.length });
+        // What each one asks is said only where the person chose to see approval details in channels.
+        const lines = this.settings.get().channelApprovalDetails ? still.map((a) => `• ${a.summary}`) : [];
+        void this.channels.broadcast({ kind: "notification", text: [title, ...lines].join("\n"), silent: this.notifier.quiet(), link: `${this.config.consoleUrl}/#/approvals` });
+      },
+    });
+    this.bus.on("approval.created", (a) => {
+      if (this.channelBursts!.take(a.taskId ?? a.conversationId, a)) send(a);
     });
   }
 
@@ -1908,6 +1972,8 @@ export class Hub {
     this.triggers.stop();
     this.setup.stop();
     this.attention.stop();
+    this.cardBursts.stop();
+    this.channelBursts?.stop();
     await this.runner.stop();
     // Series' points not yet written out: the leader gets them, unless it led while this replica slept: these rows
     // would then win over its newer ones (newest write wins), so they are dropped.
@@ -2016,6 +2082,8 @@ export class Hub {
     this.triggers.stop();
     this.setup.stop();
     this.attention.stop();
+    this.cardBursts.stop();
+    this.channelBursts?.stop();
     await this.runner.stop();
     this.attention.stop();
     this.streams.stop();

@@ -1243,6 +1243,13 @@ export interface InboxEntry {
   /** From a check (a trigger): the person can rate it. */
   feedbackable: boolean;
   feedback?: Notification["feedback"];
+  /**
+   * News that came only here, with no banner, push, sound or chat message: a background run that failed (a trigger's
+   * run, an agent's own work on a goal). It leaves by itself once that run goes through again.
+   */
+  quiet?: true;
+  /** The trigger it is about, when it is about one: the row opens it. */
+  triggerId?: string;
 }
 
 export interface InboxView {
@@ -1282,8 +1289,20 @@ export interface BehindEntry {
  * a turn is held on, or the buttons nobody tapped under a chat's last message), an answer a task waits for ("task": task_ask to the person, a plugin's
  * "need your hands", a workflow's gate), a secret to type into its card, a question a notification asked ("notice"),
  * or a choice a project task's coder left to the person and went on with its own pick ("decision").
+ *
+ * Two kinds are quiet rows (`quiet`): "stop", an action auto mode stopped after which the agent did nothing else in
+ * that turn (the person may allow it once), and "stall", a turn or a task that has waited long for a brain or a
+ * computer that is not connected (nothing to answer: it leaves once the brain is back).
  */
-export type AttentionKind = "approval" | "question" | "task" | "secret" | "notice" | "decision" | "goal";
+export type AttentionKind = "approval" | "question" | "task" | "secret" | "notice" | "decision" | "goal" | "stop" | "stall";
+
+/** Whether an item is one the person answers: it counts in "N waiting" (the badges). A "stall" is only shown. */
+export function attentionCounts(item: { kind: AttentionKind }): boolean {
+  return item.kind !== "stall";
+}
+
+/** For how long "Later" puts an item off: an hour, or until quiet hours end the next morning. */
+export type AttentionLater = "hour" | "morning";
 
 /**
  * One thing that waits for the person, wherever it was asked: the hub lists them all (GET /api/attention), every
@@ -1333,11 +1352,23 @@ export interface AttentionItem {
   budget?: { spent: number; cap: number; step: number; declined?: boolean };
   /** What already ran ahead of a gate, a line each: the evidence to decide on. */
   evidence?: Array<{ label: string; status: "pending" | "running" | "passed" | "failed" | "skipped" | "waiting"; summary?: string }>;
+  /**
+   * A quiet row ("stop", "stall"): it came with no banner, no push and no sound, and never comes up by itself. Put
+   * away with POST /api/attention/:id/done.
+   */
+  quiet?: true;
+  /** A "stop": what auto mode stopped and why. "Allow" is POST /api/approvals/:id {decision: "approve"}: the agent may run that call once. */
+  stop?: { id: string; rule: string; reason: string };
 }
 
 export interface AttentionView {
   /** The oldest first: what has waited longest is on top. */
   items: AttentionItem[];
+  /**
+   * What the person put off with "Later" (POST /api/attention/:id/later {until: "hour" | "morning"}): out of `items`
+   * and the counts on every device until `until`, then back by itself. DELETE /api/attention/later brings all back now.
+   */
+  later?: Array<{ item: AttentionItem; until: ISODate }>;
 }
 
 /**

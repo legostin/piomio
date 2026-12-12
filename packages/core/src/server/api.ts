@@ -1324,7 +1324,22 @@ export async function registerApi(api: FastifyInstance, hub: Hub, opts: ApiOptio
   });
   api.get("/api/approvals/pending-count", async () => ({ count: hub.approvals.pendingCount() }));
   // Everything that waits for the person, the oldest first: every client shows it and answers in place.
-  api.get("/api/attention", async () => ({ items: hub.attention.list() }));
+  api.get("/api/attention", async () => ({ items: hub.attention.list(), later: hub.attention.later() }));
+  // "Later": the item is out of the list and its counts on every device for an hour ("morning": until quiet hours
+  // end), then back by itself. What it waits for goes on: a card that runs out meanwhile still runs out.
+  api.post("/api/attention/:id/later", async (req) => {
+    const until = (req.body as { until?: unknown } | undefined)?.until;
+    if (until !== undefined && until !== "hour" && until !== "morning") throw new HttpError(400, "attention.badUntil");
+    return { ok: true, until: hub.attention.putOff((req.params as { id: string }).id, until) };
+  });
+  // What was put off comes back now: one item, or everything.
+  api.delete("/api/attention/:id/later", async (req) => ({ ok: true, back: hub.attention.bringBack((req.params as { id: string }).id) }));
+  api.delete("/api/attention/later", async () => ({ ok: true, back: hub.attention.bringBack() }));
+  // "Done" on a quiet row (an action auto mode stopped, a long wait for a brain): put away with no answer.
+  api.post("/api/attention/:id/done", async (req) => {
+    hub.attention.putAway((req.params as { id: string }).id);
+    return { ok: true };
+  });
   // "Earlier" under "Waiting for you": what waited and how it ended, the most recent first. Read-only.
   api.get("/api/attention/earlier", async () => ({ entries: hub.earlier.list() }));
 

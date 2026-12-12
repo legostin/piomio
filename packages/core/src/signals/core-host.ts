@@ -83,6 +83,8 @@ export interface CoreTriggersDeps {
   skillMachines?: (name: string) => string[];
   /** A project a trigger's runs start tasks on (TriggerHost.project); unset: triggers take no project. */
   project?: TriggerHost["project"];
+  /** Quiet news of a failing trigger (TriggerHost.news); unset: nothing is written. */
+  news?: TriggerHost["news"];
   /** The engine's boot ended (its catch-ups ran) and it still runs: once for each start that got that far. */
   onBooted?: () => void;
 }
@@ -407,6 +409,8 @@ export class CoreTriggers {
       ...(d.skillScript ? { skillScript: d.skillScript } : {}),
       ...(d.skillMachines ? { skillMachines: d.skillMachines } : {}),
       ...(d.project ? { project: d.project } : {}),
+      // A released session's engine tells nothing more.
+      ...(d.news ? { news: { tell: (n) => void (s.closed || d.news!.tell(n)), settle: (id) => void (s.closed || d.news!.settle(id)) } } : {}),
       pipeline,
       // Listed in the hub language (trigger_sources is for the model); a sync once the session closed does nothing.
       ...(d.sources

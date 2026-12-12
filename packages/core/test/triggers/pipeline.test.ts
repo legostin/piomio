@@ -111,6 +111,8 @@ function setup(
     },
     store,
     pipeline: services,
+    // Quiet news of a failed run, and its end (TriggerHost.news).
+    news: { tell: (n: unknown) => void calls.push({ method: "news.tell", params: n }), settle: (triggerId: string) => void calls.push({ method: "news.settle", params: triggerId }) },
     core: {
       call: async (method: string, params: any) => {
         calls.push({ method, params });
@@ -142,6 +144,7 @@ function setup(
     start,
     created: () => calls.filter((c) => c.method === "tasks.create"),
     notified: () => calls.filter((c) => c.method === "notify"),
+    news: () => calls.filter((c) => c.method.startsWith("news.")).map((c) => [c.method.slice(5), c.params]),
   };
 }
 
@@ -780,6 +783,33 @@ describe("the trigger pipeline", () => {
     for (let n = 1; n <= 5; n++) await e2.pipeline.deliver(e2.get("t_sig")!, [sig(n)], "manual");
     expect(g.notified()).toHaveLength(1);
     expect(g.notified()[0].params.body).toMatch(/^notify\.failingBody \{"error":".*bad item 5/);
+    e2.stop();
+  });
+
+  it("leaves quiet news of a failed run before that, and takes it back once a run goes through", async () => {
+    // A run that read nothing from outside: the row has its error. (The hub keeps one row while the trigger fails.)
+    const f = setup({ triggers: [base({ id: "t_sig", kind: "signal", on: [{ type: "demo.item" }], script: script(`export default (s) => { if (s.data.n < 6) throw new Error("bad item " + s.data.n); return { drop: "fine" } }`) })] });
+    const e = await f.start();
+    await e.pipeline.deliver(e.get("t_sig")!, [sig(1)], "signal");
+    expect(f.notified()).toEqual([]);
+    expect(f.news()).toHaveLength(1);
+    expect(f.news()[0]).toEqual(["tell", { triggerId: "t_sig", agentId: "assistant", title: 'notify.runFailed {"name":"Daily"}', body: expect.stringMatching(/^notify\.runFailedBody \{"error":".*bad item 1/) }]);
+    // The fifth failure in a row is said aloud instead, as before.
+    for (let n = 2; n <= 5; n++) await e.pipeline.deliver(e.get("t_sig")!, [sig(n)], "signal");
+    expect(f.news().filter(([what]) => what === "tell")).toHaveLength(4);
+    expect(f.notified()).toHaveLength(1);
+    await e.pipeline.deliver(e.get("t_sig")!, [sig(6)], "signal");
+    expect(f.news().at(-1)).toEqual(["settle", "t_sig"]);
+    // Nothing to take back after a good run.
+    await e.pipeline.deliver(e.get("t_sig")!, [sig(6)], "signal");
+    expect(f.news().filter(([what]) => what === "settle")).toHaveLength(1);
+    e.stop();
+
+    // A webhook's run read outside content: its error stays out of the row.
+    const g = setup({ triggers: [hook({ script: script(`export default () => { throw new Error("boom") }`) })] });
+    const e2 = await g.start();
+    await send(e2, { n: 1 });
+    expect(g.news()).toEqual([["tell", { triggerId: "t_hook", agentId: "assistant", title: 'notify.runFailed {"name":"Hook"}', body: "notify.failingBodyOutside" }]]);
     e2.stop();
   });
 

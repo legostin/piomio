@@ -55,6 +55,8 @@ const INBOX_FROM = "from notifications n left join messages m on m.id = n.messag
 /** Not opened in the Inbox, and its message (if any) after its conversation's read marker (the unread count and the rows' dots). */
 const UNREAD = "n.read_at is null and (m.id is null or c.read_at is null or m.created_at > c.read_at)";
 const INBOX_KINDS = "('report', 'alert', 'question', 'digest')";
+/** Quiet news (Notifier.news): an alert that reached the Inbox only. An alert moved to "silent" by a hook or a mute is an item, never this. */
+const QUIET_NEWS = "kind = 'alert' and level = 'silent' and delivered_at is not null";
 /** The person wrote in the question's chat after it: that is their answer. */
 const ANSWERED = "exists (select 1 from messages u where u.conversation_id = m.conversation_id and u.role = 'user' and u.created_at > m.created_at)";
 /**
@@ -197,6 +199,77 @@ export class Notifier {
     return !!this.db.prepare("select 1 from notifications where trigger_id = ? and feedback = 'off' limit 1").get(triggerId);
   }
 
+  /**
+   * Why an alert from this agent (or trigger) would not go out now: the hour's alerts are used up, or quiet hours.
+   * The budget is for alerts: reports (ordered by the person), approval pushes (their card is in the chat) and quiet
+   * news (news(), which pushes nothing) do not spend it.
+   */
+  held(from: Pick<NotifyInput, "agentId" | "triggerId">): "rateLimited" | "quietHours" | undefined {
+    const s = this.settings.get();
+    const key = from.triggerId ?? from.agentId ?? "none";
+    const col = from.triggerId ? "trigger_id" : "agent_id";
+    const recent = (
+      this.db
+        .prepare(`select count(*) as n from notifications where ${col} = ? and kind = 'alert' and level != 'silent' and delivered_at is not null and created_at > ?`)
+        .get(key, new Date(Date.now() - 3600_000).toISOString()) as { n: number }
+    ).n;
+    // Feedback "less" halves the budget for this trigger.
+    const less = from.triggerId
+      ? (this.db.prepare("select count(*) as n from notifications where trigger_id = ? and feedback = 'less'").get(from.triggerId) as { n: number }).n
+      : 0;
+    const limit = Math.max(1, Math.floor(s.notifyRatePerHour / 2 ** Math.min(less, 3)));
+    return recent >= limit ? "rateLimited" : inQuietHours(s.quietHours, localHHMM(s.timezone)) ? "quietHours" : undefined;
+  }
+
+  /**
+   * Quiet news: a background run failed (a trigger's run, an agent's own work on a goal). It lands in the Inbox as an
+   * unread row and nowhere else: no banner, no push, no channel, no sound, no message in a chat. One row per source
+   * while it keeps failing (the same trigger, or the same title): a repeat is not written again. It leaves once the
+   * run goes through (settleNews).
+   */
+  news(input: { title: string; body: string; agentId?: string; taskId?: string; triggerId?: string }): Notification | undefined {
+    const title = input.title.trim();
+    if (!title) return undefined;
+    const same = input.triggerId
+      ? this.db.prepare(`select 1 from notifications where ${QUIET_NEWS} and trigger_id = ? limit 1`).get(input.triggerId)
+      : this.db.prepare(`select 1 from notifications where ${QUIET_NEWS} and trigger_id is null and title = ? and created_at > ? limit 1`).get(title, new Date(Date.now() - 24 * 3600_000).toISOString());
+    if (same) return undefined;
+    const at = nowIso();
+    const n: Notification = {
+      id: newId("n_"),
+      level: "silent",
+      kind: "alert",
+      title,
+      body: input.body,
+      agentId: input.agentId,
+      taskId: input.taskId,
+      triggerId: input.triggerId,
+      createdAt: at,
+      deliveredAt: at,
+    };
+    this.db
+      .prepare("insert into notifications(id, level, kind, title, body, agent_id, task_id, trigger_id, created_at, delivered_at) values (?,?,?,?,?,?,?,?,?,?)")
+      .run(n.id, n.level, n.kind, n.title, n.body, n.agentId ?? null, n.taskId ?? null, n.triggerId ?? null, at, at);
+    this.bus.emit("notification.created", n);
+    this.inboxChanged();
+    return n;
+  }
+
+  /**
+   * What quiet news was about works again: its rows leave the Inbox. `triggerId`: that trigger's (`engineOnly`: only
+   * the ones about the trigger itself, not about a task it started, which its next finished task settles);
+   * `goalId`: the ones about that goal's sessions. True when any row left.
+   */
+  settleNews(of: { triggerId: string; engineOnly?: boolean } | { goalId: string }): boolean {
+    const gone =
+      "triggerId" in of
+        ? this.db.prepare(`delete from notifications where ${QUIET_NEWS} and trigger_id = ?${of.engineOnly ? " and task_id is null" : ""}`).run(of.triggerId)
+        : this.db.prepare(`delete from notifications where ${QUIET_NEWS} and task_id in (select id from tasks where goal_id = ?)`).run(of.goalId);
+    if (!Number(gone.changes)) return false;
+    this.inboxChanged();
+    return true;
+  }
+
   feedbackToken(id: string, value: string): string {
     return this.sign(`f:${id}:${value}`);
   }
@@ -237,20 +310,7 @@ export class Notifier {
     }
 
     if (level === "notify") {
-      const key = input.triggerId ?? input.agentId ?? "none";
-      const col = input.triggerId ? "trigger_id" : "agent_id";
-      // The budget is for alerts: reports (ordered by the person) and approval pushes (their card is in the chat) do not spend it.
-      const recent = (
-        this.db
-          .prepare(`select count(*) as n from notifications where ${col} = ? and kind = 'alert' and delivered_at is not null and created_at > ?`)
-          .get(key, new Date(Date.now() - 3600_000).toISOString()) as { n: number }
-      ).n;
-      // Feedback "less" halves the budget for this trigger.
-      const less = input.triggerId
-        ? (this.db.prepare("select count(*) as n from notifications where trigger_id = ? and feedback = 'less'").get(input.triggerId) as { n: number }).n
-        : 0;
-      const limit = Math.max(1, Math.floor(s.notifyRatePerHour / 2 ** Math.min(less, 3)));
-      const held = recent >= limit ? "rateLimited" : inQuietHours(s.quietHours, localHHMM(s.timezone)) ? "quietHours" : undefined;
+      const held = this.held(input);
       if (held && input.wait) hushed = true;
       else if (held) {
         // An approval push held back is not news for the digest: the approval waits in the chat, the push just stays quiet.
@@ -418,6 +478,8 @@ export class Notifier {
   private entry(r: any): InboxEntry {
     const n = fromRow(r);
     const part = json<MessagePart[]>(r.msg_parts, []).find((p): p is Extract<MessagePart, { type: "notification" }> => p.type === "notification");
+    // Quiet news (news()): it reached the Inbox and nothing else.
+    const quiet = n.kind === "alert" && n.level === "silent" ? (true as const) : undefined;
     return {
       id: n.id,
       kind: n.kind,
@@ -432,8 +494,10 @@ export class Notifier {
       ...(n.taskId ? { taskId: n.taskId } : {}),
       ...(r.msg_conv ? { conversationId: r.msg_conv } : {}),
       ...(n.messageId ? { messageId: n.messageId } : {}),
-      feedbackable: !!n.triggerId && n.kind !== "report",
+      feedbackable: !!n.triggerId && n.kind !== "report" && !quiet,
       ...(n.feedback ? { feedback: n.feedback } : {}),
+      ...(quiet ? { quiet } : {}),
+      ...(quiet && n.triggerId ? { triggerId: n.triggerId } : {}),
     };
   }
 

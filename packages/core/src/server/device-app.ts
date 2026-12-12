@@ -204,6 +204,9 @@ export async function buildDeviceApp(hub: Hub, tls: DeviceTls, opts: { remote?: 
       // Something that waits for the person (an approval card, a held question): attention.ts.
       const waiting = hub.attention.get(id) ?? hub.attention.list().find((i) => i.id === id);
       if (waiting) return attentionNote(waiting, name);
+      // A note that spoke for several cards one task asked in a row (attention-burst.ts).
+      const burst = hub.burstNotes.get(id);
+      if (burst) return burst;
       const n = hub.notifier.get(id);
       if (!n?.deliveredAt) throw new HttpError(404, "push.notFound");
       return pushNote(n, hub.settings.get().defaultAgent, name);
