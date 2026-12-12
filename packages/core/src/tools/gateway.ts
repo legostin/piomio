@@ -16,7 +16,7 @@ import { BACKGROUND_ALWAYS_ALLOWED, decide, skillRunAllows } from "../policy/eng
 import { checkAsked, type AskedCheck, type PersonWords } from "../policy/asked.ts";
 import type { AutoMode } from "../policy/auto.ts";
 import { urlsIn, type EgressGiven, type EgressGuard } from "../policy/egress.ts";
-import { picturesIn, type Pictures } from "../policy/pictures.ts";
+import { cardLinksIn, picturesIn, type Pictures } from "../policy/pictures.ts";
 import { NATIVE_PERMISSION_TOOL } from "./native-permission.ts";
 import { HUB_TOOL_PREFIX, HUB_TOOLS_FOR_EVERY_AGENT, OWN_CARD_TOOLS } from "./hub-tools.ts";
 import { CODE_TOOLS, codeModeOf, listedInCodeFirst } from "../code-mode.ts";
@@ -272,7 +272,8 @@ export class ToolGateway {
     const egress = s.tainted && urls.length ? this.d.egress?.check(s.id, urls, () => this.egressGiven(s)) : undefined;
     if (!s.tainted && urls.length) this.d.egress?.opened(s.id, urls);
     // Pictures the call would put in front of the person, decided before its own input counts as the agent's writing.
-    this.d.pictures?.decide(s, picturesIn(input), () => this.egressGiven(s));
+    // Links on cards too: the hub reads a card's page for its picture (show_cards).
+    this.d.pictures?.decide(s, [...picturesIn(input), ...cardLinksIn(input)], () => this.egressGiven(s));
     // The CLI's question carries its own tool's input: native_permission records it once it is answered.
     if (name !== NATIVE_PERMISSION_TOOL) this.d.egress?.wrote(s.id, input);
     const policy = decide(
