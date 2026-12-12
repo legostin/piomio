@@ -59,7 +59,7 @@ In an agent's chat, the target button in its header opens the **Now** pane on th
 - **Goals**: your open goals, each with where it stands, its progress and its next look;
 - the closed goals, folded.
 
-Tap a goal to open it: what done looks like, why, where it stands, the next step, what it waits for, its sessions and spend, and its log. **Work on it now** starts a session right away; **Pause**, **Resume**, **Done** and **Drop** do what they say.
+Tap a goal to open it: what done looks like, why, where it stands, the next step, what it waits for, its sessions and spend, and its log. **Work on it now** starts a session right away; **Pause**, **Resume**, **Done** and **Drop** do what they say. A goal that waits for a task the agent started looks again as soon as that task ends, without waiting for its next look.
 
 The chat updates by itself too. When a session finds something worth telling, the agent writes it in its dialog with the goal's card under it. A session that ends without a report is tried again in an hour; after three such sessions in a row the goal is paused and its log says why.
 
