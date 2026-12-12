@@ -1,9 +1,10 @@
 // The chats of the sidebar's open tab as routes, in the order shown: what ⌘1–9 and ⌘↑/↓ walk through. Pinned chats
 // come first in the order they were pinned (after the default agent, on the agents' tab), so their numbers stay the
-// same whoever writes; the rest follow by their latest message (lib/team.ts teamOrder, groupOrder).
+// same whoever writes; the rest follow by their latest message (lib/team.ts teamOrder, groupOrder). Channels: the
+// pinned first, then as they were made (lib/feeds.ts feedOrder).
 
 import type { AgentDef, Feed, GroupChat, TeamMember } from "@piomio/shared";
-import { feedPath } from "./feeds";
+import { feedOrder, feedPath } from "./feeds";
 import { agentPath, groupOrder, groupPath, teamOrder } from "./team";
 
 export interface SidebarLists {
@@ -17,7 +18,7 @@ export interface SidebarLists {
 
 export function sidebarPaths(l: SidebarLists): string[] {
   if (l.tab === "groups") return groupOrder((l.groups ?? []).filter((g) => !g.archived)).map((g) => groupPath(g.conversationId));
-  if (l.tab === "channels") return (l.feeds ?? []).map((f) => feedPath(f.id));
+  if (l.tab === "channels") return feedOrder((l.feeds ?? []).filter((f) => !f.archived)).map((f) => feedPath(f.id));
   const byAgent = new Map((l.members ?? []).map((m) => [m.agentId, m]));
   return teamOrder(
     (l.agents ?? []).map((agent) => ({ agent, member: byAgent.get(agent.id) })),

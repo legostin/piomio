@@ -3,14 +3,14 @@
 
 import { useState, type ReactNode } from "react";
 import { useLocation } from "wouter";
-import { Archive, ArchiveRestore, CheckCheck, SlidersHorizontal, Trash2 } from "lucide-react";
+import { Archive, ArchiveRestore, CheckCheck, Pin, PinOff, SlidersHorizontal, Trash2 } from "lucide-react";
 import type { Feed } from "@piomio/shared";
 import { useStore } from "../../lib/store";
 import { errorText } from "../../lib/api";
 import { channelMenuActions, feedForPath, type ChannelMenuAction } from "../../lib/feeds";
 import { chatForPath } from "../../lib/team";
 import type { MenuAnchor } from "../../lib/menu";
-import { archiveFeed, deleteFeed, feeds, markFeedRead } from "../../state/feeds";
+import { archiveFeed, deleteFeed, feeds, markFeedRead, pinFeed } from "../../state/feeds";
 import { askInChat } from "../../state/ask";
 import { toast } from "../../state/toast";
 import { ContextMenu, type MenuItem } from "../../components/ContextMenu";
@@ -19,6 +19,8 @@ import { t, type MessageKey } from "../../i18n";
 import { RestoreBar, run } from "../chat/AgentMenu";
 
 const ICONS: Record<ChannelMenuAction, ReactNode> = {
+  pin: <Pin className="size-4" />,
+  unpin: <PinOff className="size-4" />,
   read: <CheckCheck className="size-4" />,
   settings: <SlidersHorizontal className="size-4" />,
   archive: <Archive className="size-4" />,
@@ -27,6 +29,8 @@ const ICONS: Record<ChannelMenuAction, ReactNode> = {
 };
 
 const LABELS: Record<ChannelMenuAction, MessageKey> = {
+  pin: "agentMenu.pin",
+  unpin: "agentMenu.unpin",
   read: "agentMenu.markRead",
   settings: "channel.settings",
   archive: "agentMenu.archive",
@@ -62,6 +66,9 @@ export function useChannelMenu(): ChannelMenuApi {
 
   const act = (action: ChannelMenuAction, f: Feed) => {
     switch (action) {
+      case "pin":
+      case "unpin":
+        return void run(pinFeed(f.id, action === "pin"));
       case "read":
         return void markFeedRead(f.id);
       case "settings":
@@ -76,7 +83,7 @@ export function useChannelMenu(): ChannelMenuApi {
   };
 
   const items: MenuItem[] = feed
-    ? channelMenuActions({ archived: feed.archived, unread: feed.unread }).map((action) => ({
+    ? channelMenuActions({ archived: feed.archived, pinned: feed.pinned !== undefined, unread: feed.unread }).map((action) => ({
         id: action,
         label: t(LABELS[action]),
         icon: ICONS[action],

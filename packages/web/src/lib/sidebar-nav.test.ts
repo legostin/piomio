@@ -50,6 +50,17 @@ describe("the chats the shortcuts walk through", () => {
     expect(shortcutTarget("1", sidebarPaths({ ...busy, tab: "groups" }), "/", true)).toBe("/chat/g1");
   });
 
+  it("the channels' tab: the pinned first in the order pinned, then as they were made; none from the archive", () => {
+    const feed = (id: string, createdAt: string, extra: Partial<Feed> = {}) => ({ id, title: id, createdAt, ...extra }) as Feed;
+    const channels: SidebarLists = {
+      ...lists,
+      tab: "channels",
+      feeds: [feed("ai", "2026-11-01"), feed("chess", "2026-11-02", { pinned: 1 }), feed("old", "2026-10-01", { archived: true, pinned: 0 }), feed("space", "2026-11-03", { pinned: 0 }), feed("wine", "2026-11-04")],
+    };
+    expect(sidebarPaths(channels)).toEqual(["/channels/space", "/channels/chess", "/channels/ai", "/channels/wine"]);
+    expect(shortcutTarget("1", sidebarPaths(channels), "/", true)).toBe("/channels/space");
+  });
+
   it("the chat above and below the open one, stopping at the ends", () => {
     const paths = ["/", "/agent/research", "/agent/dev"];
     expect(neighbour(paths, "/", 1)).toBe("/agent/research");

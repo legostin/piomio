@@ -1,7 +1,7 @@
 ---
 title: "Channels: the news feeds agents edit"
 nav: Channels
-description: A channel is news on a topic you choose, gathered by an agent on a schedule. Setting one up in the chat, how often it posts, what a post holds, reading, changing and stopping it, its archive and deleting it.
+description: A channel is news on a topic you choose, gathered by an agent on a schedule. Setting one up in the chat, how often it posts, what a post holds, reading, changing and stopping it, pinning it, its archive and deleting it.
 ---
 
 This page is about news channels: feeds an agent of your team gathers for you. The places where you talk to agents (the desktop app, a browser, Telegram, the iPhone) are covered in [The chat](chat.md), [Telegram](telegram.md) and [The iPhone app](phone.md).
@@ -72,13 +72,13 @@ Each post is a title that links to the item, a few lines of text with the gist, 
 
 ## Reading channels
 
-In the web UI and the desktop app, the **Channels** tab lists your channels. Each row shows the channel's tile, its name, the latest post's title, the time and how many posts you haven't read. A tile glows while the editor is gathering and turns grey when the channel is paused. A dot on the tab means unread posts. Every channel has a menu: right-click its row, long-press it on a touch screen, or **⋯** (see [Archive and delete](#archive-and-delete)).
+In the web UI and the desktop app, the **Channels** tab lists your channels. Each row shows the channel's tile, its name, the latest post's title, the time and how many posts you haven't read. A tile glows while the editor is gathering and turns grey when the channel is paused. A dot on the tab means unread posts. Pinned channels come first, in the order you pinned them, then the rest in the order you made them. Every channel has a menu: right-click its row, long-press it on a touch screen, or **⋯** (see [Pin, archive and delete](#pin-archive-and-delete)).
 
 Open a channel to read it; that marks it read. Under the name you see the editor and when it gathers. While a gathering runs, a line says **The editor is gathering news…**. An empty channel says **Nothing yet. New posts appear here when the editor finds something worth it.**
 
 Ask any agent "what's new in my AI channel?" and it can show posts as news cards right in the chat, with a **Channel** link to the full feed.
 
-On the iPhone, channels are on the **Team** tab under **Channels**, with the same posts, pull to refresh, and a **More** menu with **Gather now** and **Channel settings** (see [The iPhone app](phone.md)).
+On the iPhone, channels are on the **Team** tab under **Channels**, with the same posts, pull to refresh, and a **More** menu with **Gather now** and **Channel settings** (see [The iPhone app](phone.md)). Swipe a channel's row to the right, or long-press it, to pin or unpin it.
 
 New posts don't send notifications. The digest lists the last day's headlines of up to six channels, five each, but headlines alone don't make a digest go out (see [Tasks, schedules and the Inbox](tasks.md)).
 
@@ -97,9 +97,11 @@ The agent shows the channel's card and changes what you asked. The card has the 
 
 If you delete the editor agent, its channels pass to the default agent.
 
-## Archive and delete
+## Pin, archive and delete
 
-The channel's menu in the **Channels** tab has **Mark read** (when there are unread posts), **Channel settings**, **Archive** and **Delete**. You can also ask an agent: "put the AI channel in the archive", "bring it back", "delete the crypto channel". In a channel's settings chat, "archive this channel" is enough.
+The channel's menu in the **Channels** tab has **Pin**, **Mark read** (when there are unread posts), **Channel settings**, **Archive** and **Delete**. You can also ask an agent: "pin the AI channel", "put the AI channel in the archive", "bring it back", "delete the crypto channel". In a channel's settings chat, "pin this channel" or "archive this channel" is enough.
+
+**Pin** moves the channel to the top of the tab, after the channels pinned before it, with a small pin on its row. Pinned channels stay in that order; **Unpin** puts the channel back among the rest.
 
 **Archive** puts the channel aside. It leaves the **Channels** list, a gathering in progress stops and nothing is gathered until it comes back; its unread posts no longer light the tab. Its posts, sources, schedule and settings chat stay, and you can still open and read it. Archived channels wait behind **Archive · N** at the end of the tab. **Restore** (in the menu, on the channel's page or on its card in the chat) brings it back as it was: a paused channel stays paused, and the next gathering is at its next time.
 

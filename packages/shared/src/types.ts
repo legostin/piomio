@@ -769,6 +769,8 @@ export interface Feed {
   chatId?: string;
   /** In the archive: out of the Channels list and never gathered; its posts stay until it comes back. */
   archived?: true;
+  /** Pinned to the top of the Channels list: its place among the pinned, 0 first (POST /api/feeds/:id/pin). */
+  pinned?: number;
   lastRunAt?: ISODate;
   nextRunAt?: ISODate;
   /** Posts the user has not seen yet, and the newest post. */
