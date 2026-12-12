@@ -116,6 +116,12 @@ export interface NotifyInput {
   conversationId?: string;
   /** "approval": the hub's push for an approval whose card is already in the chat (channels only). */
   kind?: "approval";
+  /**
+   * The word that a task stopped and waits for the person (a workflow's gate, a review, a spent budget). Its work
+   * stands still until they answer, so it is never left for the digest: in quiet hours, over the hour's alerts, or
+   * said before, it still reaches them, without a sound. A hook's block holds it back as any other.
+   */
+  wait?: boolean;
 }
 
 export class Notifier {
@@ -201,6 +207,8 @@ export class Notifier {
     const s = this.settings.get();
     let level = input.level;
     let reason: string | undefined;
+    /** A task's wait that would have been held back: delivered without a sound instead. */
+    let hushed = false;
 
     const hooked = await this.hooks.run("notify.before", { ...input }, (p, r) => (r.block ? { blocked: r.block } : r.level ? { ...p, level: r.level } : p));
     if (hooked.blocked) {
@@ -221,8 +229,11 @@ export class Notifier {
       .prepare("select 1 from notifications where title = ? and body = ? and created_at > ? limit 1")
       .get(input.title.trim(), input.body, new Date(Date.now() - 6 * 3600_000).toISOString());
     if (dup && level !== "ask") {
-      level = "silent";
-      reason = t("notify.reason.duplicate");
+      if (input.wait && level === "notify") hushed = true;
+      else {
+        level = "silent";
+        reason = t("notify.reason.duplicate");
+      }
     }
 
     if (level === "notify") {
@@ -240,7 +251,8 @@ export class Notifier {
         : 0;
       const limit = Math.max(1, Math.floor(s.notifyRatePerHour / 2 ** Math.min(less, 3)));
       const held = recent >= limit ? "rateLimited" : inQuietHours(s.quietHours, localHHMM(s.timezone)) ? "quietHours" : undefined;
-      if (held) {
+      if (held && input.wait) hushed = true;
+      else if (held) {
         // An approval push held back is not news for the digest: the approval waits in the chat, the push just stays quiet.
         level = input.kind === "approval" ? "silent" : "digest";
         reason = t(input.kind === "approval" ? `notify.reason.${held}Silent` : `notify.reason.${held}`);
@@ -274,11 +286,12 @@ export class Notifier {
     }
     this.bus.emit("notification.created", n);
 
-    if (level === "notify" || level === "ask") await this.deliver(n);
+    if (level === "notify" || level === "ask") await this.deliver(n, hushed);
     return { ...n, effectiveLevel: level, reason };
   }
 
-  private async deliver(n: Notification): Promise<void> {
+  /** `hushed`: without a sound whatever the hour (a task's wait that was not held back). */
+  private async deliver(n: Notification, hushed = false): Promise<void> {
     const s = this.settings.get();
     // A proactive message lands in the dialog of the agent that raised it.
     const agentId = this.recipient(n.agentId);
@@ -296,7 +309,7 @@ export class Notifier {
       });
       messageId = m.id;
     }
-    const quiet = inQuietHours(s.quietHours, localHHMM(s.timezone));
+    const quiet = hushed || inQuietHours(s.quietHours, localHHMM(s.timezone));
     await this.channels.broadcast({
       kind: "notification",
       text: `${n.title}\n\n${truncate(n.body, 3500)}`,
@@ -510,6 +523,16 @@ export class Notifier {
     // The lists that show it (the Inbox, what waits) read again, whether or not the unread count moved.
     if (n) this.inboxChanged();
     return n > 0;
+  }
+
+  /**
+   * The alerts and questions that reached the person for these tasks in the last week: what their devices may still
+   * show for a wait that is over (the desktop's banners are taken down with it).
+   */
+  spokeFor(taskIds: string[]): string[] {
+    const since = new Date(Date.now() - 7 * 24 * 3600_000).toISOString();
+    const st = this.db.prepare("select id from notifications where task_id = ? and kind in ('alert', 'question') and delivered_at is not null and created_at > ?");
+    return taskIds.flatMap((t) => (st.all(t, since) as Array<{ id: string }>).map((r) => r.id));
   }
 
   /**

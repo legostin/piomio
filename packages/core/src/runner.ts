@@ -449,7 +449,7 @@ export class SessionRunner {
       reportDone: (task) => this.reportTaskDone(task),
       reportReviewing: (task) => this.reportReviewing(task),
       notifyStopped: async (task, question) =>
-        void await this.d.notifier.notify({ level: "notify", title: t("workflow.stoppedTitle", { title: task.title }), body: question, agentId: task.agentId, taskId: task.id }),
+        void await this.d.notifier.notify({ level: "notify", wait: true, title: t("workflow.stoppedTitle", { title: task.title }), body: question, agentId: task.agentId, taskId: task.id }),
       spent: (conversationId, since) => conversationSpend(this.d.store.db, conversationId, since),
       tainted: (task) => this.flowTainted(task),
     });
@@ -470,7 +470,7 @@ export class SessionRunner {
         this.d.store.updateTask(id, { status: "queued" });
         setImmediate(() => this.scheduleTasks());
       },
-      notify: (task, question) => void this.d.notifier.notify({ level: "notify", title: t("workflow.stoppedTitle", { title: task.title }), body: question, agentId: task.agentId, taskId: task.id }).catch(() => {}),
+      notify: (task, question) => void this.d.notifier.notify({ level: "notify", wait: true, title: t("workflow.stoppedTitle", { title: task.title }), body: question, agentId: task.agentId, taskId: task.id }).catch(() => {}),
     });
     deps.projects?.()?.overlap.attach({ store: deps.store, lock: flowLock, steer: (task, text) => this.steerInto(task.conversationId, text) });
     this.rules = new WorkRules(deps.settings, () => deps.bus.emit("settings.updated", { keys: ["workRules"] }));

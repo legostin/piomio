@@ -280,6 +280,8 @@ Where it shows:
 - **The iPhone** gets a push for a new approval or question ([The iPhone app](phone.md#notifications)), and Telegram gets approval cards ([Telegram](telegram.md)).
 - **A browser tab in the background** can show the browser's own notification: the Inbox offers **Turn on** once.
 
+A task that stops for you (a **You decide** stage, a review, a spent budget) is announced whatever the hour: in quiet hours, or when the agent has already used up its notifications for the hour, it comes without a sound instead of waiting for the digest. Its banner on the desktop goes away once you answer.
+
 Nothing is announced for a chat you are looking at in a window that has focus: the card is in front of you already. A chat left open counts as looked at for three minutes after you last moved the pointer, typed, touched or scrolled there; after that banners and pushes come again, until you are back.
 
 In the chat: "what is waiting for me?".

@@ -456,7 +456,8 @@ export class Hub {
     this.attention = new Attention({ bus: this.bus, store: this.store, approvals: this.approvals, secrets: this.secrets, notifier: this.notifier, runner: () => this.runner, goals: () => this.goals });
     // A card or a question that starts waiting reaches the person at once, wherever they are: their phone, and a
     // banner on this computer that takes the answer in place. Not when they have its chat in front of them, and not
-    // for what the notifier already delivered (a task's wait, a notification's question).
+    // for what the notifier delivers itself (a task's wait, which it never holds back: NotifyInput.wait; a
+    // notification's question).
     this.attention.onAdded = (item) => {
       // A decision stops nobody (the work goes on with the coder's pick): it is in the list, and the person hears
       // once the task holds for it.
@@ -469,7 +470,12 @@ export class Hub {
       if (config.desktopNotify) process.stdout.write(desktopNotifyLine(note, silent));
     };
     this.attention.onRemoved = (items) => {
-      if (config.desktopNotify) process.stdout.write(desktopClearLine(items.map((i) => i.id)));
+      if (!config.desktopNotify) return;
+      // What the notifier showed for a wait that is over goes with it: a task's stop (its banner carries the
+      // notification's id, not the item's) and a notification's own question.
+      const spoke = this.notifier.spokeFor(items.filter((i) => i.kind === "task" && i.taskId).map((i) => i.taskId!));
+      const notices = items.filter((i) => i.kind === "notice").map((i) => i.id.slice("notice:".length));
+      process.stdout.write(desktopClearLine([...items.map((i) => i.id), ...spoke, ...notices]));
     };
     if (config.desktopNotify) this.bus.on("attention.changed", (e) => process.stdout.write(desktopBadgeLine(e.count)));
     this.agentDrafts = new AgentDrafts({ db: this.db, bus: this.bus });

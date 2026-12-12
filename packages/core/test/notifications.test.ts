@@ -210,6 +210,53 @@ describe("notification intake", () => {
     expect(events).toEqual([]);
   });
 
+  it("always delivers the word that a task waits for the person: without a sound at night, over the limit, or said before", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-10-31T03:00:00Z"));
+    try {
+      const { notifier, row, sent, notes } = setup({ settings: { quietHours: { enabled: true, start: "23:00", end: "08:00" }, notifyRatePerHour: 1 } });
+      const devices: Array<{ id: string; silent: boolean }> = [];
+      notifier.onDelivered = (n, o) => void devices.push({ id: n.id, silent: o.silent });
+      const gate = { level: "notify" as const, wait: true, title: "Stopped: Ship the site", body: "Check the preview and approve.", agentId: "assistant", taskId: "t_ship" };
+
+      // At night a plain alert goes to the digest; a task that stopped for the person reaches them now, quietly.
+      const night = await notifier.notify(gate);
+      expect(night).toMatchObject({ effectiveLevel: "notify", kind: "alert" });
+      expect(night.reason).toBeUndefined();
+      expect(row(night.id).delivered_at).toBeTruthy();
+      expect(notes().map((p) => p.title)).toEqual(["Stopped: Ship the site"]);
+      expect(sent).toMatchObject([{ kind: "notification", silent: true }]);
+      expect(devices).toEqual([{ id: night.id, silent: true }]);
+      expect(notifier.nextDigest()).toBeUndefined();
+
+      // By day: the same words again within six hours, and more than the hour's alerts, still come, without a sound.
+      vi.setSystemTime(new Date("2026-10-31T08:30:00Z"));
+      const again = await notifier.notify(gate);
+      const over = await notifier.notify({ ...gate, body: "The budget is spent: $5 of $5.", taskId: "t_other" });
+      for (const n of [again, over]) expect(n).toMatchObject({ effectiveLevel: "notify", kind: "alert" });
+      expect(devices.slice(1)).toEqual([{ id: again.id, silent: true }, { id: over.id, silent: true }]);
+      expect(sent.slice(1).map((m) => m.silent)).toEqual([true, true]);
+      // A first one of the hour, by day, rings as any alert does.
+      const scout = await notifier.notify({ ...gate, agentId: "scout", title: "Stopped: Book the trip", taskId: "t_trip" });
+      expect(devices.at(-1)).toEqual({ id: scout.id, silent: false });
+
+      // The banners that spoke for a task are known by it (they are taken down when it goes on).
+      expect(notifier.spokeFor(["t_ship"]).sort()).toEqual([night.id, again.id].sort());
+      expect(notifier.spokeFor(["t_trip", "t_other"]).sort()).toEqual([over.id, scout.id].sort());
+      expect(notifier.spokeFor([])).toEqual([]);
+      expect(notifier.spokeFor(["t_unknown"])).toEqual([]);
+
+      // A hook's block still holds it back.
+      const blocked = setup();
+      blocked.hooks.register("notify.before", "test", async () => ({ block: "muted by a plugin" }));
+      const held = await blocked.notifier.notify(gate);
+      expect(held).toMatchObject({ effectiveLevel: "silent", reason: "muted by a plugin (hook test)" });
+      expect(blocked.sent).toHaveLength(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("keeps an approval push it holds back out of the digest: it stays silent, the approval waits in the chat", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-10-31T03:00:00Z"));
