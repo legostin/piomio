@@ -108,7 +108,10 @@ export function launchArgs(o: { headless: boolean; platform: NodeJS.Platform; us
   return [
     "--no-first-run",
     "--no-default-browser-check",
-    "--disable-features=Translate",
+    // AcceptCHFrame: behind the egress proxy Playwright answers its 407 through CDP request interception, and the
+    // restart Chrome makes when a server sends ACCEPT_CH during the handshake (every Google service) never leaves it:
+    // the page loads until its timeout. Without the restart the hints go with the next request instead.
+    `--disable-features=${o.proxy ? "Translate,AcceptCHFrame" : "Translate"}`,
     "--disable-blink-features=AutomationControlled",
     `--window-size=${WINDOW.width},${WINDOW.height}`,
     ...(o.headless ? [`--screen-info=${screenInfo(o.platform)}`, ...(o.userAgent ? [`--user-agent=${o.userAgent}`] : [])] : []),

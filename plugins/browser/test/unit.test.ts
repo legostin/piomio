@@ -81,6 +81,16 @@ describe("an ordinary browser", () => {
     expect(headed).toContain("--window-size=1280,900");
     expect(headed.some((a) => a.includes("enable-automation") || a.includes("webrtc"))).toBe(false);
   });
+
+  it("does not restart requests on an ACCEPT_CH frame behind the egress proxy", () => {
+    // Playwright answers the proxy's 407 through CDP request interception; the restart Chrome makes when a server
+    // (every Google service) sends ACCEPT_CH during the handshake never leaves that interception: the page times out.
+    const features = (args: string[]) => args.filter((a) => a.startsWith("--disable-features=")).flatMap((a) => a.slice(19).split(","));
+    const proxied = launchArgs({ headless: true, platform: "darwin", proxy: true });
+    expect(proxied.filter((a) => a.startsWith("--disable-features="))).toHaveLength(1);
+    expect(features(proxied)).toEqual(expect.arrayContaining(["Translate", "AcceptCHFrame"]));
+    expect(features(launchArgs({ headless: false, platform: "linux", proxy: false }))).toEqual(["Translate"]);
+  });
 });
 
 describe("proxy", () => {
