@@ -1,10 +1,10 @@
 ---
 title: The iPhone app
 nav: The iPhone app
-description: Piomio on your iPhone: the team, every chat with its cards, tasks, the Inbox and approvals with Face ID. Pairing with a QR code, how the phone reaches the hub at home and away, notifications, location, and disconnecting a phone.
+description: Piomio on your iPhone: the team, every chat with its cards, tasks, the Inbox and approvals, with Face ID if you want it. Pairing with a QR code, how the phone reaches the hub at home and away, notifications, location, and disconnecting a phone.
 ---
 
-The Piomio app for iPhone is your hub in your pocket: the team, every chat with all its cards, tasks, the Inbox and approvals that need Face ID. The phone runs no brains. It connects to your hub, wherever that runs: your Mac or PC, or a server.
+The Piomio app for iPhone is your hub in your pocket: the team, every chat with all its cards, tasks, the Inbox and approvals. The phone runs no brains. It connects to your hub, wherever that runs: your Mac or PC, or a server.
 
 > The app is in beta on TestFlight: open [the invitation](https://testflight.apple.com/join/g4hCfeXA) on the iPhone, install Apple's TestFlight app if it asks, and press **Install**. It needs an iPhone with iOS 26 or later.
 
@@ -68,12 +68,16 @@ Nothing personal goes through anyone else on the way:
 
 To turn notifications off, use the iPhone's **Settings** → **Notifications** → **Piomio**. A hub can use another relay, or none, with `PIOMIO_PUSH_RELAY` ([Settings and environment variables](settings.md)).
 
-## Approvals with Face ID
+## Approvals on the phone
 
-When an agent wants to send, buy or change something outside, the approval card comes to the phone too: in the chat (**Allow**, **Deny**) and in the **Inbox** (**Approve**, **Deny**). Saying yes asks for Face ID.
+When an agent wants to send, buy or change something outside, the approval card comes to the phone too: in the chat (**Allow**, **Deny**) and in the **Inbox** (**Approve**, **Deny**). Saying yes takes one tap, as on the computer.
 
-- While pairing, the phone makes a key in its Secure Enclave and gives the hub only the public half. Approving signs a one-time challenge with that key, and the hub checks the signature.
-- The phone's token sits in the iPhone's Keychain; the hub keeps only its hash. A stolen token alone can't approve anything.
+**Ask Face ID for approvals** in the **Hub** tab changes that for this phone. With it on, every yes asks for Face ID first, in the chat and in the Inbox alike, **Always allow this** included. A no stays one tap. Turning the switch off asks for Face ID too.
+
+- While pairing, the phone makes a key in its Secure Enclave and gives the hub only the public half. With the switch on, a yes signs a one-time challenge with that key, and the hub checks the signature.
+- The switch is this phone's own rule, against someone holding it unlocked. The hub takes a plain yes from a connected phone as well, so disconnect a lost phone in **Settings** → **Devices**.
+- The phone's token sits in the iPhone's Keychain; the hub keeps only its hash.
+- In the chat the switch needs a hub of version 0.4.6 or later; with an older hub the app says so under the switch. An app from before the switch asks for Face ID in the Inbox and never in the chat: update it in TestFlight.
 - Rules, the vault's items and the audit log stay in the security console on the computer. The app can create or unlock the vault when a card needs it.
 
 How approvals and auto mode work on every device: [Approvals and auto mode](approvals.md).

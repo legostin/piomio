@@ -196,7 +196,8 @@ export async function buildDeviceApp(hub: Hub, tls: DeviceTls, opts: { remote?: 
       return pushNote(n, hub.settings.get().defaultAgent, name);
     });
 
-    // ----- approvals: listed with everything the card shows; approving needs the phone's key (Face ID) -----
+    // ----- approvals: listed with everything the card shows. A yes signed by the phone's key (the app's "Ask Face ID
+    // for approvals" switch) comes to /resolve; a plain one, as from any device, to /api/approvals/:id (api.ts). -----
     api.get("/api/approvals", async (req) => {
       const locale = requestLocale(req);
       return hub.approvals.list(["pending"], 200).map((a) => {
@@ -208,18 +209,19 @@ export async function buildDeviceApp(hub: Hub, tls: DeviceTls, opts: { remote?: 
       const id = (req.params as { id: string }).id;
       const a = hub.approvals.get(id);
       if (!a) throw new HttpError(404, "approval.notFound");
-      if (a.status !== "pending") throw new HttpError(409, "approval.alreadyResolved", { status: a.status });
+      // Waiting for a yes: a card, or an action auto mode stopped (its "Allow" lets it through once).
+      if (a.status !== "pending" && a.status !== "blocked") throw new HttpError(409, "approval.alreadyResolved", { status: a.status });
       return hub.devices.challenge(req.device!.id, id);
     });
     api.post("/api/approvals/:id/resolve", async (req) => {
       const id = (req.params as { id: string }).id;
-      const b = (req.body ?? {}) as { decision?: unknown; nonce?: unknown; signature?: unknown };
+      const b = (req.body ?? {}) as { decision?: unknown; nonce?: unknown; signature?: unknown; remember?: unknown };
       if (b.decision !== "approve" && b.decision !== "deny") throw new HttpError(400, "decision: approve | deny");
       if (b.decision === "approve" && !hub.devices.verifyApproval(req.device!.id, id, String(b.nonce ?? ""), String(b.signature ?? ""))) {
         hub.audit.append(`device:${req.device!.id}`, "device.approval-refused", id);
         throw new HttpError(403, "device.badSignature");
       }
-      return hub.approvals.resolve(id, b.decision, { via: "device" });
+      return hub.approvals.resolve(id, b.decision, { via: "device", remember: b.decision === "approve" && b.remember === true });
     });
   });
 
