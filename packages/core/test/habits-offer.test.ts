@@ -456,8 +456,9 @@ describe("in a hub", () => {
 
   it("points the next alike request at the skill", async () => {
     await hub.runner.userMessage(main, "WHOLE? пробки до дома");
+    // The agent's word after the yes above may still be on its way: this request then waits its turn behind it.
+    await until(() => lastReply().includes('[Habits] You have the skill "traffic-home", made from requests like this one.'), "the note about the skill");
     await idle();
-    expect(lastReply()).toContain('[Habits] You have the skill "traffic-home", made from requests like this one.');
   });
 
   it("saves nothing on a no, and never asks about that habit again", async () => {
