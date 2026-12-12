@@ -294,9 +294,12 @@ export class GoalEngine {
   private reflect(agent: AgentDef, a: AutonomyRow): Task {
     this.d.goals.reflected(agent.id);
     const goals = this.d.goals.list(agent.id, { limit: 40 });
+    // The goals' words (states written after outside content among them) are its input: it reads what they read.
+    const tainted = goals.some((g) => g.tainted);
     const task = this.d.createTask({
       agentId: agent.id,
       goal: reflectionPrompt(goals, { mode: a.mode, timezone: this.d.timezone() }),
+      ...(tainted ? { tainted: true } : {}),
       title: t("goals.reflectTitle"),
       background: true,
       createdBy: "agent",
@@ -322,6 +325,7 @@ export class GoalEngine {
   private onTask(task: Task): void {
     if (!ENDED.has(task.status)) return;
     if (task.goalId === REFLECT) {
+      this.budgetStops.delete(task.id);
       this.soon();
       return;
     }
@@ -354,7 +358,8 @@ export class GoalEngine {
     const misses = cur.misses + 1;
     const why = task?.status === "failed" ? truncate(task.error ?? "", 300) : task?.status === "cancelled" ? t("goals.event.cancelled") : t("goals.event.noReport");
     if (task?.status === "cancelled") {
-      this.d.goals.update(g.id, { ...base, misses: 0 });
+      // Stopped on purpose: the goal waits a day (Work now starts it sooner) instead of starting again at once.
+      this.d.goals.update(g.id, { ...base, misses: 0, nextAt: new Date(Date.now() + DEFAULT_NEXT_MS.ongoing).toISOString() });
       this.d.goals.event(g.id, "note", why, "hub", { taskId, usd });
       return;
     }
@@ -394,23 +399,31 @@ export class GoalEngine {
     this.reported.add(taskId);
     this.d.goals.event(g.id, done ? "done" : waiting ? "waiting" : "report", state ?? str(i.next, 300) ?? t("goals.event.reported"), "agent", { taskId });
     const tell = str(i.tell, 2000);
-    if (tell) this.tell(g.agentId, g.id, tell);
+    if (tell) this.tell(g.agentId, g.id, tell, tainted || g.tainted ? taskId : undefined);
     this.d.audit.append(`agent:${g.agentId}`, "goal.progress", g.id, { taskId, done, nextAt });
     if (done) return { ok: true, text: `Goal "${g.title}" is closed as done.${tell ? " The person got your note." : " Say what was achieved with goal_progress tell next time; the person sees the goal as done."} End your turn.` };
     const when = nextAt ? new Date(nextAt).toISOString() : "soon";
     return { ok: true, text: `Saved. You look at "${g.title}" again at ${when}${waiting ? `, or earlier when what you wait for comes` : ""}.${tell ? " The person got your note in your chat." : ""} End your turn now with one line on what you did.` };
   }
 
-  /** A note to the person in the agent's dialog, with the goal's chip. */
-  tell(agentId: string, goalId: string, text: string): void {
+  /**
+   * A note to the person in the agent's dialog, with the goal's chip. One from a session that read outside content
+   * (`fromTask`) carries that session's task, and the dialog's session counts as having read it too.
+   */
+  tell(agentId: string, goalId: string, text: string, fromTask?: string): void {
     const dialog = this.d.store.agentConversation(agentId);
     this.d.store.addMessage({
       conversationId: dialog.id,
       role: "assistant",
       agentId,
+      ...(fromTask ? { taskId: fromTask } : {}),
       parts: [{ type: "text", text }, { type: "goal", goalId }],
       status: "complete",
     });
+    if (fromTask) {
+      const row = this.d.store.activeSession(dialog.id, agentId);
+      if (row && !row.tainted) this.d.store.updateSession(row.id, { tainted: true });
+    }
   }
 
   // ---------- what the agent and the person change ----------
@@ -440,6 +453,8 @@ export class GoalEngine {
       asked ? "person" : "agent",
       t(asked ? "goals.event.asked" : mayTake ? "goals.event.taken" : "goals.event.proposed"),
     );
+    // The person asked for it in their own words: theirs, as if they had tapped Start.
+    if (asked) this.d.goals.update(goal.id, { approvedAt: goal.createdAt });
     this.d.audit.append(`agent:${c.agentId}`, "goal.propose", goal.id, { status: goal.status, kind, asked });
     // From a session in the background the card goes to the agent's dialog; in a chat, the tool adds it to the reply.
     if (c.background) this.tell(c.agentId, goal.id, mayTake ? t("goals.tell.taken", { title }) : t("goals.tell.proposed", { title }));
@@ -455,7 +470,8 @@ export class GoalEngine {
   /** The person's words that ask for this goal are really in this chat, theirs, and recent (the last 3 hours). */
   private personAsked(c: GoalCaller, quote: unknown): boolean {
     const q = typeof quote === "string" ? quote.replace(/\s+/g, " ").trim().toLowerCase() : "";
-    if (q.length < 6 || c.background) return false;
+    // A phrase of theirs (three words or more), not a word that any message has.
+    if (q.length < 12 || q.split(" ").length < 3 || c.background) return false;
     const since = new Date(Date.now() - 3 * 3600_000).toISOString();
     return this.d.store
       .listMessages(c.conversationId, { limit: 30 })
@@ -470,14 +486,17 @@ export class GoalEngine {
     if (!g) return { ok: false, text: `No goal "${key}" of yours. See goal_list.` };
     const action = typeof i.status === "string" ? i.status : undefined;
     const reason = str(i.reason, 600);
-    if (action === "active" && g.status === "proposed") {
-      const a = this.d.goals.autonomy(c.agentId);
-      if (!(a.mode === "full" || (a.mode === "goals" && g.kind === "explore"))) return { ok: false, text: "Starting a proposed goal is the person's: it waits for their Start on its card." };
-    }
     const kind: GoalKind | undefined = i.kind === "explore" || i.kind === "act" ? i.kind : undefined;
-    if (kind === "act" && g.kind === "explore" && g.status === "active") {
-      const a = this.d.goals.autonomy(c.agentId);
-      if (a.mode !== "full" && g.origin !== "person") return { ok: false, text: "Turning an explore goal into one that changes things needs the person's yes: propose a new act goal instead." };
+    const a = this.d.goals.autonomy(c.agentId);
+    // Full autonomy, and nothing from outside content behind it: only then may the agent itself put work that changes
+    // things in motion. Otherwise turning a goal into one that changes things is a new proposal for the person.
+    const mayAct = a.mode === "full" && !c.tainted && !g.tainted;
+    if (kind === "act" && g.kind !== "act" && !mayAct) return { ok: false, text: "Turning a goal into one that changes things needs the person's Start: propose a new act goal (goal_propose) instead." };
+    const after: GoalKind = kind ?? g.kind;
+    if ((action === "active" || action === "resume") && g.status !== "active") {
+      // A goal the person started (or asked for) may go on; the rest only as the autonomy allows.
+      const theirs = !!g.approvedAt && after === g.kind;
+      if (!(theirs || (after === "act" ? mayAct : a.mode !== "off"))) return { ok: false, text: "Starting or resuming this goal is the person's: it waits for their Start." };
     }
     const patch = {
       ...(str(i.title, GOAL_LIMITS.title) ? { title: str(i.title, GOAL_LIMITS.title) } : {}),
@@ -518,7 +537,7 @@ export class GoalEngine {
           if (by !== "person") return { ok: false, text: "A closed goal comes back only by the person." };
         }
         const was = g.status;
-        this.d.goals.update(goalId, { status: "active", held: null, misses: 0, nextAt: null, waiting: null, ...(was === "proposed" ? { approvedAt: now } : {}), doneAt: null });
+        this.d.goals.update(goalId, { status: "active", held: null, misses: 0, nextAt: null, waiting: null, ...(was === "proposed" && by === "person" ? { approvedAt: now } : {}), doneAt: null });
         this.d.goals.event(goalId, was === "proposed" ? "approved" : "resumed", reason ?? t(was === "proposed" ? "goals.event.approved" : "goals.event.resumed"), by);
         break;
       }
@@ -582,9 +601,9 @@ export class GoalEngine {
       const running = this.d.store.getTask(g.taskId);
       if (running && !ENDED.has(running.status)) return running;
     }
-    if (g.status === "proposed" || g.status === "paused") this.setStatus(goalId, g.status === "proposed" ? "approve" : "resume", "person");
-    else if (g.status !== "active") throw new LocalizedError("goals.closed", undefined, 409);
+    if (g.status !== "proposed" && g.status !== "paused" && g.status !== "active") throw new LocalizedError("goals.closed", undefined, 409);
     if (this.overBudget(g.agentId)) throw new LocalizedError("goals.overBudget", undefined, 409);
+    if (g.status !== "active") this.setStatus(goalId, g.status === "proposed" ? "approve" : "resume", "person");
     const fresh = this.d.goals.get(goalId)!;
     return this.startSession(agent, fresh);
   }
@@ -629,7 +648,15 @@ export class GoalEngine {
    */
   sessionAgent(agent: AgentDef, task: Pick<Task, "goalId"> | undefined): AgentDef {
     if (!task?.goalId) return agent;
-    if (this.readOnly(agent.id, task.goalId)) return { ...agent, initiative: 0, policyProfile: agent.policyProfile === UNRESTRICTED_PROFILE ? "default" : agent.policyProfile };
+    if (this.readOnly(agent.id, task.goalId)) {
+      return {
+        ...agent,
+        initiative: 0,
+        policyProfile: agent.policyProfile === UNRESTRICTED_PROFILE ? "default" : agent.policyProfile,
+        // Its project folders are only read there: the brain's sandbox and its own file tools write nowhere but its scratch folder.
+        ...(agent.folders ? { folders: agent.folders.map((f) => ({ ...f, access: "read" as const })) } : {}),
+      };
+    }
     return { ...agent, initiative: 2 };
   }
 

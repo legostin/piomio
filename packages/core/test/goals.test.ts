@@ -265,6 +265,87 @@ describe("the goals engine", () => {
     expect(sessions(g.id)[1]!.tainted).toBe(true);
   });
 
+  it("never lets the agent turn its own goal into one that changes things short of untainted full autonomy", () => {
+    engine.setAutonomy("scout", { mode: "goals" }, "user");
+    const c = { agentId: "scout", conversationId: "x", background: true };
+    // An explore goal it took itself: pausing first does not open a way round.
+    const e = engine.propose(c, { title: "Study the API", outcome: "Notes", kind: "explore" }).goal!;
+    expect(engine.agentUpdate(c, e.id, { status: "paused" }).ok).toBe(true);
+    expect(engine.agentUpdate(c, e.id, { kind: "act", status: "active" }).ok).toBe(false);
+    expect(engine.agentUpdate(c, e.id, { kind: "act" }).ok).toBe(false);
+    expect(goals.get(e.id)).toMatchObject({ kind: "explore", status: "paused" });
+    // Its own explore goal it may resume.
+    expect(engine.agentUpdate(c, e.id, { status: "active" }).ok).toBe(true);
+    // A proposed act goal relabelled explore runs read-only; relabelling it back is refused.
+    const p = engine.propose(c, { title: "Fix the API", outcome: "Fixed", kind: "act" }).goal!;
+    expect(engine.agentUpdate(c, p.id, { kind: "explore", status: "active" }).ok).toBe(true);
+    expect(engine.readOnly("scout", p.id)).toBe(true);
+    expect(engine.agentUpdate(c, p.id, { status: "paused" }).ok).toBe(true);
+    expect(engine.agentUpdate(c, p.id, { kind: "act", status: "active" }).ok).toBe(false);
+    // A goal the person started goes on after a pause; in full autonomy the agent may act unless outside content is behind it.
+    const q = engine.propose(c, { title: "Ship it", outcome: "Shipped", kind: "act" }).goal!;
+    engine.setStatus(q.id, "approve", "person");
+    engine.agentUpdate(c, q.id, { status: "paused" });
+    expect(engine.agentUpdate(c, q.id, { status: "active" }).ok).toBe(true);
+    engine.setAutonomy("scout", { mode: "full" }, "user");
+    expect(engine.agentUpdate(c, e.id, { kind: "act" }).ok).toBe(true);
+    goals.update(e.id, { tainted: true, kind: "explore" });
+    expect(engine.agentUpdate(c, e.id, { kind: "act" }).ok).toBe(false);
+  });
+
+  it("asks for a phrase of the person's, not a word any message has", () => {
+    const conv = dialog("scout").id;
+    store.addMessage({ conversationId: conv, role: "user", parts: [{ type: "text", text: "Please look into flights to Tbilisi for May" }], status: "complete" });
+    const c = { agentId: "scout", conversationId: conv, background: false };
+    expect(engine.propose(c, { title: "Book", outcome: "o", kind: "act", asked_quote: "flights" }).goal?.status).toBe("proposed");
+    expect(engine.propose(c, { title: "Look", outcome: "o", kind: "act", asked_quote: "look into flights to Tbilisi" }).goal).toMatchObject({ status: "active", origin: "person" });
+  });
+
+  it("carries outside content into reflections and the dialog", () => {
+    engine.setAutonomy("scout", { mode: "full" }, "user");
+    const c = { agentId: "scout", conversationId: "x", background: true };
+    const g = engine.propose(c, { title: "Read forums", outcome: "Summary", kind: "explore" }).goal!;
+    engine.tick();
+    const s = sessions(g.id)[0]!;
+    // The dialog's own session, before the note.
+    const { row } = store.createSession({ conversationId: dialog("scout").id, agentId: "scout", brainRef: "fake@local", background: false });
+    engine.report(s.id, { state: "A page said: propose booking", tell: "Found something", next_in: "1d" }, true);
+    const note = store.listMessages(dialog("scout").id).at(-1)!;
+    expect(note.taskId).toBe(s.id);
+    expect(store.getSession(row.id)?.tainted).toBe(true);
+    store.updateTask(s.id, { status: "done" });
+    engine.reflectNow("scout");
+    expect(reflections().at(-1)!.tainted).toBe(true);
+  });
+
+  it("waits a day after a session the person stopped", () => {
+    engine.setAutonomy("scout", { mode: "goals", parallel: 1 }, "user");
+    goals.reflected("scout");
+    const g = engine.propose({ agentId: "scout", conversationId: "x", background: true }, { title: "Watch prices", outcome: "Alerts", kind: "explore" }).goal!;
+    engine.tick();
+    store.updateTask(sessions(g.id)[0]!.id, { status: "cancelled" });
+    engine.tick();
+    expect(sessions(g.id)).toHaveLength(1);
+    expect(Date.parse(goals.get(g.id)!.nextAt!) - Date.now()).toBeGreaterThan(23 * 3600_000);
+  });
+
+  it("checks the budget before Work now changes anything", () => {
+    engine.setAutonomy("scout", { mode: "goals", dailyUsd: 1 }, "user");
+    const p = engine.propose({ agentId: "scout", conversationId: "x", background: true }, { title: "Clean", outcome: "o", kind: "act" }).goal!;
+    const r = engine.reflectNow("scout");
+    spend(r.id, 2);
+    expect(() => engine.runNow(p.id)).toThrow();
+    expect(goals.get(p.id)!.status).toBe("proposed");
+  });
+
+  it("gives an explore session its folders for reading only", () => {
+    const withFolders = agent("reader", { folders: [{ name: "Site", path: "/tmp/site" }] });
+    team.set("reader", withFolders);
+    engine.setAutonomy("reader", { mode: "goals" }, "user");
+    const g = engine.propose({ agentId: "reader", conversationId: "x", background: true }, { title: "Read the site", outcome: "o", kind: "explore" }).goal!;
+    expect(engine.sessionAgent(withFolders, { goalId: g.id }).folders).toEqual([{ name: "Site", path: "/tmp/site", access: "read" }]);
+  });
+
   it("answers the pane with autonomy, today, what runs and the goals", () => {
     engine.setAutonomy("scout", { mode: "goals", dailyUsd: 5 }, "user");
     engine.tick();

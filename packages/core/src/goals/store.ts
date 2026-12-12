@@ -346,12 +346,13 @@ export class GoalStore {
     const r = this.db
       .prepare(
         `with recursive own(id) as (
-           select id from tasks where agent_id = ? and goal_id is not null
+           select id from tasks where agent_id = ? and goal_id is not null and created_at >= ?
            union select t.id from tasks t join own on t.parent_task_id = own.id
          )
          select coalesce(sum(usd), 0) as usd from spend where at >= ? and task_id in (select id from own)`,
       )
-      .get(agentId, since) as { usd: number };
+      // Sessions that spend today began at most two days before it: older ones are not read again.
+      .get(agentId, new Date(Date.parse(since) - 2 * 86_400_000).toISOString(), since) as { usd: number };
     return Math.round((r.usd ?? 0) * 1e4) / 1e4;
   }
 

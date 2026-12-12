@@ -867,6 +867,7 @@ export class Hub {
       note: (r, message) => this.runner.networkDenied(r.sessionId, r.conversationId, message),
       auto: this.auto,
       workspaceFor: (r) => this.runner.sessionWorkspace(r),
+      sessionAgent: (agent, task) => this.goals.sessionAgent(agent, task),
       machine: () => this.runner.computerName("local"),
     });
     registerFeedTools({

@@ -52,7 +52,9 @@ export function registerGoalTools(d: GoalToolDeps): void {
       const head =
         `Autonomy: ${a.mode}${a.mode === "off" ? " (you work on goals only when the person asks)" : a.mode === "goals" ? " (you work on your goals yourself, take up explore goals, propose the rest)" : " (you choose your own work)"}; ` +
         `today $${v.today.usd.toFixed(2)} of $${a.dailyUsd.toFixed(2)}; up to ${a.parallel} goal(s) at once.`;
-      return text([head, "", goals.length ? goals.map(line).join("\n") : "No goals yet."].join("\n"));
+      const r = text([head, "", goals.length ? goals.map(line).join("\n") : "No goals yet."].join("\n"));
+      // Words written after outside content: whoever reads them has read it too.
+      return goals.some((g) => g.tainted) && !ctx.tainted ? { ...r, _meta: { ...r._meta, taint: true } } : r;
     },
   );
 

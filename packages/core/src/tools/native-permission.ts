@@ -189,7 +189,12 @@ export function registerNativePermission(d: NativePermissionDeps): NativeDecider
     const owned = d.ownedFolders?.(ctx) ?? [];
     // Its project folders on the hub's computer are its own too (agent-folders.ts); a paired computer's policy decides there.
     const machine = ctx.machineId ?? "local";
-    const folders = machine === "local" ? localFolders(foldersOn(d.agents.get(ctx.agentId)?.folders, machine, d.here?.() ?? "local"), { dataDir: d.dataDir }) : { read: [], write: [] };
+    // A session of the agent's own goal work runs as that goal allows (goals/engine.ts sessionAgent): read-only work
+    // has its folders for reading only.
+    const own = d.agents.get(ctx.agentId);
+    const goalTask = own && ctx.taskId && d.sessionAgent ? d.store.getTask(ctx.taskId) : undefined;
+    const agent = own && goalTask?.goalId ? d.sessionAgent!(own, goalTask) : own;
+    const folders = machine === "local" ? localFolders(foldersOn(agent?.folders, machine, d.here?.() ?? "local"), { dataDir: d.dataDir }) : { read: [], write: [] };
     let decided = decideNative(action, { workspace: ctx.workspace, roots: [...d.roots(), ...folders.write], readRoots: [...readRoots, ...folders.read], readOnly: folders.read, owned, denied: denyRead });
     // The hub's own refusal stands: its rules already leave the agent's own folders open, so ownership never lifts it.
     if (decided.decision !== "deny" && (await d.ownedFiles?.(autoAction(action, input, decided.reason), ctx))) {
@@ -222,10 +227,6 @@ export function registerNativePermission(d: NativePermissionDeps): NativeDecider
       if (!r.conditions.some((c) => c.field === "command" && c.op === "glob")) return ruleMatches(r, tool, ctx.agentId, input);
       return simpleCommand(command) && ruleMatches(r, tool, ctx.agentId, spaced);
     });
-    const own = d.agents.get(ctx.agentId);
-    // A session of the agent's own goal work runs as that goal allows (goals/engine.ts sessionAgent).
-    const goalTask = own && ctx.taskId && d.sessionAgent ? d.store.getTask(ctx.taskId) : undefined;
-    const agent = own && goalTask?.goalId ? d.sessionAgent!(own, goalTask) : own;
     if (rules.some((r) => r.decision === "deny")) decided = { decision: "deny", reason: "denied by the person's rule" };
     // Nothing limits this agent (UNRESTRICTED_PROFILE): what the person's own rules do not forbid goes ahead, the
     // hub's own refusals too.

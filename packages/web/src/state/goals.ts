@@ -54,6 +54,20 @@ export function showGoal(goalId: string | undefined): void {
 }
 
 const loading = new Map<string, Promise<void>>();
+/** Reads asked for while one was on its way: that one may answer from before the change, so another follows it. */
+const again = new Set<string>();
+
+function after(key: string): Promise<void> | undefined {
+  const p = loading.get(key);
+  if (!p) return undefined;
+  again.add(key);
+  return p;
+}
+
+function settle(key: string, read: () => Promise<void>): void {
+  loading.delete(key);
+  if (again.delete(key)) void read();
+}
 let wired = false;
 
 function wire(): void {
@@ -68,16 +82,17 @@ function wire(): void {
 
 export function refreshGoals(agentId: string): Promise<void> {
   const key = `a:${agentId}`;
-  let p = loading.get(key);
-  if (p) return p;
-  p = (async () => {
+  const read = () => refreshGoals(agentId);
+  const busy = after(key);
+  if (busy) return busy;
+  const p = (async () => {
     try {
       const v = await api.get<GoalsView>(`/api/agents/${encodeURIComponent(agentId)}/goals`);
       goalViews.set((all) => ({ ...all, [agentId]: v }));
     } catch {
       /* a hub from before goals, or the agent is gone: the pane shows its empty state */
     } finally {
-      loading.delete(key);
+      settle(key, read);
     }
   })();
   loading.set(key, p);
@@ -91,16 +106,17 @@ export function ensureGoals(agentId: string | undefined): void {
 
 export function refreshGoal(goalId: string): Promise<void> {
   const key = `g:${goalId}`;
-  let p = loading.get(key);
-  if (p) return p;
-  p = (async () => {
+  const read = () => refreshGoal(goalId);
+  const busy = after(key);
+  if (busy) return busy;
+  const p = (async () => {
     try {
       const d = await api.get<{ goal: Goal; events: GoalEvent[] }>(`/api/goals/${encodeURIComponent(goalId)}`);
       goalDetails.set((all) => ({ ...all, [goalId]: d }));
     } catch {
       goalDetails.set((all) => ({ ...all, [goalId]: null }));
     } finally {
-      loading.delete(key);
+      settle(key, read);
     }
   })();
   loading.set(key, p);
