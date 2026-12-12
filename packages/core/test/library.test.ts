@@ -159,6 +159,63 @@ describe("an agent's library", () => {
     expect(existsSync(join(root, `assistant/${conv}/attachments/contract (2).pdf`))).toBe(false);
   });
 
+  it("a project task sends files from its working copy and from its own folder", async () => {
+    // A project task works in <dataDir>/worktrees/<project>/<task>, beside its own folder under the workspaces.
+    const worktree = join(root, "..", "worktrees", "prj_1", "t_1");
+    const own = hub.runner.workspacePath({ agentId: "assistant", taskId: "t_1", conversationId: conv });
+    mkdirSync(join(worktree, "dist"), { recursive: true });
+    mkdirSync(own, { recursive: true });
+    writeFileSync(join(worktree, "dist", "site.tgz"), "archive");
+    writeFileSync(join(worktree, "shot.png"), PNG);
+    writeFileSync(join(own, "notes.txt"), "notes");
+    const task = { workspace: worktree, taskId: "t_1" };
+
+    const sent = await tool("send_files", { files: [{ path: "dist/site.tgz" }, { path: join(worktree, "dist", "site.tgz"), name: "again.tgz" }, { path: join(own, "notes.txt") }] }, task);
+    expect(said(sent)).toMatch(/3 files in the chat \(site\.tgz, again\.tgz, notes\.txt\)/);
+    expect(sent.isError).toBeFalsy();
+    expect(readFileSync(join(root, "assistant", "t_1", "attachments", "site.tgz"), "utf8")).toBe("archive");
+
+    // A picture from the working copy is shown from a copy in the chat's files: worktrees are not served.
+    const shown = await tool("show_images", { images: [{ path: "shot.png" }] }, task);
+    expect(shown.isError, said(shown)).toBeFalsy();
+    expect(readFileSync(join(root, "assistant", "t_1", "attachments", "shot.png")).equals(PNG)).toBe(true);
+
+    // Another task's working copy, and anything else on the disk, stay out of reach.
+    const other = join(root, "..", "worktrees", "prj_1", "t_2");
+    mkdirSync(other, { recursive: true });
+    writeFileSync(join(other, "secret.txt"), "x");
+    for (const path of [join(other, "secret.txt"), "../t_2/secret.txt", join(root, "..", "piomio.db")]) {
+      const r = await tool("send_files", { files: [{ path }] }, task);
+      expect(r.isError, path).toBe(true);
+      expect(said(r)).toMatch(/outside your workspace|no such file/);
+    }
+  });
+
+  it("a project task on another computer is told where to put a file, at once", async () => {
+    const t0 = Date.now();
+    const r = await tool("send_files", { files: [{ path: "dist/site.tgz" }] }, { workspace: "/srv/piomio/projects/prj_1/t_1", taskId: "t_1", machineId: "mach_away" });
+    expect(r.isError).toBe(true);
+    expect(said(r)).toMatch(/working copy on this computer, which is not copied to the hub\. Copy it into your task's own folder/);
+    expect(Date.now() - t0).toBeLessThan(5_000);
+  });
+
+  it("task_delegate hands files over with the task", async () => {
+    const made = await tool("task_delegate", { goal: "Check the report", title: "Report check", files: ["report.txt"] });
+    expect(made.isError, said(made)).toBeFalsy();
+    const id = /Task created: (\S+)/.exec(said(made))![1];
+    const task = hub.store.getTask(id)!;
+    const [opening] = hub.store.listMessages(task.conversationId, { limit: 5 });
+    expect(opening.parts.find((p: any) => p.type === "attachment")).toMatchObject({ name: "report.txt", size: 9 });
+    // Its first turn finds the file in its own folder.
+    const file = join(root, "assistant", id, "attachments", "report.txt");
+    await until(() => existsSync(file), "the file in the task's folder");
+    expect(readFileSync(file, "utf8")).toBe("Q3 report");
+
+    const bad = await tool("task_delegate", { goal: "Check it", files: ["missing.pdf"] });
+    expect(bad.isError).toBe(true);
+    expect(said(bad)).toMatch(/No task created.*no such file/);
+  });
+
   it("send_files refuses files outside the workspace, missing ones and too many", async () => {
     for (const [input, why] of [
       [{ files: [{ path: "../../../piomio.db" }] }, /outside your workspace|no such file/],

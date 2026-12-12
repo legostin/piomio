@@ -9,6 +9,8 @@ import type { AgentFolder, Computer, IntegrationView } from "@piomio/shared";
 
 export interface AccessComputer {
   id: string;
+  /** Its other ids (a computer that also runs a hub has one as a replica and one as a machine): tools take any. */
+  aliases?: string[];
   name: string;
   /** The hub's own computer. */
   here: boolean;
@@ -72,7 +74,7 @@ export function buildAccessMap(i: AccessInput): AccessMap {
   const folderOn = (id: string, aliases: string[] = []) => (i.agent.folders ?? []).filter((f) => (f.machine ?? i.here) === id || aliases.includes(f.machine ?? i.here) || (id === i.here && f.machine === "local"));
   const computers = i.computers
     .filter((c) => !c.standby && (!bound || bound.has(c.id) || c.aliases?.some((id) => bound.has(id)) || (c.id === i.here && bound.has("local"))))
-    .map((c) => ({ id: c.id, name: c.name, here: c.id === i.here, online: c.online, ...(c.id !== i.here && c.commands !== undefined ? { commands: c.commands } : {}), folders: folderOn(c.id, c.aliases) }));
+    .map((c) => ({ id: c.id, ...(c.aliases?.some((a) => a !== c.id) ? { aliases: c.aliases.filter((a) => a !== c.id) } : {}), name: c.name, here: c.id === i.here, online: c.online, ...(c.id !== i.here && c.commands !== undefined ? { commands: c.commands } : {}), folders: folderOn(c.id, c.aliases) }));
   return {
     agent: { id: i.agent.id, name: i.agent.name },
     ...(i.ownFolder ? { ownFolder: i.ownFolder } : {}),
@@ -123,7 +125,7 @@ export function accessView(m: AccessMap, opts: { reviewer?: boolean } = {}): str
   for (const c of m.computers) {
     const facts = [c.here ? "the hub's own computer" : "", c.online ? "online" : "offline", c.commands === true ? "commands on" : c.commands === false ? "commands off" : ""].filter(Boolean);
     const folders = c.folders.length ? `; project folders: ${c.folders.map((f) => `${f.name} ${f.path}${f.access === "read" ? " (read only)" : ""}`).join(", ")}` : "";
-    lines.push(`- ${c.name} (${c.id}): ${facts.join(", ")}${folders}`);
+    lines.push(`- ${c.name} (${[c.id, ...(c.aliases ?? [])].join(", also ")}): ${facts.join(", ")}${folders}`);
   }
   if (m.ownFolder) lines.push(`The agent's own folder: ${m.ownFolder}`);
   const added = m.internet.added.length ? `; added by the person: ${m.internet.added.join(", ")}` : "";

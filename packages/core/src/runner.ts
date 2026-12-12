@@ -1254,6 +1254,8 @@ export class SessionRunner {
     deliver?: Task["deliver"];
     /** The brain and depth for this job (the digest: fast, writing). */
     thinking?: Task["thinking"];
+    /** Files handed over with the task (task_delegate's `files`): its opening message carries them. */
+    attachments?: AttachmentPart[];
     /** A project's task: it runs on the project's computer, on its own branch in its own worktree. */
     projectId?: string;
     /** A workflow node's child task (kind "stage"): the parent's branch and worktree, no new ones. */
@@ -1268,8 +1270,9 @@ export class SessionRunner {
     if (t.projectId && !project) throw new LocalizedError("projects.notFound", undefined, 404);
     if (project) this.d.projects!()!.assertActive(project);
     // A project's task runs on the project's computer; a workflow node's may run on the one the node names.
-    const task = this.d.store.createTask({ ...t, ...(t.tainted ? { tainted: true } : {}), ...(project ? { machineId: t.kind === "stage" && t.machineId ? t.machineId : project.machine } : {}) });
-    this.d.store.addMessage({ conversationId: task.conversationId, role: "user", parts: [{ type: "text", text: t.goal }], status: "complete", ...(t.from ? { agentId: t.from } : {}) });
+    const { attachments: handed = [], ...row } = t;
+    const task = this.d.store.createTask({ ...row, ...(t.tainted ? { tainted: true } : {}), ...(project ? { machineId: t.kind === "stage" && t.machineId ? t.machineId : project.machine } : {}) });
+    this.d.store.addMessage({ conversationId: task.conversationId, role: "user", parts: [{ type: "text", text: t.goal }, ...handed], status: "complete", ...(t.from ? { agentId: t.from } : {}) });
     this.d.audit.append(t.createdBy === "user" ? "user" : `agent:${t.agentId}`, "task.create", task.id, { title: t.title, background: t.background, triggerId: t.triggerId });
     setImmediate(() => this.scheduleTasks());
     return task;
@@ -1930,7 +1933,9 @@ export class SessionRunner {
             taskEnding(fresh),
           ].join("\n");
 
-    const attachments = pendingInputs.flatMap((m) => m.parts.filter((p): p is AttachmentPart => p.type === "attachment"));
+    // The files the task was created with come with its first turn; later ones with the inputs that brought them.
+    const opening = resumed ? [] : (history[0]?.parts.filter((p): p is AttachmentPart => p.type === "attachment") ?? []);
+    const attachments = [...opening, ...pendingInputs.filter((m) => resumed || m !== history[0]).flatMap((m) => m.parts.filter((p): p is AttachmentPart => p.type === "attachment"))];
     const r = await this.runTurn(conv, prompt, { task: fresh, inputMessageIds: pendingInputs.map((m) => m.id), ...(attachments.length ? { attachments } : {}) });
     // A run counts against the day's budget once it really ran, not for each look at whether its brains are back.
     if (fresh.background && !fresh.goalId && r.errorCode !== "brain-offline") this.countUsage(agent.id, "background_run");
@@ -2999,6 +3004,19 @@ export class SessionRunner {
     return join(this.d.config.dataDir, "workspaces", s.agentId, this.workspaceKey(s));
   }
 
+  /**
+   * A session's own folder: the hub's (its copy of it, for a session on another computer) and, for such a session,
+   * the folder itself on that computer. Files put in either reach the other (file sync).
+   */
+  sessionFolder(s: { agentId: string; taskId?: string; conversationId: string; machineId?: string }): { hub: string; there?: string } {
+    const hub = this.workspacePath(s);
+    if (!s.machineId || s.machineId === "local") return { hub };
+    const id = this.d.canonicalMachine?.(s.machineId) ?? s.machineId;
+    const root = this.d.machines?.().find((m) => m.id === id)?.info?.workspacesRoot;
+    if (!root) return { hub };
+    return { hub, there: [root.replace(/[\\/]+$/, ""), s.agentId, this.workspaceKey(s)].join(root.includes("\\") ? "\\" : "/") };
+  }
+
   /** A session's folder under its agent's: the task's or the conversation's, a channel's own for every run of it. */
   private workspaceKey(s: { taskId?: string; conversationId: string }): string {
     const feedId = s.taskId ? this.d.store.getTask(s.taskId)?.feedId : undefined;
@@ -3617,7 +3635,12 @@ export class SessionRunner {
       const placed = forSession(opts.attachments.filter(synced), join(this.d.config.dataDir, "workspaces"), folder);
       const seen = opts.attachments.map((part): SessionFile => placed.find((f) => f.part === part) ?? { part });
       const files = seen.map((f) => (opts.speech?.[f.part.path] ? { ...f, speech: opts.speech[f.part.path] } : f));
-      text = [text, attachmentNote(files, { remote: !local })].filter(Boolean).join("\n\n");
+      // A project task works in its worktree, not in the folder the files are put in: there the note names them in full.
+      const machineId = parseBrainRef(row.brainRef).machineId;
+      const own = this.sessionWorkspace(row) === folder ? undefined : local ? folder : this.sessionFolder({ ...row, machineId }).there;
+      const full = (path: string) => (local ? join(folder, path) : `${own}${own!.includes("\\") ? "\\" : "/"}${path}`);
+      const named = own ? files.map((f) => (f.path ? { ...f, path: full(f.path) } : f)) : files;
+      text = [text, attachmentNote(named, { remote: !local, ...(own ? { folder: own } : {}) })].filter(Boolean).join("\n\n");
       paths = files.flatMap((f) => (f.path ? [f.path] : []));
       // The machine fetches them right away rather than wait for the sync; a big one is still left to the sync.
       if (!local) fetch = paths.flatMap((path) => {

@@ -64,6 +64,8 @@ Its brains join the **Brains** page under the computer's name, like **Codex (Cha
 
 Agents work there with a few tools: list and read files, write files, run commands. Writing a file and running a command count as actions that reach outside, so they go through [approvals](approvals.md).
 
+A file travels between computers with the work. An agent that hands a task to another computer names the files the task needs (an archive, a build, a document from its library), and they are in the task's folder there when it starts: up to 10 files, 200 MB each. What the task makes comes back the same way: it sends the file to the chat, and the file stays in the agent's library, where any of its later tasks can open it on any computer. A task in a [project](projects.md) sends files from the project's working copy too; on a computer other than the hub's it first copies the file into its own folder, and the hub tells it where.
+
 Agents also know each computer's graphics cards (an app or daemon from 0.2.18 on reports them), so "render this on a computer with a GPU" finds the right one. To send some kind of work to one computer every time, tell any agent once, for example "run renders on LEGOSTIN-PC": it becomes a rule the whole team follows, and such tasks think with the agent's brain on that computer, waiting for it while it is off (see [Rules for where work goes](tasks.md#rules-for-where-work-goes)).
 
 ## What agents may do there

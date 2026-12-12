@@ -14,7 +14,7 @@ import type { Store } from "../store.ts";
 import { notifyInputError, notifyRefusal, type Notifier } from "../notifier.ts";
 import type { AgentRegistry } from "../agents.ts";
 import { imageTypeOf, MAX_IMAGE_BYTES, parseImageUrl } from "../media.ts";
-import { copyAttachment, forSession, formatSize, mimeOf } from "../attachments.ts";
+import { copyAttachment, forSession, formatSize, mimeOf, type AttachmentPart } from "../attachments.ts";
 import { LIBRARY_KINDS, type LibraryPage, type LibraryQuery } from "../library.ts";
 import type { Transcriber } from "../transcribe.ts";
 import type { RoadRoute } from "../routing.ts";
@@ -32,7 +32,7 @@ export interface CoreToolDeps {
   agents: AgentRegistry;
   /** A project's task (projects/tools.ts startProjectTask). */
   projectTask?: (i: { project: string; goal: string; title?: string; agent?: string; workflow?: string; thinking?: ThinkingChoice }, ctx: ToolCallContext) => { text: string } | { error: string };
-  createTask: (t: { agentId: string; goal: string; title: string; parentConversationId?: string; parentTaskId?: string; background: boolean; createdBy: "agent"; machineId?: string; tainted?: boolean; thinking?: ThinkingChoice; kind?: "errand" }) => { id: string; title: string };
+  createTask: (t: { agentId: string; goal: string; title: string; parentConversationId?: string; parentTaskId?: string; background: boolean; createdBy: "agent"; machineId?: string; tainted?: boolean; thinking?: ThinkingChoice; kind?: "errand"; attachments?: AttachmentPart[] }) => { id: string; title: string };
   /** The live line between tasks and whoever started them (SessionRunner). */
   tasks: TaskLine;
   /** The team's rules for where work goes (work-rules.ts). */
@@ -50,6 +50,10 @@ export interface CoreToolDeps {
   startedWorkspaces?: (conversationId: string) => string[];
   /** <dataDir>/workspaces: `file:` image sources are relative to it. */
   workspacesRoot: string;
+  /** <dataDir>/worktrees: where a project task works on the hub's own computer. Its files are the agent's too. */
+  worktreesRoot?: string;
+  /** A session's own folder: on the hub, and on its computer when that is another one (SessionRunner.sessionFolder). */
+  sessionFolder?: SessionFolder;
   /** Speech to text (transcribe.ts). */
   transcriber?: Transcriber;
   /** A route along roads or paths for show_map (routing.ts). */
@@ -153,26 +157,77 @@ function workspaceFile(path: string, workspace: string, root: string): string | 
 const MAX_SEND_BYTES = 200 * 1024 * 1024;
 const MAX_SEND_FILES = 10;
 
-/** A real file in the agent's workspace or a task folder it started, or an error text (send_files). */
-function ownFile(path: string, workspace: string, root: string, more: string[] = []): string | { error: string } {
-  let real: string;
-  let realRoot: string;
-  const folders: string[] = [];
-  try {
-    realRoot = realpathSync(root);
-    for (const dir of [workspace, ...more]) {
-      try {
-        folders.push(realpathSync(dir));
-      } catch {
-        /* a task's folder that was never made */
+export type SessionFolder = (s: { agentId: string; taskId?: string; conversationId: string; machineId?: string }) => { hub: string; there?: string };
+
+type FileCtx = { workspace: string; machineId: string; conversationId?: string; agentId?: string; taskId?: string };
+
+/**
+ * Where a file an agent names is on the hub, with the folders it may come from besides the session's working one.
+ * A project task works in its worktree, beside its own folder: both are its files. A session on another computer
+ * names files there: the hub has a copy of its own folder and of its tasks' folders (file sync), and none of a
+ * project's working copy.
+ */
+async function onHub(
+  path: string,
+  ctx: FileCtx,
+  d: Pick<CoreToolDeps, "sessionFolder">,
+  more: string[],
+  how: string,
+): Promise<{ path: string; more: string[] } | { error: string }> {
+  const own = ctx.agentId && ctx.conversationId ? d.sessionFolder?.({ agentId: ctx.agentId, taskId: ctx.taskId, conversationId: ctx.conversationId, machineId: ctx.machineId }) : undefined;
+  const apart = !!own && own.hub !== ctx.workspace;
+  const folders = apart ? [own!.hub, ...more] : more;
+  if (ctx.machineId === "local") return { path, more: folders };
+  // Remote absolute paths may name this session OR a task this conversation started. Map to the matching
+  // hub folder before waiting; relative paths still belong only to the current session.
+  let mapped: string | undefined;
+  const relativeInCopy = apart && !/^([a-zA-Z]:)?[\\/]/.test(path);
+  if (!relativeInCopy) {
+    for (const folder of apart ? folders : [ctx.workspace, ...folders]) {
+      const rel = folderRelative(path, folder);
+      if (rel) {
+        mapped = resolve(folder, rel);
+        break;
       }
     }
+  }
+  if (!mapped) {
+    if (apart) return { error: `${path} is in the project's working copy on this computer, which is not copied to the hub. Copy it into your task's own folder${own!.there ? ` (${own!.there})` : ""} and name it by its full path there` };
+    return { error: `${path} is not in your workspace or your tasks' folders; ${how}` };
+  }
+  await arrived(mapped, REMOTE_FILE_WAIT_MS);
+  return { path: mapped, more: folders };
+}
+
+/** The hub's own folders an agent's files live under: the workspaces, and the worktrees of project tasks. */
+const ownRoots = (d: Pick<CoreToolDeps, "workspacesRoot" | "worktreesRoot">): string[] => [d.workspacesRoot, ...(d.worktreesRoot ? [d.worktreesRoot] : [])];
+
+/** `dirs` as real paths; one that does not exist (a task's folder never made, no project yet) is left out. */
+function realDirs(dirs: string[]): string[] {
+  return dirs.flatMap((dir) => {
+    try {
+      return [realpathSync(dir)];
+    } catch {
+      return [];
+    }
+  });
+}
+
+/**
+ * A real file in the agent's working folder (its own, or a project task's worktree) or a task folder it started, or
+ * an error text (send_files, task_delegate's files).
+ */
+function ownFile(path: string, workspace: string, roots: string[], more: string[] = []): string | { error: string } {
+  let real: string;
+  const folders = realDirs([workspace, ...more]);
+  const realRoots = realDirs(roots);
+  try {
     real = realpathSync(resolve(workspace, path));
   } catch {
     return { error: `${path}: no such file${isAbsolute(path) ? "" : ` in your workspace (${workspace})`}` };
   }
   const inside = (dir: string) => real === dir || real.startsWith(dir + sep);
-  if (!folders.some(inside) || !inside(realRoot)) return { error: `${path}: outside your workspace and your tasks' folders` };
+  if (!folders.some(inside) || !realRoots.some(inside)) return { error: `${path}: outside your workspace and your tasks' folders` };
   const st = statSync(real);
   if (!st.isFile()) return { error: `${path}: not a file` };
   if (st.size > MAX_SEND_BYTES) return { error: `${path}: larger than ${MAX_SEND_BYTES / 1024 / 1024} MB` };
@@ -192,29 +247,24 @@ function libraryLine(it: LibraryItem, n: number): string {
  * `path` as a `file:` source under the workspaces root, or an error text: relative to the agent's workspace, or an
  * absolute path in it or in `more` (the folders of the tasks this conversation started).
  */
-function workspaceImage(path: string, workspace: string, root: string, more: string[] = []): string | { error: string } {
+function workspaceImage(path: string, workspace: string, root: string, more: string[] = [], roots: string[] = [root], copy?: (file: string) => string): string | { error: string } {
   let real: string;
   let realRoot: string;
-  const folders: string[] = [];
+  const folders = realDirs([workspace, ...more]);
   try {
     realRoot = realpathSync(root);
-    for (const dir of [workspace, ...more]) {
-      try {
-        folders.push(realpathSync(dir));
-      } catch {
-        /* a task's folder that was never made */
-      }
-    }
     real = realpathSync(resolve(workspace, path));
   } catch {
     return { error: `${path}: no such file${isAbsolute(path) ? "" : ` in your workspace (${workspace})`}` };
   }
   const inside = (dir: string) => real === dir || real.startsWith(dir + sep);
-  if (!folders.some(inside) || !inside(realRoot)) return { error: `${path}: outside your workspace and your tasks' folders` };
+  if (!folders.some(inside) || !realDirs(roots).some(inside)) return { error: `${path}: outside your workspace and your tasks' folders` };
   const st = statSync(real);
   if (!st.isFile()) return { error: `${path}: not a file` };
   if (!imageTypeOf(real)) return { error: `${path}: not an image (png, jpg, gif, webp, avif, bmp or svg)` };
   if (st.size > MAX_IMAGE_BYTES) return { error: `${path}: larger than ${MAX_IMAGE_BYTES / 1024 / 1024} MB` };
+  // A project task's worktree is not served to the chat: the picture is copied into the conversation's files.
+  if (!inside(realRoot)) return copy ? `file:${copy(real)}` : { error: `${path}: outside your workspace and your tasks' folders` };
   return `file:${relative(realRoot, real).split(sep).join("/")}`;
 }
 
@@ -225,25 +275,15 @@ function workspaceImage(path: string, workspace: string, root: string, more: str
  */
 export async function imageSource(
   it: Record<string, unknown>,
-  ctx: { workspace: string; machineId: string },
-  d: Pick<CoreToolDeps, "workspacesRoot">,
+  ctx: FileCtx,
+  d: Pick<CoreToolDeps, "workspacesRoot" | "worktreesRoot" | "sessionFolder">,
   more: string[] = [],
 ): Promise<string | { error: string }> {
   if (typeof it.path === "string" && it.path.trim()) {
-    let path = it.path.trim();
-    // Remote absolute paths may name this session OR a task this conversation started. Map to the matching
-    // hub folder before waiting; relative paths still belong only to the current session.
-    if (ctx.machineId !== "local") {
-      let mapped: string | undefined;
-      for (const folder of [ctx.workspace, ...more]) {
-        const rel = folderRelative(path, folder);
-        if (rel) { mapped = resolve(folder, rel); break; }
-      }
-      if (!mapped) return { error: `${path} is not in your workspace or your tasks' folders; save the picture there and show it by its path` };
-      await arrived(mapped, REMOTE_FILE_WAIT_MS);
-      path = mapped;
-    }
-    return workspaceImage(path, ctx.workspace, d.workspacesRoot, more);
+    const at = await onHub(it.path.trim(), ctx, d, more, "save the picture there and show it by its path");
+    if ("error" in at) return at;
+    const owner = ctx.conversationId && ctx.agentId ? { id: ctx.conversationId, agentId: ctx.agentId, taskId: ctx.taskId } : undefined;
+    return workspaceImage(at.path, ctx.workspace, d.workspacesRoot, at.more, ownRoots(d), owner && ((file) => copyAttachment(d.workspacesRoot, owner, file).path));
   }
   if (typeof it.url === "string" && it.url.trim()) {
     const u = parseImageUrl(it.url.trim());
@@ -310,6 +350,49 @@ const ABOUT: Record<string, ModelSkill | undefined> = { code: "code", analysis: 
 export function registerCoreTools(d: CoreToolDeps): void {
   const reg = (spec: Omit<ToolDescriptor, "owner">, fn: (input: any, ctx: any) => Promise<ToolResult> | ToolResult) =>
     d.registry.register({ ...spec, owner: "core" }, async (input, ctx) => fn(input ?? {}, ctx));
+
+  /**
+   * The files an agent names (send_files, task_delegate's `files`) as parts of this conversation's files: a library
+   * ref as it is, a file of its working folder copied in. On another computer the file first comes over to the hub.
+   */
+  async function ownFileParts(list: unknown[], ctx: ToolCallContext): Promise<{ parts: AttachmentPart[]; problems: string[] }> {
+    const more = d.startedWorkspaces?.(ctx.conversationId) ?? [];
+    const owner = { id: ctx.conversationId, agentId: ctx.agentId, taskId: ctx.taskId };
+    const parts: AttachmentPart[] = [];
+    const problems: string[] = [];
+    for (const [n, raw] of list.entries()) {
+      const it = (typeof raw === "string" ? { path: raw } : raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+      const label = `file ${n + 1}`;
+      const path = typeof it.path === "string" ? it.path.trim() : "";
+      if (!path) {
+        problems.push(`${label}: give path`);
+        continue;
+      }
+      const name = clip(it.name, 150);
+      // Something from the library (the person's file, one sent before): it is in the chat's files already.
+      const known = d.library?.({ agentId: ctx.agentId, q: path.split("/").pop(), limit: 500 }).items.find((x) => x.path === path && x.kind !== "page");
+      if (known?.path) {
+        parts.push({ type: "attachment", path: known.path, name: name ?? known.name, mimeType: known.mimeType ?? mimeOf(known.name), ...(known.size !== undefined ? { size: known.size } : {}) });
+        continue;
+      }
+      const at = await onHub(path, ctx, d, more, "save the file there and send it by its path");
+      if ("error" in at) {
+        problems.push(`${label}: ${at.error}`);
+        continue;
+      }
+      const r = ownFile(at.path, ctx.workspace, ownRoots(d), at.more);
+      if (typeof r !== "string") {
+        problems.push(`${label}: ${r.error}`);
+        continue;
+      }
+      try {
+        parts.push(copyAttachment(d.workspacesRoot, owner, r, name ?? basename(r)));
+      } catch (e: any) {
+        problems.push(`${label}: could not copy it (${e?.message ?? e})`);
+      }
+    }
+    return { parts, problems };
+  }
   /** How many tasks (and threads) deep the caller already is. */
   const depthOf = (taskId: string | undefined): number => {
     let depth = 0;
@@ -392,6 +475,14 @@ export function registerCoreTools(d: CoreToolDeps): void {
               "Complete, self-contained instructions: what to do, what done looks like, what to report. Name no folder for the results unless the user did: the task works in its own folder, and the pictures it shows reach this dialog.",
           },
           title: { type: "string", description: "Short title the user sees (≤ 60 chars), in the user's language" },
+          files: {
+            type: "array",
+            maxItems: MAX_SEND_FILES,
+            items: { type: "string" },
+            description:
+              "Files the task needs, handed over with it: paths in your working folder, or refs from library_find. They are put in the task's own folder " +
+              "(on another computer too: they come over from the hub), and the task is told where. This is how a file gets to a task on another computer.",
+          },
           agent: { type: "string", description: "Agent id (default: you). See task_agents." },
           machine: { type: "string", description: "Computer id or name to run on, when the work needs that computer's files, apps or hardware (default: the agent's usual brain). See task_agents." },
           depth: { type: "string", enum: ["fast", "balanced", "deep"], description: "How hard to think: fast for simple errands (a cheap quick model), balanced for everyday work, deep for hard problems (the most capable model, thinking long). The hub picks the brain and model for it." },
@@ -457,6 +548,7 @@ export function registerCoreTools(d: CoreToolDeps): void {
       };
       if (typeof i.project === "string" && i.project.trim()) {
         if (!d.projectTask) return text("Projects are not available here.", true);
+        if (Array.isArray(i.files) && i.files.length) return text("A project task takes its files from the project's repository, not from `files`: commit them to the project, or leave `project` out.", true);
         const r = d.projectTask(
           {
             project: i.project,
@@ -471,9 +563,12 @@ export function registerCoreTools(d: CoreToolDeps): void {
         );
         return "error" in r ? text(r.error, true) : text(r.text);
       }
+      const handed = Array.isArray(i.files) && i.files.length ? await ownFileParts(i.files.slice(0, MAX_SEND_FILES), ctx) : undefined;
+      if (handed?.problems.length) return text(`No task created: its files could not be handed over. ${handed.problems.join("; ")}.`, true);
       const t = d.createTask({
         agentId,
         goal,
+        ...(handed?.parts.length ? { attachments: handed.parts } : {}),
         title: String(i.title ?? String(i.goal).slice(0, 60)),
         parentConversationId: ctx.conversationId,
         parentTaskId: ctx.taskId,
@@ -927,6 +1022,7 @@ export function registerCoreTools(d: CoreToolDeps): void {
         "and save on any of their devices (and in Telegram, if your reply goes there). For pictures to look at, show_images is better. " +
         "Each `path` is a file in your workspace (relative, or absolute in it or in the folder of a task you started; on another computer a file there " +
         "reaches the hub in a few seconds), or a `ref` from library_find to send something from before again. Up to 10 files, 200 MB each. " +
+        "In a project task its working copy counts as your workspace. To give a file to a task (on this or another computer), name it in task_delegate's `files` instead. " +
         "Everything sent this way stays in your library. Say in your reply what you sent; do not paste the file's contents unless asked.",
       effect: "read",
       inputSchema: {
@@ -953,52 +1049,7 @@ export function registerCoreTools(d: CoreToolDeps): void {
       const list: unknown[] = Array.isArray(i.files) ? i.files : typeof i.path === "string" ? [i] : [];
       if (!list.length) return text("Give files: [{path}, …].", true);
       if (list.length > MAX_SEND_FILES) return text(`At most ${MAX_SEND_FILES} files at once; split them into several calls.`, true);
-      const more = d.startedWorkspaces?.(ctx.conversationId) ?? [];
-      const owner = { id: ctx.conversationId, agentId: ctx.agentId, taskId: ctx.taskId };
-      const parts: MessagePart[] = [];
-      const problems: string[] = [];
-      for (const [n, raw] of list.entries()) {
-        const it = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
-        const label = `file ${n + 1}`;
-        let path = typeof it.path === "string" ? it.path.trim() : "";
-        if (!path) {
-          problems.push(`${label}: give path`);
-          continue;
-        }
-        const name = clip(it.name, 150);
-        // Something from the library (the person's file, one sent before): it is in the chat's files already.
-        const known = d.library?.({ agentId: ctx.agentId, q: path.split("/").pop(), limit: 500 }).items.find((x) => x.path === path && x.kind !== "page");
-        if (known?.path) {
-          parts.push({ type: "attachment", path: known.path, name: name ?? known.name, ...(known.mimeType ? { mimeType: known.mimeType } : { mimeType: mimeOf(known.name) }), ...(known.size !== undefined ? { size: known.size } : {}) });
-          continue;
-        }
-        if (ctx.machineId !== "local") {
-          let mapped: string | undefined;
-          for (const folder of [ctx.workspace, ...more]) {
-            const rel = folderRelative(path, folder);
-            if (rel) {
-              mapped = resolve(folder, rel);
-              break;
-            }
-          }
-          if (!mapped) {
-            problems.push(`${label}: ${path} is not in your workspace or your tasks' folders; save the file there and send it by its path`);
-            continue;
-          }
-          await arrived(mapped, REMOTE_FILE_WAIT_MS);
-          path = mapped;
-        }
-        const r = ownFile(path, ctx.workspace, d.workspacesRoot, more);
-        if (typeof r !== "string") {
-          problems.push(`${label}: ${r.error}`);
-          continue;
-        }
-        try {
-          parts.push(copyAttachment(d.workspacesRoot, owner, r, name ?? basename(r)));
-        } catch (e: any) {
-          problems.push(`${label}: could not copy it (${e?.message ?? e})`);
-        }
-      }
+      const { parts, problems } = await ownFileParts(list, ctx);
       if (problems.length) return text(`Nothing sent. ${problems.join("; ")}.`, true);
       for (const part of parts) {
         if (d.showToPerson) d.showToPerson(ctx.conversationId, part, ctx.taskId);
