@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
+// @ts-expect-error Build scripts run directly as ESM and have no declaration files.
 import { loadDocs } from "../../scripts/docs.mjs";
+// @ts-expect-error The same.
 import { docsCheckPlan } from "../../scripts/docs-check.mjs";
 
 describe("the published documentation version", () => {
@@ -13,7 +15,7 @@ describe("the published documentation version", () => {
   it("checks the published documentation routes even when the build manifest is on another release line", () => {
     const plan = docsCheckPlan({ release: { version: "1.0.3" } }, ["en", "ru", "zh"]);
     expect(plan.routes).toContainEqual(["index", "1.0/"]);
-    expect(plan.routes.filter(([, prefix]) => prefix)).toEqual([["index", "1.0/"]]);
+    expect(plan.routes.filter(([, prefix]: [string, string]) => prefix)).toEqual([["index", "1.0/"]]);
     expect(plan.docLanguages).toEqual(["en", "ru"]);
     expect(plan.slugs).toContain("install");
   });

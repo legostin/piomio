@@ -9,7 +9,8 @@ import type { AgentDef, ApprovalStatus, Message, MessagePart } from "@piomio/sha
 import { groupParts } from "../../lib/parts";
 import { fileSize, formatDuration, formatTime } from "../../lib/format";
 import { useStore } from "../../lib/store";
-import { api, errorText } from "../../lib/api";
+import { errorText } from "../../lib/api";
+import { approvals } from "../../lib/approve";
 import { selectReply } from "../../state/replies";
 import { jumpToMessage } from "../../state/reply-navigation";
 import { toast } from "../../state/toast";
@@ -48,6 +49,7 @@ import { ConnectDeviceCard } from "./ConnectDeviceCard";
 import { WidgetCard } from "./WidgetCard";
 import { t, type MessageKey } from "../../i18n";
 import { mobileMode } from "../../lib/mobile";
+import { GoalCard } from "./GoalCard";
 import { ReviewCard } from "../projects/review/ReviewCard";
 
 const APPROVAL: Record<ApprovalStatus, { label: MessageKey; tone: "warning" | "success" | "danger" | "neutral" | "info" }> = {
@@ -105,7 +107,7 @@ function AllowStopped({ approvalId }: { approvalId: string }) {
     setBusy(true);
     setError(null);
     try {
-      await api.post(`/api/approvals/${encodeURIComponent(approvalId)}`, { decision: "approve" });
+      if (!(await approvals.approve(approvalId))) setBusy(false);
     } catch (e) {
       setError(t("message.approval.failed", { error: errorText(e) }));
       setBusy(false);
@@ -421,6 +423,8 @@ function Parts({ message }: { message: Message }) {
             return <WidgetCard key={it.key} part={p} message={message} />;
           case "review":
             return <ReviewCard key={it.key} reviewId={p.reviewId} />;
+          case "goal":
+            return <GoalCard key={it.key} goalId={p.goalId} />;
           default:
             return null;
         }

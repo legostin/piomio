@@ -300,6 +300,69 @@ describe("telegram plugin", () => {
     expect(ans[0].params.text).toBe("✅ Approved");
   });
 
+  it("marks an approval's message with the outcome and drops its buttons when it is answered elsewhere", async () => {
+    const card = async (id: string, link?: string) => {
+      const from = tg.calls.length;
+      const sent = await h.channelSend("telegram", {
+        kind: "approval",
+        text: "🔐 Ассистент просит подтвердить:\nОплатить счёт <№ 7>",
+        ...(link ? { link } : {}),
+        approval: { id, summary: "Оплатить счёт", approveToken: "goodApproveTok1", denyToken: "goodDenyTok12345" },
+      });
+      const msg = await tg.waitFor("sendMessage", (p) => !!p.reply_markup, { from });
+      return { id: Number((sent as { externalId?: string }).externalId), text: msg.params.text as string };
+    };
+
+    // Answered in the app: the message says so and has no buttons to press any more.
+    const a = await card("aweb01");
+    let from = tg.calls.length;
+    h.emit("approval.resolved", { id: "aweb01", status: "approved", resolvedVia: "web" });
+    const edit = await tg.waitFor("editMessageText", (p) => p.message_id === a.id, { from });
+    expect(edit.params).toMatchObject({ chat_id: OWNER, text: `${a.text}\n\n<b>✅ Approved</b>`, parse_mode: "HTML", reply_markup: { inline_keyboard: [] } });
+    // What follows for the same approval (it ran) edits nothing again.
+    from = tg.calls.length;
+    h.emit("approval.resolved", { id: "aweb01", status: "executed" });
+
+    // Expired, with a console link: the link's button stays, the answer buttons go.
+    const b = await card("aexp02", "https://hub.example.com/#/approvals/aexp02");
+    h.emit("approval.resolved", { id: "aexp02", status: "expired", resolvedVia: "timeout" });
+    const gone = await tg.waitFor("editMessageText", (p) => p.message_id === b.id, { from });
+    expect(gone.params.text).toBe(`${b.text}\n\n<b>⌛ The time to answer has run out</b>`);
+    expect(gone.params.reply_markup).toEqual({ inline_keyboard: [[{ text: "🔐 Open the console", url: "https://hub.example.com/#/approvals/aexp02" }]] });
+    expect(tg.callsOf("editMessageText", (p) => p.message_id === a.id)).toHaveLength(1);
+
+    // Still pending (a change that is no answer), or a card this bot never sent: nothing to edit.
+    const c = await card("apend3");
+    from = tg.calls.length;
+    h.emit("approval.resolved", { id: "apend3", status: "pending" });
+    h.emit("approval.resolved", { id: "unknown", status: "denied" });
+    h.emit("approval.resolved", undefined);
+    h.emit("approval.resolved", { id: "apend3", status: "denied", resolvedVia: "web" });
+    const denied = await tg.waitFor("editMessageText", () => true, { from });
+    expect(denied.params).toMatchObject({ message_id: c.id, text: `${c.text}\n\n<b>❌ Denied</b>` });
+    expect(tg.calls.slice(from).filter((x) => x.method.startsWith("editMessage"))).toHaveLength(1);
+  });
+
+  it("edits the message once when the answer is a tap on its own button", async () => {
+    let from = tg.calls.length;
+    const sent = (await h.channelSend("telegram", {
+      kind: "approval",
+      text: "🔐 Ассистент просит подтвердить:\nЗаказать воду",
+      approval: { id: "atap04", summary: "Заказать воду", approveToken: "goodApproveTok1", denyToken: "goodDenyTok12345" },
+    })) as { externalId?: string };
+    const msg = await tg.waitFor("sendMessage", (p) => !!p.reply_markup, { from });
+    const id = Number(sent.externalId);
+    from = tg.calls.length;
+    tg.push({
+      callback_query: { id: "cbtap", from: { id: OWNER }, data: "a:atap04:d:goodDenyTok12345", message: { message_id: id, chat: { id: OWNER, type: "private" }, text: "🔐 Ассистент просит подтвердить:\nЗаказать воду", entities: [], reply_markup: msg.params.reply_markup } },
+    });
+    await tg.waitFor("editMessageText", (p) => p.message_id === id, { from });
+    // The hub's own word of that answer comes too: the message is not edited a second time.
+    h.emit("approval.resolved", { id: "atap04", status: "denied", resolvedVia: "telegram" });
+    await new Promise((r) => setTimeout(r, 200));
+    expect(tg.callsOf("editMessageText", (p) => p.message_id === id)).toHaveLength(1);
+  });
+
   it("reports invalid or expired approval buttons", async () => {
     const from = tg.calls.length;
     tg.push({

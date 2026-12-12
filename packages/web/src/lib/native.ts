@@ -55,8 +55,9 @@ export function createNative(host: NativeHost | undefined): NativeBridge | undef
   return {
     call,
     // `show`: this page can switch to another chat when the app says so (a warm page the app keeps ready).
-    ready: (conversationId) => call("ready", { conversationId, show: true }),
-    approve: (approvalId) => call("approve", { approvalId }),
+    // `approvals`: this page hands a yes to the app when the app asks for it (lib/approve.ts).
+    ready: (conversationId) => call("ready", { conversationId, show: true, approvals: true }),
+    approve: (approvalId, remember = false) => call("approve", { approvalId, remember }),
     deny: (approvalId) => call("deny", { approvalId }),
     dictation: {
       start: () => call("dictation.start"),

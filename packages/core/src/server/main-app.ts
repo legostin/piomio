@@ -10,7 +10,7 @@ import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest }
 import fastifyCookie from "@fastify/cookie";
 import fastifyWebsocket from "@fastify/websocket";
 import { LOCALES, localeFromEnv } from "@piomio/shared";
-import { errorText, hubLocale, localizePluginValue, LocalizedError, requestLocale, t, tFor } from "../i18n.ts";
+import { errorText, httpErrorText, hubLocale, localizePluginValue, LocalizedError, requestLocale, t, tFor } from "../i18n.ts";
 import { forwardToLeader, pipeToLeader, relayToLeader, vouchedSession } from "./forward.ts";
 import type { WebSocket } from "ws";
 import type { RpcPeer } from "@piomio/shared";
@@ -112,7 +112,7 @@ export async function buildMainApp(hub: Hub, opts: MainAppOptions = {}): Promise
   app.setErrorHandler((err: any, _req, reply) => {
     const status = err instanceof LocalizedError && err.status ? err.status : err.statusCode && err.statusCode < 500 ? err.statusCode : 500;
     if (status >= 500) console.error("[http]", err);
-    reply.code(status).send({ error: hub.vault.redactor.text(errorText(err, requestLocale(_req))) });
+    reply.code(status).send({ error: hub.vault.redactor.text(httpErrorText(err, status, requestLocale(_req))) });
   });
 
   const setCookie = (reply: FastifyReply, token: string) =>

@@ -5,6 +5,7 @@ import type { Conversation, SetupPurpose } from "@piomio/shared";
 import { useLocation } from "wouter";
 import { api, errorText } from "../lib/api";
 import { agentPath } from "../lib/team";
+import { mobileConversationId, mobileMode } from "../lib/mobile";
 import { conversations, refreshTeam, sendMessage, session, team } from "./app";
 import { closePanel } from "./panel";
 import { toast } from "./toast";
@@ -28,8 +29,10 @@ export async function askInChat(agentId: string | undefined, text: string, navig
   const id = agentId ?? s?.defaultAgent;
   if (!id) return;
   const members = team.get() ?? (await refreshTeam()) ?? [];
-  navigate(agentPath(id, s?.defaultAgent));
   const member = members.find((m) => m.agentId === id);
+  // In the phone's chat page that dialog may be the one on screen: the words go there without opening it again.
+  const here = mobileMode && !!member && mobileConversationId(window.location.pathname) === member.conversationId;
+  if (!here) navigate(agentPath(id, s?.defaultAgent));
   if (member) await sendMessage(member.conversationId, text);
 }
 

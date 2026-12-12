@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DefaultComposer } from "./Composer";
 
 const data = vi.hoisted(() => {
-  globalThis.sessionStorage = { getItem: () => JSON.stringify({ c: "clarification" }), setItem() {} } as unknown as Storage;
+  globalThis.localStorage = { getItem: () => JSON.stringify({ c: "clarification" }), setItem() {}, removeItem() {} } as unknown as Storage;
   return { running: true, group: false };
 });
 vi.mock("../../lib/native", () => ({ native: null, nativeErrorText: String }));

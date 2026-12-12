@@ -133,6 +133,10 @@ When a new version doesn't start three times in a row, the server goes back to t
 
 Allow incoming connections to the phones' port in the computer's firewall: 8082 on a server (`ufw allow 8082/tcp`), 41782 in the desktop app. Or turn on [access from anywhere](anywhere.md), and the phone uses the link. See [The iPhone app](phone.md).
 
+### The chat on the phone doesn't update by itself
+
+Replies show only after you leave the chat and open it again. This happened when the phone reached the hub at the address of a replica that stands by (a server next to the computer that leads): before 0.4.9 a standby replica refused the chat's live connection. Update the hub on every computer to 0.4.9 or newer: the one that leads with **Update** in the sidebar, each replica with **Update** on its row. See [Updates](updates.md).
+
 ### "Phones cannot reach the hub"
 
 The phones' port is closed (`PIOMIO_DEVICES=0`) and access from anywhere is off. Turn one of them on.
@@ -264,6 +268,8 @@ Rarely the hub stops doing its background work (reading files, finding hosts by 
 | A computer of your hub | `journalctl --user -u piomio-node -f` on a server; **Show log** in the app |
 | A plugin | **Settings → Plugins**, the plugin, **Logs** |
 | What agents did | the **Audit** page of the security console |
+
+"Something went wrong on the hub. The log has the details." on a page means the hub itself failed at what you pressed, not that it refused you. The reason is in the hub's log, the first two rows of the table; pressing again a little later often works.
 
 ## Backups and starting over
 

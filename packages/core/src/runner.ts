@@ -41,7 +41,7 @@ import { fingerprint, lifePlan, nextBase, type LifePlan } from "./session-life.t
 import { conversationSpend, recordSpend } from "./spend.ts";
 import { humanFailure } from "./notifier.ts";
 import { agentName } from "./agents.ts";
-import { hubLocale, LocalizedError, t } from "./i18n.ts";
+import { errorText, hubLocale, LocalizedError, t } from "./i18n.ts";
 import { captureNote, type CaptureResult, type SecretIntake } from "./secrets.ts";
 import { imageTypeOf, readWorkspaceImage } from "./media.ts";
 import { BrainImages, saveBrainImage } from "./brain-images.ts";
@@ -64,6 +64,7 @@ import type { Habits } from "./habits/index.ts";
 import type { Projects } from "./projects/index.ts";
 import { pipelineLine, SHIP_CARD, WorkflowEngine } from "./projects/workflow.ts";
 import { TaskBudgets } from "./projects/budget.ts";
+import type { GoalEngine } from "./goals/engine.ts";
 import { ReviewStore } from "./projects/reviews.ts";
 import { readSkillScript } from "./taught-skills.ts";
 import { SCRIPT_BRAIN, SCRIPT_RUN_MARK, scriptHandover, scriptMissing, scriptNoteIn, scriptStarted, scriptValue, scriptWaiting, scriptWords } from "./script-runs.ts";
@@ -100,6 +101,8 @@ export interface RunnerDeps {
   here?: () => string;
   /** Projects (projects/): a project task works on its own branch in its own worktree on the project's computer. */
   projects?: () => Projects | undefined;
+  /** Agents' goals (goals/engine.ts): their sessions' budget and what an explore goal's session may do. */
+  goals?: () => GoalEngine | undefined;
   /** The agents' libraries (library.ts): what a review's attachments point at. */
   library?: (q?: LibraryQuery) => { items: LibraryItem[] };
   /** The quick model that says which of the team's work rules a task falls under, before its first run (work-rules.ts). */
@@ -446,7 +449,7 @@ export class SessionRunner {
       reportDone: (task) => this.reportTaskDone(task),
       reportReviewing: (task) => this.reportReviewing(task),
       notifyStopped: async (task, question) =>
-        void await this.d.notifier.notify({ level: "notify", title: t("workflow.stoppedTitle", { title: task.title }), body: question, agentId: task.agentId, taskId: task.id }),
+        void await this.d.notifier.notify({ level: "notify", wait: true, title: t("workflow.stoppedTitle", { title: task.title }), body: question, agentId: task.agentId, taskId: task.id }),
       spent: (conversationId, since) => conversationSpend(this.d.store.db, conversationId, since),
       tainted: (task) => this.flowTainted(task),
     });
@@ -467,7 +470,7 @@ export class SessionRunner {
         this.d.store.updateTask(id, { status: "queued" });
         setImmediate(() => this.scheduleTasks());
       },
-      notify: (task, question) => void this.d.notifier.notify({ level: "notify", title: t("workflow.stoppedTitle", { title: task.title }), body: question, agentId: task.agentId, taskId: task.id }).catch(() => {}),
+      notify: (task, question) => void this.d.notifier.notify({ level: "notify", wait: true, title: t("workflow.stoppedTitle", { title: task.title }), body: question, agentId: task.agentId, taskId: task.id }).catch(() => {}),
     });
     deps.projects?.()?.overlap.attach({ store: deps.store, lock: flowLock, steer: (task, text) => this.steerInto(task.conversationId, text) });
     this.rules = new WorkRules(deps.settings, () => deps.bus.emit("settings.updated", { keys: ["workRules"] }));
@@ -498,14 +501,27 @@ export class SessionRunner {
       this.scheduleTasks();
       this.d.projects?.()?.overlap.sweep();
       this.tidyErrands();
-      const s = this.d.settings.get();
-      const { remind } = this.d.approvals.sweep(s.approvalExpireHours);
-      for (const a of remind) {
-        void this.d.notifier.notify({ level: "notify", kind: "approval", title: t("notify.awaitingApproval"), body: a.summary, agentId: a.agentId, taskId: a.taskId });
-      }
+      this.sweepApprovals();
     }, 15_000);
     this.timer.unref();
     this.kickoff = setTimeout(() => this.scheduleTasks(), 1000).unref();
+  }
+
+  /**
+   * Cards nobody answered: one reminder after an hour (after quiet hours, when the hour ran out in them), and an end
+   * after settings.approvalExpireHours.
+   */
+  sweepApprovals(): void {
+    const s = this.d.settings.get();
+    const { remind, expired } = this.d.approvals.sweep(s.approvalExpireHours, { holdReminders: this.d.notifier.quiet() });
+    for (const a of remind) {
+      void this.d.notifier.notify({ level: "notify", kind: "approval", title: t("notify.awaitingApproval"), body: a.summary, agentId: a.agentId, taskId: a.taskId });
+    }
+    // The person hears once which request ran out (a network card has its own end and says so itself).
+    for (const a of expired) {
+      if (a.ask?.kind === "network") continue;
+      void this.d.notifier.notify({ level: "notify", title: t("notify.approvalExpired"), body: a.summary, agentId: a.agentId, taskId: a.taskId }).catch(() => {});
+    }
   }
 
   /**
@@ -922,6 +938,24 @@ export class SessionRunner {
   }
 
   /**
+   * The person put a question's quick replies away with no answer ("Done" in the list of what waits for them): the
+   * message no longer waits there. The buttons stay as they are, and a later tap is still their answer. False when the
+   * message has no buttons left to put away.
+   */
+  dismissChoices(messageId: string): boolean {
+    const m = this.d.store.getMessage(messageId);
+    const at = m?.parts.findIndex((p) => p.type === "choices") ?? -1;
+    const part = at >= 0 ? (m!.parts[at] as Extract<MessagePart, { type: "choices" }>) : undefined;
+    if (!m || !part || part.chosen !== undefined || part.dismissed) return false;
+    const parts = m.parts.slice();
+    parts[at] = { ...part, dismissed: true };
+    this.d.store.updateMessage(m.id, { parts });
+    // A question its turn is still held on is in a message being written, whose changes the list does not follow.
+    this.d.bus.emit("attention.touched", {});
+    return true;
+  }
+
+  /**
    * The person chose a position of the agent's cards (a `cards` part, the message's part `at`): the card is marked,
    * and its title is their next message, with the position in a line for the model. Another position later moves
    * the mark; the same one again does nothing.
@@ -1198,6 +1232,8 @@ export class SessionRunner {
     worktree?: string;
     /** A project task's way through its workflow (projects/workflow.ts). */
     flow?: Task["flow"];
+    /** A session of the agent's own work on a goal (goals/engine.ts), or "reflect". */
+    goalId?: string;
   }): Task {
     const project = t.projectId ? this.d.projects?.()?.get(t.projectId) : undefined;
     if (t.projectId && !project) throw new LocalizedError("projects.notFound", undefined, 404);
@@ -1656,7 +1692,8 @@ export class SessionRunner {
         if (handover === undefined) return;
       }
     }
-    if (fresh.background && !this.budgetOk(agent)) {
+    // A session of the agent's own goal work counts against its dollar budget for the day instead (goals/engine.ts).
+    if (fresh.background && !fresh.goalId && !this.budgetOk(agent)) {
       this.d.store.updateTask(fresh.id, { status: "failed", error: t("task.budgetExhausted") });
       // The card is the answer for the digest: no notice about the budget for the next digest to carry.
       if (fresh.deliver === "digest") {
@@ -1687,7 +1724,9 @@ export class SessionRunner {
         if (!projects || !project) throw new LocalizedError("projects.notFound");
         projects.assertActive(project);
       } catch (e) {
-        this.d.store.updateTask(fresh.id, { status: "failed", error: (e as Error).message });
+        // The reason is shown to the person as it is kept: in the hub's language (a LocalizedError's own message is
+        // the catalog's default, English).
+        this.d.store.updateTask(fresh.id, { status: "failed", error: errorText(e, hubLocale()) });
         return;
       }
       const stage = fresh.flow?.stages[fresh.flow.at];
@@ -1696,7 +1735,7 @@ export class SessionRunner {
         Object.assign(fresh, w.made);
         setupNote = w.setupNote;
       } catch (e) {
-        this.d.store.updateTask(fresh.id, { status: "failed", error: (e as Error).message });
+        this.d.store.updateTask(fresh.id, { status: "failed", error: errorText(e, hubLocale()) });
         return;
       }
       // Cancelled while its worktree was made: that worktree goes too.
@@ -1751,7 +1790,7 @@ export class SessionRunner {
     const attachments = pendingInputs.flatMap((m) => m.parts.filter((p): p is AttachmentPart => p.type === "attachment"));
     const r = await this.runTurn(conv, prompt, { task: fresh, inputMessageIds: pendingInputs.map((m) => m.id), ...(attachments.length ? { attachments } : {}) });
     // A run counts against the day's budget once it really ran, not for each look at whether its brains are back.
-    if (fresh.background && r.errorCode !== "brain-offline") this.countUsage(agent.id, "background_run");
+    if (fresh.background && !fresh.goalId && r.errorCode !== "brain-offline") this.countUsage(agent.id, "background_run");
     await this.afterTaskTurn(fresh.id, r);
   }
 
@@ -1893,8 +1932,12 @@ export class SessionRunner {
       this.added.delete(taskId);
       return;
     }
-    // Over its budget, the turn did not start: it is kept, and the task waits for the person (projects/budget.ts).
-    if (r.overBudget) return;
+    // Over its budget, the turn did not start: it is kept, and the task waits for the person (projects/budget.ts). A
+    // session of goal work ends there instead: its goal waits for the next day (goals/engine.ts).
+    if (r.overBudget) {
+      if (cur.goalId && !cur.projectId) this.d.goals?.()?.stopForBudget(cur);
+      return;
+    }
     // What its turn changed in its worktree: which of the project's other tasks change the same files (projects/overlap.ts).
     if (cur.projectId) void this.d.projects?.()?.overlap.touch(cur.id, { force: true });
     // A goal the person paused stays paused, also when the pause cut its turn off.
@@ -2714,10 +2757,14 @@ export class SessionRunner {
     if (a.tool === SHIP_CARD) return this.flows.cardAnswered(a, false);
     const conv = this.d.store.getConversation(a.conversationId);
     if (!conv) return;
-    const note = `[System] The user declined the action “${a.summary}”.`;
+    // A card nobody answered in time ends like a no, and says which of the two it was.
+    const expired = a.status === "expired";
+    const note = expired
+      ? `[System] The request to approve the action “${a.summary}” expired: the user did not answer it in ${this.d.settings.get().approvalExpireHours} hours. It was not carried out.`
+      : `[System] The user declined the action “${a.summary}”.`;
     this.d.store.addMessage({ conversationId: conv.id, role: "system", parts: [{ type: "text", text: note }], status: "complete", taskId: a.taskId });
     const task = a.taskId ? this.d.store.getTask(a.taskId) : undefined;
-    if (task && task.status === "waiting_approval") this.d.store.updateTask(task.id, { status: "done", result: (task.result ?? "") + `\n\n${t("task.declinedSuffix")}` });
+    if (task && task.status === "waiting_approval") this.d.store.updateTask(task.id, { status: "done", result: (task.result ?? "") + `\n\n${t(expired ? "task.expiredSuffix" : "task.declinedSuffix")}` });
   }
 
   private attachApprovalPart(a: Approval): void {
@@ -2975,6 +3022,8 @@ export class SessionRunner {
     pick?: Pick<Route, "model" | "effort">,
     plan?: LifePlan,
   ): Promise<{ row: SessionRow; handle: BrainHandle; fresh: boolean }> {
+    // A session of the agent's own goal work runs as that goal allows: read-only for an explore goal (goals/engine.ts).
+    if (task?.goalId) agent = this.d.goals?.()?.sessionAgent(agent, task) ?? agent;
     const background = task?.background ?? false;
     const ref = parseBrainRef(brainRef);
     // How it thinks: what the router chose for this request, else the choice for this kind of work as a model and an
@@ -3334,6 +3383,8 @@ export class SessionRunner {
     if (conv.kind === "group" && this.d.groupArchived?.(conv.id)) return { text: "", awaitingApproval: false };
     // A project task over its budget starts no turn: it is kept until the person says go on (projects/budget.ts).
     if (opts.task?.projectId && (await this.budget.holdTurn(opts.task, prompt, { opts }))) return { text: "", awaitingApproval: false, overBudget: true };
+    // The agent's own goal work over today's budget starts no turn: the session ends there (goals/engine.ts).
+    if (opts.task?.goalId && !opts.task.projectId && this.d.goals?.()?.overBudget(opts.task.agentId)) return { text: "", awaitingApproval: false, overBudget: true };
     // The project's other tasks that change the same files, if its agent has not read of them yet (projects/overlap.ts).
     const shared = opts.task?.projectId ? await this.d.projects?.()?.overlap.said(opts.task) : undefined;
     if (shared) prompt = `${prompt}\n\n${shared}`;
@@ -3698,7 +3749,7 @@ export class SessionRunner {
           fresh = opened.fresh;
         }
       } catch (e: any) {
-        lastError = `${ref}: ${e.message}`;
+        lastError = `${ref}: ${errorText(e, hubLocale())}`;
         this.d.brains.invalidate(ref);
         continue;
       }
@@ -4045,7 +4096,7 @@ export class SessionRunner {
     try {
       await live.handle.send(turn, onEvent);
     } catch (e: any) {
-      error = e.message;
+      error = errorText(e, hubLocale());
       fatal = true;
       lost = connectionLost(e);
     } finally {
@@ -4078,7 +4129,7 @@ export class SessionRunner {
     // leaves no line: the turn waits for it to come back, or goes on with another brain.
     if (!produced && (limited || fatal)) {
       if (quiet || (lost && !limited)) for (const id of made) this.d.store.deleteMessage(id);
-      else this.d.store.updateMessage(msg.id, { parts: [{ type: "error", message: t("chat.tryingOtherBrain", { ref: live.brainRef, error: error ?? t("chat.error") }) }], status: "error" });
+      else this.d.store.updateMessage(msg.id, { parts: [{ type: "error", message: t("chat.tryingOtherBrain", { brain: this.d.brains.labelOf(live.brainRef) ?? live.brainRef, error: error ?? t("chat.error") }) }], status: "error" });
       if (fatal && !limited) this.d.brains.invalidate(live.brainRef);
       return { text: "", error, limited, awaitingApproval: false, retry: true };
     }
@@ -4132,6 +4183,7 @@ function attachedKey(p: MessagePart): string | undefined {
   if (p.type === "cards") return `cards:${JSON.stringify([p.title, p.items.map((x) => x.title)])}`;
   if (p.type === "feed") return `feed:${p.feedId}`;
   if (p.type === "page") return `page:${p.pageId}`;
+  if (p.type === "goal") return `goal:${p.goalId}`;
   if (p.type === "thinking") return `thinking:${p.agentId}`;
   if (p.type === "agent_profile") return `profile:${p.agentId}`;
   if (p.type === "integration") return `integration:${p.id}`;

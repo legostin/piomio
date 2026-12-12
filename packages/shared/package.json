@@ -31,7 +31,8 @@
     "./reviews": "./src/reviews.ts",
     "./workflow-templates": "./src/workflow-templates.ts",
     "./folders": "./src/folders.ts",
-    "./keep-awake": "./src/keep-awake.ts"
+    "./keep-awake": "./src/keep-awake.ts",
+    "./goals": "./src/goals.ts"
   },
   "dependencies": {
     "@anthropic-ai/sandbox-runtime": "^0.0.83",

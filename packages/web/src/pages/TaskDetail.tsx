@@ -1,19 +1,22 @@
 // Task detail: summary, cancel/retry, and the task's conversation. A teammate's thread (team_message) reads as the
-// two agents' conversation: both of them on top, no job summary.
+// two agents' conversation: both of them on top, no job summary. "⋯" in the header has "Copy link".
 
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "wouter";
-import { ArrowLeft, ArrowLeftRight, Ban, ChevronDown, RotateCcw } from "lucide-react";
+import { ArrowLeft, ArrowLeftRight, Ban, ChevronDown, Link2, RotateCcw } from "lucide-react";
 import type { Task } from "@piomio/shared";
 import { useStore } from "../lib/store";
 import { api, errorText } from "../lib/api";
 import { ACTIVE_STATUSES, formatDateTime, relativeTime, shortTime, taskStatus, threadStatus } from "../lib/format";
+import type { MenuAnchor } from "../lib/menu";
 import { agents, ensureAgents, hubEvents, reconnected, tasks } from "../state/app";
 import { toast } from "../state/toast";
 import { t, tRich } from "../i18n";
 import { Markdown } from "../components/markdown";
 import { Badge, Button, EmptyState, ErrorNote, Loading } from "../components/ui";
 import { AgentAvatar } from "../components/AgentAvatar";
+import { ContextMenu } from "../components/ContextMenu";
+import { copyLink, MoreButton } from "./chat/AgentMenu";
 import { ChatView } from "./chat/ChatView";
 import { TopBar } from "../components/Layout";
 
@@ -22,6 +25,7 @@ export function TaskDetailPage({ id }: { id: string }) {
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState<"cancel" | "retry" | undefined>();
   const [expanded, setExpanded] = useState(false);
+  const [menu, setMenu] = useState<MenuAnchor>();
   const agentList = useStore(agents);
   const cached = useStore(tasks)?.find((x) => x.id === id);
 
@@ -205,7 +209,18 @@ export function TaskDetailPage({ id }: { id: string }) {
             {t("common.retry")}
           </Button>
         )}
+        <span className="group/agent relative size-7 shrink-0">
+          <MoreButton label={t("flow.menu")} open={!!menu} onOpen={(a) => setMenu((m) => (m ? undefined : a))} className="pointer-events-auto inset-0.5 opacity-100" />
+        </span>
       </TopBar>
+      {menu && (
+        <ContextMenu
+          anchor={menu}
+          items={[{ id: "link", label: t("common.copyLink"), icon: <Link2 className="size-4" />, onSelect: () => copyLink(`/tasks/${encodeURIComponent(current.id)}`) }]}
+          label={current.title || t("task.untitled")}
+          onClose={() => setMenu(undefined)}
+        />
+      )}
       <div className="min-h-0 flex-1">
         <ChatView key={current.conversationId} conversationId={current.conversationId} header={false} top={thread ? hint : summary} emptyHint={t("task.notStarted")} placeholder={over ? t("task.writeToContinue") : undefined} />
       </div>

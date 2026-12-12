@@ -11,6 +11,8 @@ export interface BrainRow {
   ref: string;
   label: string;
   host?: string;
+  /** The name of what `host` points at: the plugin's title or the computer's name (absent on older hubs). */
+  hostName?: string;
   /** Can sign in from here (a CLI brain on the hub). */
   login?: boolean;
   connected: boolean;
@@ -20,6 +22,14 @@ export interface BrainRow {
 }
 
 export const brains = createStore<BrainRow[] | null>(null);
+
+/** Where a brain runs, by name: the plugin's title or the computer's name; its id only when the hub gave no name. */
+export function brainHost(b: Pick<BrainRow, "host" | "hostName">): { kind: "plugin" | "machine" | "other"; name: string } | undefined {
+  if (!b.host) return undefined;
+  if (b.host.startsWith("plugin:")) return { kind: "plugin", name: b.hostName || b.host.slice(7) };
+  if (b.host.startsWith("machine:")) return { kind: "machine", name: b.hostName || b.host.slice(8) };
+  return { kind: "other", name: b.host };
+}
 
 let pending: Promise<BrainRow[]> | null = null;
 /** Asked again while a request was on its way (a brain connected meanwhile): one more once it is back. */

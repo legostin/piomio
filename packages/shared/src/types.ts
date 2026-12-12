@@ -347,9 +347,11 @@ export type MessagePart =
   | { type: "news"; title?: string; feedId?: string; items: NewsItem[] }
   /**
    * Quick replies under the agent's message (show_choices): a tap sends the option's text as the person's message;
-   * `chosen` is the one they tapped, after which the buttons rest.
+   * `chosen` is the one they tapped, after which the buttons rest. While nobody tapped and the message stands last in
+   * its chat, it is a question in the list of what waits for the person (AttentionItem); `dismissed`: they put it away
+   * from that list with no answer ("Done"), and the buttons still work.
    */
-  | { type: "choices"; options: string[]; chosen?: number }
+  | { type: "choices"; options: string[]; chosen?: number; dismissed?: true }
   /**
    * Options the agent shows as cards (show_cards): places, products, apps. Two or more are a slider; a card opens its
    * position full screen (or the agent's own page, `pageId`). `pick: false`: only a show, no "Choose" button;
@@ -369,6 +371,8 @@ export type MessagePart =
   | { type: "page"; pageId: string }
   /** A review the person checks (projects): the card with Open the review and Accept all. */
   | { type: "review"; reviewId: string }
+  /** A goal of an agent (core/src/goals/): its live card, with Start / Not now while it is proposed. */
+  | { type: "goal"; goalId: string }
   /**
    * A plugin's own card (its tool called PluginContext.widgets.show): the plugin's UI module draws `data` with the
    * component it registered for `kind` (ui.widgets.add). Without that module the part shows nothing.
@@ -711,6 +715,11 @@ export interface Task {
   tainted?: boolean;
   /** A channel's gathering run (Feed): it works in the channel's own folder, and its output is the channel's posts. */
   feedId?: string;
+  /**
+   * A session of an agent's own work (core/src/goals/): on the goal `goalId`, or, when it is "reflect", looking over
+   * its goals for what to take up next.
+   */
+  goalId?: string;
   /** How the result reaches the person: "report", a schedule's report delivered as the agent's message; "digest", the digest the default agent writes. */
   deliver?: "report" | "digest";
   /** The brain and depth whoever started it chose for this job (task_delegate), over the agent's choice for tasks. */
@@ -1239,7 +1248,7 @@ export interface InboxEntry {
 export interface InboxView {
   /** Items wait for the next digest: its local time ("19:00", none without digest times) and how many. */
   next?: { time?: string; count: number };
-  /** Questions the person has not read yet ("Waiting for you"). */
+  /** Questions the person has neither answered nor put away ("Waiting for you"); seeing one only clears its `unread`. */
   questions: InboxEntry[];
   /** The rest, newest first; more before the last one with `?before=` its createdAt. */
   entries: InboxEntry[];
@@ -1269,12 +1278,12 @@ export interface BehindEntry {
 // ---------- Attention: what waits for the person ----------
 
 /**
- * What an item waits for: a yes or no (an approval card), an answer to a question a turn is held on ("question": the
- * brain's own question with quick replies), an answer a task waits for ("task": task_ask to the person, a plugin's
+ * What an item waits for: a yes or no (an approval card), an answer to a question with quick replies ("question": one
+ * a turn is held on, or the buttons nobody tapped under a chat's last message), an answer a task waits for ("task": task_ask to the person, a plugin's
  * "need your hands", a workflow's gate), a secret to type into its card, a question a notification asked ("notice"),
  * or a choice a project task's coder left to the person and went on with its own pick ("decision").
  */
-export type AttentionKind = "approval" | "question" | "task" | "secret" | "notice" | "decision";
+export type AttentionKind = "approval" | "question" | "task" | "secret" | "notice" | "decision" | "goal";
 
 /**
  * One thing that waits for the person, wherever it was asked: the hub lists them all (GET /api/attention), every
@@ -1290,7 +1299,7 @@ export interface AttentionItem {
   /** The chat that shows its card or question: where a typed answer goes, and what "Open" opens. */
   conversationId: string;
   taskId?: string;
-  /** The message that carries it (quick replies are chosen by it: POST /api/messages/:id/choose). */
+  /** The message that carries it (quick replies are chosen by it: POST /api/messages/:id/choose; a "question" is put away with no answer by POST /api/messages/:id/dismiss). */
   messageId?: string;
   /** What is asked, short: the approval's summary, the question's first line, the task's title. */
   title: string;
@@ -1314,6 +1323,12 @@ export interface AttentionItem {
   decision?: { id: string; assumed: string; why?: string };
   /** The work is done up to delivery and holds for the task's open decisions (a "task"): "Confirm all" is POST /api/tasks/:taskId/decisions/all. */
   held?: boolean;
+  /**
+   * A "goal": `goal` is a goal its agent proposed (Start: POST /api/goals/:id/status {action: "approve"}, Not now:
+   * {action: "decline"}); with `budget` instead, the agent stopped at today's budget for its own work ("+$step today":
+   * POST /api/agents/:agentId/autonomy/today {usd}).
+   */
+  goal?: { id: string; kind: "explore" | "act" };
   /** The task stopped at its budget (a "task"): POST /api/tasks/:taskId/budget {action: "extend"} lets it go on with `step` more, {action: "stop"} keeps it stopped. */
   budget?: { spent: number; cap: number; step: number; declined?: boolean };
   /** What already ran ahead of a gate, a line each: the evidence to decide on. */
@@ -1323,6 +1338,37 @@ export interface AttentionItem {
 export interface AttentionView {
   /** The oldest first: what has waited longest is on top. */
   items: AttentionItem[];
+}
+
+/**
+ * How something that waited for the person ended: they allowed or denied it, answered it, put it away with no answer
+ * ("done"); nobody answered in the time it had ("expired": an approval's hours, a question's or a secret's days); the
+ * turn that asked stopped waiting and went on ("timed_out"); or it is no longer asked ("withdrawn": the agent wrote
+ * again, the task was cancelled).
+ */
+export type AttentionOutcome = "allowed" | "denied" | "answered" | "done" | "expired" | "timed_out" | "withdrawn";
+
+/** Something that waited for the person and no longer does (GET /api/attention/earlier): kept about a month, read-only. */
+export interface AttentionPast {
+  id: string;
+  /** The AttentionItem's id while it waited. */
+  item: string;
+  kind: AttentionKind;
+  agentId: string;
+  title: string;
+  /** Where the hub's UI shows it, as the item had it. */
+  path: string;
+  outcome: AttentionOutcome;
+  /** Where the answer came from, when known: "web" (a browser or the desktop app), "phone", "console", or a channel's id ("telegram"). */
+  via?: string;
+  /** Since when it waited. */
+  since: ISODate;
+  endedAt: ISODate;
+}
+
+export interface AttentionPastView {
+  /** The most recent first. */
+  entries: AttentionPast[];
 }
 
 // ---------- Search ----------
@@ -2017,6 +2063,8 @@ export type UiEvent =
   /** A set's items changed: re-read them. */
   | { type: "stream.items"; data: { id: string } }
   | { type: "task.updated"; data: Task }
+  /** An agent's goals, autonomy or today's goal spend changed: re-read GET /api/agents/:id/goals. `goalId`: the goal that changed. */
+  | { type: "goals.updated"; data: { agentId: string; goalId?: string } }
   | { type: "project.updated"; data: Project }
   | { type: "project.removed"; data: { id: string } }
   | { type: "notification.created"; data: Notification }

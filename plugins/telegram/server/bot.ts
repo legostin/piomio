@@ -64,6 +64,22 @@ const ALREADY_HANDLED_RE = /(?:already been handled|\u0443\u0436\u0435 \u043e\u0
 
 const fitsCallback = (data: string) => Buffer.byteLength(data, "utf8") <= 64;
 
+/** An approval's message in the chat, kept until the approval is answered: how to mark it with the outcome. */
+interface ApprovalCard {
+  chatId: number;
+  messageId: number;
+  /** The message as it was sent (HTML). */
+  html: string;
+  /** Its buttons that are links (they stay when the answer buttons go). */
+  keep: InlineButton[][];
+  at: number;
+}
+/** An approval lives a day by default; a card nobody answered for longer than this is forgotten. */
+const CARD_KEEP_MS = 7 * 24 * 3600_000;
+const CARDS_MAX = 200;
+/** Outcomes a card can be marked with (callback.<status> in the catalog). */
+const OUTCOMES = new Set(["approved", "executed", "denied", "expired", "failed"]);
+
 type ImageMedia = Extract<OutboundMedia, { kind: "image" }>;
 type MapMedia = Extract<OutboundMedia, { kind: "map" }>;
 
@@ -127,6 +143,10 @@ export class TelegramBot {
   private pairingFailsTotal = 0;
   private lastEmitted = "";
   private albums = new Map<string, { messages: TgMessage[]; timer: NodeJS.Timeout }>();
+  /** Approval messages whose buttons are still live, by approval id (storage "card:<id>"). */
+  private cards = new Map<string, ApprovalCard>();
+  /** Approvals being answered by a tap here: the tap marks its own message. */
+  private tapped = new Set<string>();
 
   constructor(ctx: PluginContext) {
     this.ctx = ctx;
@@ -149,6 +169,11 @@ export class TelegramBot {
     this.chat = (await st.get<BoundChat>("chat")) ?? undefined;
     this.pairingCode = (await st.get<string>("pairingCode")) ?? undefined;
     for (const { key } of await st.list("foreign:")) this.foreignReplied.add(Number(key.slice("foreign:".length)));
+    for (const { key, value } of await st.list("card:")) {
+      const card = value as ApprovalCard | undefined;
+      if (card && typeof card.messageId === "number" && Date.now() - card.at < CARD_KEEP_MS) this.cards.set(key.slice("card:".length), card);
+      else await st.delete(key);
+    }
     if (!this.chat && !this.pairingCode) await this.newPairingCode();
     this.loopDone = this.loop();
   }
@@ -583,6 +608,10 @@ export class TelegramBot {
     const a = /^a:([^:]+):([ad]):(.+)$/.exec(data);
     if (a) {
       const decision = a[2] === "a" ? "approve" : "deny";
+      // This tap marks the message itself, with what the hub said to it: the hub's event for the same answer adds nothing.
+      this.tapped.add(a[1]);
+      setTimeout(() => this.tapped.delete(a[1]), 60_000).unref();
+      void this.forgetCard(a[1]);
       try {
         await this.ctx.core.call("approvals.resolve", { id: a[1], decision, token: a[3] });
         const label = this.t(decision === "approve" ? "callback.approved" : "callback.denied");
@@ -634,6 +663,42 @@ export class TelegramBot {
       if (e instanceof TelegramError && e.notModified) return;
       await api.call("editMessageReplyMarkup", { ...base, reply_markup: { inline_keyboard: keep } }).catch(() => {});
     }
+  }
+
+  /**
+   * An approval was answered (anywhere: the app, a banner, the console) or ran out: its message here says how it
+   * ended and loses its answer buttons, so nobody taps a dead card.
+   */
+  async onApprovalResolved(a: { id?: unknown; status?: unknown } | undefined): Promise<void> {
+    const id = typeof a?.id === "string" ? a.id : "";
+    const status = typeof a?.status === "string" ? a.status : "";
+    if (!id || !OUTCOMES.has(status) || this.tapped.has(id)) return;
+    const card = this.cards.get(id);
+    if (!card) return;
+    await this.forgetCard(id);
+    const api = this.api;
+    if (!api) return;
+    const base = { chat_id: card.chatId, message_id: card.messageId };
+    const html = `${card.html}\n\n<b>${escapeHtml(this.t(`callback.${status}`))}</b>`;
+    try {
+      if (htmlToPlain(html).length > TELEGRAM_LIMIT) throw new Error("too long");
+      await api.call("editMessageText", { ...base, text: html, parse_mode: "HTML", link_preview_options: { is_disabled: true }, reply_markup: { inline_keyboard: card.keep } });
+    } catch (e) {
+      if (e instanceof TelegramError && e.notModified) return;
+      await api.call("editMessageReplyMarkup", { ...base, reply_markup: { inline_keyboard: card.keep } }).catch(() => {});
+    }
+  }
+
+  private async rememberCard(id: string, card: ApprovalCard): Promise<void> {
+    this.cards.set(id, card);
+    // The oldest go first when a great many wait at once.
+    for (const old of [...this.cards.keys()].slice(0, Math.max(0, this.cards.size - CARDS_MAX))) await this.forgetCard(old);
+    await this.ctx.storage.set(`card:${id}`, card).catch(() => {});
+  }
+
+  private async forgetCard(id: string): Promise<void> {
+    if (!this.cards.delete(id)) return;
+    await this.ctx.storage.delete(`card:${id}`).catch(() => {});
   }
 
   // ---------- outbound ----------
@@ -706,6 +771,10 @@ export class TelegramBot {
         preview: i === previewAt ? msg.preview : undefined,
       });
       lastId = sent?.message_id;
+      // The message that carries the answer buttons: marked with the outcome when the approval is answered elsewhere.
+      if (last && sent && msg.kind === "approval" && msg.approval && buttons.some((row) => row.some((b) => b.callback_data))) {
+        await this.rememberCard(msg.approval.id, { chatId, messageId: sent.message_id, html, keep: buttons.map((row) => row.filter((b) => b.url)).filter((row) => row.length), at: Date.now() });
+      }
     }
     if (media.length) lastId = (await this.sendMedia(chatId, media, { silent: msg.silent, link: msg.link })) ?? lastId;
     return lastId !== undefined ? { externalId: String(lastId) } : {};
@@ -865,6 +934,7 @@ export class TelegramBot {
     this.chat = undefined;
     this.stopTyping();
     await this.ctx.storage.delete("chat");
+    for (const id of [...this.cards.keys()]) await this.forgetCard(id);
     await this.newPairingCode();
     if (old && this.api) await this.sendHtml(old.id, this.t("bot.unlinked")).catch(() => {});
   }

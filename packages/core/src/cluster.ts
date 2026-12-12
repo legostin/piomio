@@ -50,6 +50,8 @@ export const MAIN_TABLES: ReplTable[] = [
   { name: "rules", pk: ["id"] },
   { name: "approved_targets", pk: ["value"] },
   { name: "notifications", pk: ["id"] },
+  // What waited for the person and how it ended (attention-log.ts): the leader writes it, any replica may show it.
+  { name: "attention_log", pk: ["id"] },
   { name: "plugins", pk: ["id"] },
   { name: "plugin_kv", pk: ["plugin_id", "key"] },
   { name: "machines", pk: ["id"] },
@@ -83,6 +85,10 @@ export const MAIN_TABLES: ReplTable[] = [
   { name: "habit_groups", pk: ["id"] },
   { name: "habits", pk: ["id"] },
   { name: "skill_use", pk: ["skill"] },
+  // Agents' goals, their log and each agent's autonomy (goals/): the leader works on them, any replica may lead next.
+  { name: "goals", pk: ["id"] },
+  { name: "goal_events", pk: ["id"] },
+  { name: "agent_autonomy", pk: ["agent_id"] },
   { name: "meta", pk: ["key"] },
 ];
 

@@ -6,13 +6,13 @@
 // loopback behind the hub's Tailscale node, which presents this port's certificate to the phones itself.
 
 import { registerReplicaRoutes } from "./replica-routes.ts";
-import { forwardToLeader } from "./forward.ts";
+import { canPipeToLeader, forwardToLeader } from "./forward.ts";
 import Fastify, { type FastifyInstance, type FastifyRequest } from "fastify";
 import fastifyCookie from "@fastify/cookie";
 import fastifyWebsocket from "@fastify/websocket";
 import type { WebSocket } from "ws";
 import type { Device } from "@piomio/shared";
-import { errorText, LocalizedError, requestLocale, tFor } from "../i18n.ts";
+import { httpErrorText, LocalizedError, requestLocale, tFor } from "../i18n.ts";
 import type { Hub } from "../app.ts";
 import { agentName } from "../agents.ts";
 import { messageNote, pushNote } from "../push.ts";
@@ -29,6 +29,8 @@ declare module "fastify" {
     device?: Device;
     /** Set for the chat page's cookie session (not for the app's bearer token). */
     webCsrf?: string;
+    /** The chat page's socket on a standby: its cookie is the leader's to check (see `authenticate`). */
+    pageAtLeader?: boolean;
   }
 }
 
@@ -49,7 +51,7 @@ export async function buildDeviceApp(hub: Hub, tls: DeviceTls, opts: { remote?: 
   app.setErrorHandler((err: any, req, reply) => {
     const status = err instanceof LocalizedError && err.status ? err.status : err.statusCode && err.statusCode < 500 ? err.statusCode : 500;
     if (status >= 500) console.error("[devices]", err);
-    reply.code(status).send({ error: hub.vault.redactor.text(errorText(err, requestLocale(req))) });
+    reply.code(status).send({ error: hub.vault.redactor.text(httpErrorText(err, status, requestLocale(req))) });
   });
 
   // ---------- public ----------
@@ -112,8 +114,19 @@ export async function buildDeviceApp(hub: Hub, tls: DeviceTls, opts: { remote?: 
         req.device = device;
         return;
       }
-      const web = hub.devices.webSession(req.cookies[DEVICE_COOKIE]);
-      if (!web) throw new HttpError(401, "auth.required");
+      const cookie = req.cookies[DEVICE_COOKIE];
+      const web = hub.devices.webSession(cookie);
+      if (!web) {
+        // The page's session lives in the memory of the hub that opened it: the leader, which answers the page's calls
+        // sent on from a standby. The standby cannot check that cookie, so the page's socket goes on to the leader, which
+        // does; its origin is checked here, where the page's own host is known. Only the socket: nothing else is served
+        // without a device.
+        if (cookie && req.method === "GET" && req.headers.upgrade && req.routeOptions.url === "/api/ws" && canPipeToLeader(hub) && sameOrigin(req)) {
+          req.pageAtLeader = true;
+          return;
+        }
+        throw new HttpError(401, "auth.required");
+      }
       if (req.method !== "GET" && req.method !== "HEAD") {
         if (req.headers["x-csrf"] !== web.csrf) throw new HttpError(403, "CSRF token mismatch");
         if (!sameOrigin(req)) throw new HttpError(403, "Origin not allowed");
@@ -196,7 +209,8 @@ export async function buildDeviceApp(hub: Hub, tls: DeviceTls, opts: { remote?: 
       return pushNote(n, hub.settings.get().defaultAgent, name);
     });
 
-    // ----- approvals: listed with everything the card shows; approving needs the phone's key (Face ID) -----
+    // ----- approvals: listed with everything the card shows. A yes signed by the phone's key (the app's "Ask Face ID
+    // for approvals" switch) comes to /resolve; a plain one, as from any device, to /api/approvals/:id (api.ts). -----
     api.get("/api/approvals", async (req) => {
       const locale = requestLocale(req);
       return hub.approvals.list(["pending"], 200).map((a) => {
@@ -208,18 +222,19 @@ export async function buildDeviceApp(hub: Hub, tls: DeviceTls, opts: { remote?: 
       const id = (req.params as { id: string }).id;
       const a = hub.approvals.get(id);
       if (!a) throw new HttpError(404, "approval.notFound");
-      if (a.status !== "pending") throw new HttpError(409, "approval.alreadyResolved", { status: a.status });
+      // Waiting for a yes: a card, or an action auto mode stopped (its "Allow" lets it through once).
+      if (a.status !== "pending" && a.status !== "blocked") throw new HttpError(409, "approval.alreadyResolved", { status: a.status });
       return hub.devices.challenge(req.device!.id, id);
     });
     api.post("/api/approvals/:id/resolve", async (req) => {
       const id = (req.params as { id: string }).id;
-      const b = (req.body ?? {}) as { decision?: unknown; nonce?: unknown; signature?: unknown };
+      const b = (req.body ?? {}) as { decision?: unknown; nonce?: unknown; signature?: unknown; remember?: unknown };
       if (b.decision !== "approve" && b.decision !== "deny") throw new HttpError(400, "decision: approve | deny");
       if (b.decision === "approve" && !hub.devices.verifyApproval(req.device!.id, id, String(b.nonce ?? ""), String(b.signature ?? ""))) {
         hub.audit.append(`device:${req.device!.id}`, "device.approval-refused", id);
         throw new HttpError(403, "device.badSignature");
       }
-      return hub.approvals.resolve(id, b.decision, { via: "device" });
+      return hub.approvals.resolve(id, b.decision, { via: "device", remember: b.decision === "approve" && b.remember === true });
     });
   });
 

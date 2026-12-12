@@ -1,12 +1,13 @@
-// What waits for the person (GET /api/attention): approval cards, questions a turn is held on, tasks that wait for
-// them, secrets to type, questions notifications asked, choices an agent went on without. One list for the Inbox, the
+// What waits for the person (GET /api/attention): approval cards, questions a turn is held on, an agent's quick
+// replies nobody tapped, tasks that wait for them, secrets to type, questions notifications asked (until answered or
+// put away), choices an agent went on without. One list for the Inbox, the
 // floating card, the counts and the sidebar's marks; each item is answered in place with the route that already
 // answers its kind. An answer takes the item away at once; if it did not go through, the person is told and the hub's
 // list comes back.
 
 import type { AttentionItem, AttentionView } from "@piomio/shared";
 import { api, errorText } from "../lib/api";
-import { noticeOf } from "../lib/attention";
+import { canPutAway, noticeOf } from "../lib/attention";
 import { createStore, useStore } from "../lib/store";
 import { t } from "../i18n";
 import { toast } from "./toast";
@@ -147,7 +148,7 @@ export function answerDecision(item: AttentionItem, text?: string): Promise<bool
 
 /**
  * Typed words: the person's message in the item's chat (for a gate that sends the work back), or a decision's own
- * answer. A notification's question is read with that: nothing else would take it off the list.
+ * answer. A notification's question is done with that.
  */
 export function answerReply(item: AttentionItem, text: string): Promise<boolean> {
   const words = text.trim();
@@ -156,8 +157,18 @@ export function answerReply(item: AttentionItem, text: string): Promise<boolean>
   const notice = noticeOf(item);
   return answer(item, async () => {
     await say(item.conversationId, words);
-    if (notice) await api.post("/api/inbox/read", { ids: [notice] }).catch(() => {});
+    if (notice) await api.post("/api/inbox/done", { ids: [notice] }).catch(() => {});
   });
+}
+
+/**
+ * "Done": a notification's question, or an agent's quick replies, put away with no answer. Seeing one does not take
+ * it off the list, this does; the buttons in the chat still work.
+ */
+export function putAway(item: AttentionItem): Promise<boolean> {
+  if (!canPutAway(item)) return Promise.resolve(false);
+  const notice = noticeOf(item);
+  return answer(item, () => (notice ? api.post("/api/inbox/done", { ids: [notice] }) : api.post(`/api/messages/${enc(item.messageId!)}/dismiss`, {})));
 }
 
 /** A workflow's gate: passed. */
@@ -174,6 +185,18 @@ export function confirmAll(item: AttentionItem): Promise<boolean> {
 
 /** A task stopped at its budget: it goes on with the budget's step more, or stays stopped. */
 export function answerBudget(item: AttentionItem, action: "extend" | "stop"): Promise<boolean> {
+  // An agent's own work stopped at today's budget: "+$N today" for its goals.
+  if (item.kind === "goal" && item.budget) {
+    if (action !== "extend") return Promise.resolve(false);
+    const usd = item.budget.step;
+    return answer(item, () => api.post(`/api/agents/${enc(item.agentId)}/autonomy/today`, { usd }));
+  }
   if (!item.taskId) return Promise.resolve(false);
   return answer(item, () => api.post(`/api/tasks/${enc(item.taskId!)}/budget`, { action }));
+}
+
+/** A goal the agent proposed: started, or "not now". */
+export function answerGoal(item: AttentionItem, action: "approve" | "decline"): Promise<boolean> {
+  if (!item.goal) return Promise.resolve(false);
+  return answer(item, () => api.post(`/api/goals/${enc(item.goal!.id)}/status`, { action }));
 }

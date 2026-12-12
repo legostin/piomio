@@ -1,9 +1,10 @@
 // A project task: its title, branch and state, its way through the project's workflow (a strip of live dots, each
-// node opening its panel) and, as the main way to talk to it, its chat. Finish and Cancel are in the header's menu.
+// node opening its panel) and, as the main way to talk to it, its chat. Finish, Cancel and "Copy link" are in the
+// header's menu.
 
 import { useEffect, useMemo, useState } from "react";
 import { Link, useLocation } from "wouter";
-import { ArrowLeft, CircleStop, Flag, GitBranch } from "lucide-react";
+import { ArrowLeft, CircleStop, Flag, GitBranch, Link2 } from "lucide-react";
 import { useStore } from "../../lib/store";
 import { errorText } from "../../lib/api";
 import { ACTIVE_STATUSES, taskStatus } from "../../lib/format";
@@ -17,7 +18,7 @@ import { Badge, Button, EmptyState, ErrorNote, Loading, Modal } from "../../comp
 import { ContextMenu, type MenuItem } from "../../components/ContextMenu";
 import { TopBar } from "../../components/Layout";
 import { ChatView } from "../chat/ChatView";
-import { MoreButton } from "../chat/AgentMenu";
+import { copyLink, MoreButton } from "../chat/AgentMenu";
 import { FlowStrip, NodePanel, useFlowSelection } from "./workflows/FlowPanel";
 import { BudgetBar, CriteriaBar, DecisionsBar, OverlapBar } from "./workflows/Decisions";
 import { stageLabel } from "./workflows/kinds";
@@ -67,7 +68,8 @@ export function ProjectTaskPage({ projectId, taskId, review }: { projectId: stri
   const active = ACTIVE_STATUSES.includes(task.status);
   const items: MenuItem[] = [
     ...(task.flow && active ? [{ id: "finish", label: t("flow.finish"), hint: t("flow.finishHint"), icon: <Flag className="size-4" />, onSelect: () => void finish() }] : []),
-    ...(active ? [{ id: "cancel", label: t("flow.cancel"), icon: <CircleStop className="size-4" />, danger: true, divider: !!task.flow, onSelect: () => setConfirmCancel(true) }] : []),
+    { id: "link", label: t("common.copyLink"), icon: <Link2 className="size-4" />, onSelect: () => copyLink(`/projects/${encodeURIComponent(p.id)}/${encodeURIComponent(task.id)}`) },
+    ...(active ? [{ id: "cancel", label: t("flow.cancel"), icon: <CircleStop className="size-4" />, danger: true, divider: true, onSelect: () => setConfirmCancel(true) }] : []),
   ];
   async function finish() {
     try {
@@ -103,11 +105,9 @@ export function ProjectTaskPage({ projectId, taskId, review }: { projectId: stri
           </span>
         )}
         <Badge tone={st.tone}>{st.label}</Badge>
-        {items.length > 0 && (
-          <span className="group/agent relative size-7 shrink-0">
-            <MoreButton label={t("flow.menu")} open={!!menu} onOpen={(a) => setMenu((m) => (m ? undefined : a))} className="pointer-events-auto inset-0.5 opacity-100" />
-          </span>
-        )}
+        <span className="group/agent relative size-7 shrink-0">
+          <MoreButton label={t("flow.menu")} open={!!menu} onOpen={(a) => setMenu((m) => (m ? undefined : a))} className="pointer-events-auto inset-0.5 opacity-100" />
+        </span>
       </TopBar>
       {reviews.length > 0 && (
         <div role="tablist" className="flex shrink-0 items-center gap-1 border-b border-hairline px-4 py-1.5">

@@ -13,7 +13,7 @@ import { LOCALES, type ApprovalStatus, type Rule, type RpcPeer, type VaultScope 
 import type { Hub } from "../app.ts";
 import type { AuthSession } from "../auth.ts";
 import { VaultError } from "../vault/service.ts";
-import { errorText, localizePluginValue, LocalizedError, requestLocale, tFor } from "../i18n.ts";
+import { httpErrorText, localizePluginValue, LocalizedError, requestLocale, tFor } from "../i18n.ts";
 import { suggestRule } from "../policy/engine.ts";
 import { clientIp, hostAllowed, HttpError, originAllowed, originsFor, safeFile, securityHeaders, sendFile } from "./http.ts";
 import { pipeToLeader, relayToLeader, vouchedSession } from "./forward.ts";
@@ -56,7 +56,7 @@ export async function buildConsoleApp(hub: Hub): Promise<FastifyInstance> {
     let status = err instanceof LocalizedError && err.status ? err.status : err.statusCode && err.statusCode < 500 ? err.statusCode : 500;
     if (err instanceof VaultError) status = err.code === "not_found" ? 404 : err.code === "bad_passphrase" || err.code === "invalid" ? 400 : err.code === "forbidden" ? 403 : 409;
     if (status >= 500) console.error("[console]", err);
-    reply.code(status).send({ error: errorText(err, requestLocale(req)), code: err.code });
+    reply.code(status).send({ error: httpErrorText(err, status, requestLocale(req)), code: err.code });
   });
 
   /** Every console API call: same origin; state-changing calls also need JSON content type. */

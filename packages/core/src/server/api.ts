@@ -116,6 +116,13 @@ export async function registerApi(api: FastifyInstance, hub: Hub, opts: ApiOptio
   };
   const title = (v: unknown) => String(v ?? "").trim().slice(0, 120);
   api.get("/api/conversations", async () => hub.store.listConversations(200));
+  // One conversation, as the list gives it: the list is the latest ones only, and a chat quiet for long (an old
+  // group, a task's thread) is asked for by itself when a page opens it.
+  api.get("/api/conversations/:id", async (req) => {
+    const c = hub.store.getConversation((req.params as { id: string }).id);
+    if (!c) throw new HttpError(404, "conversation.notFound");
+    return c;
+  });
   api.post("/api/conversations", async (req) => {
     const b = (req.body ?? {}) as { kind?: string; title?: string; agentId?: string; members?: unknown };
     if (b.kind === "group") {
@@ -198,6 +205,11 @@ export async function registerApi(api: FastifyInstance, hub: Hub, opts: ApiOptio
     const sent = await hub.runner.choose((req.params as { id: string }).id, Number(b.index), opts.kind === "device" ? "app" : "web");
     if (!sent) throw new HttpError(409, "choice.unavailable");
     return sent;
+  });
+  // Quick replies put away with no answer ("Done" under "Waiting for you"): the message's question leaves the list of what waits.
+  api.post("/api/messages/:id/dismiss", async (req) => {
+    if (!hub.runner.dismissChoices((req.params as { id: string }).id)) throw new HttpError(409, "choice.unavailable");
+    return { ok: true };
   });
   // A position of the agent's cards chosen (a `cards` part, the message's part `part`): its title becomes the person's message.
   api.post("/api/messages/:id/pick", async (req) => {
@@ -352,6 +364,59 @@ export async function registerApi(api: FastifyInstance, hub: Hub, opts: ApiOptio
     const task = hub.feeds.run(feed(req).id);
     return { taskId: task.id };
   });
+
+  // ----- goals (goals/): what agents work towards on their own, and how freely -----
+  const goalAgent = (req: FastifyRequest) => {
+    const a = hub.agents.get((req.params as { id: string }).id);
+    if (!a) throw new HttpError(404, "agent.notFound");
+    return a;
+  };
+  const goalOf = (req: FastifyRequest) => {
+    const g = hub.goalStore.get((req.params as { id: string }).id);
+    if (!g) throw new HttpError(404, "goals.notFound");
+    return g;
+  };
+  // Each agent's own work in a line: the phone's team list and chat headers.
+  api.get("/api/goals/brief", async () => hub.goals.brief());
+  // The "Now" pane: autonomy, today's spend, what runs, the goals.
+  api.get("/api/agents/:id/goals", async (req) => hub.goals.view(goalAgent(req).id));
+  // The person's own switch in the pane: the person is the one who says yes here.
+  api.put("/api/agents/:id/autonomy", async (req) => {
+    const b = (req.body ?? {}) as Record<string, unknown>;
+    const a = goalAgent(req);
+    hub.goals.setAutonomy(
+      a.id,
+      {
+        ...(typeof b.mode === "string" ? { mode: b.mode as "off" | "goals" | "full" } : {}),
+        ...(b.dailyUsd !== undefined ? { dailyUsd: Number(b.dailyUsd) } : {}),
+        ...(b.parallel !== undefined ? { parallel: Number(b.parallel) } : {}),
+      },
+      "user",
+    );
+    return hub.goals.view(a.id);
+  });
+  // "+$N today" from the budget item or the pane.
+  api.post("/api/agents/:id/autonomy/today", async (req) => {
+    const a = goalAgent(req);
+    hub.goals.addToday(a.id, Number((req.body as { usd?: unknown } | undefined)?.usd));
+    return hub.goals.view(a.id);
+  });
+  // "Suggest goals": a look over its goals now.
+  api.post("/api/agents/:id/goals/reflect", async (req) => ({ taskId: hub.goals.reflectNow(goalAgent(req).id).id }));
+  api.get("/api/goals/:id", async (req) => {
+    const g = goalOf(req);
+    return { goal: g, events: hub.goalStore.events(g.id, 100) };
+  });
+  api.patch("/api/goals/:id", async (req) => hub.goals.personEdit(goalOf(req).id, (req.body ?? {}) as Record<string, unknown>));
+  // Start / Not now / pause / resume / done / drop.
+  api.post("/api/goals/:id/status", async (req) => {
+    const b = (req.body ?? {}) as { action?: unknown; reason?: unknown };
+    const r = hub.goals.setStatus(goalOf(req).id, String(b.action ?? ""), "person", typeof b.reason === "string" && b.reason.trim() ? b.reason.trim().slice(0, 600) : undefined);
+    if (!r.ok) throw new HttpError(409, "goals.statusRefused", { reason: r.text });
+    return hub.goalStore.get(goalOf(req).id);
+  });
+  // "Work on it now".
+  api.post("/api/goals/:id/run", async (req) => ({ taskId: hub.goals.runNow(goalOf(req).id).id }));
 
   // ----- data streams (streams/store.ts): what agents, scripts, triggers and plugins write over time -----
   api.get("/api/streams", async () => hub.streams.list());
@@ -576,7 +641,10 @@ export async function registerApi(api: FastifyInstance, hub: Hub, opts: ApiOptio
   // ----- tasks -----
   api.get("/api/tasks", async (req) => {
     const q = req.query as { status?: string; limit?: string };
-    return hub.store.listTasks({ status: q.status ? (q.status.split(",") as TaskStatus[]) : undefined, limit: Math.min(Number(q.limit ?? 200), 1000) }).filter((t) => t.kind !== "stage");
+    const limit = Math.min(Number(q.limit ?? 200), 1000);
+    // The list the Tasks page and the rail are made of: every open task, then the latest ended ones (store.taskList).
+    if (!q.status) return hub.store.taskList(limit);
+    return hub.store.listTasks({ status: q.status.split(",") as TaskStatus[], limit }).filter((t) => t.kind !== "stage");
   });
   api.post("/api/tasks", async (req) => {
     const b = (req.body ?? {}) as { goal?: string; title?: string; agentId?: string; background?: boolean };
@@ -670,6 +738,15 @@ export async function registerApi(api: FastifyInstance, hub: Hub, opts: ApiOptio
   api.get("/api/agents", async (req) => {
     const locale = requestLocale(req);
     return hub.agents.all().map((a) => ({ ...localizedAgent(a, locale), ...(hub.agents.isArchived(a.id) ? { archived: true } : {}) }));
+  });
+  // An agent's dialog with the person, by the agent: an archived agent is off the team listing, and its dialog may be
+  // older than what the conversations list holds. Looking makes no dialog.
+  api.get("/api/agents/:id/dialog", async (req) => {
+    const id = (req.params as { id: string }).id;
+    if (!hub.agents.get(id)) throw new HttpError(404, "agent.notFound");
+    const c = hub.store.agentDialog(id);
+    if (!c) throw new HttpError(404, "conversation.notFound");
+    return c;
   });
   api.put("/api/agents/:id", async (req) => {
     const id = (req.params as any).id as string;
@@ -776,12 +853,19 @@ export async function registerApi(api: FastifyInstance, hub: Hub, opts: ApiOptio
       if (!refs.has(key)) refs.set(key, { ref: key, label: key });
     }
     const limits = new Map((hub.db.prepare("select brain_ref, until, detail from brain_limits").all() as any[]).map((r) => [r.brain_ref, r]));
+    // Where a brain runs, by name: the plugin's title in the reader's language, the computer's name.
+    const locale = requestLocale(req);
+    const hostName = (host?: string): string | undefined => {
+      if (host?.startsWith("machine:")) return hub.machines.name(host.slice(8));
+      const plugin = host?.startsWith("plugin:") ? hub.plugins.get(host.slice(7)) : undefined;
+      return plugin?.layout ? localizePluginValue(plugin.layout, plugin.layout.manifest.name, locale) : undefined;
+    };
     return Promise.all(
       [...refs.values()].map(async (b) => {
         const connected = hub.brains.has(b.ref);
         const probe = connected ? await hub.brains.probe(b.ref, fresh ? 0 : 5 * 60_000) : undefined;
         const lim = limits.get(b.ref);
-        return { ...b, connected, probe, limitedUntil: lim && Date.parse(lim.until) > Date.now() ? lim.until : undefined, limitDetail: lim?.detail };
+        return { ...b, hostName: hostName(b.host), connected, probe, limitedUntil: lim && Date.parse(lim.until) > Date.now() ? lim.until : undefined, limitDetail: lim?.detail };
       }),
     );
   });
@@ -1231,9 +1315,18 @@ export async function registerApi(api: FastifyInstance, hub: Hub, opts: ApiOptio
     hub.notifier.markInboxRead(ids.filter((x): x is string => typeof x === "string"));
     return { ok: true, unread: hub.notifier.unreadCount() };
   });
+  // A notification's question is dealt with (answered in place, or put away): it leaves "Waiting for you" everywhere.
+  api.post("/api/inbox/done", async (req) => {
+    const ids = (req.body as { ids?: unknown } | undefined)?.ids;
+    if (!Array.isArray(ids)) throw new HttpError(400, "inbox.badIds");
+    hub.notifier.markDone(ids.filter((x): x is string => typeof x === "string"));
+    return { ok: true, unread: hub.notifier.unreadCount() };
+  });
   api.get("/api/approvals/pending-count", async () => ({ count: hub.approvals.pendingCount() }));
   // Everything that waits for the person, the oldest first: every client shows it and answers in place.
   api.get("/api/attention", async () => ({ items: hub.attention.list() }));
+  // "Earlier" under "Waiting for you": what waited and how it ended, the most recent first. Read-only.
+  api.get("/api/attention/earlier", async () => ({ entries: hub.earlier.list() }));
 
   // ----- workspace files (artifacts) -----
   api.get("/api/files", async (req, reply) => {
@@ -1373,7 +1466,13 @@ export async function registerApi(api: FastifyInstance, hub: Hub, opts: ApiOptio
     const ws = socket as unknown as WebSocket;
     // A phone, or the web UI, on a standby replica: its events come from the leader. The client's leg here is still
     // watched: a phone that went away is dropped, and its socket on the leader with it.
-    if (((req as any).device && pipeToLeader(hub, ws, req)) || opts.relaySocket?.(ws, req)) return keepAlive(ws);
+    const page = (req as any).pageAtLeader === true;
+    if ((((req as any).device || page) && pipeToLeader(hub, ws, req, "device", undefined, page)) || opts.relaySocket?.(ws, req)) return keepAlive(ws);
+    // The page's socket was let in for the leader to check, and the leader is out of reach now: the page asks again.
+    if (page) {
+      socket.close(1012, "hub moved");
+      return;
+    }
     const send = (ev: unknown) => {
       if (socket.readyState === 1) socket.send(JSON.stringify(ev));
     };

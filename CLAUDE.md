@@ -38,7 +38,7 @@ Delete what you create once it has served its purpose: nothing temporary outlive
 - Never delete hub data that holds the person's conversations (the installed hub's, old copies): move it to the Trash and say so.
 
 ## Commands
-- `npm run typecheck` — TypeScript 7 (`tsc --noEmit`)
+- `npm run typecheck` — TypeScript 7 (`tsc --noEmit`): the backend, pages-kit, the web UI and the site
 - `npm test` — vitest (unit + integration)
 - `npm run build` — web UI, console and UI plugins (Vite / esbuild)
 - `npm run build:tailnet` — the hub's own Tailscale node `packages/tailnet` (Go, not an npm workspace; `go test ./...` there)

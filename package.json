@@ -22,7 +22,7 @@
     "check:site": "node packages/site/scripts/check.mjs",
     "new:integration": "node scripts/new-integration.mjs",
     "telegram:app-keys": "node scripts/telegram-app-keys.mjs",
-    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p packages/pages-kit/tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p packages/pages-kit/tsconfig.json && tsc -p packages/web/tsconfig.json --noEmit && tsc -p packages/site/tsconfig.json --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:e2e": "playwright test",

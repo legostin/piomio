@@ -8,7 +8,7 @@ import { watchInDemo } from "../demo/watch";
 import { ArrowRight, Play } from "./icons";
 
 /** The docs pages the landing page points at (slugs of docs/guide). */
-export type DocSlug = "workflows" | "spend" | "tasks" | "machines" | "approvals" | "computer";
+export type DocSlug = "workflows" | "spend" | "tasks" | "machines" | "approvals" | "computer" | "chat";
 
 export function DemoChip({ id }: { id: ChapterId }) {
   const { t } = useI18n();

@@ -94,9 +94,9 @@ To stop a task, say "stop that", or press **Cancel** on the task's page. **Stop*
 - **Channels**: every run of a channel's editor (see [Channels](channels.md));
 - **Schedules**: runs started by schedules and watched pages, and above them, under **Set up**, the schedules themselves. Tapping one opens the agent's chat to talk it over.
 
-Filter with **All**, **Active**, **Waiting**, **Done** and **Failed**, or search by title and goal. Each row shows the agent, who started it (**you**, **agent** or **trigger**), **background** for background tasks, and the status.
+Filter with **All**, **Active**, **Waiting**, **Done** and **Failed**, or search by title and goal. Each row shows the agent, who started it (**you**, **agent** or **trigger**), **background** for background tasks, and the status. Tasks that finished more than a month ago step behind a row at the end of the list (**12 earlier tasks, finished over a month ago**): tap it to see them, or search, which looks through all of them. A task that is still open stays in the list whatever its age.
 
-**New task** opens a form, the second way to the same thing: **What needs doing**, an optional **Title**, the **Agent**, and **Background task** (runs without you, within the agent's initiative). Ctrl+Enter or Cmd+Enter creates it.
+**New task** opens your default agent's chat with "I have a task for you": say what you need there, and the agent takes it or hands it to a teammate. **Fill in a form** next to it is the second way to the same thing: **What needs doing**, an optional **Title**, the **Agent**, and **Background task** (runs without you, within the agent's initiative). Ctrl+Enter or Cmd+Enter creates it.
 
 A task's page has **Cancel** while it runs and **Retry** once it is over. Its summary shows the **Goal** and the **Result**; **More** opens them in full, and a sub-task links to its parent. Below is the task's own conversation with a field to write in. Turn on **Show steps** in the **⋯** menu to see each tool call. Tasks stay in the list; there is no delete.
 
@@ -111,6 +111,8 @@ For work you want to plan ahead, with projects, a queue, priorities and cards ag
 - Each chat has one goal; a new `/goal` replaces the open one. `/goal` alone shows it.
 - After 20 rounds the goal pauses and you get **Goal paused: …**. `/goal resume` gives it 20 more.
 - `/goal pause` (or `stop`), `/goal resume` (or `continue`), `/goal clear` (or `cancel`).
+
+`/goal` is one push in one chat. Goals an agent keeps and comes back to by itself, with its own budget, are on [Goals](goals.md).
 
 ## Reminders, schedules and watched pages
 
@@ -251,7 +253,7 @@ Below the **Acts** initiative, a background run can only read and suggest (see [
 - Then everything by day. Click a row to read it; **Open in chat** jumps to the card, and **task →** to the task behind it.
 - **Behind the scenes** holds what didn't reach you directly, each with why: went into a digest, silent, a duplicate, quiet hours, the rate limit, a muted schedule.
 
-Opening the Inbox marks what you see as read, and reading the chat it came to counts too.
+Opening the Inbox marks what you see as read, and reading the chat it came to counts too. Read is not answered: a question stays under **Waiting for you** until you answer it or press **Done**.
 
 Notifications and questions also come as cards in the dialog of the agent that raised them, and to Telegram when it is connected (see [Telegram](telegram.md)). The app shows a short toast for each one. The desktop app that runs your hub shows them, and every message an agent writes to you in a chat, as the computer's own notifications while you're not looking at its window; a connected iPhone gets them as pushes ([The iPhone app](phone.md#notifications)).
 
@@ -262,7 +264,8 @@ One list holds everything an agent cannot go on without: an approval card, a que
 You answer where you see it, without opening the chat:
 
 - an approval has **Allow** and **Deny**, with a warning when the agent has read outside content;
-- a question has its buttons and a field for your own words;
+- a question has its buttons, a field for your own words, and **Done**, which puts it away without an answer;
+- a notification that asks something has the field and **Done**; writing in its chat after it answers it too, and only looking at it changes nothing;
 - a **You decide** stage has **Approve** and a field to say what to change, with the results of what already ran after it;
 - a choice a project task's coder left to you shows its options with the coder's pick marked **going with this** (see [Workflows](workflows.md#questions-that-do-not-stop-the-work)); these never interrupt, they only wait in the list;
 - a secret is typed only into its card in the chat: **Open** takes you there.
@@ -277,7 +280,13 @@ Where it shows:
 - **The iPhone** gets a push for a new approval or question ([The iPhone app](phone.md#notifications)), and Telegram gets approval cards ([Telegram](telegram.md)).
 - **A browser tab in the background** can show the browser's own notification: the Inbox offers **Turn on** once.
 
-Nothing is announced for a chat you are looking at in a window that has focus: the card is in front of you already.
+**Earlier**, a folded line under the list in the Inbox, keeps what waited before and how it ended: allowed or denied, answered, put away, expired with no answer, no longer asked, or the agent stopped waiting. It also says where you answered from when the hub knows (the phone, Telegram). It holds the last 50 from the past 30 days and is only for looking: a row opens the chat it was asked in.
+
+A question with buttons is one of two things. An agent stopped in the middle of its work to ask (see [Quick replies](chat.md#quick-replies)). Or an agent ended its message with buttons, in its dialog or a group chat, and nobody tapped one. That second kind waits while its message is the last thing said in the chat. A tap, your own words in that chat, or **Done** take it off the list, and so does the agent writing there again. After **Done** the buttons in the chat still work. Buttons nobody touched for three days leave the list by themselves, and nothing waits in a chat that is in the archive.
+
+A task that stops for you (a **You decide** stage, a review, a spent budget) is announced whatever the hour: in quiet hours, or when the agent has already used up its notifications for the hour, it comes without a sound instead of waiting for the digest. Its banner on the desktop goes away once you answer.
+
+Nothing is announced for a chat you are looking at in a window that has focus: the card is in front of you already. A chat left open counts as looked at for three minutes after you last moved the pointer, typed, touched or scrolled there; after that banners and pushes come again, until you are back.
 
 In the chat: "what is waiting for me?".
 

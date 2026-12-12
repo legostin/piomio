@@ -18,6 +18,8 @@ for (const platform of ["mac", "phone"]) {
         await page.route("**/api/skills", route => route.fulfill({ json: [] }));
         await page.route("**/api/agents", route => route.fulfill({ json: team }));
       }
+      // The palette also looks through tasks, channels and projects: lists, as the hub gives them.
+      if (panel === "palette") await page.route(/\/api\/(tasks|feeds|projects)(\?|$)/, route => route.fulfill({ json: [] }));
       await page.goto(`/e2e/panels.html?panel=${panel}&platform=${platform}`);
       if (panel === "map") await page.getByRole("button", { name: "Full screen", exact: true }).click();
       const surface = ["settings", "agents", "agent", "plugin"].includes(panel) ? page.locator("aside") : panel === "map" ? page.locator("figure") : page.getByRole("dialog");

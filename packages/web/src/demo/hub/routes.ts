@@ -115,6 +115,7 @@ export function registerRoutes(hub: DemoHub, notInDemo: string): void {
   r.route("DELETE", "/api/groups/:id", refuse);
   r.route("GET", "/api/agents", () => w().agents);
   r.route("GET", "/api/agents/:id", ({ params }) => w().agents.find((a) => a.id === params.id) ?? refuse());
+  r.route("GET", "/api/agents/:id/dialog", ({ params }) => w().conversations.find((c) => c.kind === "main" && c.agentId === params.id) ?? refuse());
   // How an agent thinks (the header's picker): its brains first, every kind of work on "auto".
   r.route("GET", "/api/agents/:id/thinking", ({ params }) => {
     const a = w().agents.find((x) => x.id === params.id) ?? refuse();
@@ -141,6 +142,20 @@ export function registerRoutes(hub: DemoHub, notInDemo: string): void {
   r.route("PUT", "/api/agents/:id/thinking/:kind", refuse);
   // The agent's page saves at once: the demo's agents stay as they are, and the page says so.
   r.route("PUT", "/api/agents/:id", refuse);
+  // Goals: the demo's agents work only when asked (an empty "Now" pane); changing that is for a real hub.
+  r.route("GET", "/api/agents/:id/goals", ({ params }) => {
+    if (!w().agents.some((a) => a.id === params.id)) refuse();
+    const end = new Date();
+    end.setHours(24, 0, 0, 0);
+    return { agentId: params.id, autonomy: { mode: "off", dailyUsd: 10, parallel: 2 }, today: { usd: 0, cap: 10, resetsAt: end.toISOString() }, goals: [], now: [] };
+  });
+  r.route("PUT", "/api/agents/:id/autonomy", refuse);
+  r.route("POST", "/api/agents/:id/autonomy/today", refuse);
+  r.route("POST", "/api/agents/:id/goals/reflect", refuse);
+  r.route("GET", "/api/goals/:id", refuse);
+  r.route("PATCH", "/api/goals/:id", refuse);
+  r.route("POST", "/api/goals/:id/status", refuse);
+  r.route("POST", "/api/goals/:id/run", refuse);
   r.route("GET", "/api/conversations", () => w().conversations.slice().sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1)));
   r.route("GET", "/api/conversations/:id", ({ params }) => hub.conversation(params.id) ?? w().projects.conversations.find((c) => c.id === params.id) ?? refuse());
   r.route("PATCH", "/api/conversations/:id", refuse);
@@ -174,15 +189,27 @@ export function registerRoutes(hub: DemoHub, notInDemo: string): void {
   // ----- tasks, machines, notifications -----
   r.route("GET", "/api/tasks", () => w().tasks.slice().sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1)));
   r.route("GET", "/api/tasks/:id", ({ params }) => w().tasks.find((t) => t.id === params.id) ?? w().projects.tasks.find((t) => t.id === params.id) ?? refuse());
-  // A project task's review pages: the demo's tasks have none, so their page shows the work alone.
-  r.route("GET", "/api/tasks/:id/reviews", () => []);
+  // A project task's review pages: only a task a chapter plays to its gate has one (flows.openReview); the others'
+  // pages show the work alone. Send back is not in the demo: nobody would take the work back.
+  r.route("GET", "/api/tasks/:id/reviews", ({ params }) => w().projects.reviews.filter((x) => x.taskId === params.id));
+  r.route("GET", "/api/reviews/:id", ({ params }) => hub.flows.review(params.id) ?? refuse());
+  r.route("PATCH", "/api/reviews/:id/items/:item", ({ params, body }) => hub.flows.mark(params.id, params.item, body ?? {}) ?? refuse());
+  r.route("POST", "/api/reviews/:id/accept", ({ params, body }) => hub.flows.accept(params.id, typeof body?.note === "string" ? body.note : undefined) ?? refuse());
+  r.route("POST", "/api/reviews/:id/send-back", refuse);
+  r.route("GET", "/api/reviews/:id/evidence/:item/:n", ({ params }) => w().projects.evidence[`${params.id}:${params.item}:${params.n}`] ?? { kind: "gone", why: notInDemo });
   r.route("GET", "/api/machines/activity", () => w().machines);
   r.route("GET", "/api/notifications", () => []);
   // What waits for the person (the Inbox's cards, the floating card, the counts), and the Inbox itself: nothing has
   // come in there, and nothing is behind the scenes.
   r.route("GET", "/api/attention", () => ({ items: hub.attention() }));
+  r.route("GET", "/api/attention/earlier", () => ({ entries: [] }));
   r.route("GET", "/api/inbox", () => ({ questions: [], entries: [], hasMore: false, behindCount: 0, unread: 0 }));
   r.route("POST", "/api/inbox/read", () => ({ ok: true }));
+  r.route("POST", "/api/inbox/done", () => ({ ok: true }));
+  r.route("POST", "/api/messages/:id/dismiss", ({ params }) => {
+    hub.putAway(params.id);
+    return { ok: true };
+  });
   r.route("GET", "/api/inbox/behind", () => []);
   r.route("GET", "/api/search", ({ query }) => {
     const limit = Number(query.get("limit") ?? 30);
@@ -258,14 +285,19 @@ export function registerRoutes(hub: DemoHub, notInDemo: string): void {
     ["PUT", "/api/projects/:id/workflows/:wf"],
     ["DELETE", "/api/projects/:id/workflows/:wf"],
     ["POST", "/api/tasks/:id/cancel"],
-    ["POST", "/api/tasks/:id/budget"],
   ] as const)
     r.route(method, path, refuse);
+  // A task stopped at its budget goes on for its step more; "Stop here" is not in the demo.
+  r.route("POST", "/api/tasks/:id/budget", ({ params, body }) => (body?.action === "extend" ? hub.flows.extend(params.id) : undefined) ?? refuse());
   // The person's say on a task's run. The demo acts out the road of the task at its gate: its coder's choice kept as
-  // assumed, the gate approved, then the hub's own steps up to the merge (flows.ts). Another answer, rework, retry
-  // and skip would need a coder to go back to.
+  // assumed, the gate approved, then the hub's own steps up to the merge (flows.ts); and a stopped task a chapter
+  // plays goes back to its coder with the person's note. Another answer, retry and skip are not in the demo.
   r.route("POST", "/api/tasks/:id/decisions/:decision", ({ params, body }) => hub.flows.answer(params.id, params.decision, typeof body?.answer === "string" ? body.answer : undefined) ?? refuse());
-  r.route("POST", "/api/tasks/:id/flow", ({ params, body }) => (body?.action === "approve" ? hub.flows.approve(params.id) : undefined) ?? refuse());
+  r.route(
+    "POST",
+    "/api/tasks/:id/flow",
+    ({ params, body }) => (body?.action === "approve" ? hub.flows.approve(params.id) : body?.action === "rework" ? hub.flows.rework(params.id, typeof body?.note === "string" ? body.note : undefined) : undefined) ?? refuse(),
+  );
 
   // ----- hub settings: the Settings page and the Triggers section's Settings part (changes kept for the visit only) -----
   /** A change saved during the visit. */
@@ -321,7 +353,12 @@ export function registerRoutes(hub: DemoHub, notInDemo: string): void {
 
   // ----- triggers: the Triggers section and the Tasks page ask /api/triggers; the old plugin address answers the same -----
   // The project's triggers: each run starts a task there through a workflow.
-  const triggerViews = (): TriggerView[] =>
+  const triggerViews = (): TriggerView[] => [
+    // The ones a chapter's agent made, the newest first, then the project's own.
+    ...w().projects.made.slice().reverse(),
+    ...projectTriggers(),
+  ];
+  const projectTriggers = (): TriggerView[] =>
     w().projects.triggers.map((x, i) => ({
       id: x.id,
       kind: x.kind as TriggerView["kind"],
@@ -356,7 +393,10 @@ export function registerRoutes(hub: DemoHub, notInDemo: string): void {
     r.route("GET", `${base}/:id`, ({ params }) => triggerViews().find((x) => x.id === params.id) ?? refuse());
     r.route("PATCH", `${base}/:id`, refuse);
     r.route("DELETE", `${base}/:id`, refuse);
-    r.route("GET", `${base}/:id/runs`, () => ({ runs: [] }));
+    r.route("GET", `${base}/:id/runs`, ({ params, query }) => {
+      const limit = Number(query.get("limit") ?? 20);
+      return { runs: (w().projects.runs[params.id] ?? []).slice(0, Number.isFinite(limit) && limit > 0 ? limit : 20) };
+    });
     r.route("POST", `${base}/:id/run`, refuse);
     r.route("POST", `${base}/:id/check`, refuse);
   }

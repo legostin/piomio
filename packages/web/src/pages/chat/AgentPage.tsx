@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "wouter";
 import { useStore } from "../../lib/store";
-import { agents, conversations, ensureAgents, ensureTeam, keptUnread, markRead, refreshConversations, refreshTeam, session, team, useConversationMessages } from "../../state/app";
+import { agents, conversations, ensureAgentDialog, ensureAgents, ensureTeam, keptUnread, markRead, refreshTeam, session, team, useConversationMessages } from "../../state/app";
 import { TopBar } from "../../components/Layout";
 import { EmptyState, Spinner } from "../../components/ui";
 import { t } from "../../i18n";
@@ -15,6 +15,7 @@ import { ChatView } from "./ChatView";
 import { SetupGate } from "../../components/BrainSetupCard";
 import { ArchivedBar } from "./AgentMenu";
 import { LibraryButton } from "../../components/LibrarySheet";
+import { NowButton } from "../../components/NowPane";
 import { mobileMode } from "../../lib/mobile";
 
 /**
@@ -75,14 +76,14 @@ export function AgentPage({ agentId }: { agentId?: string }) {
   const archivedDialog = archived ? convs.find((c) => c.kind === "main" && c.agentId === id)?.id : undefined;
   const conversationId = member?.conversationId ?? archivedDialog ?? (isDefault ? s?.mainConversationId : undefined);
 
-  // A newly added agent gets its dialog with the next team listing, an archived one with the next conversations
-  // listing (once per agent).
+  // A newly added agent gets its dialog with the next team listing; an archived one's is asked from the hub by the
+  // agent, since the conversations listing holds only the latest ones (once per agent).
   const asked = useRef<string>(undefined);
   useEffect(() => {
     if (!agent || asked.current === agent.id) return;
     if (agent.archived ? !archivedDialog : members && !member) {
       asked.current = agent.id;
-      void (agent.archived ? refreshConversations() : refreshTeam());
+      void (agent.archived ? ensureAgentDialog(agent.id) : refreshTeam());
     }
   }, [agent, members, member, archivedDialog]);
 
@@ -113,6 +114,7 @@ export function AgentPage({ agentId }: { agentId?: string }) {
       <TopBar>
         <AgentHeader agentId={id} />
         <div className="ml-auto flex shrink-0 items-center gap-0.5">
+          {agent && !archived && <NowButton agentId={id} />}
           <LibraryButton agentId={id} />
           <ChatMenu onSettings={agent ? () => editAgent(agent.id) : undefined} />
         </div>

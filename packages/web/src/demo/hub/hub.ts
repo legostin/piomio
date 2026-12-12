@@ -218,19 +218,29 @@ export class DemoHub implements ApiPeer, SocketPeer {
 
   /** Where the UI shows a conversation, as the hub's attention list and search name it. */
   private pathOf(c: Conversation): string {
+    const p = this.world.projects;
+    if (c.kind === "task" && c.taskId && p.tasks.some((t) => t.id === c.taskId)) return `/projects/${encodeURIComponent(p.project.id)}/${encodeURIComponent(c.taskId)}`;
     if (c.kind === "task" && c.taskId) return `/tasks/${c.taskId}`;
     return c.kind === "main" ? `/agent/${encodeURIComponent(c.agentId)}` : `/chat/${c.id}`;
+  }
+
+  /** "Done" on a question: it leaves the list with no answer, and its buttons stay. */
+  putAway(messageId: string): void {
+    for (const [conversationId, q] of this.questions) if (q.messageId === messageId) this.questions.delete(conversationId);
+    this.attentionChanged();
   }
 
   /**
    * GET /api/attention: the approval cards, the questions a turn is held on (holdQuestion) and the secrets that
    * wait, the oldest first. A quick reply left unanswered in the other stories is not on it (no turn is held on one
-   * there), and neither is the project's task at its gate, which would stand in the corner of every chapter.
+   * there), and neither are the project's own tasks, which would stand in the corner of every chapter: only the
+   * tasks a chapter plays are (flows.attention).
    */
   attention(): AttentionItem[] {
     const out: AttentionItem[] = [];
     for (const a of this.world.approvals) {
-      const c = a.status === "pending" ? this.conversation(a.conversationId) : undefined;
+      // A project task's card (its delivery asks): its chat is the project's.
+      const c = a.status === "pending" ? (this.conversation(a.conversationId) ?? this.world.projects.conversations.find((x) => x.id === a.conversationId)) : undefined;
       if (!c) continue;
       out.push({
         id: `approval:${a.id}`,
@@ -271,6 +281,7 @@ export class DemoHub implements ApiPeer, SocketPeer {
       if (!c) continue;
       out.push({ id: `secret:${r.id}`, kind: "secret", agentId: c.agentId, conversationId: c.id, title: r.title, ...(r.hint ? { body: r.hint } : {}), createdAt: r.createdAt, path: this.pathOf(c) });
     }
+    out.push(...this.flows.attention());
     return out.sort((a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0));
   }
 

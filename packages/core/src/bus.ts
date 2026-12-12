@@ -29,6 +29,8 @@ export type BusEvents = {
   "group.deleted": { conversationId: string };
   /** A channel changed (settings, a run started or ended, new posts, read) or was deleted (feeds.ts). */
   "feed.updated": Feed;
+  /** An agent's goals, autonomy or today's goal spend changed (goals/). */
+  "goals.updated": { agentId: string; goalId?: string };
   "feed.deleted": { id: string };
   "feed.post": FeedPost;
   /** A page was made or changed (pages.ts), or deleted. */
@@ -156,6 +158,7 @@ export function toUiEvent(name: string, payload: any): UiEvent | null {
     case "group.updated":
     case "group.deleted":
     case "feed.updated":
+    case "goals.updated":
     case "feed.deleted":
     case "feed.post":
     case "page.updated":

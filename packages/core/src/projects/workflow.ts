@@ -847,10 +847,13 @@ export class WorkflowEngine {
       try {
         await this.bringHome(task, p, head);
       } catch (e) {
+        // The hub stopped while the work was on its way home: its database is closed, and the next start settles it.
+        if (this.stopped) return;
         this.h.audit.append("core", "workflow.away.handBack", task.id, { machine: head, error: (e as Error).message });
         unsafe = true;
       }
     }
+    if (this.stopped) return;
     const gone: string[] = [];
     for (const [m, worktree] of Object.entries(f.away)) {
       if (unsafe && m === head) {

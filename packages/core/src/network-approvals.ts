@@ -1,6 +1,7 @@
 // Host permissions share the hub's cards/audit, but never its external-action rules. In auto mode the reviewer
 // answers instead of a card (policy/auto.ts); what it hands over, and every question in "ask" mode, is a card.
 import { isIP } from "node:net";
+import type { AgentDef, Task } from "@piomio/shared";
 import { parseBrainRef, UNRESTRICTED_PROFILE } from "@piomio/shared";
 import type { ApprovalService } from "./approvals.ts";
 import { BRAIN_MODEL_EGRESS, type Settings } from "./settings.ts";
@@ -15,6 +16,8 @@ import type { AutoMode } from "./policy/auto.ts";
 export function wireNetworkApprovals(d: {
   egress: EgressProxy; approvals: ApprovalService; settings: Settings; store: Store; audit: AuditLog;
   agents?: AgentRegistry; timeoutMs?: number;
+  /** The agent as a session of its own goal work runs it (goals/engine.ts sessionAgent): read-only work has no free network. */
+  sessionAgent?: (agent: AgentDef, task: Task) => AgentDef;
   note?: (request: NetworkRequest, message: string) => void;
   auto?: AutoMode;
   /** The session's folder and the hub's computer, for the reviewer. */
@@ -54,8 +57,9 @@ export function wireNetworkApprovals(d: {
     if (!session || session.status !== "active" || session.agentId !== r.agentId || session.conversationId !== r.conversationId || session.taskId !== r.taskId)
       throw new Error("Network permission session is no longer available");
     if (r.signal.aborted) throw new Error("Network permission request cancelled");
-    const agent = d.agents?.get(r.agentId);
+    const own = d.agents?.get(r.agentId);
     const task = r.taskId ? store.getTask(r.taskId) : undefined;
+    const agent = own && task?.goalId && d.sessionAgent ? d.sessionAgent(own, task) : own;
     if (r.taskId && (!task || ["done", "failed", "cancelled"].includes(task.status))) throw new Error("Network permission task is no longer running");
     const question = {
       sessionId: r.sessionId, conversationId: r.conversationId, taskId: r.taskId, agentId: r.agentId,

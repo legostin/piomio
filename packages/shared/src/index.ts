@@ -20,3 +20,4 @@ export * from "./workflows.ts";
 export * from "./reviews.ts";
 export * from "./workflow-templates.ts";
 export * from "./stems.ts";
+export * from "./goals.ts";

@@ -35,6 +35,18 @@ pub struct Frame {
   pub h: f64,
 }
 
+/// A page of the hub in a window of its own, as it was left: what comes back with the app.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct OwnWindow {
+  /// The page it showed last: a path on the hub's origin.
+  pub path: String,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub frame: Option<Frame>,
+  /// The window that shows it in this run (window.rs); none until it is back on screen. Never in the file.
+  #[serde(skip)]
+  pub label: Option<String>,
+}
+
 /// The app's look when it is not the system's (the View menu's Appearance).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -60,6 +72,13 @@ pub struct Settings {
   /// Where the hub window was left (window.rs checks it against the screens there are now).
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub main_frame: Option<Frame>,
+  /// The page the hub window showed last, when it is not the start page: where it opens the next time.
+  #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "understood")]
+  pub main_path: Option<String>,
+  /// The pages that were in windows of their own when the app quit, in the order they were opened (window.rs brings
+  /// them back). A window the person closed is not here.
+  #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "understood")]
+  pub windows: Vec<OwnWindow>,
   /// The hub windows' page zoom, when it is not the actual size (the View menu).
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub zoom: Option<f64>,
@@ -80,13 +99,19 @@ fn known_appearance<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<App
   Ok(serde_json::from_value(serde_json::Value::deserialize(d)?).ok())
 }
 
+/// What the file says, or nothing when this app does not understand it: a remembered page must never cost the
+/// settings that matter (a file that does not load is a first run).
+fn understood<'de, D: serde::Deserializer<'de>, T: serde::de::DeserializeOwned + Default>(d: D) -> Result<T, D::Error> {
+  Ok(serde_json::from_value(serde_json::Value::deserialize(d)?).unwrap_or_default())
+}
+
 fn on() -> bool {
   true
 }
 
 impl Default for Settings {
   fn default() -> Self {
-    Settings { mode: None, autostart: true, pio: false, pio_pos: None, main_frame: None, zoom: None, appearance: None, notify_asked: false }
+    Settings { mode: None, autostart: true, pio: false, pio_pos: None, main_frame: None, main_path: None, windows: Vec::new(), zoom: None, appearance: None, notify_asked: false }
   }
 }
 
@@ -132,7 +157,10 @@ mod tests {
 
   #[test]
   fn first_run_has_no_mode_and_autostart_on() {
-    assert_eq!(load(&dir("none")), Settings { mode: None, autostart: true, pio: false, pio_pos: None, main_frame: None, zoom: None, appearance: None, notify_asked: false });
+    assert_eq!(
+      load(&dir("none")),
+      Settings { mode: None, autostart: true, pio: false, pio_pos: None, main_frame: None, main_path: None, windows: Vec::new(), zoom: None, appearance: None, notify_asked: false }
+    );
   }
 
   #[test]
@@ -144,6 +172,11 @@ mod tests {
       pio: true,
       pio_pos: Some((1200.5, -40.0)),
       main_frame: Some(Frame { x: -1400.0, y: 60.5, w: 1100.0, h: 760.0 }),
+      main_path: Some("/tasks/t_1".into()),
+      windows: vec![
+        OwnWindow { path: "/chat/c_1".into(), frame: Some(Frame { x: 40.0, y: 60.0, w: 520.0, h: 760.0 }), label: None },
+        OwnWindow { path: "/agent/my%20agent".into(), frame: None, label: None },
+      ],
       zoom: Some(1.25),
       appearance: Some(Appearance::Dark),
       notify_asked: true,
@@ -178,6 +211,34 @@ mod tests {
     save(&d, &load(&d)).unwrap();
     let text = fs::read_to_string(file(&d)).unwrap();
     assert!(!text.contains("pio_pos") && !text.contains("main_frame") && !text.contains("zoom") && !text.contains("appearance"), "{text}");
+    assert!(!text.contains("main_path") && !text.contains("windows"), "{text}");
+    let _ = fs::remove_dir_all(&d);
+  }
+
+  #[test]
+  fn remembers_the_pages_without_the_windows_that_show_them() {
+    let d = dir("pages");
+    let left = OwnWindow { path: "/chat/c_1".into(), frame: Some(Frame { x: 1.0, y: 2.0, w: 520.0, h: 760.0 }), label: Some("chat-3".into()) };
+    save(&d, &Settings { mode: Some(Mode::Hub), main_path: Some("/projects/p1".into()), windows: vec![left.clone()], ..Settings::default() }).unwrap();
+    let text = fs::read_to_string(file(&d)).unwrap();
+    assert!(!text.contains("label") && !text.contains("chat-3"), "{text}");
+    let back = load(&d);
+    assert_eq!(back.main_path.as_deref(), Some("/projects/p1"));
+    assert_eq!(back.windows, vec![OwnWindow { label: None, ..left }]);
+    let _ = fs::remove_dir_all(&d);
+  }
+
+  #[test]
+  fn pages_this_app_cannot_read_do_not_cost_the_settings() {
+    let d = dir("pages-broken");
+    fs::create_dir_all(&d).unwrap();
+    fs::write(file(&d), r#"{"mode":"node","autostart":false,"main_path":7,"windows":[{"path":"/chat/c_1"},{"frame":"wide"}]}"#).unwrap();
+    assert_eq!(load(&d), Settings { mode: Some(Mode::Node), autostart: false, ..Settings::default() });
+    fs::write(file(&d), r#"{"mode":"hub","windows":"all of them"}"#).unwrap();
+    assert_eq!(load(&d), Settings { mode: Some(Mode::Hub), ..Settings::default() });
+    // A window with no place opens where the app puts a new one.
+    fs::write(file(&d), r#"{"mode":"hub","windows":[{"path":"/tasks/t_1"}]}"#).unwrap();
+    assert_eq!(load(&d).windows, vec![OwnWindow { path: "/tasks/t_1".into(), frame: None, label: None }]);
     let _ = fs::remove_dir_all(&d);
   }
 

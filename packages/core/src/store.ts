@@ -97,6 +97,7 @@ const taskFrom = (r: any): Task => ({
   ...(r.from_agent ? { from: r.from_agent } : {}),
   ...(r.tainted ? { tainted: true } : {}),
   ...(r.feed_id ? { feedId: r.feed_id } : {}),
+  ...(r.goal_id ? { goalId: r.goal_id } : {}),
   ...(r.skill ? { skill: r.skill } : {}),
   ...(r.script ? { script: json<NonNullable<Task["script"]>>(r.script, { input: {} }) } : {}),
   ...(r.deliver === "report" || r.deliver === "digest" ? { deliver: r.deliver as "report" | "digest" } : {}),
@@ -445,6 +446,34 @@ export class Store {
     return rows.map(msgFrom).reverse();
   }
 
+  /**
+   * The messages with quick replies that stand last in a chat of these kinds: an agent's finished message, not older
+   * than `since`, with nothing after it from the agent or the person. A quiet look and the hub's own lines are not
+   * "after": the buttons are still the last thing said.
+   */
+  lastWithChoices(kinds: Array<Conversation["kind"]>, since: string): Message[] {
+    return this.db
+      .prepare(
+        "select m.* from conversations c join messages m on m.id = (" +
+          "select x.id from messages x where x.conversation_id = c.id and x.role != 'system' and x.quiet = 0 order by x.created_at desc, x.rowid desc limit 1) " +
+          `where c.kind in (${kinds.map(() => "?").join(", ")}) and c.updated_at >= ? and m.role = 'assistant' and m.status = 'complete' and m.created_at >= ? ` +
+          "and instr(m.parts, '\"choices\"') > 0 order by m.created_at, m.rowid",
+      )
+      .all(...kinds, since, since)
+      .map(msgFrom);
+  }
+
+  /** The person's first message in the conversation after `after` (a message there): what answered it, and from where (`channel`). */
+  personWroteAfter(after: Pick<Message, "id" | "conversationId" | "createdAt">): Message | undefined {
+    const r = this.db
+      .prepare(
+        "select u.* from messages u where u.conversation_id = ? and u.role = 'user' and u.agent_id is null and u.id != ? " +
+          "and (u.created_at > ? or (u.created_at = ? and u.rowid > (select rowid from messages where id = ?))) order by u.created_at, u.rowid limit 1",
+      )
+      .get(after.conversationId, after.id, after.createdAt, after.createdAt, after.id);
+    return r ? msgFrom(r) : undefined;
+  }
+
   /** Whether any message of the conversation has `text` in its parts' JSON (a file's path). */
   messagesMention(conversationId: string, text: string): boolean {
     return !!this.db.prepare("select 1 from messages where conversation_id = ? and instr(parts, ?) > 0 limit 1").get(conversationId, text);
@@ -478,7 +507,7 @@ export class Store {
     const task: Task = { ...t, id, conversationId: conv.id, status: t.status ?? "queued", createdAt: now, updatedAt: now };
     this.db
       .prepare(
-        "insert into tasks(id, conversation_id, parent_conversation_id, parent_task_id, agent_id, title, goal, status, brain_ref, created_by, trigger_id, background, result, error, resume_at, kind, tainted, from_agent, feed_id, thinking, skill, script, deliver, machine_id, project_id, branch, worktree, flow, repos, created_at, updated_at) values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        "insert into tasks(id, conversation_id, parent_conversation_id, parent_task_id, agent_id, title, goal, status, brain_ref, created_by, trigger_id, background, result, error, resume_at, kind, tainted, from_agent, feed_id, thinking, skill, script, deliver, machine_id, project_id, branch, worktree, flow, repos, goal_id, created_at, updated_at) values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
       )
       .run(
         task.id,
@@ -510,6 +539,7 @@ export class Store {
         task.worktree ?? null,
         task.flow ? JSON.stringify(task.flow) : null,
         task.repos?.length ? JSON.stringify(task.repos) : null,
+        task.goalId ?? null,
         now,
         now,
       );
@@ -529,6 +559,23 @@ export class Store {
       return this.db.prepare(q).all(...opts.status, limit).map(taskFrom);
     }
     return this.db.prepare("select * from tasks order by created_at desc, rowid desc limit ?").all(limit).map(taskFrom);
+  }
+
+  /**
+   * The tasks the interface lists (GET /api/tasks), newest first: every one still open (queued, running, waiting,
+   * paused, interrupted) whatever its age, then the latest ended ones up to `limit` in all. What no list shows is left
+   * out by the query, so it takes no place under the limit: a workflow's stage runs, and errands that ended (the chat
+   * shows an errand only while it goes).
+   */
+  taskList(limit = 200): Task[] {
+    const ended = "status in ('done', 'failed', 'cancelled')";
+    const open = this.db.prepare(`select *, rowid as _row from tasks where not ${ended} and (kind is null or kind != 'stage')`).all();
+    const rest = this.db
+      .prepare(`select *, rowid as _row from tasks where ${ended} and (kind is null or kind not in ('stage', 'errand')) order by updated_at desc, rowid desc limit ?`)
+      .all(Math.max(0, limit - open.length));
+    return [...open, ...rest]
+      .sort((a: any, b: any) => (a.created_at < b.created_at ? 1 : a.created_at > b.created_at ? -1 : b._row - a._row))
+      .map(taskFrom);
   }
 
   /** A project's tasks (projects/), newest first. */

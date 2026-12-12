@@ -9,7 +9,7 @@ import { freePort } from "@piomio/testkit";
 import type { AttentionItem } from "@piomio/shared";
 import { Hub, loadConfig } from "../src/index.ts";
 import { agentFromMarkdown } from "../src/agents.ts";
-import { askOf, attentionNote, Presence } from "../src/attention.ts";
+import { askOf, attentionNote, Presence, PRESENCE_TTL_MS } from "../src/attention.ts";
 
 const fixtures = join(import.meta.dirname, "fixtures");
 
@@ -135,6 +135,69 @@ describe("what waits for the person", () => {
     const boot = (await (await fetch(base + "/api/bootstrap", { headers: { cookie } })).json()) as { attention: number };
     expect(boot.attention).toBe(1);
   });
+
+  it("keeps a notification's question while it is only seen, until it is answered or dismissed", async () => {
+    const notice = (id: string) => hub.attention.list().find((i) => i.id === `notice:${id}`);
+    const base = `http://127.0.0.1:${hub.config.port}`;
+    const login = await fetch(base + "/api/auth/login", { method: "POST", headers: { "content-type": "application/json", origin: base }, body: JSON.stringify({ password: "attention-test-pass" }) });
+    const cookie = login.headers.get("set-cookie")!.split(";")[0]!;
+    const { csrf } = (await (await fetch(base + "/api/bootstrap", { headers: { cookie } })).json()) as { csrf: string };
+    const post = (path: string, body: unknown) => fetch(base + path, { method: "POST", headers: { "content-type": "application/json", origin: base, cookie, "x-csrf": csrf }, body: JSON.stringify(body) });
+
+    const q = await hub.notifier.notify({ level: "ask", title: "Order the antifreeze?", body: "The frost comes on Friday.", agentId: "desk" });
+    const item = await until(() => added.find((i) => i.id === `notice:${q.id}`), "the notice");
+    expect(item).toMatchObject({ kind: "notice", title: "Order the antifreeze?", conversationId: conv, reply: true });
+    expect(hub.notifier.inbox().questions.map((e) => e.id)).toContain(q.id);
+    const unread = hub.notifier.unreadCount();
+
+    // Seen in the Inbox, and in its chat: read, so the unread count goes down, and still waiting.
+    expect((await post("/api/inbox/read", { ids: [q.id] })).status).toBe(200);
+    expect((await post(`/api/conversations/${conv}/read`, {})).status).toBe(200);
+    expect(hub.notifier.unreadCount()).toBeLessThan(unread);
+    hub.attention.refresh();
+    expect(notice(q.id)).toBeTruthy();
+    const seen = hub.notifier.inbox();
+    expect(seen.questions.find((e) => e.id === q.id)).toMatchObject({ unread: false });
+    expect(seen.entries.map((e) => e.id)).not.toContain(q.id);
+
+    // Dismissed: it leaves the list on every device, and is listed by its time.
+    const done = await post("/api/inbox/done", { ids: [q.id] });
+    expect(done.status).toBe(200);
+    await until(() => removed.find((i) => i.id === item.id), "the dismissed notice to go");
+    expect(notice(q.id)).toBeUndefined();
+    const after = hub.notifier.inbox();
+    expect(after.questions.map((e) => e.id)).not.toContain(q.id);
+    expect(after.entries.map((e) => e.id)).toContain(q.id);
+    expect((await post("/api/inbox/done", { ids: "x" })).status).toBe(400);
+
+    // Answered in its chat: the person's words after the question take it off the list.
+    await new Promise((r) => setTimeout(r, 5));
+    const second = await hub.notifier.notify({ level: "ask", title: "Book the tyre change?", body: "", agentId: "desk" });
+    await until(() => added.find((i) => i.id === `notice:${second.id}`), "the second notice");
+    await new Promise((r) => setTimeout(r, 5));
+    await hub.runner.userMessage(conv, "Yes, book it", { channel: "web" });
+    await until(() => removed.find((i) => i.id === `notice:${second.id}`), "the answered notice to go");
+    expect(hub.notifier.inbox().questions.map((e) => e.id)).not.toContain(second.id);
+    await idle();
+  });
+
+  it("takes a question that spoke for a task's wait off the list once the task goes on", async () => {
+    const task = hub.store.createTask({ agentId: "desk", title: "Sign the form", goal: "Sign the form", background: true, createdBy: "user" });
+    hub.store.updateTask(task.id, { status: "waiting_input", question: "Sign the form in Preview" });
+    hub.bus.emit("task.updated", hub.store.getTask(task.id));
+    await until(() => added.find((i) => i.id === `task:${task.id}`), "the task");
+    const q = await hub.notifier.notify({ level: "ask", title: "Sign the form in Preview", body: "MacBook: Preview", agentId: "desk", taskId: task.id });
+    hub.notifier.markInboxRead([q.id]);
+    hub.attention.refresh();
+    // The task speaks for both while it waits.
+    expect(hub.attention.list().filter((i) => i.taskId === task.id).map((i) => i.kind)).toEqual(["task"]);
+    hub.store.updateTask(task.id, { status: "running", question: undefined });
+    hub.bus.emit("task.updated", hub.store.getTask(task.id));
+    await until(() => removed.find((i) => i.id === `task:${task.id}`), "the task to go on");
+    expect(hub.attention.list().filter((i) => i.taskId === task.id)).toEqual([]);
+    expect(hub.notifier.inbox().questions.map((e) => e.id)).not.toContain(q.id);
+    hub.store.updateTask(task.id, { status: "done" });
+  });
 });
 
 describe("the chats in front of the person", () => {
@@ -155,5 +218,27 @@ describe("the chats in front of the person", () => {
     expect(p.watching("c3")).toBe(false);
     p.set(a, "c1", true);
     expect(p.watching("c1")).toBe(false);
+  });
+
+  it("stop counting once a client has not said so for a few minutes, and count again when it does", () => {
+    let now = Date.parse("2026-12-12T10:00:00Z");
+    const p = new Presence(() => now);
+    const [page, other] = [{}, {}];
+    p.set(page, ["c1"], true);
+    now += PRESENCE_TTL_MS - 1;
+    expect(p.watching("c1")).toBe(true);
+    // The page went silent (it froze, its computer sleeps with the socket still up): nobody is known to look.
+    now += 2;
+    expect(p.watching("c1")).toBe(false);
+    // Another client that still reports keeps its own chats, and only those.
+    p.set(other, ["c2"], true);
+    expect(p.watching("c2")).toBe(true);
+    expect(p.watching("c1")).toBe(false);
+    // The page says so again (its heartbeat, the person's next input): it counts from that moment.
+    p.set(page, ["c1"], true);
+    expect(p.watching("c1")).toBe(true);
+    now += PRESENCE_TTL_MS + 1;
+    expect(p.watching("c1")).toBe(false);
+    expect(p.watching("c2")).toBe(false);
   });
 });

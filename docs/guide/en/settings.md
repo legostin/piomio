@@ -33,7 +33,7 @@ It also connects plugins and services, changes their settings and makes agents. 
 
 ## General
 
-The hub's own settings. Change what you need and press **Save** (at the top and at the bottom). They apply to the whole hub, and the page picks up what the assistant changed in the chat meanwhile.
+The hub's own settings. Change what you need and press **Save** (at the top and at the bottom). They apply to the whole hub, and the page picks up what the assistant changed in the chat meanwhile. If you close the panel before saving, what you changed is still in the form when you open it again (until the page reloads, or the settings change from somewhere else).
 
 ### Time zone and default agent
 

@@ -1,10 +1,13 @@
 // The Access tab of an agent's page: what it may touch. Its folders on the person's computers, whether it asks
 // before every change (the "strict" policy profile) or nothing limits it at all (UNRESTRICTED_PROFILE).
 
-import type { ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 import type { AgentDef } from "@piomio/shared";
 import { UNRESTRICTED_PROFILE } from "@piomio/shared/types";
 import { saveAgent } from "../../state/agentSave";
+import { useStore } from "../../lib/store";
+import { ensureGoals, goalViews } from "../../state/goals";
+import { AutonomyControls } from "../../components/AutonomyControls";
 import { t } from "../../i18n";
 import { AgentFolders } from "../../components/AgentFolders";
 import { Field, Toggle } from "../../components/ui";
@@ -36,6 +39,23 @@ export function AccessView({ agent, onProfile, folders }: { agent: AgentDef; onP
   );
 }
 
+/** How freely it works on its own and what that may cost: the same controls as its Now pane, the limits open. */
+function Autonomy({ agentId }: { agentId: string }) {
+  const view = useStore(goalViews)[agentId];
+  useEffect(() => ensureGoals(agentId), [agentId]);
+  if (!view) return null;
+  return (
+    <Field group label={t("goals.autonomyTitle")} hint={t("goals.autonomyHint")} className="border-t border-border pt-4">
+      <AutonomyControls view={view} limitsOpen card={false} />
+    </Field>
+  );
+}
+
 export function AccessTab({ agent }: { agent: AgentDef }) {
-  return <AccessView agent={agent} onProfile={(policyProfile) => void saveAgent(agent.id, { policyProfile })} folders={<AgentFolders agentId={agent.id} />} />;
+  return (
+    <>
+      <AccessView agent={agent} onProfile={(policyProfile) => void saveAgent(agent.id, { policyProfile })} folders={<AgentFolders agentId={agent.id} />} />
+      {!agent.archived && <Autonomy agentId={agent.id} />}
+    </>
+  );
 }

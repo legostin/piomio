@@ -27,7 +27,9 @@ The strip of icons along the left edge holds **Inbox**, **Tasks** (with a dot wh
 
 ### Search and keys
 
-**Search** above the team list (⌘K on a Mac, Ctrl+K elsewhere) finds agents, groups, settings sections and actions. From two letters on it also looks through the messages of every chat: what it finds is listed under **Messages** with the words marked, and Enter opens the chat at that message. In Russian, "е" finds "ё" too.
+**Search** above the team list (⌘K on a Mac, Ctrl+K elsewhere) finds agents, groups, settings sections and actions. Typing also finds what the empty list does not show: tasks (the ones going on first), channels, projects and archived agents. A settings section is found by what it holds: "quiet hours" or "time zone" lead to **General**. From two letters on it also looks through the messages of every chat: what it finds is listed under **Messages** with the words marked, and Enter opens the chat at that message. The eight best are shown; **Show more messages** at the end brings the rest. In Russian, "е" finds "ё" too.
+
+**Find in this chat** in the same search looks through the open chat only; in the desktop app it is ⌘F. Backspace in the empty field goes back to searching everything.
 
 It also writes to an agent without opening its chat:
 
@@ -40,20 +42,37 @@ The message goes to that agent's dialog, you stay where you are, and the reply w
 | --- | --- |
 | ⌘1–⌘9 | Open that chat of the sidebar's open tab, counting from the top |
 | ⌘↑ and ⌘↓ | The chat above and below the open one |
+| ⌥⌘↑ and ⌥⌘↓ | The same while you are writing a message |
+| ⌘F | Find in the open chat (the desktop app) |
+| ⌘\\ | Keeps the open page beside, so you go on in another chat; again closes it |
 | ⌘⇧U | The chat where something has waited for you longest, then the next one |
 | ? | The list of keys (outside a text field) |
 | Esc | Closes the panel on the right: the settings, a live view, a plugin's pane |
 | ↑ in an empty field | Brings your last message back to correct and send again |
 
-On Windows and Linux hold Ctrl instead of ⌘. The number keys work in the desktop app; a browser keeps them for its own tabs. While the field has text, ⌘↑ and ⌘↓ move the caret as usual.
+On Windows and Linux hold Ctrl instead of ⌘. The number keys work in the desktop app; a browser keeps them for its own tabs. While the field has text, ⌘↑ and ⌘↓ move the caret as usual; add ⌥ (Alt) to switch chats without losing the place in the text.
+
+A chat opens where you were reading it: leave it above its end, look into another one, and it is at the same message when you come back. A chat you read to its end opens at its end.
+
+### Two chats side by side
+
+**Keep this page beside** in the search (⌘\\) moves the chat, task, project or channel you are looking at into a second column of the same window. The main part is then free: open another chat from the sidebar and both stay on screen, each with its own field to write in. What comes into either of them counts as seen, so no card or banner pops up for it. A link you follow inside the second column opens there. Close it with the cross in its top bar, the same key, or **Close the page beside** in the search. The window needs to be at least 1100 points wide; in a narrower one the second column steps aside and comes back when there is room. It is remembered on this device.
 
 ### A chat in a window of its own
 
-**Open this page in its own window** in the search puts the chat or task you are looking at into a second window, without the sidebar, so two conversations stay side by side. In the desktop app on a Mac it is also **File** → **New Window** (⌘N); asking again for a page that already has a window brings that window forward. A browser opens a small window of its own.
+**Open this page in its own window** in the search puts the chat, task or project you are looking at into a second window, without the sidebar, so two conversations stay side by side. In the desktop app on a Mac it is also **File** → **New Window** (⌘N); asking again for a page that already has a window brings that window forward. A browser opens a small window of its own.
+
+The desktop app remembers these windows: the ones that are open when you quit come back the next time it starts, on their pages and where they stood.
+
+### A link to a chat or a task
+
+**Copy link** in an agent's menu, a group's menu and a task's **⋯** puts a link to that page on the clipboard. Keep it in your notes, a calendar event or a document, and a click brings you back to that chat or task.
+
+In the desktop app the link looks like `piomio://open?path=/tasks/…`: clicked in any other app on this computer, it brings Piomio's window forward on that page. It only opens the page and works on the computer where the app is installed. In a browser the link is the page's own address, for anyone who can sign in to your hub.
 
 ## Talking to an agent
 
-Type in the field at the bottom and press Enter. Shift+Enter starts a new line. On the phone Return is a new line and the arrow button sends. What you typed but did not send stays in the field when you switch chats.
+Type in the field at the bottom and press Enter. Shift+Enter starts a new line. On the phone Return is a new line and the arrow button sends. What you typed but did not send stays in the field when you switch chats, and is still there after the app restarts or updates; signing out forgets it.
 
 Opening a chat and starting to type gets the agent's brain ready, so the first reply comes sooner. The agent's face in the header looks at what you type and blinks when its reply lands.
 
@@ -108,7 +127,7 @@ A small chip after the time of each reply (**How this reply was made**) shows wh
 
 ### Quick replies
 
-When the answer is one of a few clear options, the agent puts buttons under its message: "Mornings", "Twice a day", "Yes". A tap sends the option's words as your message, and the buttons settle on your pick. You can always type something else instead.
+When the answer is one of a few clear options, the agent puts buttons under its message: "Mornings", "Twice a day", "Yes". A tap sends the option's words as your message, and the buttons settle on your pick. You can always type something else instead. Until you answer, the question also stands under **Waiting for you** in the Inbox, where you can answer it without opening the chat (see [Waiting for you](tasks.md#waiting-for-you)).
 
 Claude Code's own questions and plans come the same way. When it asks you something in the middle of its work, the question appears in its message with the options as buttons, and the work waits for your answer: a tap or your own words. A plan it wants you to approve comes with **Go ahead** and **Don’t**; write what to change instead, and it reworks the plan and shows it again. It waits up to 10 minutes: after that the buttons stay, and your answer is simply your next message. Inside a task nobody is there to answer, so the agent asks through the task's question and its plans go ahead by themselves.
 
@@ -260,7 +279,7 @@ Other names in the list are commands from skills and plugins: a Markdown templat
 
 A group chat is you with two to eight agents of your team. The first member leads.
 
-Say "make a group with Researcher and the assistant for the trip plan" in any agent's dialog, and the group appears in the **Groups** tab. Ask in the group itself to rename it, add or remove someone, or change who leads. The same is in the form behind **New group** in the **Groups** tab (**Name**, **Members**, **Lead**) and behind the group's name in its header (**Group settings**). The tab needs at least two agents on the team.
+Say "make a group with Researcher and the assistant for the trip plan" in any agent's dialog, and the group appears in the **Groups** tab. Ask in the group itself to rename it, add or remove someone, or change who leads. **New group** in the **Groups** tab opens your default agent's chat with "Let's make a group chat", and the agent asks who goes in. The small button at the end of that row opens a form instead (**Name**, **Members**, **Lead**); the same form is behind the group's name in its header (**Group settings**). The tab needs at least two agents on the team.
 
 ### Who answers
 
@@ -279,7 +298,7 @@ In an agent's own dialog `@` works too: it offers your teammates, and the agent 
 
 ### Archive and delete
 
-Every group has a menu in the **Groups** tab: right-click it, long-press it on a touch screen, or use **⋯**. It has **Mark unread**, **Group settings**, **Archive** and **Delete**.
+Every group has a menu in the **Groups** tab: right-click it, long-press it on a touch screen, or use **⋯**. It has **Mark unread**, **Copy link**, **Group settings**, **Archive** and **Delete**.
 
 **Archive** puts the group away. It leaves the **Groups** tab, the round in progress and the tasks started there stop, and nobody can write in it. Its messages stay. Archived groups wait behind **Archive · N** at the end of the tab; an archived group's chat shows **“Name” is in the archive** with **Restore** in place of the message box.
 
