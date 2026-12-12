@@ -198,6 +198,16 @@ impl Permission {
     }
   }
 
+  /// What to tell the page. macOS says "denied" for an app it has never asked (seen on macOS 27 with fresh bundle
+  /// ids: its question still comes at the first request), so a no counts only once the system has answered this app's
+  /// question (`answered`); until then it is "not asked", and the page offers the question, not the settings.
+  pub fn known(self, answered: bool) -> Self {
+    match self {
+      Self::Denied if !answered => Self::Unasked,
+      p => p,
+    }
+  }
+
   fn word(self) -> &'static str {
     match self {
       Self::Allowed => "allowed",
@@ -205,6 +215,26 @@ impl Permission {
       Self::Unasked => "unasked",
     }
   }
+}
+
+/// The system has answered this app's question about notifications (at once, when it was asked before): from now on
+/// its "denied" is the person's no. Kept with the app's settings.
+#[cfg(target_os = "macos")]
+fn mark_answered() {
+  let Some(st) = APP.get().and_then(|app| app.try_state::<crate::app::AppState>()) else { return };
+  let mut s = st.settings.lock().unwrap();
+  if s.notify_answered {
+    return;
+  }
+  s.notify_answered = true;
+  if s.mode.is_some() {
+    let _ = crate::settings::save(&st.paths.config_dir, &s);
+  }
+}
+
+#[cfg(target_os = "macos")]
+fn answered(app: &AppHandle) -> bool {
+  app.try_state::<crate::app::AppState>().is_some_and(|st| st.settings.lock().unwrap().notify_answered)
 }
 
 /// The script that tells a hub page what the system says (web state/attention-notify.ts hears it).
@@ -241,12 +271,12 @@ pub fn on_page(app: &AppHandle, from: &str, what: crate::deeplink::NotifyAsk) {
     match what {
       NotifyAsk::State => mac::permission(move |p| {
         if let Some(w) = handle.get_webview_window(&from) {
-          let _ = w.eval(page_event(p));
+          let _ = w.eval(page_event(p.known(answered(&handle))));
         }
       }),
       NotifyAsk::Ask => mac::ask(move |p| {
         for w in crate::window::hub_windows(&handle) {
-          let _ = w.eval(page_event(p));
+          let _ = w.eval(page_event(p.known(answered(&handle))));
         }
         // The Dock icon's number shows only once the system allows it.
         show_badge(&handle);
@@ -648,6 +678,7 @@ mod mac {
     // for with the rest: the Dock icon's number is the person's to switch off in the same place.
     let center = UNUserNotificationCenter::currentNotificationCenter();
     let then = RcBlock::new(move |granted: Bool, _err: *mut NSError| {
+      super::mark_answered();
       if granted.as_bool() {
         UNUserNotificationCenter::currentNotificationCenter().addNotificationRequest_withCompletionHandler(&request, None);
       }
@@ -668,7 +699,10 @@ mod mac {
   /// The system's own question (banners, sounds, the Dock icon's number), then what it says. Asked before, it answers
   /// at once with what the person chose then.
   pub fn ask(then: impl Fn(Permission) + Send + Clone + 'static) {
-    let block = RcBlock::new(move |_granted: Bool, _err: *mut NSError| permission(then.clone()));
+    let block = RcBlock::new(move |_granted: Bool, _err: *mut NSError| {
+      super::mark_answered();
+      permission(then.clone())
+    });
     UNUserNotificationCenter::currentNotificationCenter()
       .requestAuthorizationWithOptions_completionHandler(UNAuthorizationOptions::Alert | UNAuthorizationOptions::Sound | UNAuthorizationOptions::Badge, &block);
   }
@@ -811,6 +845,11 @@ mod tests {
   #[test]
   fn reads_what_the_system_says_about_notifications() {
     assert_eq!(Permission::of_status(0), Permission::Unasked);
+    // macOS says "denied" before it has asked: the no counts once it has answered the app's question.
+    assert_eq!(Permission::Denied.known(false), Permission::Unasked);
+    assert_eq!(Permission::Denied.known(true), Permission::Denied);
+    assert_eq!(Permission::Allowed.known(false), Permission::Allowed);
+    assert_eq!(Permission::Unasked.known(true), Permission::Unasked);
     assert_eq!(Permission::of_status(1), Permission::Denied);
     for allowed in [2, 3, 4, 9] {
       assert_eq!(Permission::of_status(allowed), Permission::Allowed, "{allowed}");
