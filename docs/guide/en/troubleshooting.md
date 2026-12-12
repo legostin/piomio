@@ -56,6 +56,10 @@ The Kimi account you signed in with has no Kimi Code plan. Sign in with an accou
 
 The agent moves on to the next brain in its list, if it has one. The **Brains** page shows until when a brain is limited. Give your agents a second brain to fall back on, see [Agents and the team](agents.md).
 
+### "Piomio tools did not start in Codex on this computer"
+
+Codex on that computer could not reach the hub's tools: the hub was restarting, or the computer lost its link to it for longer than a minute. Piomio starts Codex once more before it says so, and never runs the step without the tools. Check that the computer is online on the **Machines** page and ask the agent to go on.
+
 ### I pasted a token from `claude setup-token`
 
 Piomio removes it from your message and keeps it nowhere: Anthropic's terms don't allow apps to store these tokens. Sign Claude Code in with **Sign in** instead.

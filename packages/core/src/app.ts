@@ -626,6 +626,7 @@ export class Hub {
       machineName: (id) => this.machines.name(id) ?? this.replicaName(id),
       machines: () => this.machines.list(),
       canonicalMachine: (id) => this.machines.canonical(id),
+      homeMachine: () => this.cluster.homeMachine(),
       projects: () => this.projects,
       goals: () => this.goals,
       library: (q) => this.library(q),

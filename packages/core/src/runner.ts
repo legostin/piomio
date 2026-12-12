@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { isAbsolute, join, relative, sep } from "node:path";
 import type { LibraryQuery } from "./library.ts";
 import type { AgentDef, Approval, BrainEvent, BrainSessionOptions, ImageItem, BrainTurn, Conversation, LibraryItem, Machine, Message, MessagePart, Project, OutboundMedia, OutboundMessage, SecretRequest, Task, TaskStatus, ThinkingChoice, ToolResult, WorkKind, WorkRule } from "@piomio/shared";
-import { replyText, replyContext, bound, brainSpeed, brainsFor, expandBrains, formatBrainRef, goalLimit, GOAL_ROUNDS, newId, nowIso, onMachine, onMachines, parseBrainRef, resolveThinking, RpcCodes, RpcError, sameBrain, stageNeedsWorktree, taskThinking, thinkingFor, truncate, UNRESTRICTED_PROFILE, workKind } from "@piomio/shared";
+import { replyText, replyContext, bound, brainSpeed, brainsFor, expandBrains, formatBrainRef, goalLimit, GOAL_ROUNDS, homeRefs, newId, nowIso, onMachine, onMachines, parseBrainRef, resolveThinking, RpcCodes, RpcError, sameBrain, stageNeedsWorktree, taskThinking, thinkingFor, truncate, UNRESTRICTED_PROFILE, workKind } from "@piomio/shared";
 import { cardBrief, cardCaption } from "./cards.ts";
 import { MAX_SYNC_FILE_BYTES } from "@piomio/replica";
 import { confinement } from "./native-permissions.ts";
@@ -95,6 +95,8 @@ export interface RunnerDeps {
   /** The paired computers (task_delegate's `machine`). */
   machines?: () => Machine[];
   canonicalMachine?: (id: string) => string;
+  /** When this hub leads in its primary replica's place: the machine that serves the primary's computer (Cluster.homeMachine). */
+  homeMachine?: () => string | undefined;
   /** The CLI's own connections the person turned on for this brain on its computer (brain-connections.ts). */
   connections?: (ref: string) => string[];
   /** The id an agent's binding (AgentDef.machines) names the hub's own computer by: its replica id in a cluster, else "local". */
@@ -2536,7 +2538,7 @@ export class SessionRunner {
 
   /** The agent's brains for a kind of work, in order: its own with the pool of machines (expandBrains), on its computers only. */
   private ownBrains(agent: AgentDef, kind: WorkKind, choice: ThinkingChoice): string[] {
-    return onMachines(expandBrains(brainsFor(agent, kind, choice), this.d.brains.list().map((b) => b.ref)), agent.machines, this.here(), this.d.canonicalMachine);
+    return onMachines(homeRefs(expandBrains(brainsFor(agent, kind, choice), this.d.brains.list().map((b) => b.ref)), this.d.homeMachine?.()), agent.machines, this.here(), this.d.canonicalMachine);
   }
 
   /**
@@ -2589,7 +2591,11 @@ export class SessionRunner {
     const list = this.computers();
     const alias = this.d.machines?.().find((x) => x.sameHost && (x.id === machine || x.name.toLowerCase() === machine.trim().toLowerCase()));
     const key = alias ? "local" : machine.trim().toLowerCase();
-    const m = list.find((x) => x.id.toLowerCase() === key || x.aliases?.includes(machine) || x.name.toLowerCase() === key) ?? list.find((x) => x.name.toLowerCase().includes(key));
+    // One computer, whatever it is named by: "local", its machine id, or its replica id in a cluster (which machine_*
+    // tools, folders and the hub's own hints use). A name the agent was given must never be refused here.
+    const canon = (id: string) => this.d.canonicalMachine?.(id === "local" ? this.here() : id) ?? id;
+    const same = (x: { id: string; aliases?: string[] }) => [x.id, ...(x.aliases ?? [])].some((id) => canon(id) === canon(machine.trim()));
+    const m = list.find((x) => x.id.toLowerCase() === key || x.aliases?.includes(machine) || x.name.toLowerCase() === key) ?? list.find(same) ?? list.find((x) => x.name.toLowerCase().includes(key));
     if (!m) return { error: `No computer "${machine}". Computers: ${list.map((x) => `${x.name} (${x.id}${x.online ? "" : ", offline"})`).join(", ")}.` };
     if (!onMachine(m.id, agent.machines, this.here(), this.d.canonicalMachine)) {
       const names = this.boundNames(agent);

@@ -52,6 +52,9 @@ async function boot(m: Machine): Promise<Hub> {
   const config = loadConfig(m.env, { dataDir: m.dir, builtinPluginsDir: join(fixtures, "plugins"), builtinAgentsDir: join(fixtures, "agents"), ownNode: false });
   m.hub = new Hub(config);
   await m.hub.start();
+  // These tests take the lead over within seconds of the leader going quiet; the wait for a napping primary is in
+  // cluster-lead.test.ts.
+  m.hub.cluster.takeoverAfter = 0;
   return m.hub;
 }
 

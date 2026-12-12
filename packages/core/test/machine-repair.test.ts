@@ -85,11 +85,11 @@ describe("machine_list", () => {
     const audit = new AuditLog(db);
     const machines = new MachineHub({ db, bus: new EventBus(), brains: new BrainRegistry(), audit });
     machines.version = "0.2.18";
-    const row = (id: string, name: string, version?: string) =>
-      db.prepare("insert into machines(id, name, public_key, info, created_at) values (?,?,?,?,?)").run(id, name, machineKey(), JSON.stringify({ ...info(name.toLowerCase()), ...(version ? { version } : {}) }), "2026-11-02T10:00:00.000Z");
+    const row = (id: string, name: string, version?: string, more: Record<string, unknown> = {}) =>
+      db.prepare("insert into machines(id, name, public_key, info, created_at) values (?,?,?,?,?)").run(id, name, machineKey(), JSON.stringify({ ...info(name.toLowerCase()), ...(version ? { version } : {}), ...more }), "2026-11-02T10:00:00.000Z");
     row("mach_pc", "LEGOSTIN-PC");
     row("mach_vps", "vps", "0.2.12");
-    row("mach_mac", "studio", "0.2.18");
+    row("mach_mac", "studio", "0.2.18", { commands: false });
     const registry = new ToolRegistry();
     machines.registerTools(registry);
     const r = await registry.get("machine_list")!.invoke({}, {} as never);
@@ -97,6 +97,10 @@ describe("machine_list", () => {
     expect(lines[0]).toMatch(/LEGOSTIN-PC .+Piomio from before 0\.2\.5 \(older than this hub's 0\.2\.18: ask the user to install the current Piomio on that computer\)/);
     expect(lines[1]).toMatch(/vps .+Piomio 0\.2\.12 \(older than this hub's 0\.2\.18/);
     expect(lines[2]).toMatch(/studio .+Piomio 0\.2\.18$/);
+    // What each computer lets agents do, before they try: commands off is said with the way to turn them on.
+    expect(lines[2]).toMatch(/commands: off \(machine_exec and its brains' shell refuse; the person turns them on with hub_machine_commands\)/);
+    expect(lines[1]).toMatch(/commands: on/);
+    expect(lines.at(-1)).toMatch(/^Before you start work on a computer, check that it can do it/);
   });
 });
 

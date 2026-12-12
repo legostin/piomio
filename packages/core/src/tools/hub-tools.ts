@@ -677,7 +677,11 @@ export function registerHubTools(hub: Hub): void {
         }
         const where = hub.runner.computerName(folder.machine ?? "local");
         const does = readOnly(folder) ? "read it without asking; a change there still asks" : "read and write it without asking";
-        return text(`Added ${folderLine(folder)} on ${where} for ${agentName(now, hubLocale())}: from the next task there, its brains ${does}. Tell the person in a sentence.`);
+        const id = folder.machine ?? "local";
+        return text(
+          `Added ${folderLine(folder)} on ${where} for ${agentName(now, hubLocale())}: from its next task that runs on ${where}, its brains there ${does}. ` +
+            `It is open to those brains only, not to machine_* tools or to a task on another computer: to work on it from elsewhere, start a task with task_delegate and machine "${id}". Tell the person in a sentence.`,
+        );
       };
       if (ctx.approved) return save("approved on its card");
       const approval = hub.approvals.create({
@@ -1572,7 +1576,7 @@ export function registerHubTools(hub: Hub): void {
       effect: "local-write",
       description:
         "Make one hub replica the primary: it leads whenever it is up, and phones try its address right after the leader's. The others take over only while it is " +
-        "away (gone for about eight seconds) and give the lead back once it is back and caught up; one that sleeps and wakes (a laptop) no longer takes the lead " +
+        "away (gone for half an hour: while it naps or restarts, main-only work waits for it) and give the lead back once it is back and caught up; one that sleeps and wakes (a laptop) no longer takes the lead " +
         "from a primary that stays up (a server). Use it when the person wants the hub based on one machine, e.g. \"keep the hub on the VPS\". The lead moves within " +
         "a minute or two, once the running turns are done. See cluster_status for the replicas.",
       inputSchema: obj({ replica: { type: "string", description: "Replica id or name (cluster_status)" } }, ["replica"]),
