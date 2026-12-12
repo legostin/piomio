@@ -9,7 +9,8 @@ import type { AgentDef, ApprovalStatus, Message, MessagePart } from "@piomio/sha
 import { groupParts } from "../../lib/parts";
 import { fileSize, formatDuration, formatTime } from "../../lib/format";
 import { useStore } from "../../lib/store";
-import { api, errorText } from "../../lib/api";
+import { errorText } from "../../lib/api";
+import { approvals } from "../../lib/approve";
 import { selectReply } from "../../state/replies";
 import { jumpToMessage } from "../../state/reply-navigation";
 import { toast } from "../../state/toast";
@@ -105,7 +106,7 @@ function AllowStopped({ approvalId }: { approvalId: string }) {
     setBusy(true);
     setError(null);
     try {
-      await api.post(`/api/approvals/${encodeURIComponent(approvalId)}`, { decision: "approve" });
+      if (!(await approvals.approve(approvalId))) setBusy(false);
     } catch (e) {
       setError(t("message.approval.failed", { error: errorText(e) }));
       setBusy(false);

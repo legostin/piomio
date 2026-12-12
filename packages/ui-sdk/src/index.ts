@@ -266,6 +266,8 @@ export type NativeEvent =
   | { type: "details"; on: boolean }
   | { type: "online" }
   | { type: "library" }
+  /** The app's "Ask Face ID for approvals" switch: while on, the page hands every yes on an approval card to `approve`. */
+  | { type: "approvals"; faceID: boolean }
   /** The app hands a page it kept warm (at /m/) a chat to show: the page switches to it without loading again. */
   | { type: "show"; conversationId: string };
 
@@ -279,8 +281,12 @@ export interface NativeBridge {
   call<T = Record<string, unknown>>(type: string, payload?: Record<string, unknown>): Promise<T>;
   /** The page has rendered the conversation (the app hides its spinner). */
   ready(conversationId: string): Promise<{ ok: boolean }>;
-  /** The app loads the approval from the hub, asks for Face ID and signs it; `cancelled` when the user backed out. */
-  approve(approvalId: string): Promise<{ ok: boolean; cancelled?: boolean }>;
+  /**
+   * The app answers the approval with a yes, as its own lists do: one request, or, with the person's "Ask Face ID for
+   * approvals" switch on, Face ID and the phone's signature. `remember`: allow such things from now on.
+   * `cancelled` when the person backed out of Face ID: nothing was answered.
+   */
+  approve(approvalId: string, remember?: boolean): Promise<{ ok: boolean; cancelled?: boolean }>;
   deny(approvalId: string): Promise<{ ok: boolean }>;
   /** Hold-to-talk: `start` rejects with the reason when the mic or speech recognition is not allowed. */
   dictation: { start(): Promise<{ ok: boolean }>; stop(): Promise<{ text: string }> };

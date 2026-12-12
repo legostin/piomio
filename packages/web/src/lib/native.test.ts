@@ -26,14 +26,16 @@ describe("native bridge", () => {
     const native = createNative(host)!;
     await expect(native.ready("c1")).resolves.toEqual({ ok: true });
     await native.approve("a1");
+    await native.approve("a3", true);
     await native.deny("a2");
     await native.openURL("https://example.com/x");
     await native.haptic("success");
     await native.dictation.start();
     await native.call("custom", { a: 1, type: "spoofed" });
     expect(postMessage.mock.calls.map((c) => c[0])).toEqual([
-      { type: "ready", conversationId: "c1", show: true },
-      { type: "approve", approvalId: "a1" },
+      { type: "ready", conversationId: "c1", show: true, approvals: true },
+      { type: "approve", approvalId: "a1", remember: false },
+      { type: "approve", approvalId: "a3", remember: true },
       { type: "deny", approvalId: "a2" },
       { type: "openURL", url: "https://example.com/x" },
       { type: "haptic", kind: "success" },

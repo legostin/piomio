@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { api, errorText } from "../../lib/api";
+import { approvals } from "../../lib/approve";
 import { Button } from "../../components/ui";
 import { t } from "../../i18n";
 
@@ -11,7 +12,9 @@ export function ApprovalActions({ approvalId, network = false, always = true }: 
     setBusy(kind);
     setError(null);
     try {
-      await api.post(`/api/approvals/${encodeURIComponent(approvalId)}`, { decision: kind === "deny" ? "deny" : "approve", remember: kind === "always" });
+      if (kind === "deny") await api.post(`/api/approvals/${encodeURIComponent(approvalId)}`, { decision: "deny" });
+      // Backed out of Face ID on the phone: nothing was answered, the buttons are back.
+      else if (!(await approvals.approve(approvalId, kind === "always"))) setBusy(null);
     } catch (e) {
       setError(t("message.approval.failed", { error: errorText(e) }));
       setBusy(null);

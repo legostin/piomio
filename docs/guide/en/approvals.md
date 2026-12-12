@@ -55,7 +55,7 @@ The card shows the server deadline. If the program closes its connection sooner,
 ### Other places to answer
 
 - **Telegram.** If you [connected Telegram](telegram.md), each card also comes there with **✅ Approve** and **❌ Deny**. By default it names only the agent and the tool, with a link to the console; **Show details in Telegram** in **Settings** → **General** → **Approvals** adds the full action. The buttons are signed and work once. There is no "always" in Telegram.
-- **The iPhone app.** Cards in its chat have the same buttons. The app's own list of approvals asks for Face ID: the yes is signed by a key kept in the phone's Secure Enclave, so a stolen token alone approves nothing. See [The iPhone app](phone.md).
+- **The iPhone app.** Cards in its chat and in its **Inbox** have the same buttons, and a yes is one tap. With **Ask Face ID for approvals** on in the app, every yes from that phone asks for Face ID and is signed by a key kept in the phone's Secure Enclave. See [The iPhone app](phone.md#approvals-on-the-phone).
 - **The security console** (**Settings** → **Security console**). Its **Approvals** page shows the exact input and warns **The session read external content** when that applies. The buttons are **Allow once**, **Always allow this…** (you can narrow the rule before saving it) and **Deny**. It can play a sound and show system notifications.
 
 ## "Always allow" and rules
