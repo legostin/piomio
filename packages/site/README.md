@@ -39,6 +39,12 @@ does not reach its end; `--only mail,send`, `--lang ru` and `--speed 4` narrow t
   and Russian); the words are `flows.*` in the catalogs. A flow says only what the product does: when a mechanism
   changes, change its flow, and when a docs heading is renamed, its anchor here. `src/flows.test.ts` checks the anchors
   against `docs/guide`, `npm run check:site` follows every docs link of the built page.
+  A flow the demo can play has a chapter of its own (`packages/web/src/demo/scenarios/`, on `flow-kit.ts`) and a
+  "Watch it play" button in its part of the page: `FLOW_CHAPTERS` in `src/demo/order.ts` names the chapter and what of
+  the flow it leaves out (`flows.play.*`). The button loads the demo only when pressed, one window on the page at a
+  time; on a phone the flow opens full screen like the landing page's chapters. Two of these chapters also stand in
+  the landing page's row, the rest play only next to their flow. The chapter types the flow's own request
+  (`src/demo/order.test.ts` compares them) and must play what the flow says: change them together.
 - `src/audiences.ts` and `src/sections/Audiences.tsx`: the pages for one kind of reader each (a solo engineer, an
   engineer on a team, someone who keeps the hub on a server) at `/<lang>/for/<audience>/`, their three cards on the
   landing page ("Who it is for") and their links in the footer. A page is a list of blocks, each made of typed parts (what

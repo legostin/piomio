@@ -40,17 +40,19 @@ export class Person {
     await this.clock.wait(350);
   }
 
-  /** Types a message letter by letter into the composer and sends it with the send button; resolves with what the hub got. */
-  async say(text: string, agent?: AgentId): Promise<Message> {
+  /**
+   * Types a message letter by letter into the composer and sends it with the send button; resolves with what the hub
+   * got. `pace`: letters a keystroke, for a long request the story should not spend its time typing.
+   */
+  async say(text: string, agent?: AgentId, pace = 1): Promise<Message> {
     if (agent) await this.open(agent);
     const field = await waitFor(this.clock, composer, "the composer");
     await this.cursor.moveTo(this.clock, field);
     field.focus({ preventScroll: true });
-    let typed = "";
-    for (const ch of text) {
-      typed += ch;
-      setFieldValue(field as HTMLTextAreaElement, typed);
-      await this.clock.wait(ch === " " ? 55 : 28 + Math.random() * 38);
+    const letters = [...text];
+    for (let i = 0; i < letters.length; i += pace) {
+      setFieldValue(field as HTMLTextAreaElement, letters.slice(0, i + pace).join(""));
+      await this.clock.wait(letters[i] === " " ? 55 : 28 + Math.random() * 38);
     }
     await this.clock.wait(260);
     const send = await waitFor(this.clock, () => document.querySelector<HTMLButtonElement>(`button[aria-label="${t("composer.send")}"]`), "the send button");
