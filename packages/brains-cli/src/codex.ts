@@ -12,7 +12,7 @@ import { markLegacy, profileFrom } from "@piomio/shared/models";
 import { capture, childEnv, runLines, WarmPool } from "./proc.ts";
 import { brainsT } from "./messages.ts";
 import { parseCodexDeviceLogin, runCliLogin } from "./login.ts";
-import { AppServerStartFailed, AppServerUnsupported, CodexAppServer, listCodexModels, parseCodexReset, type CodexModel } from "./codex-app.ts";
+import { AppServerStartFailed, AppServerUnsupported, CodexAppServer, HubToolsDidNotStart, listCodexModels, parseCodexReset, type CodexModel } from "./codex-app.ts";
 import { isolationConfig } from "./codex-isolation.ts";
 import { codexConnections, codexToolName } from "./connections.ts";
 import { askHub, type HubAnswer } from "./hub-permission.ts";
@@ -261,6 +261,8 @@ class CodexSession implements BrainSessionImpl {
       `mcp_servers.piomio.args=[${args.map(tomlString).join(",")}]`,
       `mcp_servers.piomio.env={PIOMIO_URL=${tomlString(this.o.mcp.url)},PIOMIO_TOKEN_FILE=${tomlString(join(this.dir, "token"))}}`,
       `mcp_servers.piomio.tool_timeout_sec=3600`,
+      // The bridge reaches the hub across the network (another computer, a hub restarting): more than Codex's 10 s.
+      `mcp_servers.piomio.startup_timeout_sec=60`,
       // The hub's gateway decides about each of its tools; Codex asking the person first ended as "user rejected".
       `mcp_servers.piomio.default_tools_approval_mode="approve"`,
       `approval_policy=${tomlString(this.approvalPolicy())}`,
@@ -301,7 +303,7 @@ class CodexSession implements BrainSessionImpl {
       askConnection: this.askConnection(),
       approvalPolicy: this.approvalPolicy(),
       ...(this.profile() && !this.o.bare ? { profile: true } : {}),
-      ...(this.o.bare ? { bare: { instructions: this.o.systemPrompt } } : {}),
+      ...(this.o.bare ? { bare: { instructions: this.o.systemPrompt } } : { needs: ["piomio"] }),
     });
   }
 
@@ -390,7 +392,7 @@ class CodexSession implements BrainSessionImpl {
           if (e instanceof AppServerStartFailed) {
             // Never `codex exec` for it: its commands have no network, and the session would stay so silently.
             this.app = undefined;
-            const message = brainsT(this.p.locale?.())("codex.didNotStart", { detail: e.message });
+            const message = brainsT(this.p.locale?.())(e instanceof HubToolsDidNotStart ? "codex.noHubTools" : "codex.didNotStart", { detail: e.message });
             this.p.error?.(`codex app-server did not start in session ${this.o.sessionId}, nor when started again: ${e.message}`);
             yield { type: "error", fatal: true, message };
             yield { type: "done", resumeToken: this.threadId };

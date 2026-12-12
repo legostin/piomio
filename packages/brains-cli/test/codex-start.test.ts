@@ -30,7 +30,7 @@ function harness(fails: number, extraEnv: Record<string, string> = {}, over: Par
   const errors: string[] = [];
   const provider = createCodexProvider({ command: () => fakeCodex, stateDir: join(dir, "state"), error: (m) => errors.push(m) });
   const env = { FAKE_CODEX_APP_FAIL_FILE: failFile, FAKE_ARGS_FILE: argsFile, FAKE_CODEX_SPAWNS: spawnsFile, HOME: dir, ...extraEnv };
-  const session = () =>
+  const session = (o: Partial<BrainSessionOptions> = {}) =>
     provider.createSession({
       sessionId: `s_${Math.random().toString(36).slice(2)}`,
       agent: { id: "a", name: "A", brains: ["codex"] } as any,
@@ -40,6 +40,7 @@ function harness(fails: number, extraEnv: Record<string, string> = {}, over: Par
       env,
       background: false,
       ...over,
+      ...o,
     } as BrainSessionOptions);
   const lines = () => (existsSync(argsFile) ? readFileSync(argsFile, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
   const spawns = () => (existsSync(spawnsFile) ? readFileSync(spawnsFile, "utf8").trim().split("\n").filter(Boolean).length : 0);
@@ -89,6 +90,56 @@ describe("a Codex that fails to start", () => {
     const again = await collect(s.send({ text: "two" }));
     expect(again.some((e) => e.type === "warning")).toBe(false);
     expect(text(again)).toBe("exec:two\n");
+  });
+});
+
+describe("a Codex whose hub tools do not come up", () => {
+  it("starts the turn only once they are up", async () => {
+    const h = harness(0);
+    const s = await h.session();
+    const ev = await collect(s.send({ text: "hi" }));
+    expect(text(ev)).toContain("echo:hi");
+    expect(text(ev)).not.toContain("[no hub tools]");
+    s.close?.();
+  });
+
+  it("is started once more when they failed, and then has them", async () => {
+    const h = harness(0, { FAKE_CODEX_MCP: "fail-once" });
+    writeFileSync(join(h.dir, "mcp-fails"), "1");
+    const s = await h.session({ env: { FAKE_CODEX_MCP: "fail-once", FAKE_CODEX_MCP_FAIL_FILE: join(h.dir, "mcp-fails"), FAKE_CODEX_SPAWNS: join(h.dir, "spawns"), HOME: h.dir } } as any);
+    const ev = await collect(s.send({ text: "hi" }));
+    expect(text(ev)).toContain("echo:hi");
+    expect(text(ev)).not.toContain("[no hub tools]");
+    expect(h.spawns()).toBe(2);
+    s.close?.();
+  });
+
+  it("failing again says so instead of running a turn without them", async () => {
+    const h = harness(0, { FAKE_CODEX_MCP: "failed" });
+    const s = await h.session();
+    const ev = await collect(s.send({ text: "hi" }));
+    expect(text(ev)).toBe("");
+    const err = ev.find((e) => e.type === "error") as Extract<BrainEvent, { type: "error" }> | undefined;
+    expect(err?.fatal).toBe(true);
+    expect(err?.message).toMatch(/Piomio tools did not start in Codex.*timed out after 60 seconds/);
+    expect(h.spawns()).toBe(2);
+    s.close?.();
+  });
+
+  it("goes on with a Codex that never says how its servers started", async () => {
+    const h = harness(0, { FAKE_CODEX_MCP: "silent" });
+    const s = await h.session();
+    const ev = await collect(s.send({ text: "hi" }));
+    expect(text(ev)).toContain("echo:hi");
+    s.close?.();
+  }, 30_000);
+
+  it("gives the hub's server more time to start than Codex's default", async () => {
+    const h = harness(0, { FAKE_CODEX_LOG_APP_ARGS: "1" });
+    const s = await h.session();
+    await collect(s.send({ text: "hi" }));
+    expect(h.lines().find((l) => l.app)!.args).toContain("mcp_servers.piomio.startup_timeout_sec=60");
+    s.close?.();
   });
 });
 

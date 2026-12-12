@@ -185,6 +185,11 @@ export interface AppServerSetup {
   profile?: boolean;
   /** A bare thread: kept nowhere, the hub's instructions in place of AGENTS.md (BrainSessionOptions.bare). */
   bare?: { instructions: string };
+  /**
+   * MCP servers a turn cannot go without (the hub's own): the turn starts once they are up. Codex starts a turn whether
+   * its servers came up or not, and a turn without the hub's tools runs blind: the model reports them "missing".
+   */
+  needs?: string[];
 }
 
 type Pending = { resolve: (v: any) => void; reject: (e: any) => void };
@@ -255,6 +260,18 @@ export class AppServerUnsupported extends Error {}
  */
 export class AppServerStartFailed extends Error {}
 
+/**
+ * The hub's tools did not come up in this Codex (its bridge to the hub failed or timed out): nothing reached the model.
+ * Like any failure at start the caller starts Codex once more, and then says so instead of running a turn without them.
+ */
+export class HubToolsDidNotStart extends AppServerStartFailed {}
+
+/** How long a Codex that says nothing about its MCP servers gets before it is asked (an older Codex never says). */
+const SERVERS_QUIET_MS = 5_000;
+/** The longest wait for the servers: longer than the start-up timeout the hub's server gets (codex.ts). */
+const SERVERS_MAX_MS = 75_000;
+const SERVER_SETTLED = new Set(["ready", "failed", "cancelled"]);
+
 /** What clap says when the subcommand does not exist: the only sign of a Codex without an app-server. */
 const NO_APP_SERVER = /unrecognized subcommand|unexpected argument '?app-server|invalid subcommand|no such (?:sub)?command/i;
 
@@ -283,6 +300,9 @@ export class CodexAppServer {
   private s: AppServerSetup;
   /** The latest call to each MCP server, by server (for its approval request). */
   private mcpCalls = new Map<string, { tool?: string; input?: unknown }>();
+  /** How each MCP server's start went, by name, as Codex reports it. */
+  private servers = new Map<string, { status: string; error?: string }>();
+  private serversChanged?: () => void;
 
   constructor(s: AppServerSetup) {
     this.s = s;
@@ -342,6 +362,11 @@ export class CodexAppServer {
         // The reason joins the turn as the next thing the agent reads.
         if (why) void this.steer({ text: `[System] ${why}` });
       });
+      return;
+    }
+    if (m.method === "mcpServer/startupStatus/updated" && typeof m.params?.name === "string") {
+      this.servers.set(m.params.name, { status: String(m.params.status ?? ""), ...(m.params.error ? { error: String(m.params.error) } : {}) });
+      this.serversChanged?.();
       return;
     }
     if (m.method === "thread/started" && m.params?.thread?.id) this.threadId = m.params.thread.id;
@@ -417,6 +442,44 @@ export class CodexAppServer {
     if (this.s.profile && r?.sandbox?.type === "dangerFullAccess") throw new Error("Codex did not take the hub's permission profile: the turn was not started");
     // The model the thread answers with (its default when none was asked for).
     this.threadModel = typeof r?.model === "string" && r.model ? r.model : this.s.model;
+    await this.serversUp();
+  }
+
+  /** Waits for the servers the turn needs; throws HubToolsDidNotStart when one failed or never came up. */
+  private async serversUp(): Promise<void> {
+    const needs = this.s.needs ?? [];
+    if (!needs.length) return;
+    const since = Date.now();
+    await new Promise<void>((resolve) => {
+      const check = () => {
+        const waited = Date.now() - since;
+        const settled = needs.every((n) => SERVER_SETTLED.has(this.servers.get(n)?.status ?? ""));
+        const silent = !needs.some((n) => this.servers.has(n));
+        if (settled || this.gone || (silent && waited >= SERVERS_QUIET_MS) || waited >= SERVERS_MAX_MS) {
+          clearInterval(timer);
+          this.serversChanged = undefined;
+          resolve();
+        }
+      };
+      const timer = setInterval(check, 250);
+      this.serversChanged = check;
+      check();
+    });
+    // Nothing heard: this Codex is asked (it answers once its servers have started); one too old to know goes on.
+    if (!needs.some((n) => this.servers.has(n))) {
+      const list = await this.request("mcpServerStatus/list", { threadId: this.threadId, detail: "toolsAndAuthOnly" }).catch(() => undefined);
+      for (const x of Array.isArray(list?.data) ? list.data : []) {
+        if (typeof x?.name !== "string" || !needs.includes(x.name)) continue;
+        const up = !!x.serverInfo || Object.keys(x.tools ?? {}).length > 0;
+        this.servers.set(x.name, up ? { status: "ready" } : { status: "failed", error: "no tools" });
+      }
+    }
+    for (const n of needs) {
+      const st = this.servers.get(n);
+      if (!st || st.status === "ready") continue;
+      const why = st.error ?? (st.status === "starting" ? `still starting after ${Math.round(SERVERS_MAX_MS / 1000)} s` : st.status);
+      throw new HubToolsDidNotStart(`${n}: ${why}`);
+    }
   }
 
   /**
