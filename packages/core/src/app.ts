@@ -498,14 +498,17 @@ export class Hub {
       if (config.desktopNotify) process.stdout.write(desktopNotifyLine(note, silent));
     };
     this.attention.onRemoved = (items) => {
-      if (!config.desktopNotify) return;
       // What the notifier showed for a wait that is over goes with it: a task's stop (its banner carries the
       // notification's id, not the item's) and a notification's own question.
       const spoke = this.notifier.spokeFor(items.filter((i) => i.kind === "task" && i.taskId).map((i) => i.taskId!));
       const notices = items.filter((i) => i.kind === "notice").map((i) => i.id.slice("notice:".length));
       // A question with quick replies was shown by its message's banner, under the message's id.
       const asked = items.filter((i) => i.kind === "question" && i.messageId).map((i) => i.messageId!);
-      process.stdout.write(desktopClearLine([...items.map((i) => i.id), ...spoke, ...notices, ...asked]));
+      const ids = [...items.map((i) => i.id), ...spoke, ...notices, ...asked];
+      // The phones take down the pushes they got for it (answered on another device, in a channel, expired, put
+      // away); what never woke a phone is not named.
+      void this.pushes.clear(ids, { badge: this.store.unreadChats() });
+      if (config.desktopNotify) process.stdout.write(desktopClearLine(ids));
     };
     if (config.desktopNotify) this.bus.on("attention.changed", (e) => process.stdout.write(desktopBadgeLine(e.count)));
     this.agentDrafts = new AgentDrafts({ db: this.db, bus: this.bus });

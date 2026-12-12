@@ -5,6 +5,9 @@
 // A phone's push carries nothing personal: the relay hears an opaque handle and the message's or notification's id,
 // Apple hears that there is a new message. The app's notification extension fetches the words from this hub
 // (GET /api/devices/notifications/:id) and shows them; when it cannot reach the hub the push says "New message".
+//
+// What a phone was woken for and no longer waits (answered on another device, in a channel, expired, put away) is
+// taken down there: a background push names the ids of the pushes to remove, and nothing else.
 
 import type { Conversation, Message, Notification } from "@piomio/shared";
 import { truncate } from "@piomio/shared";
@@ -108,7 +111,30 @@ export function pushNote(n: Notification, recipient: string, agentName: (id: str
   };
 }
 
-/** The relay's API: register a phone's APNs token, push to its handle. */
+/**
+ * A push's id as it travels through the relay and Apple: letters, digits, "_" and "-" only (the relay refuses anything
+ * else). A message's or a notification's id goes as it is. The id of something that waits ("approval:a1",
+ * "question:m_2": attention.ts) goes as "i-approval-a1": the phone's app turns it back. Undefined for an id that
+ * cannot go: the push then says only that there is something new.
+ */
+export function pushId(id: string): string | undefined {
+  const wire = id.includes(":") ? (id.includes("-") ? "" : `i-${id.replaceAll(":", "-")}`) : id.startsWith("i-") ? "" : id;
+  return /^[\w-]{1,64}$/.test(wire) ? wire : undefined;
+}
+
+/** The hub's id a push's id stands for (`pushId` backwards). */
+export function fromPushId(wire: string): string {
+  return wire.startsWith("i-") ? wire.slice(2).replaceAll("-", ":") : wire;
+}
+
+/** How many pushes one "clear" names: the relay takes no more. */
+const CLEAR_MAX = 20;
+/** The pushes remembered as sent: what a "clear" may name later. */
+const SENT_MAX = 2000;
+/** A relay from before "clear" is asked again after this long (it may have been updated meanwhile). */
+const CLEAR_RETRY_MS = 3600_000;
+
+/** The relay's API: register a phone's APNs token, push to its handle, take delivered pushes down. */
 export class PushRelay {
   url: string;
   private fetch: typeof fetch;
@@ -134,10 +160,23 @@ export class PushRelay {
   }
 
   /** "gone": Apple says the app is no longer on that phone. */
-  async push(handle: string, p: { id: string; kind: "message" | "approval"; badge?: number; silent?: boolean }): Promise<"ok" | "gone" | "failed"> {
+  async push(handle: string, p: { id?: string; kind: "message" | "approval"; badge?: number; silent?: boolean }): Promise<"ok" | "gone" | "failed"> {
     try {
       const r = await this.post("/v1/push", { handle, ...p });
       return r.status === 200 ? "ok" : r.status === 410 ? "gone" : "failed";
+    } catch {
+      return "failed";
+    }
+  }
+
+  /**
+   * Asks the phone's app to take down the pushes with these ids (a background push: nothing is shown).
+   * "unsupported": a relay from before this route (it answers 404 and sends nothing).
+   */
+  async clear(handle: string, p: { ids: string[]; badge?: number }): Promise<"ok" | "gone" | "failed" | "unsupported"> {
+    try {
+      const r = await this.post("/v1/clear", { handle, ...p });
+      return r.status === 200 ? "ok" : r.status === 410 ? "gone" : r.status === 404 ? "unsupported" : "failed";
     } catch {
       return "failed";
     }
@@ -148,10 +187,16 @@ export class DevicePushes {
   db: Db;
   bus: EventBus;
   relay?: PushRelay;
-  constructor(d: { db: Db; bus: EventBus; relay?: PushRelay }) {
+  /** The pushes that went out, by the hub's id: the id each travelled under, once a phone's push was taken. */
+  private sent = new Map<string, Promise<string | undefined>>();
+  /** The relay has no "clear" yet: not asked again before this time. */
+  private noClearUntil = 0;
+  private now: () => number;
+  constructor(d: { db: Db; bus: EventBus; relay?: PushRelay; now?: () => number }) {
     this.db = d.db;
     this.bus = d.bus;
     this.relay = d.relay;
+    this.now = d.now ?? Date.now;
   }
 
   /** The phone gave its APNs token: the relay seals it, the hub keeps only the handle. */
@@ -179,14 +224,61 @@ export class DevicePushes {
   async send(n: { id: string; kind: PushNote["kind"] }, o: { silent: boolean; badge: number }): Promise<void> {
     const relay = this.relay;
     if (!relay) return;
-    const rows = this.db.prepare("select id, push_handle from devices where revoked = 0 and push_handle is not null").all() as Array<{ id: string; push_handle: string }>;
-    await Promise.all(
+    const rows = this.phones();
+    if (!rows.length) return;
+    const wire = pushId(n.id);
+    const work = Promise.all(
       rows.map(async (r) => {
-        const out = await relay.push(r.push_handle, { id: n.id, kind: n.kind === "approval" ? "approval" : "message", badge: o.badge, ...(o.silent ? { silent: true } : {}) });
+        const out = await relay.push(r.push_handle, { ...(wire ? { id: wire } : {}), kind: n.kind === "approval" ? "approval" : "message", badge: o.badge, ...(o.silent ? { silent: true } : {}) });
         if (out === "gone") this.forget(r.id);
         else if (out === "failed") console.log(`[push] ${r.id}: not sent`);
+        return out === "ok";
       }),
     );
+    if (wire) {
+      this.sent.delete(n.id);
+      this.sent.set(
+        n.id,
+        work.then((outs) => (outs.some(Boolean) ? wire : undefined)),
+      );
+      if (this.sent.size > SENT_MAX) this.sent.delete(this.sent.keys().next().value as string);
+    }
+    await work;
+  }
+
+  /**
+   * What these ids were pushed for no longer waits (answered elsewhere, expired, put away): the phones take their
+   * pushes down. Only what a phone was really woken for is named: with none of that, nothing goes out. Never throws.
+   */
+  async clear(ids: string[], o: { badge: number }): Promise<void> {
+    const waits = [...new Set(ids)].flatMap((id) => {
+      const went = this.sent.get(id);
+      this.sent.delete(id);
+      return went ? [went] : [];
+    });
+    const relay = this.relay;
+    if (!relay || !waits.length) return;
+    const wires = (await Promise.all(waits)).filter((w): w is string => !!w);
+    if (!wires.length || this.now() < this.noClearUntil) return;
+    for (let at = 0; at < wires.length; at += CLEAR_MAX) {
+      const part = wires.slice(at, at + CLEAR_MAX);
+      const outs = await Promise.all(
+        this.phones().map(async (r) => {
+          const out = await relay.clear(r.push_handle, { ids: part, badge: o.badge });
+          if (out === "gone") this.forget(r.id);
+          return out;
+        }),
+      );
+      if (outs.includes("unsupported")) {
+        this.noClearUntil = this.now() + CLEAR_RETRY_MS;
+        return;
+      }
+    }
+  }
+
+  /** The phones that turned pushes on. */
+  private phones(): Array<{ id: string; push_handle: string }> {
+    return this.db.prepare("select id, push_handle from devices where revoked = 0 and push_handle is not null").all() as Array<{ id: string; push_handle: string }>;
   }
 }
 

@@ -1,10 +1,12 @@
 // The relay's HTTP side. A hub registers a phone's APNs token once and keeps the handle it gets back; later it asks
 // the relay to wake that phone. A push says only that there is something new (and its opaque id): the phone fetches
-// the words from its own hub. Nothing is stored and nothing about a push is logged.
+// the words from its own hub. A "clear" is a background push that names the ids of earlier pushes: the app takes
+// their notifications down (what they were about was answered elsewhere). Nothing is stored and nothing about a push
+// is logged.
 
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { deviceToken, openHandle, sealHandle, type ApnsEnvironment } from "./handle.ts";
-import { isGone, type ApnsSend } from "./apns.ts";
+import { isGone, type ApnsResult, type ApnsSend } from "./apns.ts";
 
 export type PushKind = "message" | "approval";
 
@@ -42,6 +44,32 @@ export function apnsHeaders(p: PushInput, nowMs: number): Record<string, string>
     "apns-expiration": String(Math.floor(nowMs / 1000) + PUSH_TTL_S),
     ...(p.id ? { "apns-collapse-id": p.id } : {}),
   };
+}
+
+export interface ClearInput {
+  /** The ids of the pushes to take down, as they were sent. */
+  ids: string[];
+  /** The app's badge from now on. */
+  badge?: number;
+}
+
+/** How many pushes one clear may name. */
+export const CLEAR_MAX = 20;
+
+/**
+ * A background push: iOS wakes the app, which removes the notifications with these ids and sets its badge. No alert,
+ * sound or badge key (Apple delivers such a push only as a background one), so the count travels as `b`.
+ */
+export function clearPayload(c: ClearInput): unknown {
+  return { aps: { "content-available": 1 }, clear: c.ids, ...(c.badge !== undefined ? { b: c.badge } : {}) };
+}
+
+/**
+ * Not stored (apns-expiration 0): a phone that is off the network misses it and sets itself right when the app next
+ * opens. Stored, it could take the place of a push that still waits there for the phone.
+ */
+export function clearHeaders(): Record<string, string> {
+  return { "apns-push-type": "background", "apns-priority": "5", "apns-expiration": "0" };
 }
 
 /** Fixed windows per key: at most `max` hits in `windowMs`. */
@@ -139,15 +167,34 @@ export function relayHandler(o: RelayOptions): (req: IncomingMessage, res: Serve
       if (body.kind === "approval") p.kind = "approval";
       if (Number.isInteger(body.badge) && (body.badge as number) >= 0) p.badge = Math.min(body.badge as number, 9999);
       if (body.silent === true) p.silent = true;
-      const r = await o.send({ environment: target.environment, token: target.token, payload: apnsPayload(p), headers: apnsHeaders(p, now()) });
-      if (r.status === 200) return [200, { ok: true }];
-      if (isGone(r)) return [410, { gone: true }];
-      if (r.status === 429) throw new Reply(429, { error: "Apple: too many pushes to this phone" });
-      // Apple's reason names no person or content.
-      console.log(`[relay] apns ${r.status} ${r.reason ?? ""}`);
-      return [502, { error: "push service", reason: r.reason ?? null }];
+      return answer(await o.send({ environment: target.environment, token: target.token, payload: apnsPayload(p), headers: apnsHeaders(p, now()) }));
+    }
+
+    if (path === "/v1/clear") {
+      if (!perAddress.take(address(req), now())) throw new Reply(429, { error: "too many requests" });
+      const body = await readJson(req);
+      const target = openHandle(o.secret, body.handle);
+      if (!target) throw new Reply(400, { error: "handle: not one this relay made" });
+      if (!perHandle.take(target.token, now())) throw new Reply(429, { error: "too many requests" });
+      const ids = body.ids;
+      if (!Array.isArray(ids) || !ids.length || ids.length > CLEAR_MAX || !ids.every((id) => typeof id === "string" && ID.test(id))) {
+        throw new Reply(400, { error: `ids: 1 to ${CLEAR_MAX}, each up to 64 of [A-Za-z0-9_-]` });
+      }
+      const c: ClearInput = { ids: ids as string[] };
+      if (Number.isInteger(body.badge) && (body.badge as number) >= 0) c.badge = Math.min(body.badge as number, 9999);
+      return answer(await o.send({ environment: target.environment, token: target.token, payload: clearPayload(c), headers: clearHeaders() }));
     }
     throw new Reply(404, { error: "not found" });
+  }
+
+  /** Apple's answer as the hub hears it. */
+  function answer(r: ApnsResult): [number, unknown] {
+    if (r.status === 200) return [200, { ok: true }];
+    if (isGone(r)) return [410, { gone: true }];
+    if (r.status === 429) throw new Reply(429, { error: "Apple: too many pushes to this phone" });
+    // Apple's reason names no person or content.
+    console.log(`[relay] apns ${r.status} ${r.reason ?? ""}`);
+    return [502, { error: "push service", reason: r.reason ?? null }];
   }
 
   return (req, res) => {
