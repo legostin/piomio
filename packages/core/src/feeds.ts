@@ -30,8 +30,11 @@ const HANDOVER_MS = 15_000;
 /** Ticks a time that came while the computer slept waits for what another replica wrote (its pulls are 30 s long polls). */
 const SETTLE_TICKS = 2;
 const LANGUAGES: Record<string, string> = { en: "English", ru: "Russian" };
-/** The settings key of the archived channels (every replica of a cluster shares the settings table, like "groups"). */
-const ARCHIVE_KEY = "feeds";
+/**
+ * The settings key of what the person did with channels: the archived ones and the pinned ones (every replica of a
+ * cluster shares the settings table, like "groups").
+ */
+const STATE_KEY = "feeds";
 
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 
@@ -136,19 +139,43 @@ export class Feeds {
 
   // ---------- channels ----------
 
-  /** Every channel, the archived ones too (`archived: true`). */
+  /** Every channel, the archived ones too (`archived: true`): the pinned first, in the order pinned, then the oldest first. */
   list(): Feed[] {
-    return (this.d.db.prepare("select * from feeds order by created_at").all() as unknown as Row[]).map((r) => this.view(r));
+    const all = (this.d.db.prepare("select * from feeds order by created_at").all() as unknown as Row[]).map((r) => this.view(r));
+    const pin = (f: Feed) => f.pinned ?? Infinity;
+    // Array.sort is stable: the unpinned keep the order they were made in.
+    return all.sort((a, b) => (pin(a) === pin(b) ? 0 : pin(a) < pin(b) ? -1 : 1));
   }
 
   /** The channels in the archive, in the order they went there. */
   archivedIds(): string[] {
-    const s = this.d.settings.getKey<{ archived?: unknown }>(ARCHIVE_KEY, {});
-    return Array.isArray(s.archived) ? s.archived.filter((x): x is string => typeof x === "string") : [];
+    return this.state("archived");
   }
 
   isArchived(id: string): boolean {
     return this.archivedIds().includes(id);
+  }
+
+  /** The pinned channels, in the order they were pinned. */
+  pinnedIds(): string[] {
+    return this.state("pinned");
+  }
+
+  /**
+   * Pins the channel to the top of the Channels list (after the ones pinned before it; one already pinned keeps its
+   * place) or unpins it. The other pinned channels hear of it too: unpinning one moves those after it up.
+   * `changed`: false when it already was as asked.
+   */
+  pin(id: string, pinned: boolean): { feed: Feed; changed: boolean } {
+    if (!this.row(id)) throw new LocalizedError("feed.notFound", undefined, 404);
+    const before = this.pinnedIds();
+    const changed = pinned !== before.includes(id);
+    if (changed) {
+      const after = pinned ? [...before, id] : before.filter((x) => x !== id);
+      this.saveState({ pinned: after });
+      for (const other of new Set([...before, id])) if (before.indexOf(other) !== after.indexOf(other)) this.changed(other);
+    }
+    return { feed: this.get(id)!, changed };
   }
 
   /**
@@ -245,8 +272,12 @@ export class Feeds {
     if (running) this.d.cancelTask(running.id);
     this.d.db.prepare("delete from feed_posts where feed_id = ?").run(id);
     this.d.db.prepare("delete from feeds where id = ?").run(id);
-    this.setArchived(id, false);
+    const pinned = this.pinnedIds();
+    this.saveState({ archived: this.archivedIds().filter((x) => x !== id), pinned: pinned.filter((x) => x !== id) });
     this.d.bus.emit("feed.deleted", { id });
+    // The channels pinned after it moved up.
+    const at = pinned.indexOf(id);
+    if (at >= 0) for (const other of pinned.slice(at + 1)) this.changed(other);
   }
 
   /** The editor's list of what it reads. */
@@ -404,9 +435,18 @@ export class Feeds {
     return true;
   }
 
+  private state(name: "archived" | "pinned"): string[] {
+    const v = this.d.settings.getKey<{ archived?: unknown; pinned?: unknown }>(STATE_KEY, {})[name];
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+  }
+
+  private saveState(next: { archived?: string[]; pinned?: string[] }): void {
+    this.d.settings.setKey(STATE_KEY, { archived: next.archived ?? this.archivedIds(), pinned: next.pinned ?? this.pinnedIds() });
+  }
+
   private setArchived(id: string, archived: boolean): void {
     const rest = this.archivedIds().filter((x) => x !== id);
-    this.d.settings.setKey(ARCHIVE_KEY, { archived: archived ? [...rest, id] : rest });
+    this.saveState({ archived: archived ? [...rest, id] : rest });
   }
 
   private row(id: string): Row | undefined {
@@ -429,6 +469,7 @@ export class Feeds {
       | undefined;
     const running = this.running(r.id);
     const archived = this.isArchived(r.id);
+    const pin = this.pinnedIds().indexOf(r.id);
     return {
       id: r.id,
       title: r.title,
@@ -441,6 +482,7 @@ export class Feeds {
       ...(running ? { runningTaskId: running.id } : {}),
       ...(r.chat_id ? { chatId: r.chat_id } : {}),
       ...(archived ? { archived: true as const } : {}),
+      ...(pin >= 0 ? { pinned: pin } : {}),
       ...(r.last_run_at ? { lastRunAt: r.last_run_at } : {}),
       ...(r.next_run_at && r.enabled && !archived ? { nextRunAt: r.next_run_at } : {}),
       unread,

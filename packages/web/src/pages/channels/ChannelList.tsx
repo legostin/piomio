@@ -1,14 +1,15 @@
 // The Channels tab of the sidebar: each channel with its newest post (or "gathering" while its editor works) and
-// what is unread; "New channel" asks for one in the chat with the default agent. Every channel has a menu (right click,
-// a long press, "⋯"), and the archived ones wait behind "Archive · N" at the end.
+// what is unread, the pinned ones first with a pin on their row; "New channel" asks for one in the chat with the
+// default agent. Every channel has a menu (right click, a long press, "⋯"), and the archived ones wait behind
+// "Archive · N" at the end.
 
 import { useEffect, useState } from "react";
 import { Link, useLocation } from "wouter";
-import { Plus } from "lucide-react";
+import { Pin, Plus } from "lucide-react";
 import type { Feed } from "@piomio/shared";
 import { useStore } from "../../lib/store";
 import { shortTime } from "../../lib/format";
-import { feedPath } from "../../lib/feeds";
+import { feedOrder, feedPath } from "../../lib/feeds";
 import { ensureFeeds, feeds } from "../../state/feeds";
 import { startSetup } from "../../state/ask";
 import { toast } from "../../state/toast";
@@ -53,7 +54,7 @@ function ChannelRow({ feed, active, menu, onNavigate }: { feed: Feed; active: bo
           </span>
           <span className="flex items-center gap-2">
             <span className={cx("min-w-0 flex-1 truncate text-[12px]", running && !feed.lastPost ? "text-working" : feed.unread ? "text-fg" : "text-muted")}>{preview}</span>
-            {feed.unread > 0 && <UnreadBadge n={feed.unread} />}
+            {feed.unread > 0 ? <UnreadBadge n={feed.unread} /> : feed.pinned !== undefined && !feed.archived && <Pin className="size-3 shrink-0 rotate-45 text-muted/70" aria-label={t("team.pinned")} />}
           </span>
         </span>
       </Link>
@@ -68,7 +69,7 @@ export function ChannelList({ activeId, onNavigate }: { activeId?: string; onNav
   const menu = useChannelMenu();
   const [archiveOpen, setArchiveOpen] = useState(false);
   useEffect(() => ensureFeeds(), []);
-  const active = list?.filter((f) => !f.archived);
+  const active = list && feedOrder(list.filter((f) => !f.archived));
   const archived = list?.filter((f) => f.archived) ?? [];
   // An archived channel opened (a link, the address bar) shows the archive; an empty archive closes.
   const openArchived = !!activeId && archived.some((f) => f.id === activeId);

@@ -449,10 +449,10 @@ export class HubUpdates {
         kind === "server"
           ? `[System] Piomio ${offer.version} is out; this server${where} runs ${version}. Tell the person in one short message and offer to update now ` +
               `with show_choices (update now / not now). On yes call hub_machine_update (machine ${machine}): the hub checks the new version, restarts and is ` +
-              "back in about a minute, and goes back to this version by itself if the new one does not start. The person can also update from the machines block in the sidebar."
+              "back in about a minute, and goes back to this version by itself if the new one does not start. The person can also update from the Computers list in the sidebar."
           : `[System] Piomio ${offer.version} is out; the Piomio app on this computer${where} runs ${version}. Tell the person in one short message and offer to ` +
               `update now with show_choices (update now / not now). On yes call hub_machine_update (machine ${machine}): the app downloads the update, ` +
-              "restarts with it and is back in a minute or two. The person can also update from the machines block in the sidebar.",
+              "restarts with it and is back in a minute or two. The person can also update from the Computers list in the sidebar.",
       );
     }
     return offer;
@@ -535,7 +535,7 @@ export class HubUpdates {
         this.replicaDone(id);
         this.d.tell(
           `[System] The hub replica ${r.name} updated to Piomio ${r.version}, not yet this hub's ${job.version}. Tell the person in one short message; ` +
-            "Update once more (the machines block, or ask you) brings it the rest of the way.",
+            "Update once more (the Computers list in the sidebar, or ask you) brings it the rest of the way.",
         );
         continue;
       }
@@ -544,7 +544,7 @@ export class HubUpdates {
         this.replicaDone(id);
         this.d.tell(
           `[System] The hub replica ${r.name} could not update to Piomio ${failed.version} (${failed.why.slice(0, 300)}); it stays on ${r.version ?? "its version"}. ` +
-            "Tell the person in one short message; they can try again from the machines block in the sidebar, or ask you.",
+            "Tell the person in one short message; they can try again from the Computers list in the sidebar, or ask you.",
         );
       }
     }
@@ -586,13 +586,13 @@ export class HubUpdates {
           ? lag +
               "Tell the person in one short message and offer to update it now with show_choices (update now / not now). On yes call hub_machine_update " +
               `(machine "${r.name}"): ${r.name} downloads and checks the release itself and restarts with it (about a minute on a server, a few minutes in the desktop app), ` +
-              "and goes back by itself if the new version does not start. The machines block in the sidebar has the same Update button."
+              "and goes back by itself if the new version does not start. The Computers list in the sidebar has the same Update button."
           : lag +
               (r.updates === "none"
                 ? `It runs from the source code, so it can't be updated from here: tell the person in one short message to update it on that computer (git pull and a restart).`
                 : "It runs a Piomio from before replicas updated from the leader, so it can't be updated from here this once. Tell the person in one short message how: " +
                   "on a server, run the installer there again as root (curl -fsSL https://piomio.io/install.sh | sh); in the desktop app, Install update in its icon's menu. " +
-                  "After that it updates from here, on the machines block's Update button or in the chat."),
+                  "After that it updates from here, on the Update button in the Computers list or in the chat."),
       );
     }
   }
@@ -793,7 +793,7 @@ export class HubUpdates {
     console.log(`[piomio] the desktop app's update failed: ${why}`);
     this.d.tell(
       `[System] The Piomio app could not update (${why || "no reason given"}); it stays on ${this.d.config.version}. Tell the person in one short ` +
-        "message; they can try again later from the machines block in the sidebar or the app's menu by its icon.",
+        "message; they can try again later from the Computers list in the sidebar or the app's menu by its icon.",
     );
   }
 

@@ -186,6 +186,41 @@ describe("one computer with hub and node executors", () => {
       expect(hub.store.activeSession(task.conversationId, "identity-dev")?.brainRef).toBe(`claude-code@${machineId}`);
     } finally { vi.unstubAllEnvs(); hub.brains.invalidateAll(); }
   });
+
+  it("puts a file handed over with a task in its folder there, and brings back what the task made", async () => {
+    vi.stubEnv("FAKE_LOGGED_IN", "1");
+    try {
+      const said = (r: any) => r.content.map((c: any) => c.text).join("\n");
+      const dialog = hub.store.agentConversation("identity-dev").id;
+      const mine = hub.runner.workspacePath({ agentId: "identity-dev", conversationId: dialog });
+      const archive = randomBytes(300 * 1024);
+      mkdirSync(mine, { recursive: true });
+      writeFileSync(join(mine, "site.tgz"), archive);
+      const ctx = { sessionId: "s", agentId: "identity-dev", conversationId: dialog, callId: "c", tainted: false, background: false, machineId: "local", workspace: mine };
+
+      // The dialog hands the archive to a task; the agent's brains are on the paired computer.
+      const made = await hub.tools.get("task_delegate")!.invoke({ goal: "hello", title: "Unpack", files: ["site.tgz"] }, ctx as any);
+      expect(made.isError, said(made)).toBeFalsy();
+      const id = /Task created: (\S+)/.exec(said(made))![1];
+      await until(() => ["done", "failed"].includes(hub.store.getTask(id)!.status), 20_000, "the task on the computer");
+      const task = hub.store.getTask(id)!;
+      expect(task.status, task.error).toBe("done");
+      expect(hub.store.activeSession(task.conversationId, "identity-dev")?.brainRef).toBe(`claude-code@${machineId}`);
+      // On that computer, in the task's own folder (its workspaces root is not the hub's).
+      const there = join(workspace, "identity-dev", id);
+      expect(readFileSync(join(there, "attachments", "site.tgz")).equals(archive)).toBe(true);
+
+      // What the task makes there goes to the chat by the path it has on that computer.
+      const built = randomBytes(200 * 1024);
+      writeFileSync(join(there, "build.zip"), built);
+      const there_ctx = { ...ctx, conversationId: task.conversationId, taskId: id, machineId, workspace: hub.runner.workspacePath({ agentId: "identity-dev", taskId: id, conversationId: task.conversationId }) };
+      const sent = await hub.tools.get("send_files")!.invoke({ files: [{ path: join(there, "build.zip") }] }, there_ctx as any);
+      expect(sent.isError, said(sent)).toBeFalsy();
+      expect(readFileSync(join(root, "hub-data", "workspaces", "identity-dev", id, "attachments", "build.zip")).equals(built)).toBe(true);
+      // And it is in the agent's library, for any later task on any computer.
+      expect(hub.library({ agentId: "identity-dev", q: "build.zip" }).items.map((x) => x.name)).toContain("build.zip");
+    } finally { vi.unstubAllEnvs(); hub.brains.invalidateAll(); }
+  }, 90_000);
 });
 
 

@@ -159,6 +159,8 @@ export async function registerApi(api: FastifyInstance, hub: Hub, opts: ApiOptio
     const at = (req.body as { at?: unknown } | undefined)?.at;
     const unread = hub.notifier.unreadCount();
     hub.team.markRead(id, typeof at === "string" ? at : undefined);
+    // The banners that were up for it on the person's desktops go.
+    hub.chatRead(id);
     // Reading the chat reads what the Inbox holds from it: the badges follow when the count moved.
     hub.notifier.inboxChanged(unread);
     return { ok: true };
@@ -352,6 +354,11 @@ export async function registerApi(api: FastifyInstance, hub: Hub, opts: ApiOptio
   api.post("/api/feeds/:id/archive", async (req) => {
     const archived = (req.body as { archived?: unknown } | undefined)?.archived !== false;
     return hub.archiveFeed(feed(req).id, archived, "user");
+  });
+  // "Pin" / "Unpin" in the same menu: to the top of the Channels list, after the ones pinned before it.
+  api.post("/api/feeds/:id/pin", async (req) => {
+    const pinned = (req.body as { pinned?: unknown } | undefined)?.pinned !== false;
+    return hub.pinFeed(feed(req).id, pinned, "user");
   });
   api.delete("/api/feeds/:id", async (req) => {
     hub.deleteFeed(feed(req).id, "user");

@@ -55,7 +55,10 @@ xcap = "0.9"
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
 # This computer's notifications on Windows (notify/win.rs): the system's toasts with their buttons, a text box and
 # a tag to take them back by, none of which the notification plugin offers there.
-windows = { version = "0.62", features = ["Data_Xml_Dom", "Foundation", "Foundation_Collections", "UI_Notifications"] }
+# Win32_*: the app as its toasts' activator, for a toast clicked after the app restarted (win.rs `activator`).
+windows = { version = "0.62", features = ["Data_Xml_Dom", "Foundation", "Foundation_Collections", "UI_Notifications", "Win32_Foundation", "Win32_System_Com", "Win32_UI_Notifications"] }
+# The `implement` macro writes its code against the crate named `windows_core`: the one `windows` above is built on.
+windows-core = "0.62"
 
 [profile.release]
 # Thin LTO over the default codegen units: fat LTO in one unit compiled the app in a single thread, twice for the

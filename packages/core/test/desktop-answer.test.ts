@@ -69,11 +69,110 @@ describe("a banner's answer the hub does not take", () => {
     expect(told("unanswered")[2].message).toBe(failed);
   });
 
+  it("answers a banner that outlived its app only for what still waits under that id", async () => {
+    lines.length = 0;
+    hub.runner.interrupt(conv);
+    const m = hub.store.addMessage({ conversationId: conv, role: "assistant", status: "complete", agentId: "desk", parts: [{ type: "text", text: "Window or aisle?" }, { type: "choices", options: ["Window", "Aisle"] }] });
+    // Nothing waits under an id the hub does not list, whatever the answer says.
+    expect(await hub.desktopAnswer({ id: "approval:apr_gone", action: "approve" })).toBe("This no longer waits for an answer.");
+    expect(await hub.desktopAnswer({ id: "m_none", action: "reply", text: "On it" })).toBe("This no longer waits for an answer.");
+    // The item answers as it offers now: no yes to a question, no option it does not have.
+    expect(await hub.desktopAnswer({ id: m.id, action: "approve" })).toBe("This no longer waits for an answer.");
+    expect(await hub.desktopAnswer({ id: m.id, action: "choose", index: 2 })).toBe("This no longer waits for an answer.");
+    expect(hub.store.getMessage(m.id)!.parts.find((p) => p.type === "choices")).not.toHaveProperty("chosen");
+    // The message's banner shows under the message's id; the list knows the question by its own.
+    expect(await hub.desktopAnswer({ id: m.id, action: "choose", index: 1 })).toBeUndefined();
+    expect(hub.store.getMessage(m.id)!.parts.find((p) => p.type === "choices")).toMatchObject({ chosen: 1 });
+    // Answered: the same banner clicked again finds nothing waiting.
+    expect(await hub.desktopAnswer({ id: `question:${m.id}`, action: "choose", index: 0 })).toBe("This no longer waits for an answer.");
+    expect(told("unanswered").map((u) => u.id)).toEqual(["approval:apr_gone", "m_none", m.id, m.id, `question:${m.id}`]);
+    hub.runner.interrupt(conv);
+  });
+
   it("says nothing for an answer that went through", async () => {
     lines.length = 0;
     const m = hub.store.addMessage({ conversationId: conv, role: "assistant", status: "complete", agentId: "desk", parts: [{ type: "text", text: "Now or later?" }, { type: "choices", options: ["Now", "Later"] }] });
     expect(await hub.desktopAnswer({ id: `question:${m.id}`, action: "choose", ask: { kind: "choices", message: m.id, conversation: conv, options: ["Now", "Later"] }, index: 1 })).toBeUndefined();
     expect(told("unanswered")).toEqual([]);
     hub.runner.interrupt(conv);
+  });
+
+  describe("a desktop app that looks at this hub from another computer", () => {
+    const shown: Array<{ id: string; silent: boolean }> = [];
+    const cleared: string[] = [];
+    let offs: Array<() => void> = [];
+    const say = (conversationId: string, parts: Parameters<Hub["store"]["addMessage"]>[0]["parts"]) => hub.store.addMessage({ conversationId, role: "assistant", status: "complete", agentId: "desk", parts });
+
+    beforeAll(() => {
+      hub.runner.interrupt(conv);
+      offs = [hub.bus.on("banner.show", (b) => void shown.push(b)), hub.bus.on("banner.clear", (e) => void cleared.push(...e.ids))];
+    });
+    afterAll(() => offs.forEach((off) => off()));
+
+    it("hears the same plain banners the hub's own app reads on its line", () => {
+      lines.length = 0;
+      const m = say(conv, [{ type: "text", text: "The build is green." }]);
+      const [line] = told("notify").filter((n) => n.id === m.id);
+      expect(line).toMatchObject({ id: m.id, title: "Desk", body: "The build is green.", path: "/agent/desk" });
+      expect(shown.filter((b) => b.id === m.id)).toEqual([{ id: m.id, title: "Desk", body: "The build is green.", path: "/agent/desk", silent: line.silent }]);
+    });
+
+    it("hears nothing for the chat the person is reading", () => {
+      const client = {};
+      hub.presence.set(client, [conv], true);
+      const m = say(conv, [{ type: "text", text: "Still green." }]);
+      hub.presence.drop(client);
+      expect(shown.filter((b) => b.id === m.id)).toEqual([]);
+    });
+
+    it("hears nothing for what waits for an answer: that comes with the list of what waits", async () => {
+      lines.length = 0;
+      const m = say(conv, [{ type: "text", text: "Tea or coffee?" }, { type: "choices", options: ["Tea", "Coffee"] }]);
+      // The hub's own app shows the message's banner with its buttons.
+      expect(told("notify").filter((n) => n.id === m.id)).toEqual([expect.objectContaining({ ask: expect.objectContaining({ kind: "choices" }) })]);
+      expect(shown.filter((b) => b.id === m.id)).toEqual([]);
+      hub.runner.dismissChoices(m.id);
+      // A question a notification asks, and the word that a task waits, stand in the list too.
+      const asked = await hub.notifier.notify({ level: "ask", title: "Renew the domain?", body: "It runs out on Friday.", agentId: "desk" });
+      const stopped = await hub.notifier.notify({ level: "notify", wait: true, title: "Stopped: the report", body: "Which quarter?", agentId: "desk" });
+      expect(told("notify").map((n) => n.id)).toEqual(expect.arrayContaining([asked.id, stopped.id]));
+      expect(shown.filter((b) => b.id === asked.id || b.id === stopped.id)).toEqual([]);
+      hub.notifier.markDone([asked.id]);
+    });
+
+    it("hears a notification the hub delivers now, and none an agent kept quiet leaves for the digest", async () => {
+      lines.length = 0;
+      const n = await hub.notifier.notify({ level: "notify", title: "Disk is 91% full", body: "On the build machine.", agentId: "desk" });
+      expect(n.effectiveLevel).toBe("notify");
+      const [line] = told("notify").filter((x) => x.id === n.id);
+      expect(shown.filter((b) => b.id === n.id)).toEqual([{ id: n.id, title: "Disk is 91% full", body: "On the build machine.", agent: "Desk", path: "/agent/desk", silent: line.silent }]);
+      hub.settings.update({ quietAgents: ["desk"] });
+      const quiet = await hub.notifier.notify({ level: "notify", title: "Disk is 92% full", body: "On the build machine.", agentId: "desk" });
+      hub.settings.update({ quietAgents: [] });
+      expect(quiet.effectiveLevel).toBe("digest");
+      expect(shown.filter((b) => b.id === quiet.id)).toEqual([]);
+      expect(told("notify").filter((x) => x.id === quiet.id)).toEqual([]);
+    });
+
+    it("takes its banners down once the person has read the chat, on any device", () => {
+      const other = hub.store.createConversation({ kind: "chat", title: "Travel", agentId: "desk" }).id;
+      const [a, b] = [say(other, [{ type: "text", text: "Flights are booked." }]), say(other, [{ type: "text", text: "The hotel too." }])];
+      const asking = say(other, [{ type: "text", text: "Window or aisle?" }, { type: "choices", options: ["Window", "Aisle"] }]);
+      lines.length = 0;
+      cleared.length = 0;
+      // Read up to a moment before them: the chat still has news, its banners stay.
+      hub.team.markRead(other, new Date(Date.parse(a.createdAt) - 1000).toISOString());
+      hub.chatRead(other);
+      expect(cleared).toEqual([]);
+      hub.team.markRead(other);
+      hub.chatRead(other);
+      // Seeing a question is no answer: its banner stays until it is answered.
+      expect(cleared).toEqual([a.id, b.id]);
+      expect(told("clear")).toEqual([{ ids: [a.id, b.id] }]);
+      // Once: nothing is left to take down.
+      hub.chatRead(other);
+      expect(cleared).toEqual([a.id, b.id]);
+      hub.runner.dismissChoices(asking.id);
+    });
   });
 });

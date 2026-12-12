@@ -5,8 +5,13 @@
 // itself: the app tells this page (`window.piomioBanner`), and the page answers through its own session, for an item
 // on its own list, and only for a banner it handed over itself (its nonce). This file is the part that only
 // computes; state/banners.ts does the sending and the answering.
+//
+// Plain banners come the same way: an agent's message, a notification the hub delivered now. The hub decides which
+// (not for a chat being read somewhere, not from an agent kept quiet, without a sound in quiet hours) and says so in
+// an event ("banner.show", "banner.clear": core app.ts `banner`), the same words its own app reads on its stdout.
+// The page hands each over once, unless the person has this window in front of them.
 
-import type { AttentionItem } from "@piomio/shared";
+import type { AttentionItem, DeskBanner } from "@piomio/shared";
 import { arrivals, interrupts } from "./attention";
 import type { DesktopApp } from "./desktop";
 
@@ -19,6 +24,10 @@ export interface BannerNote {
   title: string;
   body: string;
   path: string;
+  /** Who wrote it, when the title does not say (a plain banner's second line). */
+  agent?: string;
+  /** Without a sound (quiet hours). */
+  silent?: boolean;
   ask?: BannerAsk;
 }
 
@@ -93,6 +102,46 @@ export function nextHandOver(was: Handed, items: readonly AttentionItem[], o: { 
   return { now, send: { show: fresh.map((i) => bannerNote(i, o.agentName)), clear, count: items.length } };
 }
 
+/** How many plain banners the page remembers handing over: none of them is shown twice, and each can be taken back. */
+export const SEEN_MAX = 200;
+
+/** One of the hub's plain banners as the app takes it, cut to a link's worth; undefined for what is not one. */
+export function plainNote(data: unknown): BannerNote | undefined {
+  if (!data || typeof data !== "object") return undefined;
+  const d = data as Partial<Record<keyof DeskBanner, unknown>>;
+  if (!str(d.id, 200) || !str(d.title, 2000) || typeof d.body !== "string" || !str(d.path, 600)) return undefined;
+  return {
+    id: d.id,
+    title: d.title.slice(0, 120),
+    body: d.body.length > BODY_MAX ? `${d.body.slice(0, BODY_MAX - 1).trimEnd()}…` : d.body,
+    path: d.path,
+    ...(str(d.agent, 2000) ? { agent: d.agent.slice(0, 120) } : {}),
+    ...(d.silent === true ? { silent: true } : {}),
+  };
+}
+
+/**
+ * What to hand the app for one of the hub's words about plain banners. "banner.show": the banner, unless the page
+ * handed it over before (`seen`: a socket that came back, a reload, a hub that says it twice) or the person has this
+ * window in front of them (`looking`: the page shows it already; the banner is not kept for later either).
+ * "banner.clear": the banners among them that this page handed over. `send` is undefined when there is nothing to say.
+ */
+export function plainHandOver(
+  seen: readonly string[],
+  e: { type: "banner.show"; data: unknown } | { type: "banner.clear"; data: unknown },
+  o: { looking: boolean },
+): { seen: readonly string[]; send?: Pick<HandOver, "show" | "clear"> } {
+  if (e.type === "banner.clear") {
+    const ids = (e.data as { ids?: unknown } | undefined)?.ids;
+    const clear = Array.isArray(ids) ? ids.filter((id): id is string => typeof id === "string" && seen.includes(id)) : [];
+    return clear.length ? { seen, send: { show: [], clear } } : { seen };
+  }
+  const note = plainNote(e.data);
+  if (!note || seen.includes(note.id)) return { seen };
+  const now = [...seen, note.id].slice(-SEEN_MAX);
+  return o.looking ? { seen: now } : { seen: now, send: { show: [note], clear: [] } };
+}
+
 /** Banners per link: the app reads eight at most, and an address has its limits. */
 const PER_LINK = 4;
 
@@ -112,6 +161,26 @@ export function newNonce(fill: (bytes: Uint8Array<ArrayBuffer>) => void = (b) =>
   const bytes = new Uint8Array(16);
   fill(bytes);
   return [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+const NONCE = "ob.banner.nonce";
+
+/**
+ * The page's mark on its banners, kept in `store` (the page's own, for this hub's address in this app): the same
+ * across a reload of the window and across a restart of the app, so a banner left in the system's notification centre
+ * still answers afterwards (macOS keeps what a banner answers in the banner; a Windows toast carries it in its
+ * arguments). A page of another hub has another mark, and takes no answer meant for this one.
+ */
+export function keptNonce(store: Pick<Storage, "getItem" | "setItem"> | undefined, fresh: () => string = newNonce): string {
+  try {
+    const kept = store?.getItem(NONCE);
+    if (kept && /^[0-9a-f]{32}$/.test(kept)) return kept;
+    const made = fresh();
+    store?.setItem(NONCE, made);
+    return made;
+  } catch {
+    return fresh();
+  }
 }
 
 /** What the app tells the page (`window.piomioBanner`). */

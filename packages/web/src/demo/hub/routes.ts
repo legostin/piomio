@@ -422,6 +422,8 @@ export function registerRoutes(hub: DemoHub, notInDemo: string): void {
   r.route("POST", "/api/feeds/:id/run", refuse);
   r.route("PATCH", "/api/feeds/:id", refuse);
   r.route("POST", "/api/feeds/:id/archive", refuse);
+  // "Pin" / "Unpin" in a channel's menu works in the demo: the pinned stand first, in the order pinned.
+  r.route("POST", "/api/feeds/:id/pin", ({ params, body }) => hub.pinFeed(params.id, (body as { pinned?: unknown } | undefined)?.pinned !== false) ?? refuse());
   r.route("DELETE", "/api/feeds/:id", refuse);
   r.route("POST", "/api/feeds/:id/read", ({ params }) => {
     const f = w().feeds.find((x) => x.id === params.id);

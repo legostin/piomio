@@ -12,7 +12,7 @@ The Piomio app for iPhone is your hub in your pocket: the team, every chat with 
 
 | Tab | What you find there |
 |---|---|
-| **Team** | your agents' chats, group chats and channels, the default agent at the top. Pin a group with a swipe to the right on its row, or a long press |
+| **Team** | your agents' chats, group chats and channels, the default agent at the top. Pin a group or a channel with a swipe to the right on its row, or a long press |
 | **Tasks** | **Work** (what runs now and what ended recently), **Channels**, **Schedules**. Swipe a task's row to cancel one that runs, or to retry or delete one that is over |
 | **Inbox** | what waits for your answer, then reports, digests and notes from your agents |
 | **Hub** | the connection, **Memory**, **Schedules**, **Catalog**, **Computers**, **Brains**, **Vault**, location and this phone |

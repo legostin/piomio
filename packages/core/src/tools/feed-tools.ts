@@ -1,7 +1,7 @@
 // The tools agents use with the user's channels (feeds.ts): any agent reads them and makes one when the user wants
 // regular news; the editor, in a channel's run, posts, keeps its sources and may rename it. When the person asks, an
-// agent puts a channel in the archive or brings it back, or deletes it (always after their yes on a card), the same as
-// the channel's menu in the UI.
+// agent pins a channel to the top of their list, puts it in the archive or brings it back, or deletes it (always after
+// their yes on a card), the same as the channel's menu in the UI.
 import type { Feed, MessagePart, NewsItem, ToolCallContext, ToolDescriptor, ToolResult } from "@piomio/shared";
 import type { ToolRegistry } from "./registry.ts";
 import type { Store } from "../store.ts";
@@ -21,6 +21,8 @@ export interface FeedToolDeps {
   attachPart: (conversationId: string, part: MessagePart) => void;
   /** Hub.archiveFeed / deleteFeed, as the agent; `fromChat` when asked for in the channel's own settings chat. */
   archive: (id: string, archived: boolean) => Feed;
+  /** Hub.pinFeed, as the agent. */
+  pin: (id: string, pinned: boolean) => Feed;
   remove: (id: string, opts: { fromChat?: boolean }) => void;
   approvals: ApprovalService;
   /** How long a tool waits for the person's answer on its card. */
@@ -53,7 +55,7 @@ export function registerFeedTools(d: FeedToolDeps): void {
     return (own && d.feeds.get(own)) || chat || "Say which channel (feed: its id or name). See feed_list.";
   };
   const describe = (f: Feed) =>
-    `- ${f.id} “${f.title}”, edited by ${name(f.agentId)}: ${f.times.join(", ")}${f.weekdays.length ? ` on days ${f.weekdays.join(",")}` : " daily"}${f.archived ? " (in the archive)" : f.enabled ? "" : " (paused)"}` +
+    `- ${f.id} “${f.title}”, edited by ${name(f.agentId)}: ${f.times.join(", ")}${f.weekdays.length ? ` on days ${f.weekdays.join(",")}` : " daily"}${f.archived ? " (in the archive)" : f.enabled ? "" : " (paused)"}${f.pinned !== undefined && !f.archived ? " (pinned)" : ""}` +
     `${f.runningTaskId ? ", gathering now" : ""}; ${f.unread} unread${f.lastPost ? `, last post ${when(f.lastPost.createdAt)} “${f.lastPost.title}”` : ", no posts yet"}\n  About: ${f.brief}`;
 
   reg(
@@ -125,7 +127,9 @@ export function registerFeedTools(d: FeedToolDeps): void {
   reg(
     {
       name: "feed_update",
-      description: "Change one of the user's channels: its name, what it is about, its editor, when it is gathered, or pause it. In a channel's run, without `feed` it is that channel.",
+      description:
+        "Change one of the user's channels: its name, what it is about, its editor, when it is gathered, or pause it. When the user asks, `pinned: true` pins it to the top of their Channels list " +
+        "(after the ones pinned before it; pinned channels stay in that order) and `pinned: false` unpins it. In a channel's run, without `feed` it is that channel.",
       effect: "local-write",
       inputSchema: {
         type: "object",
@@ -135,6 +139,7 @@ export function registerFeedTools(d: FeedToolDeps): void {
           brief: { type: "string" },
           agent: { type: "string", description: "The new editor's agent id" },
           enabled: { type: "boolean", description: "false pauses it" },
+          pinned: { type: "boolean", description: "true pins it to the top of the user's Channels list, false unpins it: only when they ask" },
           ...SCHEDULE,
         },
       },
@@ -142,11 +147,19 @@ export function registerFeedTools(d: FeedToolDeps): void {
     (i, ctx) => {
       const f = which(i.feed, ctx);
       if (typeof f === "string") return text(f, true);
+      const ownRun = !!ctx.taskId && d.store.getTask(ctx.taskId)?.feedId === f.id;
+      const pin: boolean | undefined = typeof i.pinned === "boolean" ? i.pinned : undefined;
+      // Where a channel stands in the person's list is theirs to say, in a chat: its own run does not move it.
+      if (pin !== undefined && ownRun) return text("A channel's run does not pin or unpin it: that is done when the user asks in a chat.", true);
+      const settings = { title: i.title, brief: i.brief, agentId: i.agent, times: i.times, weekdays: i.weekdays, enabled: i.enabled };
+      const other = Object.values(settings).some((v) => v !== undefined);
       try {
-        const n = d.feeds.update(f.id, { title: i.title, brief: i.brief, agentId: i.agent, times: i.times, weekdays: i.weekdays, enabled: i.enabled });
+        let n = other || pin === undefined ? d.feeds.update(f.id, settings) : f;
+        if (pin !== undefined) n = d.pin(f.id, pin);
         // In a conversation with the person (not inside the channel's own run), its card shows the change.
-        if (!ctx.taskId || d.store.getTask(ctx.taskId)?.feedId !== f.id) d.attachPart(ctx.conversationId, { type: "feed", feedId: f.id });
-        return text(`Channel “${n.title}” updated.`);
+        if (!ownRun && (other || pin === undefined)) d.attachPart(ctx.conversationId, { type: "feed", feedId: f.id });
+        const pinned = pin === undefined ? "" : pin ? "pinned to the top of the Channels list" : "no longer pinned";
+        return text(!pinned ? `Channel “${n.title}” updated.` : other ? `Channel “${n.title}” updated; it is ${pinned}.` : `Channel “${n.title}” (${n.id}) is ${pinned}.`);
       } catch (e) {
         return text((e as Error).message, true);
       }
