@@ -119,7 +119,7 @@ export function registerGoalTools(d: GoalToolDeps): void {
       name: "goal_progress",
       description:
         "Inside a session on one of your goals: say where it stands and when you want to look again; call it once, before you end. " +
-        "state = where it stands now (facts for your next session); progress 0-100 for a finite goal; next = the next concrete step; next_in = when to look again (\"45m\", \"3h\", \"2d\"); " +
+        "The person reads state, next and waiting in their pane: write them in the person's language. state = where it stands now (short, with the facts your next session needs); progress 0-100 for a finite goal; next = the next concrete step; next_in = when to look again (\"45m\", \"3h\", \"2d\"); " +
         "waiting = what you wait for (a task you started, the person), if anything; done = true when the outcome is reached and checked; tell = a note for the person, only when they should hear something now (1-3 sentences, their language).",
       effect: "local-write",
       inputSchema: {

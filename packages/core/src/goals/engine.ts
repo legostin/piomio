@@ -438,6 +438,7 @@ export class GoalEngine {
     const goal = this.d.goals.create(
       { agentId: c.agentId, title, outcome, why: str(i.why, GOAL_LIMITS.why), kind, horizon, status: mayTake ? "active" : "proposed", origin: asked ? "person" : "agent", priority: priorityOf(i.priority) ?? 2, ...(c.tainted ? { tainted: true } : {}) },
       asked ? "person" : "agent",
+      t(asked ? "goals.event.asked" : mayTake ? "goals.event.taken" : "goals.event.proposed"),
     );
     this.d.audit.append(`agent:${c.agentId}`, "goal.propose", goal.id, { status: goal.status, kind, asked });
     // From a session in the background the card goes to the agent's dialog; in a chat, the tool adds it to the reply.

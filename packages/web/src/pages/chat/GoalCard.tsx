@@ -35,7 +35,7 @@ export function GoalCard({ goalId }: { goalId: string }) {
           <span className="block text-[14.5px] leading-snug font-semibold [overflow-wrap:anywhere]">{goal.title}</span>
           <span className="mt-0.5 line-clamp-2 block text-[13px] leading-snug text-muted">{goal.state ?? goal.outcome}</span>
           <span className="mt-1 block truncate text-xs text-muted/80">
-            {[t(goal.kind === "explore" ? "goals.kind.explore" : "goals.kind.act"), goalStatusText(goal, running)].filter(Boolean).join(" · ")}
+            {[t(goal.kind === "explore" ? "goals.kind.explore" : "goals.kind.act"), goalStatusText(goal, running, false, view?.autonomy.mode === "off")].filter(Boolean).join(" · ")}
           </span>
           {goal.progress !== undefined && !closed && <GoalProgress value={goal.progress} className="mt-2" />}
         </span>

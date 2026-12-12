@@ -39,6 +39,8 @@ import { GoalKindIcon, GoalProgress, goalStatusText } from "./goal-bits";
 import { t } from "../i18n";
 
 const act = (fn: () => Promise<unknown>) => void fn().catch((e) => toast(errorText(e), "error"));
+/** Below the width where the pane docks beside the chat (it is full screen there). */
+const narrow = () => !window.matchMedia("(min-width: 1024px)").matches;
 
 export function NowPane() {
   const pane = useStore(nowPane);
@@ -117,7 +119,12 @@ function Section({ title, count, children, aside }: { title: string; count?: num
 }
 
 function Overview({ view, name }: { view: GoalsView; name: string }) {
-  const ask = useAsk();
+  const asked = useAsk();
+  // The chat opens with the request: on a phone the pane steps aside so it can be seen.
+  const ask = (text: string, agentId?: string) => {
+    if (narrow()) nowPane.set({ open: false });
+    asked(text, agentId);
+  };
   const [showDone, setShowDone] = useState(false);
   const proposed = view.goals.filter((g) => g.status === "proposed");
   const open = view.goals.filter((g) => g.status === "active" || g.status === "paused");
@@ -144,14 +151,14 @@ function Overview({ view, name }: { view: GoalsView; name: string }) {
         </div>
       )}
 
-      {(view.now.length > 0 || next || view.nextReflection) && (
+      {(view.now.length > 0 || (!off && (next || view.nextReflection))) && (
         <Section title={t("goals.section.now")}>
           <div className="flex flex-col gap-1">
             {view.now.map((s) => (
               <SessionRow key={s.taskId} session={s} goal={view.goals.find((g) => g.id === s.goalId)} />
             ))}
-            {!view.now.length && next && <NextRow goal={next} />}
-            {view.nextReflection && !view.now.some((s) => !s.goalId) && (
+            {!view.now.length && !off && next && <NextRow goal={next} />}
+            {!off && view.nextReflection && !view.now.some((s) => !s.goalId) && (
               <div className="flex items-center gap-2.5 px-2.5 py-1 text-[12.5px] text-muted">
                 <span className="size-1.5 shrink-0 rounded-full ring-1 ring-muted/60" />
                 <span className="min-w-0 flex-1 truncate">{t("goals.nextReflection")}</span>
@@ -176,7 +183,7 @@ function Overview({ view, name }: { view: GoalsView; name: string }) {
         <Section title={t("goals.section.goals")} count={open.length}>
           <div className="flex flex-col">
             {open.map((g) => (
-              <GoalRow key={g.id} goal={g} running={running.has(g.id)} />
+              <GoalRow key={g.id} goal={g} running={running.has(g.id)} off={off} />
             ))}
           </div>
         </Section>
@@ -191,7 +198,7 @@ function Overview({ view, name }: { view: GoalsView; name: string }) {
           {showDone && (
             <div className="animate-fade mt-1.5 flex flex-col">
               {closed.map((g) => (
-                <GoalRow key={g.id} goal={g} running={false} />
+                <GoalRow key={g.id} goal={g} running={false} off={off} />
               ))}
             </div>
           )}
@@ -385,17 +392,17 @@ export function ProposalRow({ goal }: { goal: Goal }) {
   );
 }
 
-function GoalRow({ goal, running }: { goal: Goal; running: boolean }) {
+function GoalRow({ goal, running, off }: { goal: Goal; running: boolean; off: boolean }) {
   const closed = goal.status === "done" || goal.status === "dropped";
   return (
     <button type="button" onClick={() => showGoal(goal.id)} className="press group flex w-full items-start gap-2.5 rounded-lg px-1.5 py-2 text-left hover:bg-surface-2">
       <GoalKindIcon kind={goal.kind} running={running} muted={closed || goal.status === "paused"} />
       <span className="min-w-0 flex-1">
         <span className={cx("block truncate text-[13.5px] font-medium", closed && "text-muted line-through decoration-muted/40")}>{goal.title}</span>
-        <span className="block truncate text-[12px] text-muted">{goal.state ?? goalStatusText(goal, running)}</span>
+        <span className="block truncate text-[12px] text-muted">{goal.state ?? goalStatusText(goal, running, false, off)}</span>
         {goal.progress !== undefined && !closed && <GoalProgress value={goal.progress} className="mt-1.5" />}
       </span>
-      <span className="shrink-0 pt-0.5 text-[11.5px] text-muted tabular-nums">{goal.state ? goalStatusText(goal, running, true) : ""}</span>
+      <span className="shrink-0 pt-0.5 text-[11.5px] text-muted tabular-nums">{goal.state ? goalStatusText(goal, running, true, off) : ""}</span>
     </button>
   );
 }
@@ -426,7 +433,7 @@ function GoalDetail({ goalId, fallback, view }: { goalId: string; fallback?: Goa
         <div className="min-w-0 flex-1">
           <h2 className="text-[16px] leading-snug font-semibold [overflow-wrap:anywhere]">{goal.title}</h2>
           <div className="mt-0.5 text-[12px] text-muted">
-            {[t(goal.kind === "explore" ? "goals.kind.explore" : "goals.kind.act"), goalStatusText(goal, running)].filter(Boolean).join(" · ")}
+            {[t(goal.kind === "explore" ? "goals.kind.explore" : "goals.kind.act"), goalStatusText(goal, running, false, view.autonomy.mode === "off")].filter(Boolean).join(" · ")}
           </div>
         </div>
       </div>
@@ -442,7 +449,7 @@ function GoalDetail({ goalId, fallback, view }: { goalId: string; fallback?: Goa
       {goal.next && !closed && (
         <Field label={t("goals.field.next")}>
           {goal.next}
-          {goal.nextAt && goal.status === "active" && <span className="text-muted"> · {relativeTime(goal.nextAt)}</span>}
+          {goal.nextAt && goal.status === "active" && view.autonomy.mode !== "off" && <span className="text-muted"> · {relativeTime(goal.nextAt)}</span>}
         </Field>
       )}
       {goal.tainted && <p className="text-[12px] leading-snug text-muted">{t("goals.taintedNote")}</p>}
@@ -545,6 +552,8 @@ export function NowButton({ agentId }: { agentId: string }) {
   useEffect(() => {
     nowAgent.set(agentId);
     ensureGoals(agentId);
+    // On a phone the pane covers the chat: another agent's chat opens as a chat.
+    if (narrow() && nowPane.get().open) nowPane.set({ open: false });
     return () => {
       if (nowAgent.get() === agentId) nowAgent.set(undefined);
     };

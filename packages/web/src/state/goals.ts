@@ -11,9 +11,10 @@ export const goalViews = createStore<Record<string, GoalsView>>({});
 export const goalDetails = createStore<Record<string, { goal: Goal; events: GoalEvent[] } | null>>({});
 
 const PANE_KEY = "piomio.nowPane";
+/** Open again after a reload only where it docks beside the chat: on a phone it would cover the chat. */
 const remembered = (): boolean => {
   try {
-    return localStorage.getItem(PANE_KEY) === "1";
+    return localStorage.getItem(PANE_KEY) === "1" && window.matchMedia("(min-width: 1024px)").matches;
   } catch {
     return false;
   }

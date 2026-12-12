@@ -2230,4 +2230,5 @@ export default {
   "goals.status.waiting": "ждёт",
   "goals.status.soon": "скоро вернётся к ней",
   "goals.status.next": "вернётся {when}",
+  "goals.status.off": "ждёт, пока включат самостоятельность",
 } satisfies Record<keyof typeof en, string>;

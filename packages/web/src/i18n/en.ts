@@ -2230,4 +2230,5 @@ export default {
   "goals.status.waiting": "waiting",
   "goals.status.soon": "next look soon",
   "goals.status.next": "next look {when}",
+  "goals.status.off": "waits until autonomy is on",
 } satisfies Record<string, string>;

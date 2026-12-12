@@ -37,7 +37,7 @@ export function GoalProgress({ value, className, label }: { value: number; class
 }
 
 /** Where a goal stands in a few words: working now, next look in 2 hours, waiting for a tap, paused, done. `short`: only the time. */
-export function goalStatusText(g: Goal, running: boolean, short = false): string {
+export function goalStatusText(g: Goal, running: boolean, short = false, off = false): string {
   if (running) return short ? "" : t("goals.status.working");
   switch (g.status) {
     case "proposed":
@@ -50,6 +50,7 @@ export function goalStatusText(g: Goal, running: boolean, short = false): string
       return t("goals.status.dropped");
   }
   if (g.held) return t("goals.status.budget");
+  if (off) return short ? "" : t("goals.status.off");
   if (g.waiting) return short ? "" : t("goals.status.waiting");
   if (!g.nextAt) return short ? "" : t("goals.status.soon");
   return short ? relativeTime(g.nextAt) : t("goals.status.next", { when: relativeTime(g.nextAt) });

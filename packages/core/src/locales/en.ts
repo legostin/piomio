@@ -890,4 +890,7 @@ export default {
   "goals.card.off": "{agent} works only when asked (autonomy off)",
   "goals.card.goals": "Let {agent} work on its goals by itself: it takes up research goals itself and asks you before goals that change things. Up to {usd} a day, {n} at a time",
   "goals.card.full": "Give {agent} full autonomy: it decides itself what to work on and starts its own goals, including ones that change things. Up to {usd} a day, {n} at a time",
+  "goals.event.asked": "You asked for it",
+  "goals.event.taken": "Taken up by the agent",
+  "goals.event.proposed": "Proposed by the agent",
 } satisfies Record<string, string>;
