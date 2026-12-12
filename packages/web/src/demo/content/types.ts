@@ -240,6 +240,99 @@ export interface ProjectText {
   draftSaid: string;
 }
 
+/** One item of a review page: what was done, and a line under it. */
+export interface PageItem {
+  title: string;
+  detail: string;
+}
+
+/**
+ * The flows the site tells (piomio.io/<lang>/flows), played. Each `ask` is the request as that page prints it
+ * (packages/site checks they are the same words), so what plays is what the page says.
+ */
+
+/** One change in two repositories: one task, a worktree of each, a review, the person's look, a pull request each. */
+export interface ReposText {
+  ask: string;
+  workflow: string;
+  /** The two script steps of the checks stage, a repository each. */
+  checks: [string, string];
+  title: string;
+  started: string;
+  criteria: [string, string];
+  how: string;
+  coding: [string, string];
+  report: string;
+  summaries: { code: string; tests: string; review: string };
+  reviewing: [string, string];
+  verdict: string;
+  page: { summary: string; items: [PageItem, PageItem, PageItem] };
+  shipped: string;
+}
+
+/** One brain writes, another reviews: the review sends the work back once, then the person looks and it ships. */
+export interface ReviewText {
+  /** The workflow in the person's words, then the task. */
+  asks: [string, string];
+  workflow: string;
+  saved: string;
+  title: string;
+  started: string;
+  criteria: [string, string];
+  how: string;
+  coding: [string, string];
+  report: string;
+  reviewing: string;
+  /** The reviewer's note in a line (the hub's note in the task's chat carries it), and its words in its own chat. */
+  changes: string;
+  changesSaid: string;
+  fixing: string;
+  fixed: string;
+  approvedSaid: string;
+  summaries: { code: string; review: string; test: string };
+  page: { summary: string; items: [PageItem, PageItem, PageItem] };
+  shipped: string;
+}
+
+/** Six tasks handed off in the evening: caps, a choice left to the person, the same file in two tasks, a task sent back three times. */
+export interface OvernightText {
+  ask: string;
+  workflow: string;
+  tasks: [string, string, string, string, string, string];
+  started: string;
+  decision: { question: string; options: [string, string]; why: string };
+  /** The review's last notes on the task it sent back three times. */
+  notes: string;
+  summaries: { code: string; checks: string; review: string };
+  /** The person's two lines to the task that stopped, and the coder's answer. */
+  rework: string;
+  taken: string;
+  shipped: string;
+}
+
+/** A webhook whose script decides: drop, a note, or wake a fix in the project. */
+export interface SignalText {
+  ask: string;
+  workflow: string;
+  name: string;
+  when: string;
+  secretIntro: string;
+  secretTitle: string;
+  secretHint: string;
+  secretVault: string;
+  secretValue: string;
+  tested: string;
+  /** A delivery of each kind: what came, and why the script decided so. */
+  runs: { green: { subject: string; why: string }; branch: { subject: string; why: string }; main: { subject: string; why: string } };
+  title: string;
+  goal: string;
+  coding: string;
+  report: string;
+  summaries: { code: string; checks: string; review: string };
+  verdict: string;
+  shipped: string;
+}
+
 export interface Content {
   locale: Locale;
   cast: Cast;
@@ -270,5 +363,9 @@ export interface Content {
     browser: BrowserText;
     pages: PagesText;
     channels: ChannelsText;
+    repos: ReposText;
+    overnight: OvernightText;
+    review: ReviewText;
+    signal: SignalText;
   };
 }
