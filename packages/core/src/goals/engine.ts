@@ -6,7 +6,7 @@
 // then looks over its goals for what to take up next (a reflection). The runner holds a session's turn at the budget
 // (overBudget), and the gateway runs an explore goal's sessions read-only (sessionAgent).
 
-import type { AgentDef, AttentionItem, Autonomy, Goal, GoalEvent, GoalEventKind, GoalHorizon, GoalLogKey, GoalKind, GoalPriority, GoalSession, GoalsView, MachineActivity, MessagePart, Task, ThinkingChoice } from "@piomio/shared";
+import type { AgentDef, AttentionItem, Autonomy, Goal, GoalBrief, GoalEvent, GoalEventKind, GoalHorizon, GoalLogKey, GoalKind, GoalPriority, GoalSession, GoalsView, MachineActivity, MessagePart, Task, ThinkingChoice } from "@piomio/shared";
 import { autonomyWidens, goalOpen, normalizeAutonomy, nowIso, parseDelay, truncate, UNRESTRICTED_PROFILE } from "@piomio/shared";
 import type { Store } from "../store.ts";
 import type { EventBus } from "../bus.ts";
@@ -739,6 +739,31 @@ export class GoalEngine {
       now,
       ...(next ? { nextReflection: next } : {}),
     };
+  }
+
+  /** Every agent with an open goal, a session or autonomy on, each in a line (GoalBrief). */
+  brief(): GoalBrief[] {
+    const work = this.d.activity().flatMap((m) => m.work);
+    const out: GoalBrief[] = [];
+    for (const agent of this.d.agents.list()) {
+      const a = this.d.goals.autonomy(agent.id);
+      const goals = this.d.goals.list(agent.id, { open: true });
+      const sessions = this.openSessions(agent.id);
+      if (a.mode === "off" && !goals.length && !sessions.length) continue;
+      const running = sessions.find((s) => s.goalId && s.goalId !== REFLECT);
+      const g = running ? goals.find((x) => x.id === running.goalId) : undefined;
+      const w = running ? work.find((x) => x.taskId === running.id) : undefined;
+      out.push({
+        agentId: agent.id,
+        mode: a.mode,
+        ...(g ? { working: { goalId: g.id, title: g.title, ...(w ? { step: w.detail ? `${w.step}:${w.detail}` : w.step } : {}) } } : {}),
+        sessions: sessions.length,
+        proposed: goals.filter((x) => x.status === "proposed").length,
+        ...(goals.some((x) => x.held === "budget") ? { budgetSpent: true } : {}),
+        open: goals.length,
+      });
+    }
+    return out;
   }
 
   /** What waits for the person: goals to start, and agents stopped at today's budget. */
