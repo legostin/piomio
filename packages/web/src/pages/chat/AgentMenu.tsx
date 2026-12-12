@@ -4,10 +4,11 @@
 
 import { useState, type ReactNode } from "react";
 import { useLocation } from "wouter";
-import { Archive, ArchiveRestore, CheckCheck, Ellipsis, MessageSquareDot, Pin, PinOff, Plus, SlidersHorizontal, Star, Trash2 } from "lucide-react";
+import { Archive, ArchiveRestore, CheckCheck, Ellipsis, Link2, MessageSquareDot, Pin, PinOff, Plus, SlidersHorizontal, Star, Trash2 } from "lucide-react";
 import type { AgentDef } from "@piomio/shared";
 import { useStore } from "../../lib/store";
 import { errorText } from "../../lib/api";
+import { pageLink } from "../../lib/desktop";
 import { agentForPath, agentMenuActions, agentPath, successorsOf, type AgentMenuAction } from "../../lib/team";
 import type { MenuAnchor } from "../../lib/menu";
 import { agents, markRead, markUnread, session, team } from "../../state/app";
@@ -16,7 +17,7 @@ import { addAgent, editAgent } from "../../state/panel";
 import { toast } from "../../state/toast";
 import { ContextMenu, type MenuItem } from "../../components/ContextMenu";
 import { AgentAvatar } from "../../components/AgentAvatar";
-import { Button, cx, Modal, Spinner } from "../../components/ui";
+import { Button, copyText, cx, Modal, Spinner } from "../../components/ui";
 import { t, type MessageKey } from "../../i18n";
 
 /** What follows a menu item for the default agent (pick a successor) and before deleting (confirm). */
@@ -28,6 +29,7 @@ const ICONS: Record<AgentMenuAction, ReactNode> = {
   unread: <MessageSquareDot className="size-4" />,
   read: <CheckCheck className="size-4" />,
   default: <Star className="size-4" />,
+  link: <Link2 className="size-4" />,
   settings: <SlidersHorizontal className="size-4" />,
   archive: <Archive className="size-4" />,
   restore: <ArchiveRestore className="size-4" />,
@@ -40,6 +42,7 @@ const LABELS: Record<AgentMenuAction, MessageKey> = {
   unread: "agentMenu.markUnread",
   read: "agentMenu.markRead",
   default: "agentMenu.makeDefault",
+  link: "common.copyLink",
   settings: "agent.settings",
   archive: "agentMenu.archive",
   restore: "agentMenu.restore",
@@ -58,6 +61,11 @@ export function run(work: Promise<unknown>, done?: string): Promise<boolean> {
       return false;
     },
   );
+}
+
+/** "Copy link": the link to a page (a dialog, a group chat, a task) on the clipboard, and a word that it is there. */
+export function copyLink(path: string): void {
+  void copyText(pageLink(path)).then(() => toast(t("common.linkCopied"), "success"));
 }
 
 export interface AgentMenuApi {
@@ -114,6 +122,9 @@ export function useAgentMenu({ onNavigate }: { onNavigate?: () => void } = {}): 
         });
         return;
       }
+      case "link":
+        // Its own address, the default agent's too: the link stays this agent's when another becomes the default.
+        return copyLink(agentPath(a.id, undefined));
       case "settings":
         editAgent(a.id);
         onNavigate?.();

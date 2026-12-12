@@ -98,10 +98,11 @@ On Windows the banner opens the chat and an approval has **Allow** and **Deny**;
 
 - **File** → **New Window** (⌘N) opens the page you are on in a window of its own; see [A chat in a window of its own](chat.md#a-chat-in-a-window-of-its-own).
 - **Go** → **Back** (⌘[) and **Forward** (⌘]) walk through the pages you opened.
+- A `piomio://open?path=…` link clicked in another app brings the window forward on that chat or task; **Copy link** in a menu makes one (see [A link to a chat or a task](chat.md#a-link-to-a-chat-or-a-task)).
 - **View** has zoom (⌘=, ⌘-, ⌘0) and **Reload**; the zoom level is remembered.
 - **View** → **Appearance** makes the app light or dark whatever the Mac shows; **Match System** follows the Mac again. The choice is remembered.
 - **Help** → **Keyboard Shortcuts** (⌘/) lists the keys.
-- The window opens where you left it, at the size you left it.
+- The app comes back as you left it, after you quit it and after an update: the window where it was, at its size and on the page it showed, and the chats and tasks that were in windows of their own in theirs (up to eight). A window you closed stays closed.
 
 The menu is a Mac's. On Windows the same things are in the search (Ctrl+K).
 

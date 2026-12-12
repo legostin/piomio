@@ -33,7 +33,7 @@ export function companionOf<E extends TeamEntry>(entries: E[]): E | undefined {
 }
 
 /** What the agent's menu offers (right click, a long press, "⋯"), in the order shown. */
-export type AgentMenuAction = "pin" | "unpin" | "unread" | "read" | "default" | "settings" | "archive" | "restore" | "delete";
+export type AgentMenuAction = "pin" | "unpin" | "unread" | "read" | "default" | "link" | "settings" | "archive" | "restore" | "delete";
 
 export function agentMenuActions(o: { isDefault: boolean; archived?: boolean; pinned?: boolean; companion?: boolean; unread: number; hasMessages: boolean }): AgentMenuAction[] {
   if (o.archived) return ["restore", "delete"];
@@ -49,7 +49,7 @@ export function agentMenuActions(o: { isDefault: boolean; archived?: boolean; pi
   if (o.unread > 0) out.push("read");
   else if (o.hasMessages) out.push("unread");
   if (!o.isDefault) out.push("default");
-  out.push("settings", "archive", "delete");
+  out.push("link", "settings", "archive", "delete");
   return out;
 }
 
@@ -98,14 +98,14 @@ export function chatForPath(path: string): string | undefined {
 }
 
 /** What a group chat's menu offers (right click, a long press, "⋯"), in the order shown. */
-export type GroupMenuAction = "unread" | "read" | "settings" | "archive" | "restore" | "delete";
+export type GroupMenuAction = "unread" | "read" | "link" | "settings" | "archive" | "restore" | "delete";
 
 export function groupMenuActions(o: { archived?: boolean; unread: number; hasMessages: boolean }): GroupMenuAction[] {
   if (o.archived) return ["restore", "delete"];
   const out: GroupMenuAction[] = [];
   if (o.unread > 0) out.push("read");
   else if (o.hasMessages) out.push("unread");
-  return [...out, "settings", "archive", "delete"];
+  return [...out, "link", "settings", "archive", "delete"];
 }
 
 /** The latest activity first. */

@@ -62,6 +62,14 @@ A chat opens where you were reading it: leave it above its end, look into anothe
 
 **Open this page in its own window** in the search puts the chat, task or project you are looking at into a second window, without the sidebar, so two conversations stay side by side. In the desktop app on a Mac it is also **File** → **New Window** (⌘N); asking again for a page that already has a window brings that window forward. A browser opens a small window of its own.
 
+The desktop app remembers these windows: the ones that are open when you quit come back the next time it starts, on their pages and where they stood.
+
+### A link to a chat or a task
+
+**Copy link** in an agent's menu, a group's menu and a task's **⋯** puts a link to that page on the clipboard. Keep it in your notes, a calendar event or a document, and a click brings you back to that chat or task.
+
+In the desktop app the link looks like `piomio://open?path=/tasks/…`: clicked in any other app on this computer, it brings Piomio's window forward on that page. It only opens the page and works on the computer where the app is installed. In a browser the link is the page's own address, for anyone who can sign in to your hub.
+
 ## Talking to an agent
 
 Type in the field at the bottom and press Enter. Shift+Enter starts a new line. On the phone Return is a new line and the arrow button sends. What you typed but did not send stays in the field when you switch chats, and is still there after the app restarts or updates; signing out forgets it.
@@ -290,7 +298,7 @@ In an agent's own dialog `@` works too: it offers your teammates, and the agent 
 
 ### Archive and delete
 
-Every group has a menu in the **Groups** tab: right-click it, long-press it on a touch screen, or use **⋯**. It has **Mark unread**, **Group settings**, **Archive** and **Delete**.
+Every group has a menu in the **Groups** tab: right-click it, long-press it on a touch screen, or use **⋯**. It has **Mark unread**, **Copy link**, **Group settings**, **Archive** and **Delete**.
 
 **Archive** puts the group away. It leaves the **Groups** tab, the round in progress and the tasks started there stop, and nobody can write in it. Its messages stay. Archived groups wait behind **Archive · N** at the end of the tab; an archived group's chat shows **“Name” is in the archive** with **Restore** in place of the message box.
 

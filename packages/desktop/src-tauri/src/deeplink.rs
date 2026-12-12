@@ -1,9 +1,13 @@
 //! `piomio://pair?hub=<url>&code=<code>`: the link the hub's Machines page offers to connect this computer. The test
-//! build's scheme is `piomio-test` (flavor.rs). The hub window also uses `<scheme>://reset` and `<scheme>://quit` for
-//! its "This app" settings, `<scheme>://pio?show=1|0` for Pio's bubble, `<scheme>://window?path=<a page of the hub>`
-//! to show that page in a window of its own, `<scheme>://reauth` to be signed in again and
-//! `<scheme>://notifications[?do=ask|settings]` to learn whether the system lets the app notify; those are only taken
-//! from that window, never from the system (`window_action`).
+//! build's scheme is `piomio-test` (flavor.rs). `<scheme>://open?path=<a page of the hub>` is a link to a place (a
+//! chat, a task: the menus' "Copy link"): it shows the hub window on that page. Those two are taken from the system
+//! too (`parse`, `place`): the first only fills the setup window's form, the second only goes to a page.
+//!
+//! The hub window also uses `<scheme>://reset` and `<scheme>://quit` for its "This app" settings,
+//! `<scheme>://pio?show=1|0` for Pio's bubble, `<scheme>://window?path=<a page of the hub>` to show that page in a
+//! window of its own, `<scheme>://reauth` to be signed in again and `<scheme>://notifications[?do=ask|settings]` to
+//! learn whether the system lets the app notify; those are only taken from that window, never from the system
+//! (`window_action`).
 
 use serde::Serialize;
 use tauri::Url;
@@ -50,6 +54,8 @@ pub enum WindowAction {
   Pio(bool),
   /// The hub window, as the tray's "Open" shows it: the bubble's "Open chat".
   Open,
+  /// The hub window on one of the hub's pages (its path): a link to a place, followed inside the app.
+  Place(String),
   /// One of the hub's pages (its path) in a window of its own.
   Window(String),
   /// The page's session ended: the app signs its window in again with a fresh ticket.
@@ -75,9 +81,28 @@ pub fn safe_path(path: &str) -> bool {
   path.len() <= 512 && path.starts_with('/') && !path.starts_with("//") && path.chars().all(|c| c.is_ascii_alphanumeric() || "/-_.%~".contains(c))
 }
 
+/// A page a link from outside the app may name: one of the hub's own (`safe_path`: a single leading `/`, no scheme,
+/// host, query or backslash, 512 characters at most), with no `//` further in and no escaped backslash either, so
+/// that nothing a browser or a server might read as another host gets through.
+fn safe_place(path: &str) -> bool {
+  safe_path(path) && !path.contains("//") && !path.to_ascii_lowercase().contains("%5c")
+}
+
+/// `<scheme>://open?path=<a page of the hub>`: the page to show the hub window on. The one link besides `pair` that
+/// is taken from the system (clicked in another app), so it only ever names where to look: it carries no hub, no
+/// action and nothing for the page to run.
+pub fn place(link: &Url, scheme: &str) -> Option<String> {
+  if link.scheme() != scheme || what(link) != "open" {
+    return None;
+  }
+  let path = link.query_pairs().find(|(k, _)| k == "path")?.1.into_owned();
+  safe_place(&path).then_some(path)
+}
+
 /// `<scheme>://reset` or `<scheme>://quit` from the hub window's settings; `<scheme>://pio?show=1|0` from its page
-/// while the Pio plugin is on or goes off; `<scheme>://open` from the bubble's; `<scheme>://window?path=…` and
-/// `<scheme>://reauth` from any of the hub's pages, as is `<scheme>://notifications[?do=ask|settings]`.
+/// while the Pio plugin is on or goes off; `<scheme>://open` from the bubble's (with `?path=…`, a link to a place
+/// followed in a hub window); `<scheme>://window?path=…` and `<scheme>://reauth` from any of the hub's pages, as is
+/// `<scheme>://notifications[?do=ask|settings]`.
 pub fn window_action(link: &Url, scheme: &str) -> Option<WindowAction> {
   if link.scheme() != scheme {
     return None;
@@ -85,6 +110,8 @@ pub fn window_action(link: &Url, scheme: &str) -> Option<WindowAction> {
   match what(link) {
     "reset" => Some(WindowAction::Reset),
     "quit" => Some(WindowAction::Quit),
+    // With a page it is a link to a place, and one that names no page of the hub is refused whole.
+    "open" if link.query_pairs().any(|(k, _)| k == "path") => place(link, scheme).map(WindowAction::Place),
     "open" => Some(WindowAction::Open),
     "reauth" => Some(WindowAction::Reauth),
     "window" => {
@@ -182,6 +209,58 @@ mod tests {
     assert_eq!(a("piomio://reauth"), Some(WindowAction::Reauth));
     assert_eq!(a("piomio:reauth"), Some(WindowAction::Reauth));
     assert_eq!(window_action(&Url::parse("piomio-test://reauth").unwrap(), "piomio"), None);
+  }
+
+  #[test]
+  fn reads_a_link_to_a_place() {
+    let l = |s: &str| place(&Url::parse(s).unwrap(), "piomio");
+    assert_eq!(l("piomio://open?path=%2Ftasks%2Ft_123"), Some("/tasks/t_123".into()));
+    assert_eq!(l("piomio://open?path=/tasks/t_123"), Some("/tasks/t_123".into()));
+    assert_eq!(l("piomio:open?path=%2Fchat%2Fc_1"), Some("/chat/c_1".into()));
+    assert_eq!(l("piomio://open?path=%2F"), Some("/".into()));
+    // An agent's id keeps its own escapes, as in a window of its own.
+    assert_eq!(l("piomio://open?path=%2Fagent%2Fmy%2520agent"), Some("/agent/my%20agent".into()));
+    assert_eq!(l("piomio://open?path=%2Fprojects%2Fp1%2Ft_9&from=mail"), Some("/projects/p1/t_9".into()));
+    // Only a page of the hub: no other host, scheme, query, fragment or backslash, however it is written.
+    for bad in [
+      "piomio://open",
+      "piomio://open?path=",
+      "piomio://open?path=tasks",
+      "piomio://open?path=%2F%2Fevil.example%2Fx",
+      "piomio://open?path=%2Ftasks%2F%2Fevil.example",
+      "piomio://open?path=https%3A%2F%2Fevil.example",
+      "piomio://open?path=javascript%3Aalert(1)",
+      "piomio://open?path=%2F%5Cevil.example",
+      "piomio://open?path=%2F%255Cevil.example",
+      "piomio://open?path=%2F%255cevil.example",
+      "piomio://open?path=%2Ftasks%3Fx%3D1",
+      "piomio://open?path=%2Ftasks%23x",
+      "piomio://open?path=%2Fa%20b",
+      "piomio://open?path=%2Fa%0Ab",
+      "piomio://open?hub=https%3A%2F%2Fevil.example",
+      "piomio://window?path=%2Ftasks%2Ft_1",
+      "piomio://reset?path=%2Ftasks%2Ft_1",
+      "https://open?path=%2Ftasks%2Ft_1",
+    ] {
+      assert_eq!(l(bad), None, "{bad}");
+    }
+    assert_eq!(l(&format!("piomio://open?path=%2F{}", "a".repeat(600))), None);
+    // Each build takes its own links.
+    assert_eq!(l("piomio-test://open?path=%2Ftasks%2Ft_1"), None);
+    assert_eq!(place(&Url::parse("piomio-test://open?path=%2Ftasks%2Ft_1").unwrap(), "piomio-test"), Some("/tasks/t_1".into()));
+    // It is no pairing link, and none of what only the hub window may ask for comes with it.
+    assert_eq!(p("piomio://open?path=%2Ftasks%2Ft_1"), None);
+    assert_eq!(l("piomio://quit"), None);
+  }
+
+  #[test]
+  fn a_hub_window_follows_a_link_to_a_place() {
+    let a = |s: &str| window_action(&Url::parse(s).unwrap(), "piomio");
+    assert_eq!(a("piomio://open?path=%2Ftasks%2Ft_1"), Some(WindowAction::Place("/tasks/t_1".into())));
+    // The bubble's "Open chat" names no page.
+    assert_eq!(a("piomio://open"), Some(WindowAction::Open));
+    assert_eq!(a("piomio://open?path=%2F%2Fevil.example"), None);
+    assert_eq!(a("piomio://open?path="), None);
   }
 
   #[test]

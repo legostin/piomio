@@ -50,6 +50,8 @@ export default {
   "common.search": "Поиск",
   "common.copy": "Копировать",
   "common.copied": "Скопировано",
+  "common.copyLink": "Скопировать ссылку",
+  "common.linkCopied": "Ссылка скопирована",
   "common.nothingFound": "Ничего не найдено",
   "common.settingsSaved": "Настройки сохранены",
   "common.logout": "Выйти",

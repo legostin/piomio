@@ -309,6 +309,20 @@ export function Modal({
 
 // ---------- Copy ----------
 
+/** Puts `text` on the clipboard; where the page may not use it (a hub opened over plain http), the old way. */
+export async function copyText(text: string): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand("copy");
+    ta.remove();
+  }
+}
+
 export function CopyButton({ text, label, className }: { text: string; label?: string; className?: string }) {
   const [done, setDone] = useState(false);
   return (
@@ -316,16 +330,7 @@ export function CopyButton({ text, label, className }: { text: string; label?: s
       type="button"
       className={cx("inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-muted transition hover:bg-surface-2 hover:text-fg", className)}
       onClick={async () => {
-        try {
-          await navigator.clipboard.writeText(text);
-        } catch {
-          const ta = document.createElement("textarea");
-          ta.value = text;
-          document.body.appendChild(ta);
-          ta.select();
-          document.execCommand("copy");
-          ta.remove();
-        }
+        await copyText(text);
         setDone(true);
         setTimeout(() => setDone(false), 1500);
       }}

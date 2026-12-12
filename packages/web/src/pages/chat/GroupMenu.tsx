@@ -3,22 +3,23 @@
 
 import { useState, type ReactNode } from "react";
 import { useLocation } from "wouter";
-import { Archive, ArchiveRestore, CheckCheck, MessageSquareDot, SlidersHorizontal, Trash2 } from "lucide-react";
+import { Archive, ArchiveRestore, CheckCheck, Link2, MessageSquareDot, SlidersHorizontal, Trash2 } from "lucide-react";
 import type { Conversation, GroupChat } from "@piomio/shared";
 import { useStore } from "../../lib/store";
-import { chatForPath, groupMenuActions, type GroupMenuAction } from "../../lib/team";
+import { chatForPath, groupMenuActions, groupPath, type GroupMenuAction } from "../../lib/team";
 import type { MenuAnchor } from "../../lib/menu";
 import { conversations, groups, markRead, markUnread } from "../../state/app";
 import { archiveGroup, deleteGroup } from "../../state/groupActions";
 import { ContextMenu, type MenuItem } from "../../components/ContextMenu";
 import { Button, Modal } from "../../components/ui";
 import { t, type MessageKey } from "../../i18n";
-import { RestoreBar, run } from "./AgentMenu";
+import { copyLink, RestoreBar, run } from "./AgentMenu";
 import { GroupDialog } from "./GroupDialog";
 
 const ICONS: Record<GroupMenuAction, ReactNode> = {
   unread: <MessageSquareDot className="size-4" />,
   read: <CheckCheck className="size-4" />,
+  link: <Link2 className="size-4" />,
   settings: <SlidersHorizontal className="size-4" />,
   archive: <Archive className="size-4" />,
   restore: <ArchiveRestore className="size-4" />,
@@ -28,6 +29,7 @@ const ICONS: Record<GroupMenuAction, ReactNode> = {
 const LABELS: Record<GroupMenuAction, MessageKey> = {
   unread: "agentMenu.markUnread",
   read: "agentMenu.markRead",
+  link: "common.copyLink",
   settings: "group.settings",
   archive: "agentMenu.archive",
   restore: "agentMenu.restore",
@@ -67,6 +69,8 @@ export function useGroupMenu(): GroupMenuApi {
         return void run(markUnread(g.conversationId));
       case "read":
         return void markRead(g.conversationId);
+      case "link":
+        return copyLink(groupPath(g.conversationId));
       case "settings":
         return setEditing(asConversation(g, convs));
       case "archive":
