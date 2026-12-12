@@ -1,9 +1,11 @@
 // Realtime sockets follow the lead: a replica that stops leading closes the sockets it served itself (a phone, the
 // web UI, a socket another replica piped to it), so they reconnect and get the new leader's events instead of
 // listening to a hub that no longer runs anything. Each socket also answers the page's {"type":"ping"} with a pong.
+// The phone's chat page (a cookie session only the leader knows) is live at a standby's address too.
 import { afterAll, describe, expect, it } from "vitest";
 import { generateKeyPairSync } from "node:crypto";
 import { mkdtempSync } from "node:fs";
+import { request } from "node:https";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import WebSocket from "ws";
@@ -81,6 +83,48 @@ async function live(url: string, headers: Record<string, string>, query = ""): P
   return l;
 }
 
+/** A call to a phones' port (its own certificate). */
+function call(base: string, method: string, path: string, headers: Record<string, string>, body?: unknown): Promise<{ status: number; cookie: string; json: any }> {
+  return new Promise((resolve, reject) => {
+    const data = body === undefined ? undefined : JSON.stringify(body);
+    const more = data ? { "content-type": "application/json", "content-length": String(Buffer.byteLength(data)) } : {};
+    const req = request(new URL(path, base), { method, rejectUnauthorized: false, headers: { ...headers, ...more } }, (res) => {
+      const chunks: Buffer[] = [];
+      res.on("data", (c) => chunks.push(c));
+      res.on("end", () => {
+        const text = Buffer.concat(chunks).toString();
+        let json: any;
+        try {
+          json = JSON.parse(text);
+        } catch {
+          /* not JSON */
+        }
+        resolve({ status: res.statusCode ?? 0, cookie: String(res.headers["set-cookie"]?.[0] ?? "").split(";")[0]!, json });
+      });
+    });
+    req.on("error", reject);
+    req.end(data);
+  });
+}
+
+/** How an upgrade the hub should not keep ends: refused outright, or closed. */
+function refused(url: string, headers: Record<string, string>): Promise<string> {
+  return new Promise((resolve) => {
+    const ws = new WebSocket(url.replace(/^http/, "ws") + "/api/ws", { headers, rejectUnauthorized: false });
+    const timer = setTimeout(() => {
+      ws.terminate();
+      resolve("kept open");
+    }, 10_000);
+    const end = (how: string) => {
+      clearTimeout(timer);
+      resolve(how);
+    };
+    ws.once("unexpected-response", (_r, res) => end(`http ${res.statusCode}`));
+    ws.once("close", (code) => end(`closed ${code}`));
+    ws.once("error", () => {});
+  });
+}
+
 /** An event only `hub` emits reaches the socket. */
 async function hears(hub: Hub, l: Live, unread: number, what: string): Promise<void> {
   await until(() => {
@@ -137,10 +181,29 @@ describe("realtime sockets when the lead moves", () => {
     expect(phoneAtMac.events.some((e) => e.type === "message.delta")).toBe(false);
     expect(phoneAtVps.events.some((e) => e.type === "message.delta")).toBe(false);
 
+    // The phone's chat page at the VPS's address: it signs in there (the Mac answers, and keeps the session in its
+    // memory), and its socket, which the VPS cannot check, is the Mac's to check and to feed. The two listen on
+    // different ports: the page's origin still counts.
+    const ticket = (await call(vps.deviceUrl, "POST", "/api/devices/web-ticket", phone, {})).json.ticket as string;
+    const signIn = await call(vps.deviceUrl, "GET", `/m/session?ticket=${ticket}&to=/m/chat/abc`, {});
+    expect(signIn.status).toBe(303);
+    const page = { cookie: signIn.cookie, origin: vps.deviceUrl };
+    expect(b.devices.webSession(signIn.cookie.split("=")[1])).toBeUndefined();
+    const pageAtVps = await live(vps.deviceUrl, page);
+    await hears(a, pageAtVps, 3, "the page at the vps hearing the mac");
+    await pongs(pageAtVps, "the page at the vps answering a ping");
+    a.bus.emit("message.delta", { id: "m_2", conversationId: "c_1", delta: "tok" });
+    await until(() => pageAtVps.events.some((e) => e.type === "message.delta"), "streamed text on the page at the vps");
+    // Not from the page itself, or with a cookie nobody opened: no socket. Without the upgrade nothing is served either.
+    expect(await refused(vps.deviceUrl, { cookie: signIn.cookie, origin: "https://evil.example" })).toBe("http 401");
+    expect(await refused(vps.deviceUrl, { cookie: signIn.cookie })).toBe("http 401");
+    expect(await refused(vps.deviceUrl, { cookie: "piomio_device=nobody", origin: vps.deviceUrl })).not.toBe("kept open");
+    expect((await call(vps.deviceUrl, "GET", "/api/agents", { cookie: "piomio_device=nobody", origin: vps.deviceUrl, upgrade: "websocket" })).status).toBe(401);
+
     // "Keep the hub on the VPS": the Mac hands the lead over.
     a.cluster.setPrimary("vps");
     await until(() => b.cluster.leads() && !a.cluster.leads(), "the lead on the vps", 90_000);
-    await until(() => phoneAtMac.closed && windowAtMac.closed && phoneAtVps.closed, "the sockets the mac served closing");
+    await until(() => phoneAtMac.closed && windowAtMac.closed && phoneAtVps.closed && pageAtVps.closed, "the sockets the mac served closing");
 
     // A socket the Mac serves while it cannot reach its leader yet closes once it can.
     await until(() => a.cluster.leaderTarget()?.link && a.cluster.leaderTarget()?.webUi, "the mac's link to the vps");
