@@ -122,6 +122,7 @@ export class GoalEngine {
     this.offs = [
       this.d.bus.on("task.updated", (task: Task) => {
         if (task?.goalId) this.onTask(task);
+        else if (task && ENDED.has(task.status)) this.awaited(task);
       }),
     ];
     this.timer = setInterval(() => this.tick(), TICK_MS);
@@ -323,6 +324,24 @@ export class GoalEngine {
     if (open) return open;
     const a = this.d.goals.autonomy(agentId);
     return this.reflect(agent, a.mode === "off" ? { ...a, mode: "goals" } : a);
+  }
+
+  /**
+   * Another task ended: a goal waiting for it looks again now instead of at its next look. The goal waits for it when
+   * one of its sessions started it, or when its `waiting` names the task's id.
+   */
+  private awaited(task: Task): void {
+    const from = task.parentTaskId ? this.d.goals.db.prepare("select goal_id from tasks where id = ?").get(task.parentTaskId) as { goal_id?: string | null } | undefined : undefined;
+    const rows = this.d.goals.db
+      .prepare("select id from goals where status = 'active' and task_id is null and next_at is not null and (id = ? or instr(coalesce(waiting, ''), ?) > 0)")
+      .all(from?.goal_id ?? "", task.id) as { id: string }[];
+    if (!rows.length) return;
+    const now = new Date().toISOString();
+    for (const r of rows) {
+      const g = this.d.goals.get(r.id);
+      if (g?.nextAt && g.nextAt > now) this.d.goals.update(r.id, { nextAt: now });
+    }
+    this.soon();
   }
 
   /** A session's task changed: when it ended, its goal is free again and what it cost is counted. */

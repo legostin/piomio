@@ -319,6 +319,33 @@ describe("the goals engine", () => {
     expect(reflections().at(-1)!.tainted).toBe(true);
   });
 
+  it("looks again as soon as the task it waits for ends", () => {
+    engine.setAutonomy("scout", { mode: "goals", parallel: 1 }, "user");
+    goals.reflected("scout");
+    const g = engine.propose({ agentId: "scout", conversationId: "x", background: true }, { title: "Watch prices", outcome: "Alerts", kind: "explore" }).goal!;
+    engine.tick();
+    const session = sessions(g.id)[0]!;
+    // Started from the agent's dialog (no parent task): the goal names it in `waiting`.
+    const named = store.createTask({ agentId: "scout", title: "Collect price lists", goal: "Collect", background: true, createdBy: "agent" });
+    // Started from the goal's session.
+    const child = store.createTask({ agentId: "scout", title: "Compare", goal: "Compare", background: true, createdBy: "agent", parentTaskId: session.id });
+    engine.report(session.id, { state: "Waiting for the price lists", waiting: `task ${named.id}`, next_in: "3h" });
+    store.updateTask(session.id, { status: "done" });
+    engine.tick();
+    expect(sessions(g.id)).toHaveLength(1);
+    store.updateTask(named.id, { status: "done" });
+    engine.tick();
+    expect(sessions(g.id)).toHaveLength(2);
+
+    engine.report(sessions(g.id)[1]!.id, { state: "Comparing", waiting: "the comparison", next_in: "3h" });
+    store.updateTask(sessions(g.id)[1]!.id, { status: "done" });
+    engine.tick();
+    expect(sessions(g.id)).toHaveLength(2);
+    store.updateTask(child.id, { status: "done" });
+    engine.tick();
+    expect(sessions(g.id)).toHaveLength(3);
+  });
+
   it("waits a few hours after a session someone stopped", () => {
     engine.setAutonomy("scout", { mode: "goals", parallel: 1 }, "user");
     goals.reflected("scout");
