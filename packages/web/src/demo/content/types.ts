@@ -112,17 +112,24 @@ export interface BrowserText {
   ask: string;
   watching: string;
   goal: string;
-  /** What the person says while showing: after the catalogue, at the quantity, at the total. */
+  /** What the person says while showing: at the domain's records, at the filled form, at the saved row. */
   voice: [string, string, string];
   retell: string;
   choices: [string, string];
   skillSummary: string;
   saved: string;
-  orderAsk: string;
-  ordering: string;
-  ordered: string;
+  /** The other thirteen domains by the skill; one already has a record of its own, and the agent asks. */
+  restAsk: string;
+  restStart: string;
+  restDone: string;
+  oddChoices: [string, string];
+  oddDone: string;
+  /** The steps were the same every time: the agent writes them down as a script (a code block in the message). */
+  scriptNote: string;
   scheduleAsk: string;
   scheduled: string;
+  /** Monday's run: a 15th domain, the panel redesigned, the script stopped, finished by hand and fixed (a diff). */
+  monday: string;
 }
 
 export interface PagesText {
