@@ -6,7 +6,7 @@
 // loopback behind the hub's Tailscale node, which presents this port's certificate to the phones itself.
 
 import { registerReplicaRoutes } from "./replica-routes.ts";
-import { forwardToLeader } from "./forward.ts";
+import { canPipeToLeader, forwardToLeader } from "./forward.ts";
 import Fastify, { type FastifyInstance, type FastifyRequest } from "fastify";
 import fastifyCookie from "@fastify/cookie";
 import fastifyWebsocket from "@fastify/websocket";
@@ -29,6 +29,8 @@ declare module "fastify" {
     device?: Device;
     /** Set for the chat page's cookie session (not for the app's bearer token). */
     webCsrf?: string;
+    /** The chat page's socket on a standby: its cookie is the leader's to check (see `authenticate`). */
+    pageAtLeader?: boolean;
   }
 }
 
@@ -112,8 +114,19 @@ export async function buildDeviceApp(hub: Hub, tls: DeviceTls, opts: { remote?: 
         req.device = device;
         return;
       }
-      const web = hub.devices.webSession(req.cookies[DEVICE_COOKIE]);
-      if (!web) throw new HttpError(401, "auth.required");
+      const cookie = req.cookies[DEVICE_COOKIE];
+      const web = hub.devices.webSession(cookie);
+      if (!web) {
+        // The page's session lives in the memory of the hub that opened it: the leader, which answers the page's calls
+        // sent on from a standby. The standby cannot check that cookie, so the page's socket goes on to the leader, which
+        // does; its origin is checked here, where the page's own host is known. Only the socket: nothing else is served
+        // without a device.
+        if (cookie && req.method === "GET" && req.headers.upgrade && req.routeOptions.url === "/api/ws" && canPipeToLeader(hub) && sameOrigin(req)) {
+          req.pageAtLeader = true;
+          return;
+        }
+        throw new HttpError(401, "auth.required");
+      }
       if (req.method !== "GET" && req.method !== "HEAD") {
         if (req.headers["x-csrf"] !== web.csrf) throw new HttpError(403, "CSRF token mismatch");
         if (!sameOrigin(req)) throw new HttpError(403, "Origin not allowed");

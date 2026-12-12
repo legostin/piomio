@@ -181,9 +181,9 @@ export function canPipeToLeader(hub: Hub, app: LinkApp = "device"): boolean {
 /**
  * The app's WebSocket (or a machine's /node/ws, or the web UI's /api/ws with the `session` checked here: `app: "main"`;
  * the console's with its session: `app: "console"`) on a standby: one to the leader, messages both ways. True when it
- * took the socket.
+ * took the socket. `page`: the phone's chat page, whose cookie only the leader can check (device-app.ts).
  */
-export function pipeToLeader(hub: Hub, socket: WebSocket, req: FastifyRequest, app: LinkApp = "device", session?: AuthSession): boolean {
+export function pipeToLeader(hub: Hub, socket: WebSocket, req: FastifyRequest, app: LinkApp = "device", session?: AuthSession, page = false): boolean {
   if (!canPipeToLeader(hub, app)) return false;
   const target = hub.cluster.leaderTarget()!;
   // Passed on to this leader only: when the lead is elsewhere (here, too), the socket reconnects (server/realtime.ts).
@@ -209,7 +209,11 @@ export function pipeToLeader(hub: Hub, socket: WebSocket, req: FastifyRequest, a
     socket.on("close", () => {
       if (sockets.delete(id) && !link.closed) link.notify("replica.ws.close", { id });
     });
-    const origin = app === "device" ? { origin: `https://127.0.0.1:${hub.config.devicePort}` } : {};
+    // The phone's chat page (`page`: a cookie session, which the leader checks together with the origin): its origin was
+    // compared with its own host here, and both go on as they came, so the leader's same check holds whatever port
+    // each replica listens on.
+    const origin =
+      app !== "device" ? {} : page ? { host: String(req.headers.host ?? ""), origin: String(req.headers.origin ?? "") } : { origin: `https://127.0.0.1:${hub.config.devicePort}` };
     link.request("replica.ws.open", { app, id, path: req.url, headers: { ...headers0, ...origin }, ...(session ? { session } : {}) }, { timeoutMs: 15_000 }).then(
       () => {
         open = true;

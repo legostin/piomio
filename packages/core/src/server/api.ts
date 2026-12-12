@@ -1424,7 +1424,13 @@ export async function registerApi(api: FastifyInstance, hub: Hub, opts: ApiOptio
     const ws = socket as unknown as WebSocket;
     // A phone, or the web UI, on a standby replica: its events come from the leader. The client's leg here is still
     // watched: a phone that went away is dropped, and its socket on the leader with it.
-    if (((req as any).device && pipeToLeader(hub, ws, req)) || opts.relaySocket?.(ws, req)) return keepAlive(ws);
+    const page = (req as any).pageAtLeader === true;
+    if ((((req as any).device || page) && pipeToLeader(hub, ws, req, "device", undefined, page)) || opts.relaySocket?.(ws, req)) return keepAlive(ws);
+    // The page's socket was let in for the leader to check, and the leader is out of reach now: the page asks again.
+    if (page) {
+      socket.close(1012, "hub moved");
+      return;
+    }
     const send = (ev: unknown) => {
       if (socket.readyState === 1) socket.send(JSON.stringify(ev));
     };
