@@ -533,6 +533,23 @@ export class Store {
     return this.db.prepare("select * from tasks order by created_at desc, rowid desc limit ?").all(limit).map(taskFrom);
   }
 
+  /**
+   * The tasks the interface lists (GET /api/tasks), newest first: every one still open (queued, running, waiting,
+   * paused, interrupted) whatever its age, then the latest ended ones up to `limit` in all. What no list shows is left
+   * out by the query, so it takes no place under the limit: a workflow's stage runs, and errands that ended (the chat
+   * shows an errand only while it goes).
+   */
+  taskList(limit = 200): Task[] {
+    const ended = "status in ('done', 'failed', 'cancelled')";
+    const open = this.db.prepare(`select *, rowid as _row from tasks where not ${ended} and (kind is null or kind != 'stage')`).all();
+    const rest = this.db
+      .prepare(`select *, rowid as _row from tasks where ${ended} and (kind is null or kind not in ('stage', 'errand')) order by updated_at desc, rowid desc limit ?`)
+      .all(Math.max(0, limit - open.length));
+    return [...open, ...rest]
+      .sort((a: any, b: any) => (a.created_at < b.created_at ? 1 : a.created_at > b.created_at ? -1 : b._row - a._row))
+      .map(taskFrom);
+  }
+
   /** A project's tasks (projects/), newest first. */
   projectTasks(projectId: string, status?: TaskStatus[]): Task[] {
     const rows = this.db.prepare("select * from tasks where project_id = ? order by created_at desc").all(projectId).map(taskFrom);

@@ -634,7 +634,10 @@ export async function registerApi(api: FastifyInstance, hub: Hub, opts: ApiOptio
   // ----- tasks -----
   api.get("/api/tasks", async (req) => {
     const q = req.query as { status?: string; limit?: string };
-    return hub.store.listTasks({ status: q.status ? (q.status.split(",") as TaskStatus[]) : undefined, limit: Math.min(Number(q.limit ?? 200), 1000) }).filter((t) => t.kind !== "stage");
+    const limit = Math.min(Number(q.limit ?? 200), 1000);
+    // The list the Tasks page and the rail are made of: every open task, then the latest ended ones (store.taskList).
+    if (!q.status) return hub.store.taskList(limit);
+    return hub.store.listTasks({ status: q.status.split(",") as TaskStatus[], limit }).filter((t) => t.kind !== "stage");
   });
   api.post("/api/tasks", async (req) => {
     const b = (req.body ?? {}) as { goal?: string; title?: string; agentId?: string; background?: boolean };
