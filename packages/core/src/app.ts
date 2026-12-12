@@ -110,7 +110,7 @@ import { buildMainApp } from "./server/main-app.ts";
 import { buildConsoleApp } from "./server/console-app.ts";
 import { buildDeviceApp } from "./server/device-app.ts";
 import { RealtimeSockets } from "./server/realtime.ts";
-import { DevicePushes, PushRelay, desktopBadgeLine, desktopClearLine, desktopNotifyLine, messageNote, pushNote, watchAgentMessages } from "./push.ts";
+import { DevicePushes, PushRelay, deskBanner, desktopBadgeLine, desktopClearLine, desktopNotifyLine, messageNote, pushNote, watchAgentMessages } from "./push.ts";
 import type { PushNote } from "./push.ts";
 import { askOf, Attention, attentionNote, openChoices, Presence, QUESTION_WAIT_MS, STOP_WAIT_MS } from "./attention.ts";
 import { burstNote, BurstNotes, Bursts, BURST_MS } from "./attention-burst.ts";
@@ -134,6 +134,9 @@ const ENTRY_SIGNIN_MS = 30 * 60_000;
 const OLD_CLAUDE_TOKEN = "claude_code_token";
 /** Pages plugins' tools have the quick model read at once (each holds a CLI session); the others wait their turn. */
 const READERS_IN_FLIGHT = 3;
+/** The plain banners remembered per chat, and the chats remembered: what reading a chat takes down (`chatRead`). */
+const CHAT_BANNERS_MAX = 20;
+const CHATS_WITH_BANNERS_MAX = 200;
 
 export class Hub {
   config: Config;
@@ -449,7 +452,12 @@ export class Hub {
     // here) and, on the desktop app's own hub, show as this computer's notifications. The badge counts unread chats.
     this.notifier.onDelivered = (n, o) => {
       void this.pushes.send(n, { silent: o.silent, badge: this.store.unreadChats() });
-      if (config.desktopNotify) process.stdout.write(desktopNotifyLine(pushNote(n, o.recipient, this.notifier.agentName), o.silent));
+      // A question, and the word that a task waits, stand in the list of what waits: a page's banner comes from there.
+      // An approval's reminder has no message in the chat: reading the chat does not take its banner down.
+      this.banner(pushNote(n, o.recipient, this.notifier.agentName), o.silent, {
+        waits: n.kind === "question" || !!o.wait,
+        ...(n.kind !== "approval" ? { chat: this.store.agentConversation(o.recipient).id } : {}),
+      });
     };
     watchAgentMessages({
       bus: this.bus,
@@ -467,7 +475,7 @@ export class Hub {
         const s = this.settings.get();
         const silent = inQuietHours(s.quietHours, localHHMM(s.timezone));
         void this.pushes.send(note, { silent, badge: this.store.unreadChats() });
-        if (config.desktopNotify) process.stdout.write(desktopNotifyLine(note, silent));
+        this.banner(note, silent, { waits: !!ask, chat: c.id });
       },
     });
     this.secrets = new SecretIntake({ db: this.db, bus: this.bus, audit: this.audit, vault: this.vault, plugins: () => this.plugins });
@@ -504,7 +512,7 @@ export class Hub {
     const tell = (note: PushNote, quietly = false) => {
       const silent = quietly || this.notifier.quiet();
       void this.pushes.send(note, { silent, badge: this.store.unreadChats() });
-      if (config.desktopNotify) process.stdout.write(desktopNotifyLine(note, silent));
+      this.banner(note, silent, { waits: true });
     };
     // Several cards from one task in a row: the first is told at once, the rest together when the burst's time is up
     // (attention-burst.ts). By then some may be answered, and the person may have opened the chat.
@@ -549,7 +557,7 @@ export class Hub {
       // The phones take down the pushes they got for it (answered on another device, in a channel, expired, put
       // away); what never woke a phone is not named.
       void this.pushes.clear(ids, { badge: this.store.unreadChats() });
-      if (config.desktopNotify) process.stdout.write(desktopClearLine(ids));
+      this.unbanner(ids);
     };
     if (config.desktopNotify) this.bus.on("attention.changed", (e) => process.stdout.write(desktopBadgeLine(e.count)));
     this.agentDrafts = new AgentDrafts({ db: this.db, bus: this.bus });
@@ -1935,6 +1943,44 @@ export class Hub {
   private started = false;
   private leading = false;
 
+  /** The plain banners up for each chat (an agent's message, a notification in its dialog), the oldest chat first. */
+  private chatBanners = new Map<string, Set<string>>();
+
+  /**
+   * A banner on the person's desktops. The app that runs this hub reads the hub's line (src-tauri notify.rs). An app
+   * whose window looks at this hub from another computer, or whose own hub stands by, hears the event and shows the
+   * same (web state/banners.ts): only what is plain, since what waits for an answer (`waits`: an item of the list
+   * speaks for it) reaches that page with the list itself. `chat`: the banner goes once the person has read that chat.
+   */
+  private banner(note: PushNote, silent: boolean, o: { waits?: boolean; chat?: string } = {}): void {
+    if (this.config.desktopNotify) process.stdout.write(desktopNotifyLine(note, silent));
+    if (o.waits) return;
+    if (o.chat) {
+      const ids = this.chatBanners.get(o.chat) ?? new Set<string>();
+      // The newest chat last, and no more than a screenful of each: older banners stay until the person closes them.
+      this.chatBanners.delete(o.chat);
+      this.chatBanners.set(o.chat, ids.add(note.id));
+      if (ids.size > CHAT_BANNERS_MAX) ids.delete(ids.values().next().value as string);
+      if (this.chatBanners.size > CHATS_WITH_BANNERS_MAX) this.chatBanners.delete(this.chatBanners.keys().next().value as string);
+    }
+    this.bus.emit("banner.show", deskBanner(note, silent));
+  }
+
+  /** These banners have nothing to say any more (answered, read): every desktop takes them down. */
+  private unbanner(ids: string[]): void {
+    if (!ids.length) return;
+    if (this.config.desktopNotify) process.stdout.write(desktopClearLine(ids));
+    this.bus.emit("banner.clear", { ids });
+  }
+
+  /** The person read a chat, on any device: the plain banners that were up for it go, once nothing in it is unread. */
+  chatRead(conversationId: string): void {
+    const ids = this.chatBanners.get(conversationId);
+    if (!ids || this.store.unreadCount(conversationId) > 0) return;
+    this.chatBanners.delete(conversationId);
+    this.unbanner([...ids]);
+  }
+
   /**
    * The person answered from a banner on this computer (the desktop app, over the hub's stdin): yes or no to an
    * approval, a quick reply, or typed words. The same as the same answer in the chat. An answer that was not taken
@@ -1952,17 +1998,21 @@ export class Hub {
   /** Undefined once the answer is taken, else why it was not, in the hub's language. */
   private async takeDesktopAnswer(a: DesktopAnswer): Promise<string | undefined> {
     try {
-      if (a.ask.kind === "approval") {
+      // A banner that outlived the app that showed it names only its item: it is answered only while that item still
+      // waits here, and as the item offers it now. (A message's quick replies show under the message's id.)
+      const ask = a.ask ?? askOf(this.attention.get(a.id) ?? this.attention.question(a.id));
+      if (!ask) return t("desktop.answer.gone");
+      if (ask.kind === "approval") {
         if (a.action !== "approve" && a.action !== "deny") return t("desktop.answer.gone");
-        this.approvals.resolve(a.ask.approval, a.action, { via: "web" });
+        this.approvals.resolve(ask.approval, a.action, { via: "web" });
         return undefined;
       }
-      if (a.action === "choose" && a.ask.kind === "choices" && a.index !== undefined) {
+      if (a.action === "choose" && ask.kind === "choices" && a.index !== undefined && a.index < ask.options.length) {
         // No message: the buttons were tapped elsewhere, or the message is gone.
-        return (await this.runner.choose(a.ask.message, a.index, "web")) ? undefined : t("desktop.answer.gone");
+        return (await this.runner.choose(ask.message, a.index, "web")) ? undefined : t("desktop.answer.gone");
       }
       if (a.action === "reply" && a.text?.trim()) {
-        await this.runner.userMessage(a.ask.conversation, a.text.trim().slice(0, 8000), { channel: "web" });
+        await this.runner.userMessage(ask.conversation, a.text.trim().slice(0, 8000), { channel: "web" });
         return undefined;
       }
       return t("desktop.answer.gone");

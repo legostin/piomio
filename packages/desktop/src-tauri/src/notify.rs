@@ -13,22 +13,31 @@
 //!
 //! Only a hub that leads writes these lines (`feed`). An app whose window looks at another computer's hub, or whose
 //! own hub is a standby replica, takes what waits from the page in its hub window instead (page.rs, `on_page_banners`):
-//! the same banners with the same buttons, answered by that page through its own session. Never both at once.
+//! the same banners with the same buttons, answered by that page through its own session. The plain ones (an agent's
+//! message, a notification) come that way too: the hub that leads says which in an event the page hears, the same
+//! words as its `notify` line. Never both at once.
 //!
 //! macOS shows none of it until the person allows the app's notifications, and says nothing when they have not: the
 //! hub's page asks what the system says (`<scheme>://notifications`, deeplink.rs) and shows a line of its own.
 //! Windows shows the system's toasts (win.rs, toast.rs) with the same buttons and a text box; Linux goes through the
 //! notification plugin (`linux`), with buttons where the notification server shows them and no typed reply.
+//!
+//! A Windows toast stays in the notification centre when the app quits. Clicked after that, it reaches the app through
+//! the system's activator (win.rs) with what the toast kept in its arguments, and its answer is a late one (late.rs,
+//! `on_toast`): it names the item and what was done, and the hub or the page that shows the banners now answers it
+//! only for what still waits there.
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 
 use crate::deeplink::safe_path;
 
+mod late;
 pub mod page;
 #[cfg_attr(not(any(windows, test)), allow(dead_code))]
 pub mod toast;
@@ -241,6 +250,16 @@ static APP: OnceLock<AppHandle> = OnceLock::new();
 static WAITING: AtomicU32 = AtomicU32::new(0);
 /// The app's own hub shows the banners and the count (its last `feed` line): what a page hands over is then left out.
 static HUB_FEEDS: AtomicBool = AtomicBool::new(false);
+/// The hub window whose page hands over what waits (it did, with the window's key, while no hub of the app's shows
+/// the banners): where a late answer to one of a page's banners goes.
+static PAGE_FEEDS: Mutex<Option<String>> = Mutex::new(None);
+/// Late answers held until the hub or a page shows the banners (the app was started by the click).
+static HELD: Mutex<Option<late::Waiting>> = Mutex::new(None);
+/// How long a late answer waits for that before the window opens on its item instead.
+const LATE_WAIT: Duration = Duration::from_secs(90);
+/// The clicks of the last seconds: one that comes twice counts once (`on_toast`).
+#[cfg_attr(not(windows), allow(dead_code))]
+static RECENT: Mutex<Option<late::Recent>> = Mutex::new(None);
 const KEEP: usize = 200;
 
 fn remember(id: &str, meta: Meta) {
@@ -421,6 +440,11 @@ pub fn hub_feeds(app: &AppHandle, on: bool) {
   for w in crate::window::hub_windows(app) {
     crate::window::tell(&w, &feed_event(on));
   }
+  if on {
+    // No page hands over any more; what waited for somebody to show the banners goes to the hub.
+    *PAGE_FEEDS.lock().unwrap() = None;
+    send_held(app);
+  }
 }
 
 /// The page in the hub window `from` handed over what waits (`<scheme>://banners`, deeplink.rs): `key` is that
@@ -436,6 +460,9 @@ pub fn on_page_banners(app: &AppHandle, from: &str, key: &str, data: &str) {
     return;
   }
   let Some(banners) = page::parse(data) else { return };
+  // This window's page shows the banners from now on: what waited for somebody to do so goes to it.
+  *PAGE_FEEDS.lock().unwrap() = Some(from.to_string());
+  send_held(app);
   // A page takes back only what a page showed.
   let gone: Vec<String> = banners.clear.into_iter().filter(|id| meta_of(id).is_some_and(|m| m.page.is_some())).collect();
   for id in &gone {
@@ -482,6 +509,87 @@ fn responded(id: &str, action: &str, text: Option<&str>, carried: Option<Meta>) 
   };
   if !sent {
     not_taken(app, id, path, None);
+  }
+}
+
+/// A Windows toast was clicked: `arguments` (its own or a button's) and the text box's words, as the system hands
+/// them back. They come from the toast's own event while the app that showed it runs (`shown`: that toast's item),
+/// and through the system's activator at any time, also after a restart (win.rs); a click that comes both ways
+/// counts once. A toast this run of the app showed answers as ever (`responded`). One left by an earlier run answers
+/// late, by what it kept (`late_answer`); one that kept nothing (an older app's) only opens the window.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn on_toast(shown: Option<&str>, arguments: &str, input: Option<&str>) {
+  let Some(app) = APP.get() else { return };
+  let Some(clicked) = toast::activation(arguments, input) else { return };
+  let Some(id) = clicked.kept.as_ref().map(|k| k.id.clone()).or_else(|| shown.map(String::from)) else {
+    crate::app::open_ui(app);
+    return;
+  };
+  let key = format!("{id}\u{1f}{}\u{1f}{}", clicked.action, clicked.text.as_deref().unwrap_or_default());
+  if !RECENT.lock().unwrap().get_or_insert_with(Default::default).first(&key, Instant::now()) {
+    return;
+  }
+  // This run showed it and knows what it answers (a plain banner has only its click).
+  let live = meta_of(&id).is_some_and(|m| clicked.action == TAP || m.ask.is_some());
+  match clicked.kept {
+    Some(kept) if !live => late_answer(app, kept, &clicked.action, clicked.text.as_deref()),
+    _ => responded(&id, &clicked.action, clicked.text.as_deref(), None),
+  }
+}
+
+/// A click on a toast an earlier run of the app left behind. Its own click opens the hub window on the item. An
+/// answer goes to whoever shows the banners now, who takes it only for what still waits there (late.rs); while
+/// nobody does (the app has just started) it is held. One that cannot be delivered opens the hub window on the item
+/// and says so.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn late_answer(app: &AppHandle, kept: late::Kept, action: &str, text: Option<&str>) {
+  if action == TAP {
+    crate::app::open_ui_at(app, Some(kept.path));
+    return;
+  }
+  // The hub may say later that it did not take the answer: the app then knows where the item is.
+  remember(&kept.id, Meta { path: kept.path.clone(), ask: None, page: None });
+  let Some(act) = act_of(action, text) else { return not_taken(app, &kept.id, Some(kept.path), None) };
+  let page = PAGE_FEEDS.lock().unwrap().clone();
+  match late::route(&kept, &act, late::Feeds { hub: HUB_FEEDS.load(Ordering::SeqCst), page: page.as_deref() }) {
+    late::Route::Wait => {
+      let dropped = HELD.lock().unwrap().get_or_insert_with(Default::default).hold(kept, act, Instant::now());
+      for k in dropped {
+        not_taken(app, &k.id, Some(k.path), None);
+      }
+      let app = app.clone();
+      std::thread::spawn(move || {
+        std::thread::sleep(LATE_WAIT + Duration::from_secs(1));
+        let over = HELD.lock().unwrap().get_or_insert_with(Default::default).expired(Instant::now(), LATE_WAIT);
+        for k in over {
+          not_taken(&app, &k.id, Some(k.path), None);
+        }
+      });
+    }
+    to => send_late(app, kept, to),
+  }
+}
+
+/// Passes a late answer on; one that does not go (the hub is not running, that window is gone) is not taken.
+fn send_late(app: &AppHandle, kept: late::Kept, to: late::Route) {
+  let sent = match to {
+    late::Route::Hub(line) => app.try_state::<crate::app::AppState>().is_some_and(|st| st.supervisor.send_line(&line)),
+    late::Route::Page { window, detail } => app.get_webview_window(&window).is_some_and(|w| crate::window::tell(&w, &detail)),
+    late::Route::Wait | late::Route::Fail => false,
+  };
+  if !sent {
+    not_taken(app, &kept.id, Some(kept.path), None);
+  }
+}
+
+/// Somebody shows the banners now: the late answers that waited for it go there.
+fn send_held(app: &AppHandle) {
+  let page = PAGE_FEEDS.lock().unwrap().clone();
+  let feeds = late::Feeds { hub: HUB_FEEDS.load(Ordering::SeqCst), page: page.as_deref() };
+  // Taken out first: passing one on may open a window, and must not hold the list meanwhile.
+  let ready = HELD.lock().unwrap().as_mut().map(|w| w.ready(feeds)).unwrap_or_default();
+  for (kept, to) in ready {
+    send_late(app, kept, to);
   }
 }
 
@@ -566,8 +674,10 @@ fn show(_app: &AppHandle, note: &Note, meta: &Meta) {
 }
 
 #[cfg(windows)]
-fn show(_app: &AppHandle, note: &Note, _meta: &Meta) {
-  win::show(note);
+fn show(_app: &AppHandle, note: &Note, meta: &Meta) {
+  // What the toast keeps for the time after this run of the app (late.rs).
+  let kept = late::Kept::of(&note.id, &meta.path, meta.page.as_ref().map(|p| p.nonce.as_str()));
+  win::show(note, kept.as_ref());
 }
 
 #[cfg(not(any(target_os = "macos", windows)))]

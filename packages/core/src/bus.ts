@@ -1,7 +1,7 @@
 // In-process event bus. Web clients and plugin subscribers are attached by the server and plugin host.
 
 import type { Project, Review } from "@piomio/shared";
-import type { AgentDraft, BrainLoginState, DeviceNetwork, Feed, FeedPost, GroupChat, InviteUsed, MachineActivity, PageView, RemoteView, ReplicaState, SpeechStatus, Stream, TeamMember, UiEvent } from "@piomio/shared";
+import type { AgentDraft, BrainLoginState, DeskBanner, DeviceNetwork, Feed, FeedPost, GroupChat, InviteUsed, MachineActivity, PageView, RemoteView, ReplicaState, SpeechStatus, Stream, TeamMember, UiEvent } from "@piomio/shared";
 
 /** A hub's launch or wake, as the leading hub tells its triggers. */
 export interface HubStarted {
@@ -59,6 +59,9 @@ export type BusEvents = {
   "attention.touched": Record<string, never>;
   /** The list of what waits for the person changed (attention.ts). */
   "attention.changed": { count: number };
+  /** A plain banner for the person's desktops (app.ts `banner`), and banners that have nothing to say any more. */
+  "banner.show": DeskBanner;
+  "banner.clear": { ids: string[] };
   "approval.created": any;
   /** An action the person asked for in their own words ran without a card (ToolSpec.asked). */
   "approval.asked": any;
@@ -177,6 +180,8 @@ export function toUiEvent(name: string, payload: any): UiEvent | null {
     case "notification.created":
     case "inbox.changed":
     case "attention.changed":
+    case "banner.show":
+    case "banner.clear":
     case "plugins.updated":
     case "brains.updated":
     case "agents.updated":

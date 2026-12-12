@@ -140,7 +140,8 @@ export class Notifier {
   cancelTask?: (id: string) => void;
   agentName: (id: string) => string;
   /** What reached the person, for their devices (push.ts): the phones' pushes and the desktop app's notifications. */
-  onDelivered?: (n: Notification, o: { silent: boolean; recipient: string }) => void;
+  /** `wait`: it says that a task stopped and waits for the person (NotifyInput.wait): the task stands in the list of what waits. */
+  onDelivered?: (n: Notification, o: { silent: boolean; recipient: string; wait?: boolean }) => void;
   digestWriteMs: number;
   private digestTimer?: NodeJS.Timeout;
   private lastDigestKey = "";
@@ -352,12 +353,12 @@ export class Notifier {
     }
     this.bus.emit("notification.created", n);
 
-    if (level === "notify" || level === "ask") await this.deliver(n, hushed);
+    if (level === "notify" || level === "ask") await this.deliver(n, hushed, !!input.wait);
     return { ...n, effectiveLevel: level, reason };
   }
 
   /** `hushed`: without a sound whatever the hour (a task's wait that was not held back). */
-  private async deliver(n: Notification, hushed = false): Promise<void> {
+  private async deliver(n: Notification, hushed = false, wait = false): Promise<void> {
     const s = this.settings.get();
     // A proactive message lands in the dialog of the agent that raised it.
     const agentId = this.recipient(n.agentId);
@@ -392,7 +393,7 @@ export class Notifier {
     this.db.prepare("update notifications set delivered_at = ?, message_id = ? where id = ?").run(nowIso(), messageId ?? null, n.id);
     // An approval push is no Inbox row: the badges have nothing new.
     if (n.kind !== "approval") this.inboxChanged();
-    this.onDelivered?.(n, { silent: quiet, recipient: agentId });
+    this.onDelivered?.(n, { silent: quiet, recipient: agentId, ...(wait ? { wait } : {}) });
   }
 
   /**

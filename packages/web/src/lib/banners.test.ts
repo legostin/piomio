@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AttentionItem } from "@piomio/shared";
-import { answerPlan, atItem, bannerAsk, bannerEvent, bannerLinks, bannerNote, handsOver, newNonce, nextHandOver, type Handed } from "./banners";
+import { answerPlan, atItem, bannerAsk, bannerEvent, bannerLinks, bannerNote, handsOver, keptNonce, newNonce, nextHandOver, plainHandOver, plainNote, SEEN_MAX, type Handed } from "./banners";
 
 const item = (o: Partial<AttentionItem> & { id: string }): AttentionItem => ({ kind: "question", agentId: "desk", conversationId: "c_1", title: "Tea or coffee?", createdAt: "2026-12-12T10:00:00Z", path: "/agent/desk", ...o });
 const approval = item({ id: "approval:apr_1", kind: "approval", title: "Run the tests", approval: { id: "apr_1" } });
@@ -111,6 +111,87 @@ describe("the page hands the app what waits", () => {
     expect(n).toBe("ab".repeat(16));
     expect(newNonce()).toMatch(/^[0-9a-f]{32}$/);
     expect(newNonce()).not.toBe(newNonce());
+  });
+});
+
+describe("the page hands the app the hub's plain banners", () => {
+  const said = { id: "m_7", title: "Desk", body: "The build is green.", path: "/agent/desk", silent: false };
+  const show = (data: unknown) => ({ type: "banner.show" as const, data });
+  const away = { looking: false };
+
+  it("reads the hub's banner, cut to a link's worth", () => {
+    expect(plainNote(said)).toEqual({ id: "m_7", title: "Desk", body: "The build is green.", path: "/agent/desk" });
+    expect(plainNote({ ...said, id: "n_1", agent: "Coder", silent: true, path: "/tasks/t_1" })).toEqual({ id: "n_1", title: "Desk", body: "The build is green.", path: "/tasks/t_1", agent: "Coder", silent: true });
+    const long = plainNote({ ...said, title: "t".repeat(900), body: "b".repeat(900), agent: "a".repeat(900) })!;
+    expect([long.title.length, long.body.length, long.agent!.length, long.body.endsWith("…")]).toEqual([120, 400, 120, true]);
+    // A banner may have no words below its title (a notification with a title alone).
+    expect(plainNote({ ...said, body: "" })).toMatchObject({ id: "m_7", body: "" });
+    for (const odd of [undefined, null, "m_7", 7, {}, { ...said, id: "" }, { ...said, id: 7 }, { ...said, title: "" }, { ...said, path: undefined }, { ...said, body: 7 }]) expect(plainNote(odd), JSON.stringify(odd)).toBeUndefined();
+  });
+
+  it("shows one once, also after a reload or when the hub says it again", () => {
+    const first = plainHandOver([], show(said), away);
+    expect(first).toEqual({ seen: ["m_7"], send: { show: [{ id: "m_7", title: "Desk", body: "The build is green.", path: "/agent/desk" }], clear: [] } });
+    const again = plainHandOver(first.seen, show(said), away);
+    expect(again.send).toBeUndefined();
+    expect(again.seen).toBe(first.seen);
+    // What is not a banner changes nothing.
+    expect(plainHandOver(first.seen, show({ id: "m_8" }), away)).toEqual({ seen: first.seen });
+  });
+
+  it("shows none while the person has the window in front of them, now or later", () => {
+    const here = plainHandOver([], show(said), { looking: true });
+    expect(here).toEqual({ seen: ["m_7"] });
+    expect(plainHandOver(here.seen, show(said), away).send).toBeUndefined();
+  });
+
+  it("takes back only what it handed over", () => {
+    const seen = ["m_7", "n_1"];
+    expect(plainHandOver(seen, { type: "banner.clear", data: { ids: ["n_1", "approval:apr_1", "m_9", 7] } }, away)).toEqual({ seen, send: { show: [], clear: ["n_1"] } });
+    expect(plainHandOver(seen, { type: "banner.clear", data: { ids: ["m_9"] } }, away)).toEqual({ seen });
+    for (const odd of [undefined, {}, { ids: "n_1" }]) expect(plainHandOver(seen, { type: "banner.clear", data: odd }, away)).toEqual({ seen });
+  });
+
+  it("remembers the newest only", () => {
+    let seen: readonly string[] = [];
+    for (let i = 0; i < SEEN_MAX + 5; i++) seen = plainHandOver(seen, show({ ...said, id: `m_${i}` }), away).seen;
+    expect(seen).toHaveLength(SEEN_MAX);
+    expect([seen[0], seen.at(-1)]).toEqual(["m_5", `m_${SEEN_MAX + 4}`]);
+  });
+
+  it("goes to the app in a link like the rest, with the count the app has", () => {
+    const send = plainHandOver([], show({ ...said, silent: true, agent: "Coder" }), away).send!;
+    const [link, ...more] = bannerLinks({ scheme: "piomio", banners: "k".repeat(43) }, NONCE, { ...send, count: 2 });
+    expect(more).toEqual([]);
+    expect(JSON.parse(new URL(link).searchParams.get("d")!)).toEqual({ nonce: NONCE, count: 2, show: [{ id: "m_7", title: "Desk", body: "The build is green.", path: "/agent/desk", agent: "Coder", silent: true }] });
+    const [back] = bannerLinks({ scheme: "piomio", banners: "k".repeat(43) }, NONCE, { show: [], clear: ["m_7"], count: 2 });
+    expect(JSON.parse(new URL(back).searchParams.get("d")!)).toEqual({ nonce: NONCE, count: 2, clear: ["m_7"] });
+  });
+});
+
+describe("the page's mark on its banners", () => {
+  const store = () => {
+    const kept = new Map<string, string>();
+    return { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v), kept };
+  };
+
+  it("stays the same for as long as the page's storage does: a reload, a restart of the app", () => {
+    const s = store();
+    const first = keptNonce(s);
+    expect(first).toMatch(/^[0-9a-f]{32}$/);
+    expect(keptNonce(s)).toBe(first);
+    // Another hub's page has its own storage, and its own mark.
+    expect(keptNonce(store())).not.toBe(first);
+  });
+
+  it("is made anew when what was kept is not one, or nothing can be kept", () => {
+    const s = store();
+    s.kept.set("ob.banner.nonce", "<script>");
+    expect(keptNonce(s, () => NONCE)).toBe(NONCE);
+    expect(s.kept.get("ob.banner.nonce")).toBe(NONCE);
+    expect(keptNonce(undefined, () => NONCE)).toBe(NONCE);
+    const broken = { getItem: () => { throw new Error("no storage"); }, setItem: () => {} };
+    expect(keptNonce(broken, () => NONCE)).toBe(NONCE);
   });
 });
 
