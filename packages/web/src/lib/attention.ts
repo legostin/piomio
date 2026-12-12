@@ -1,7 +1,8 @@
 // "Waiting for you" and message search, the parts that only compute: which item the floating card shows, which rows
 // of the sidebar have something waiting, where "next waiting" leads, how a found message's snippet is cut by its marks.
 
-import type { AttentionItem, SearchHit } from "@piomio/shared";
+import type { AttentionItem, AttentionPast, SearchHit } from "@piomio/shared";
+import type { MessageKey } from "../i18n";
 
 /**
  * What may come up by itself (the floating card, a system notification): everything but a decision. A decision
@@ -71,6 +72,15 @@ export function noticeOf(item: Pick<AttentionItem, "id" | "kind">): string | und
  */
 export function canPutAway(item: Pick<AttentionItem, "kind" | "messageId">): boolean {
   return item.kind === "notice" || (item.kind === "question" && !!item.messageId);
+}
+
+/** Where an answer came from, as far as the page has a word for it. */
+const SURFACES = new Set(["web", "phone", "telegram", "console"]);
+
+/** The catalog keys of an "Earlier" row: what waited, how it ended, and from where it was answered when that is known. */
+export function pastKeys(e: Pick<AttentionPast, "kind" | "outcome" | "via">): { kind: MessageKey; outcome: MessageKey; via?: MessageKey } {
+  const via = e.via && SURFACES.has(e.via) ? (`inbox.earlier.via.${e.via}` as MessageKey) : undefined;
+  return { kind: `inbox.earlier.kind.${e.kind}`, outcome: `inbox.earlier.outcome.${e.outcome}`, ...(via ? { via } : {}) };
 }
 
 /** A decision's options with the agent's own pick first. */

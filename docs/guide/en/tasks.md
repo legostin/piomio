@@ -280,6 +280,8 @@ Where it shows:
 - **The iPhone** gets a push for a new approval or question ([The iPhone app](phone.md#notifications)), and Telegram gets approval cards ([Telegram](telegram.md)).
 - **A browser tab in the background** can show the browser's own notification: the Inbox offers **Turn on** once.
 
+**Earlier**, a folded line under the list in the Inbox, keeps what waited before and how it ended: allowed or denied, answered, put away, expired with no answer, no longer asked, or the agent stopped waiting. It also says where you answered from when the hub knows (the phone, Telegram). It holds the last 50 from the past 30 days and is only for looking: a row opens the chat it was asked in.
+
 A question with buttons is one of two things. An agent stopped in the middle of its work to ask (see [Quick replies](chat.md#quick-replies)). Or an agent ended its message with buttons, in its dialog or a group chat, and nobody tapped one. That second kind waits while its message is the last thing said in the chat. A tap, your own words in that chat, or **Done** take it off the list, and so does the agent writing there again. After **Done** the buttons in the chat still work. Buttons nobody touched for three days leave the list by themselves, and nothing waits in a chat that is in the archive.
 
 A task that stops for you (a **You decide** stage, a review, a spent budget) is announced whatever the hour: in quiet hours, or when the agent has already used up its notifications for the hour, it comes without a sound instead of waiting for the digest. Its banner on the desktop goes away once you answer.

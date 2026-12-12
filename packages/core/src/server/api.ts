@@ -1297,6 +1297,8 @@ export async function registerApi(api: FastifyInstance, hub: Hub, opts: ApiOptio
   api.get("/api/approvals/pending-count", async () => ({ count: hub.approvals.pendingCount() }));
   // Everything that waits for the person, the oldest first: every client shows it and answers in place.
   api.get("/api/attention", async () => ({ items: hub.attention.list() }));
+  // "Earlier" under "Waiting for you": what waited and how it ended, the most recent first. Read-only.
+  api.get("/api/attention/earlier", async () => ({ entries: hub.earlier.list() }));
 
   // ----- workspace files (artifacts) -----
   api.get("/api/files", async (req, reply) => {

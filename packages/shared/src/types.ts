@@ -1340,6 +1340,37 @@ export interface AttentionView {
   items: AttentionItem[];
 }
 
+/**
+ * How something that waited for the person ended: they allowed or denied it, answered it, put it away with no answer
+ * ("done"); nobody answered in the time it had ("expired": an approval's hours, a question's or a secret's days); the
+ * turn that asked stopped waiting and went on ("timed_out"); or it is no longer asked ("withdrawn": the agent wrote
+ * again, the task was cancelled).
+ */
+export type AttentionOutcome = "allowed" | "denied" | "answered" | "done" | "expired" | "timed_out" | "withdrawn";
+
+/** Something that waited for the person and no longer does (GET /api/attention/earlier): kept about a month, read-only. */
+export interface AttentionPast {
+  id: string;
+  /** The AttentionItem's id while it waited. */
+  item: string;
+  kind: AttentionKind;
+  agentId: string;
+  title: string;
+  /** Where the hub's UI shows it, as the item had it. */
+  path: string;
+  outcome: AttentionOutcome;
+  /** Where the answer came from, when known: "web" (a browser or the desktop app), "phone", "console", or a channel's id ("telegram"). */
+  via?: string;
+  /** Since when it waited. */
+  since: ISODate;
+  endedAt: ISODate;
+}
+
+export interface AttentionPastView {
+  /** The most recent first. */
+  entries: AttentionPast[];
+}
+
 // ---------- Search ----------
 
 /** A message found by its words (GET /api/search?q=). */

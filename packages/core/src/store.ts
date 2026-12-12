@@ -463,6 +463,17 @@ export class Store {
       .map(msgFrom);
   }
 
+  /** The person's first message in the conversation after `after` (a message there): what answered it, and from where (`channel`). */
+  personWroteAfter(after: Pick<Message, "id" | "conversationId" | "createdAt">): Message | undefined {
+    const r = this.db
+      .prepare(
+        "select u.* from messages u where u.conversation_id = ? and u.role = 'user' and u.agent_id is null and u.id != ? " +
+          "and (u.created_at > ? or (u.created_at = ? and u.rowid > (select rowid from messages where id = ?))) order by u.created_at, u.rowid limit 1",
+      )
+      .get(after.conversationId, after.id, after.createdAt, after.createdAt, after.id);
+    return r ? msgFrom(r) : undefined;
+  }
+
   /** Whether any message of the conversation has `text` in its parts' JSON (a file's path). */
   messagesMention(conversationId: string, text: string): boolean {
     return !!this.db.prepare("select 1 from messages where conversation_id = ? and instr(parts, ?) > 0 limit 1").get(conversationId, text);

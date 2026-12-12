@@ -24,7 +24,7 @@ import type { Store } from "./store.ts";
 /** A secret card nobody filled for this long was left behind, not waited for. */
 const SECRET_WAIT_MS = 3 * 24 * 60 * 60_000;
 /** Quick replies nobody tapped for this long were left behind, as a secret card is: the chat moved on without them. */
-const QUESTION_WAIT_MS = 3 * 24 * 60 * 60_000;
+export const QUESTION_WAIT_MS = 3 * 24 * 60 * 60_000;
 /** The person's own chats, where an agent's quick replies are theirs to answer: not a task's thread, not a setup chat (a form in progress). */
 const QUESTION_CHATS: Array<Conversation["kind"]> = ["main", "chat", "group"];
 /** Changes that follow each other (a turn that ends, its task, its card) are read once. */
@@ -74,6 +74,8 @@ export interface AttentionDeps {
   goals?: () => GoalEngine | undefined;
   /** The chat sleeps (a group in the archive, the dialog of an agent that is archived or gone): nothing in it waits for an answer. */
   asleep?: (c: Conversation) => boolean;
+  /** Items left the list: the record of how each ended (attention-log.ts). */
+  ended?: (items: AttentionItem[]) => void;
   now?: () => number;
 }
 
@@ -356,6 +358,7 @@ export class Attention {
     const removed = [...this.known.values()].filter((i) => !now.has(i.id));
     this.known = now;
     if (!added.length && !removed.length) return;
+    if (removed.length) this.d.ended?.(removed);
     this.d.bus.emit("attention.changed", { count: now.size });
     if (removed.length) this.onRemoved?.(removed);
     for (const item of added) this.onAdded?.(item);

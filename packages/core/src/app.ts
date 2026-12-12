@@ -110,7 +110,8 @@ import { buildConsoleApp } from "./server/console-app.ts";
 import { buildDeviceApp } from "./server/device-app.ts";
 import { RealtimeSockets } from "./server/realtime.ts";
 import { DevicePushes, PushRelay, desktopBadgeLine, desktopClearLine, desktopNotifyLine, messageNote, pushNote, watchAgentMessages } from "./push.ts";
-import { askOf, Attention, attentionNote, openChoices, Presence } from "./attention.ts";
+import { askOf, Attention, attentionNote, openChoices, Presence, QUESTION_WAIT_MS } from "./attention.ts";
+import { AttentionLog } from "./attention-log.ts";
 import type { DesktopAnswer } from "./desktop-login.ts";
 import { pageReader } from "./signals/extract.ts";
 import { scriptSandbox } from "./signals/sandbox.ts";
@@ -242,6 +243,8 @@ export class Hub {
   secrets: SecretIntake;
   /** What waits for the person, in one list (attention.ts), and which chats they have in front of them. */
   attention: Attention;
+  /** "Earlier": what waited and how it ended (attention-log.ts). */
+  earlier: AttentionLog;
   presence = new Presence();
   agentDrafts: AgentDrafts;
   brainLogins: BrainLogins;
@@ -456,6 +459,16 @@ export class Hub {
       },
     });
     this.secrets = new SecretIntake({ db: this.db, bus: this.bus, audit: this.audit, vault: this.vault, plugins: () => this.plugins });
+    this.earlier = new AttentionLog({
+      db: this.db,
+      bus: this.bus,
+      store: this.store,
+      approvals: this.approvals,
+      secrets: this.secrets,
+      goals: () => this.goalStore,
+      goalEngine: () => this.goals,
+      questionWaitMs: QUESTION_WAIT_MS,
+    });
     this.attention = new Attention({
       bus: this.bus,
       store: this.store,
@@ -465,6 +478,7 @@ export class Hub {
       runner: () => this.runner,
       goals: () => this.goals,
       asleep: (c) => (c.kind === "group" ? this.groupsState.isArchived(c.id) : !this.agents.get(c.agentId) || this.agents.isArchived(c.agentId)),
+      ended: (items) => this.earlier.ended(items),
     });
     // A card or a question that starts waiting reaches the person at once, wherever they are: their phone, and a
     // banner on this computer that takes the answer in place. Not when they have its chat in front of them, and not
