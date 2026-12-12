@@ -13,12 +13,16 @@ import type { AgentDef, GroupChat, SearchHit, SearchView, TeamMember } from "@pi
 import { createStore, useStore } from "../lib/store";
 import { api, errorText } from "../lib/api";
 import { hitHref, snippetParts } from "../lib/attention";
-import { shortTime } from "../lib/format";
+import { ACTIVE_STATUSES, shortTime, taskStatus } from "../lib/format";
 import { useWaiting } from "../state/attention";
-import { agentMessage, filterItems } from "../lib/palette";
+import { agentMessage, filterItems, tasksToFind } from "../lib/palette";
+import { feedPath } from "../lib/feeds";
 import { agentPath, companionOf, groupOrder, groupPath, teamOrder } from "../lib/team";
 import { desktopApp } from "../lib/desktop";
-import { agents, clearCacheNow, ensureAgents, ensureGroups, ensureTeam, groups, logout, refreshTeam, sendMessage, session, team } from "../state/app";
+import { agents, clearCacheNow, ensureAgents, ensureGroups, ensureTasks, ensureTeam, groups, logout, refreshTeam, sendMessage, session, tasks, team } from "../state/app";
+import { askInChat } from "../state/ask";
+import { ensureFeeds, feeds } from "../state/feeds";
+import { ensureProjects, projects } from "../state/projects";
 import { sidebarTab } from "../state/prefs";
 import { toast } from "../state/toast";
 import { usePluginRegistry } from "../plugins/slots";
@@ -31,7 +35,7 @@ import { MOD, NEXT_WAITING_KEYS, nextWaiting } from "./shortcuts";
 import { addAgent, openPanel } from "../state/panel";
 import { openOwnWindow, soloWindow } from "../lib/desktop";
 import { showShortcuts } from "./ShortcutsSheet";
-import { t } from "../i18n";
+import { t, type MessageKey } from "../i18n";
 
 const open = createStore(false);
 export const openPalette = () => open.set(true);
@@ -48,10 +52,19 @@ interface Item {
   chat?: GroupChat;
   /** The keys that open it from anywhere ("⌘1"). */
   keys?: string;
-  /** Only found by typing, not listed in the empty palette (archived agents). */
+  /** Only found by typing, not listed in the empty palette (archived agents, tasks, channels, projects). */
   hidden?: boolean;
+  /** Words it is found by besides its title (a section's fields: "time zone" finds General). Never shown. */
+  words?: string;
+  /** The long list it belongs to ("tasks"): only the best few of one list are shown. */
+  found?: string;
+  /** A quiet word after the title (a task's state). */
+  note?: string;
   run: () => void | Promise<void>;
 }
+
+/** The fields of General that "Go to → General" is found by. */
+const SETTINGS_WORDS: MessageKey[] = ["settings.language.title", "settings.timezone", "settings.quietHours", "settings.digestTimes", "settings.notifications", "settings.approvals", "settings.defaultAgent", "settings.voice.title", "settings.security"];
 
 /** Messages are looked for once the person has stopped typing for this long, and from this many letters. */
 const SEARCH_WAIT_MS = 200;
@@ -71,6 +84,9 @@ export function CommandPalette() {
   const agentList = useStore(agents);
   const members = useStore(team);
   const groupList = useStore(groups);
+  const taskList = useStore(tasks);
+  const feedList = useStore(feeds);
+  const projectList = useStore(projects);
   const tab = useStore(sidebarTab);
   const [q, setQ] = useState("");
   const [sel, setSel] = useState(0);
@@ -98,6 +114,9 @@ export function CommandPalette() {
       ensureAgents();
       ensureTeam();
       ensureGroups();
+      ensureTasks();
+      ensureFeeds();
+      ensureProjects();
       setQ("");
       setSel(0);
       setTo(undefined);
@@ -158,16 +177,32 @@ export function CommandPalette() {
           else openPanel("notifications");
         },
       });
-    // The page that is open, in a window of its own beside this one (not from such a window, and not the bare start page).
-    if (!soloWindow() && loc !== "/") out.push({ id: "own-window", title: t("shortcuts.ownWindow"), group: actions, icon: "app-window", run: () => openOwnWindow(loc) });
+    // The page that is open, in a window of its own beside this one (not from such a window).
+    if (!soloWindow()) out.push({ id: "own-window", title: t("shortcuts.ownWindow"), group: actions, icon: "app-window", run: () => openOwnWindow(loc) });
     out.push({ id: "shortcuts", title: t("shortcuts.title"), group: actions, icon: "keyboard", keys: "?", run: showShortcuts });
     out.push({ id: "add-agent", title: t("team.add"), group: actions, icon: "plus", run: addAgent });
-    out.push({ id: "new-task", title: t("tasks.new"), group: actions, icon: "list-todo", run: () => navigate("/tasks?new=1") });
+    // Chat first: the task is told to the default agent in the person's words (the form is on the Tasks page).
+    out.push({ id: "new-task", title: t("tasks.new"), group: actions, icon: "list-todo", run: () => askInChat(undefined, t("tasks.ask.new"), navigate) });
     for (const v of liveViews) out.push({ id: `live:${v.key}`, title: t("liveView.command", { title: v.title }), group: actions, icon: v.icon, run: () => liveWindowActions.expand(v.key) });
     out.push({ id: "clear-cache", title: t("common.clearCache"), group: actions, icon: "eraser", run: () => void clearCacheNow() });
     out.push({ id: "logout", title: t("common.logout"), group: actions, icon: "power", run: () => logout() });
     out.push({ id: "settings", title: t("nav.settings"), group: goTo, icon: "settings", run: () => openPanel("home") });
-    for (const n of SECTIONS) out.push({ id: `section:${n.id}`, title: t(n.label), group: goTo, run: () => openPanel(n.id), icon: undefined });
+    // A section is found by what it holds too: "quiet hours" and "time zone" lead to General.
+    for (const n of SECTIONS) out.push({ id: `section:${n.id}`, title: t(n.label), group: goTo, words: `${t(n.hint)} ${n.id === "settings" ? SETTINGS_WORDS.map((k) => t(k)).join(" ") : ""}`, run: () => openPanel(n.id), icon: undefined });
+    // Found by typing only: channels, projects, and tasks (what is going on first).
+    for (const f of feedList ?? []) out.push({ id: `feed:${f.id}`, title: f.title, group: t("team.tab.channels"), icon: "newspaper", hidden: true, found: "channels", run: () => navigate(feedPath(f.id)) });
+    for (const p of projectList ?? []) out.push({ id: `project:${p.id}`, title: p.name, group: t("nav.projects"), icon: "folder", hidden: true, found: "projects", run: () => navigate(`/projects/${encodeURIComponent(p.id)}`) });
+    for (const task of tasksToFind(taskList ?? [], ACTIVE_STATUSES))
+      out.push({
+        id: `task:${task.id}`,
+        title: task.title,
+        group: t("nav.tasks"),
+        icon: "list-todo",
+        hidden: true,
+        found: "tasks",
+        note: taskStatus(task.status, task.question).label,
+        run: () => navigate(task.projectId ? `/projects/${encodeURIComponent(task.projectId)}/${task.id}` : `/tasks/${task.id}`),
+      });
     if (s) {
       out.push({ id: "console", title: t("common.securityConsole"), group: goTo, icon: "shield-check", run: () => void window.open(s.consoleUrl, "_blank", "noopener") });
       out.push({ id: "approvals", title: t("palette.approvals"), group: goTo, icon: "shield", run: () => void window.open(`${s.consoleUrl}/#/approvals`, "_blank", "noopener") });
@@ -176,7 +211,7 @@ export function CommandPalette() {
       if (!r.path.includes(":") && !takenBySection(r.path)) out.push({ id: `route:${r.key}`, title: r.title, group: t("palette.group.plugins"), icon: r.icon, run: () => navigate(r.path.replace(/\/\*$/, "")) });
     for (const c of commands) out.push({ id: `cmd:${c.key}`, title: c.title, group: t("palette.group.command", { plugin: c.pluginId }), icon: "zap", run: c.run });
     return out;
-  }, [routes, commands, liveViews, s, agentList, members, groupList, tab, navigate, waitingCount, loc]);
+  }, [routes, commands, liveViews, s, agentList, members, groupList, taskList, feedList, projectList, tab, navigate, waitingCount, loc]);
 
   const query = q.trim();
   // A message in the making: after Tab on an agent, or "name words" typed in one go.
@@ -277,6 +312,7 @@ export function CommandPalette() {
           {it.title}
           {running && <span className="ml-2 text-[12px] text-working">{t("team.working")}</span>}
           {it.agent?.archived && <span className="ml-2 text-[12px] text-muted">{t("team.archive")}</span>}
+          {it.note && <span className="ml-2 text-[12px] text-muted">{it.note}</span>}
         </span>
         {query && <span className="shrink-0 text-[12px] text-muted">{it.group}</span>}
         {on && it.agent && !it.agent.archived ? (

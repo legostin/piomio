@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { agentMessage, filterItems } from "./palette.ts";
+import { agentMessage, filterItems, tasksToFind } from "./palette.ts";
 
 const team = [
   { id: "research", name: "Researcher" },
@@ -16,6 +16,34 @@ describe("the search palette", () => {
     expect(filterItems(items, "ag").map((i) => i.title)).toEqual(["Agents", "Add agent"]);
     expect(filterItems(items, "  ")).toBe(items);
     expect(filterItems(items, "zzz")).toEqual([]);
+  });
+
+  it("finds a row by the words behind it, after the rows named so", () => {
+    const items = [
+      { title: "General", group: "Go to", words: "Language Time zone Quiet hours" },
+      { title: "Quiet evening digest", group: "Channels" },
+    ];
+    expect(filterItems(items, "quiet hours").map((i) => i.title)).toEqual(["General"]);
+    expect(filterItems(items, "quiet").map((i) => i.title)).toEqual(["Quiet evening digest", "General"]);
+  });
+
+  it("shows the best few rows of a long list", () => {
+    const tasks = Array.from({ length: 20 }, (_, i) => ({ title: `Report ${i}`, group: "Tasks", found: "tasks" }));
+    const items = [...tasks, { title: "Reports channel", group: "Channels", found: "channels" }, { title: "Report an issue", group: "Actions" }];
+    const found = filterItems(items, "report", 3);
+    expect(found.filter((i) => i.group === "Tasks").map((i) => i.title)).toEqual(["Report 0", "Report 1", "Report 2"]);
+    expect(found.map((i) => i.title)).toContain("Reports channel");
+    expect(found.map((i) => i.title)).toContain("Report an issue");
+  });
+
+  it("lists tasks with what is going on first, then the newest, without errands", () => {
+    const list = [
+      { id: "old-done", status: "done", updatedAt: "2026-12-01T10:00:00.000Z" },
+      { id: "waiting", status: "waiting_input", updatedAt: "2026-11-01T10:00:00.000Z" },
+      { id: "errand", kind: "errand", status: "running", updatedAt: "2026-12-12T10:00:00.000Z" },
+      { id: "new-done", status: "done", updatedAt: "2026-12-10T10:00:00.000Z" },
+    ];
+    expect(tasksToFind(list, ["running", "waiting_input"]).map((x) => x.id)).toEqual(["waiting", "new-done", "old-done"]);
   });
 
   it("an agent's name and words in one line are a message for it", () => {

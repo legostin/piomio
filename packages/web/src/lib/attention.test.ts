@@ -89,6 +89,14 @@ describe("next waiting", () => {
     expect(nextWaitingPath(items, "/tasks/t1")).toBe("/agent/marta");
   });
 
+  it("knows the default agent's dialog by its own address", () => {
+    // Only Marta's dialog has something, Marta is the default agent and her dialog is open at "/": nowhere to go.
+    expect(nextWaitingPath([items[0]], "/", "marta")).toBeUndefined();
+    expect(nextWaitingPath(items, "/", "marta")).toBe("/tasks/t1");
+    expect(nextWaitingPath(items, "/tasks/t1", "marta")).toBe("/");
+    expect(nextWaitingPath(items, "/agent/marta", "marta")).toBe("/tasks/t1");
+  });
+
   it("leads nowhere when nothing waits, or only in the chat that is open", () => {
     expect(nextWaitingPath([], "/")).toBeUndefined();
     expect(nextWaitingPath([items[1]], "/tasks/t1")).toBeUndefined();

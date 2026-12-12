@@ -3,7 +3,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { Link, useLocation, useSearch } from "wouter";
-import { AlarmClock, Bot, ChevronRight, Plus, Search, Timer, User, Zap } from "lucide-react";
+import { AlarmClock, Bot, ChevronRight, MessageCircleMore, Search, Timer, User, Zap } from "lucide-react";
 import { AgentAvatar } from "../components/AgentAvatar";
 import type { Task, TaskStatus } from "@piomio/shared";
 import { useStore } from "../lib/store";
@@ -11,7 +11,7 @@ import { api, errorText } from "../lib/api";
 import { ACTIVE_STATUSES, formatDateTime, formatTime, relativeTime, taskStatus } from "../lib/format";
 import { TRIGGERS_API } from "../lib/triggers";
 import { agents, ensureAgents, refreshTasks, session, tasks } from "../state/app";
-import { askInChat } from "../state/ask";
+import { askInChat, useAsk } from "../state/ask";
 import { toast } from "../state/toast";
 import { t, type MessageKey } from "../i18n";
 import { Badge, Button, EmptyState, ErrorNote, Field, Input, Loading, Modal, Page, Segmented, Select, Textarea, Toggle } from "../components/ui";
@@ -71,6 +71,7 @@ export function TasksPage() {
   const agentList = useStore(agents);
   const search = useSearch();
   const [, navigate] = useLocation();
+  const ask = useAsk();
   const [kind, setKind] = useState<Kind>("work");
   const [triggers, setTriggers] = useState<TriggerSummary[]>();
   const [filter, setFilter] = useState<Filter>("all");
@@ -123,9 +124,14 @@ export function TasksPage() {
       title={t("nav.tasks")}
       subtitle={t("tasks.subtitle")}
       actions={
-        <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setCreating(true)}>
-          {t("tasks.new")}
-        </Button>
+        <>
+          <Button variant="primary" icon={<MessageCircleMore className="size-4" />} onClick={() => ask(t("tasks.ask.new"))}>
+            {t("tasks.new")}
+          </Button>
+          <Button variant="ghost" size="sm" onClick={() => setCreating(true)}>
+            {t("triggers.useForm")}
+          </Button>
+        </>
       }
     >
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3">

@@ -51,10 +51,14 @@ export function waitingByRow(items: readonly AttentionItem[], groupIds: Readonly
 
 /**
  * Where "next waiting" leads from `loc`: the chat of the item that has waited longest; from a chat that has one, the
- * next chat after it (round and round). Undefined when nothing waits anywhere else.
+ * next chat after it (round and round). Undefined when nothing waits anywhere else. `defaultAgent`: whose dialog "/" is.
  */
-export function nextWaitingPath(items: readonly AttentionItem[], loc: string): string | undefined {
-  const paths = [...new Set(items.map((i) => i.path))];
+export function nextWaitingPath(items: readonly AttentionItem[], loc: string, defaultAgent?: string): string | undefined {
+  // The hub names every agent's dialog "/agent/<id>"; the page shows the default agent's at "/". Compared as the hub
+  // wrote them, the key "led" from that dialog to itself.
+  const own = defaultAgent ? `/agent/${encodeURIComponent(defaultAgent)}` : undefined;
+  const paths = [...new Set(items.map((i) => (i.path === own ? "/" : i.path)))];
+  if (loc === own) loc = "/";
   const here = paths.indexOf(loc);
   if (here < 0) return paths[0];
   return paths.length > 1 ? paths[(here + 1) % paths.length] : undefined;

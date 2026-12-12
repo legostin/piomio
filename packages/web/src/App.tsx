@@ -29,6 +29,7 @@ import { LibrarySheet } from "./components/LibrarySheet";
 import { mobileMode } from "./lib/mobile";
 import { desktopApp, desktopInvoke } from "./lib/desktop";
 import { titleWithCount } from "./lib/attention";
+import { rememberStage, stagePath } from "./lib/stage";
 import { useWaiting } from "./state/attention";
 import { t } from "./i18n";
 
@@ -116,15 +117,18 @@ function NoOverlay() {
   return null;
 }
 
-/** A former page URL: open its panel section over the default agent's dialog (keeping the query, e.g. /tasks?new=1). */
+/**
+ * A former page URL: open its panel section over the page the person was on (keeping the query, e.g. /tasks?new=1);
+ * over the default agent's dialog when the app starts at that address.
+ */
 function OpenSection({ section }: { section: PanelSection }) {
   const [, navigate] = useLocation();
   const search = useSearch();
   useEffect(() => {
     openPanel(section);
-    navigate(search ? `/?${search}` : "/", { replace: true });
+    navigate(stagePath(search), { replace: true });
   }, [section, search, navigate]);
-  return <AgentPage />;
+  return null;
 }
 
 /** /chat/:id: an agent's dialog moves to its own address; older chats still open here. */
@@ -155,6 +159,7 @@ function Routes() {
     const navRoute = routes.find((r) => r.key === pluginRoute.key && r.nav && !r.path.includes(":"));
     if (navRoute) return <OpenSection section={`plugin:${navRoute.key}`} />;
     const C = pluginRoute.component;
+    rememberStage(location);
     return (
       <>
         <TopBar>
@@ -169,6 +174,7 @@ function Routes() {
     );
   }
   if (section) return <OpenSection section={section} />;
+  rememberStage(location);
   return (
     <Switch>
       <Route path="/">{() => <AgentPage />}</Route>

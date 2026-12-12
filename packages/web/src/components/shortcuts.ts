@@ -25,7 +25,7 @@ export const NEXT_WAITING_KEYS = isMac ? "⌘⇧U" : "Ctrl+Shift+U";
 
 /** Where "next waiting" leads from `loc`, if anything waits elsewhere. */
 export function nextWaiting(loc: string): string | undefined {
-  return nextWaitingPath(attention.get() ?? [], loc);
+  return nextWaitingPath(attention.get() ?? [], loc, session.get()?.defaultAgent);
 }
 
 /** The routes ⌘1–9 open right now. */
@@ -44,7 +44,10 @@ export function useShortcuts(): void {
   const [loc, navigate] = useLocation();
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.altKey || e.isComposing) return;
+      if (e.defaultPrevented || e.isComposing) return;
+      // With Alt the arrows switch chats even while a message is being written (alone they move through its text).
+      const arrow = e.key === "ArrowUp" || e.key === "ArrowDown";
+      if (e.altKey && (!arrow || e.shiftKey)) return;
       if (isMac ? !e.metaKey || e.ctrlKey : !e.ctrlKey || e.metaKey) return;
       if (document.querySelector("[role=dialog][aria-modal=true]")) return;
       if (e.shiftKey) {
@@ -56,7 +59,7 @@ export function useShortcuts(): void {
         navigate(waits);
         return;
       }
-      if (e.key.startsWith("Arrow") && writing(e.target)) return;
+      if (e.key.startsWith("Arrow") && !e.altKey && writing(e.target)) return;
       const to = shortcutTarget(e.key, shortcutPaths(), loc, !!desktopApp());
       if (!to) return;
       e.preventDefault();

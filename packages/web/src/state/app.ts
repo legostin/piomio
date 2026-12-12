@@ -16,6 +16,7 @@ import { native } from "../lib/native";
 import { cacheDelete, cacheGet, cachePut, clearCache } from "../lib/cache";
 import { adoptHubLocale, t } from "../i18n";
 import { toast } from "./toast";
+import { forgetDrafts } from "./drafts";
 import { clearFeeds, feeds, onFeedEvent, refreshFeeds } from "./feeds";
 import { clearStreams } from "./streams";
 import { clearPages, onPageEvent } from "./pages";
@@ -379,6 +380,7 @@ export async function logout(): Promise<void> {
   }
   stopSocket();
   await forgetDevice();
+  forgetDrafts();
   session.set(null);
   messages.set({});
   tasks.set(null);
