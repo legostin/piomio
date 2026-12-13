@@ -22,6 +22,8 @@ export interface PromptContext {
   appended: string[];
   /** The computer the session's brain runs on; `local` is the hub's own. `commands`: whether commands may run there. */
   machine?: { name: string; local: boolean; commands?: boolean };
+  /** The hub's operating system (defaults to this process's): what its brains' sandbox lets through differs by it. */
+  platform?: NodeJS.Platform;
   /** The agent's project folders: on this session's computer, and on others (by the computer's name). */
   folders?: { here: AgentFolder[]; elsewhere: Array<AgentFolder & { computer: string }> };
   /** What is left of the hub's first-run setup (the default agent, interactive sessions only). */
@@ -321,6 +323,14 @@ export function buildSystemPrompt(c: PromptContext): string {
     lines.push(
       "- Internet: use `web_search`, `web_fetch` and the `browser_*` tools. Your shell's network goes through the hub's proxy: model APIs, package registries and GitHub are open, any other host is checked once per session (`hub_network_request` asks for one explicitly). A host inside the person's own network (an office or home server, a VPN: it resolves to a private address) is closed until they allow it: the hub shows them a card by itself when a tool or a command reaches for one, and `hub_network_request` asks outright; never send the person to a setting or name a settings key for it. If a command cannot reach 127.0.0.1:<port>, or the proxy answers \"cannot reach … the network, not a permission\", or a service's tools are missing or say it is reconnecting, call `hub_access` with `check: true` before you work around it or tell the person; never tell them a service needs a new sign-in unless `hub_access` or the service says so. For Git inside a sandbox use HTTPS (for example `git fetch https://github.com/owner/repo.git main`): ordinary SSH does not use the HTTP proxy and your SSH keys stay closed. Networked shell commands may need the hub's review even inside your folder. A worktree also writes its source repository's shared `.git`; creating one may need approval. If Git cannot traverse your folder's closed parent directories, use a task-specific temporary checkout/worktree, keeping the hub's data closed.",
     );
+    // macOS Seatbelt in every CLI's sandbox denies mach-register, and a browser's first process registers its Mach
+    // rendezvous port: Chromium aborts with "bootstrap_check_in … Permission denied (1100)", Firefox and WebKit abort or hang
+    // (checked 2026-12-13 under Codex 0.153 and sandbox-runtime 0.0.83).
+    if ((c.platform ?? process.platform) === "darwin") {
+      lines.push(
+        "- No browser starts inside your sandbox on this Mac: Chromium, Chrome, Firefox and WebKit fail at launch (Chromium with `bootstrap_check_in … Permission denied (1100)`, the others abort or hang), and no browser flag or other build changes that. Run browser tests and screenshots (Playwright, Puppeteer) as a command outside the sandbox: Claude Code with `dangerouslyDisableSandbox: true`, Codex with `sandbox_permissions: \"require_escalated\"` and a one-line justification. The hub reviews it as it reviews any command outside the sandbox. Never report such tests as impossible before that request was refused.",
+      );
+    }
   }
   if (c.nativeSkills) {
     lines.push(
