@@ -209,6 +209,39 @@ describe("projects of many repositories: adding, order, rescan", () => {
     expect(r.repos!.map((x) => x.path)).toEqual(["a", "b"]);
   });
 
+  it("refreshRepos sees a remote added to (or taken from) a single repository after the project was made", async () => {
+    const s = setup();
+    const p = await s.projects.create({ machine: "local", path: s.dir });
+    expect(p.remote).toBe(false);
+    const origin = join(s.root, "origin-late.git");
+    git(s.root, "init", "-q", "--bare", origin);
+    git(s.dir, "remote", "add", "origin", origin);
+    const r = await s.projects.refreshRepos(s.projects.get(p.id)!);
+    expect(r.remote).toBe(true);
+    expect(s.projects.get(p.id)!.remote).toBe(true);
+    expect(r.repos).toBeUndefined();
+    // Nothing changed: the same project back.
+    expect(await s.projects.refreshRepos(r)).toEqual(r);
+    git(s.dir, "remote", "remove", "origin");
+    expect((await s.projects.refreshRepos(r)).remote).toBe(false);
+  });
+
+  it("refreshRepos sees a remote added to one repository of a project of many", async () => {
+    const s = setup();
+    const outside = join(s.root, "outside3");
+    gitRepo(join(outside, "a"));
+    gitRepo(join(outside, "b"));
+    const p = await s.projects.create({ machine: "local", path: outside });
+    expect(p.remote).toBe(false);
+    const origin = join(s.root, "origin-b.git");
+    git(s.root, "init", "-q", "--bare", origin);
+    git(join(outside, "b"), "remote", "add", "origin", origin);
+    const r = await s.projects.refreshRepos(p);
+    expect(r.repos!.map((x) => [x.path, x.remote])).toEqual([["a", false], ["b", true]]);
+    expect(r.remote).toBe(true);
+    expect(r.meta?.notes?.repos).toBeUndefined();
+  });
+
   it("a folder with too many repositories is refused", async () => {
     const s = setup();
     const many = join(s.root, "many");

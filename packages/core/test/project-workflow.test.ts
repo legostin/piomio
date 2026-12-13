@@ -883,6 +883,23 @@ describe("a project of many repositories through its workflow (integration)", ()
     expect(done.flow!.jobs.ship.steps!.find((x) => x.id === "pr")!.status).toBe("skipped");
   }, 90_000);
 
+  it("a remote added to a repository after the task began: the ship step sees it and opens a PR there", async () => {
+    gh.set({ merges: [] });
+    // The run node gives web its origin mid-task (after the task's start read the project).
+    const late = join(realpathSync(mkdtempSync(join(tmpdir(), "owl-flow-late-"))), "late-origin.sh");
+    const m = await many(`echo w > web/w.txt && sh ${late}`, { local: ["web"] });
+    expect(m.p.repos!.find((r) => r.path === "web")!.remote).toBe(false);
+    const web = join(m.dir, "web");
+    const origin = join(late, "..", "web.git");
+    writeFileSync(late, [`git clone -q --bare ${web} ${origin}`, `git -C ${web} remote add origin ${origin}`, `git -C ${web} fetch -q origin`, `git -C ${web} remote set-head origin main`].join("\n"));
+    const t = start(m.p, "Late origin");
+    const done = await ended(t.id);
+    expect(done.status, JSON.stringify(done.flow?.jobs.ship)).toBe("done");
+    expect(Object.keys(done.flow!.prs ?? {})).toEqual(["web"]);
+    expect(gh.state().merges).toEqual(["web"]);
+    expect(hub.projects.get(m.p.id)!.repos!.find((r) => r.path === "web")!.remote).toBe(true);
+  }, 90_000);
+
   it("a merge that fails after api merged stops and says what is where; retry merges only web", async () => {
     gh.set({ merges: [], refuseMerge: ["web"] });
     const m = await many("echo a > api/a.txt && echo w > web/w.txt");
