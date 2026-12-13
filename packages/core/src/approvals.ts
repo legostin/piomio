@@ -47,6 +47,8 @@ export interface ResolveOptions {
   via: ApprovalVia;
   /** Create an "always allow" rule from this approval. */
   remember?: boolean;
+  /** Also let the card's task read any public site (read-web.ts); only for a task's card. */
+  readWeb?: boolean;
   /** Custom rule conditions (console can edit before saving). */
   rule?: Omit<Rule, "id" | "createdAt" | "createdVia">;
 }
@@ -68,6 +70,8 @@ export class ApprovalService {
   onBlockedAllowed?: (a: Approval) => Promise<void>;
   /** Network permission persists a host, never a tool/action rule. Runs before resolving the card. */
   onNetworkRemember?: (a: Approval) => void;
+  /** "Read any site in this task" on a card: app.ts sets the task's grant. */
+  onReadWeb?: (a: Approval, via: ApprovalVia) => void;
 
   constructor(db: Db, bus: EventBus, audit: AuditLog, rules: RuleStore) {
     this.db = db;
@@ -196,6 +200,12 @@ export class ApprovalService {
   resolve(id: string, decision: Decision, opts: ResolveOptions): Approval {
     const a = this.get(id);
     if (!a) throw new LocalizedError("approval.notFound", undefined, 404);
+    if (decision === "approve" && opts.readWeb) {
+      if (!a.taskId || !a.ask?.readWeb) throw new LocalizedError("approval.readWebNoTask", undefined, 400);
+      if (a.status !== "pending" && a.status !== "blocked") throw new LocalizedError("approval.alreadyResolved", { status: a.status }, 409);
+      if (!this.onReadWeb) throw new Error("Read-any-site service unavailable");
+      this.onReadWeb(a, opts.via);
+    }
     if (a.status === "blocked" && decision === "approve") return this.allowBlocked(a, opts.via);
     if (a.status !== "pending") throw new LocalizedError("approval.alreadyResolved", { status: a.status }, 409);
     const status: ApprovalStatus = decision === "approve" ? "approved" : "denied";

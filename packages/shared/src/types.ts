@@ -178,6 +178,8 @@ export interface ApprovalAsk {
   networkClosedReason?: "timeout" | "connection_closed" | "session_ended";
   /** A user explicitly requested a fresh decision; this never reopens the old approval. */
   networkRetryRequestedAt?: string;
+  /** A task's card that may grant the task reading any public site in one tap (core read-web.ts). */
+  readWeb?: boolean;
 }
 
 /**

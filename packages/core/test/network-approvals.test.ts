@@ -370,6 +370,7 @@ describe("a task allowed to read any site", () => {
   let sessionId: string;
   let taskId: string;
   let reviews: string[];
+  let settings: Settings;
   const pending = () => until(() => approvals.list(["pending"])[0]);
   const ask = (host = "any.example", port = 443) => proxy.requestHost(sessionId, host, port);
 
@@ -377,7 +378,7 @@ describe("a task allowed to read any site", () => {
     db = openDb(join(mkdtempSync(join(tmpdir(), "network-read-web-")), "hub.db"));
     bus = new EventBus(); store = new Store(db, bus); audit = new AuditLog(db);
     approvals = new ApprovalService(db, bus, audit, new RuleStore(db));
-    const settings = new Settings(db, "UTC");
+    settings = new Settings(db, "UTC");
     proxy = new EgressProxy(); proxy.extraBrainAllow = () => settings.get().brainEgressAllow; proxy.audit = audit;
     const task = store.createTask({ agentId: "developer", title: "Dossier", goal: "Dossier", background: true, createdBy: "user" });
     store.updateTask(task.id, { status: "running" });
@@ -419,6 +420,19 @@ describe("a task allowed to read any site", () => {
     const card = await pending();
     expect(card.ask).toMatchObject({ private: true, addresses: ["192.168.1.5"] });
     approvals.resolve(card.id, "deny", { via: "web" }); await closed;
+  });
+
+  it("offers the grant on a task's public card, not on a private one", async () => {
+    settings.update({ approvalMode: "ask" });
+    const waiting = ask(); const closed = expect(waiting).rejects.toThrow("user declined");
+    const card = await pending();
+    expect(card.ask).toMatchObject({ host: "any.example", readWeb: true });
+    approvals.resolve(card.id, "deny", { via: "web" }); await closed;
+    vi.mocked(proxy.resolveTarget).mockRejectedValue(new PrivateHostError("nas.example", ["192.168.1.5"], true));
+    const inside = ask("nas.example"); const declined = expect(inside).rejects.toThrow("user declined");
+    const own = await pending();
+    expect(own.ask?.readWeb).toBeUndefined();
+    approvals.resolve(own.id, "deny", { via: "web" }); await declined;
   });
 
   it("asks as before once the grant is turned off", async () => {

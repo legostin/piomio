@@ -259,11 +259,12 @@ export async function registerApi(api: FastifyInstance, hub: Hub, opts: ApiOptio
   });
   // The buttons on an approval card in the chat: allow (once, or always: a rule from the card), or deny.
   api.post("/api/approvals/:id", async (req) => {
-    const b = (req.body ?? {}) as { decision?: unknown; remember?: unknown };
+    const b = (req.body ?? {}) as { decision?: unknown; remember?: unknown; readWeb?: unknown };
     if (b.decision !== "approve" && b.decision !== "deny") throw new HttpError(400, "decision: approve | deny");
     const a = hub.approvals.resolve((req.params as { id: string }).id, b.decision, {
       via: opts.kind === "device" ? "device" : "web",
       remember: b.decision === "approve" && b.remember === true,
+      readWeb: b.decision === "approve" && b.readWeb === true,
     });
     return { id: a.id, status: a.status };
   });

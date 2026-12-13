@@ -2,6 +2,7 @@ import { VoiceProviders } from "./speech/providers.ts";
 // Hub composition root: builds every core service, wires them together, starts/stops servers.
 
 import { wireNetworkApprovals } from "./network-approvals.ts";
+import { setReadWeb } from "./read-web.ts";
 import { NetworkDenied, networkPattern, privatePattern } from "./egress.ts";
 import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { userInfo } from "node:os";
@@ -308,6 +309,7 @@ export class Hub {
     this.egress.privateAllow = () => this.settings.get().egressPrivateAllow;
     this.rules = new RuleStore(this.db);
     this.approvals = new ApprovalService(this.db, this.bus, this.audit, this.rules);
+    this.approvals.onReadWeb = (a, via) => void setReadWeb({ store: this.store, audit: this.audit, bus: this.bus }, a.taskId!, true, via);
     this.agents = new AgentRegistry(config.builtinAgentsDir, join(config.dataDir, "agents"));
     this.agentsState = new AgentsStateStore(this.settings);
     this.agents.state = () => this.agentsState.get();

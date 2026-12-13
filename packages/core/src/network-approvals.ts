@@ -68,7 +68,7 @@ export function wireNetworkApprovals(d: {
       summary: r.private ? t("network.askPrivate", { host: r.host, port: r.port, addresses: r.private.join(", ") }) : t("network.ask", { host: r.host, port: r.port }),
       ask: { kind: "network" as const, detail: `${r.host}:${r.port}`, host: r.host, port: r.port, ipLiteral: !!isIP(r.host),
         agent: agent ? agentName(agent, hubLocale()) : r.agentId, ...(task ? { task: task.title } : {}), ...(r.listed ? { listed: true } : {}),
-        ...(r.private ? { private: true, addresses: r.private } : {}) },
+        ...(r.private ? { private: true, addresses: r.private } : task ? { readWeb: true } : {}) },
       effect: "read" as const, tainted: session.tainted,
     };
     // Nothing limits this agent (UNRESTRICTED_PROFILE): any host, the person's own network too, without a card.

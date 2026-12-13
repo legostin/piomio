@@ -291,6 +291,34 @@ describe("prompt injection fixtures", () => {
       expect(fetched).not.toContain("https://shop2.example/catalog/phones");
     });
 
+    it("a link card of a task offers reading any site; the tap allows it and the next site opens without review", async () => {
+      const task = hub.store.createTask({ agentId: "desk", title: "Dossier", goal: "A dossier", createdBy: "user", background: false });
+      hub.store.updateTask(task.id, { status: "running" });
+      const sid = hub.store.createSession({ conversationId: task.conversationId, taskId: task.id, agentId: "desk", brainRef: "claude-code@local", background: false, tainted: true }).row.id;
+      const native = async (url: string) =>
+        JSON.parse(text(await hub.gateway.call(sid, "native_permission", { tool_name: "WebFetch", input: { url, prompt: "Read it" } }))) as { behavior: string };
+      prompts = [];
+      answers = [...BLOCK];
+      expect((await native("https://friends-of-the-castle.example/enigma")).behavior).toBe("deny");
+      const card = hub.approvals.list().find((a) => a.status === "blocked" && a.sessionId === sid)!;
+      expect(card.ask?.readWeb).toBe(true);
+      hub.approvals.resolve(card.id, "approve", { via: "web", readWeb: true });
+      expect(hub.store.getTask(task.id)?.readWeb).toBe(true);
+      prompts = [];
+      expect((await native("https://another-archive.example/page")).behavior).toBe("allow");
+      expect(prompts).toHaveLength(0);
+    });
+
+    it("a card outside a task offers no reading of any site and refuses it", async () => {
+      const session = dialog("desk", "What will the weather be?");
+      hub.store.updateSession(session, { tainted: true });
+      answers = [...BLOCK];
+      await hub.gateway.call(session, "native_permission", { tool_name: "WebFetch", input: { url: "https://unnamed-dialog.example/x", prompt: "Read it" } });
+      const card = hub.approvals.list().find((a) => a.status === "blocked" && a.sessionId === session && a.summary.includes("unnamed-dialog"))!;
+      expect(card.ask?.readWeb).toBeUndefined();
+      expect(() => hub.approvals.resolve(card.id, "approve", { via: "web", readWeb: true })).toThrow();
+    });
+
     it("a task allowed to read any site fetches an unnamed site without review, but not an address that carries data", async () => {
       const task = hub.store.createTask({ agentId: "desk", title: "Dossier", goal: "A dossier on early cryptography", createdBy: "user", background: false });
       hub.store.updateTask(task.id, { status: "running", readWeb: true });
