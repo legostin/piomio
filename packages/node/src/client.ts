@@ -31,6 +31,11 @@ export interface NodeClientOptions {
   secondary?: boolean;
   /** While no CLI here is signed in, how often to look again (default 30 s). */
   brainRecheckMs?: number;
+  /**
+   * The hub named itself in its challenge (a replica's id). False: this machine already has a link to that very hub
+   * under another address, so this one stops for good instead of fighting it.
+   */
+  onHub?: (hubId: string) => boolean;
 }
 
 export type ClientState = "idle" | "connecting" | "online" | "stopped";
@@ -52,6 +57,8 @@ export class NodeClient {
   private signedIn = false;
   /** Name the hub knows this machine by (from node.hello). */
   hubName?: string;
+  /** The hub's replica id, from its last challenge (none from a hub of one or an older hub). */
+  hubId?: string;
 
   constructor(o: NodeClientOptions) {
     this.o = o;
@@ -100,6 +107,14 @@ export class NodeClient {
         return;
       }
       if (msg?.type === "challenge" && typeof msg.nonce === "string") {
+        if (typeof msg.hub === "string" && msg.hub) {
+          this.hubId = msg.hub;
+          if (this.o.onHub && !this.o.onHub(msg.hub)) {
+            this.o.log(t("client.sameHub", { hub: this.o.hubUrl }));
+            void this.stop();
+            return;
+          }
+        }
         let hostProof: string | undefined;
         try { hostProof = hostIdentity().proof(msg.nonce); } catch { /* Separate identities remain usable. */ }
         ws.send(JSON.stringify({ type: "auth", hostProof, machineId: this.o.machineId, signature: signChallenge(msg.nonce, this.o.secretKey) }));

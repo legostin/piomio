@@ -1720,6 +1720,8 @@ export interface NodeSetup {
   sealed?: boolean;
   /** Every replica of the hub, for /node/ws and /mcp (the daemon keeps a connection to each). */
   hubs?: string[];
+  /** Which replica each of `hubs` reaches (its id, as the hub's challenge names it): the daemon skips its own hub's. */
+  hubIds?: Record<string, string>;
   /** The daemon shares its workspaces folder with this hub (files.* both ways). */
   files?: boolean;
   /** What the hub calls itself in file conflicts. */

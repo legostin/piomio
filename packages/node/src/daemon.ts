@@ -7,7 +7,7 @@ import { PolicyStore } from "./policy.ts";
 import { BrainHost, type BrainHostOptions } from "./brains.ts";
 import { NodeService } from "./service.ts";
 import { NodeClient } from "./client.ts";
-import { HubLinks } from "./hub-links.ts";
+import { HubLinks, otherHubs } from "./hub-links.ts";
 import type { Logger } from "./info.ts";
 import { ModelGateway } from "./gateway.ts";
 import { AppLink } from "./app-link.ts";
@@ -73,7 +73,7 @@ export function createNodeDaemon(o: NodeDaemonOptions): NodeDaemon {
   // The daemon's own home (key, policy) is never reachable through fs.*/exec, even if an allowed dir contains it.
   service = new NodeService({ policy, brains, log: o.log, guard: { deny: [o.home] }, computer: o.computer ?? AppLink.fromEnv() });
   service.repo = new NodeRepo({ policy: () => policy.get(), guard: { deny: [o.home] }, log: o.log, ...(o.userHome ? { home: o.userHome } : {}) });
-  const clientFor = (hubUrl: string, secondary: boolean) =>
+  const clientFor = (hubUrl: string, secondary: boolean): NodeClient =>
     new NodeClient({
       hubUrl,
       machineId: config.machineId,
@@ -84,9 +84,9 @@ export function createNodeDaemon(o: NodeDaemonOptions): NodeDaemon {
       minBackoffMs: o.minBackoffMs,
       maxBackoffMs: o.maxBackoffMs,
       brainRecheckMs: o.brainRecheckMs,
-      ...(secondary ? { secondary: true } : { onFatal: o.onFatal }),
+      ...(secondary ? { secondary: true, onHub: (id: string): boolean => id !== client.hubId } : { onFatal: o.onFatal }),
     });
-  const client = clientFor(config.hubUrl, false);
+  const client: NodeClient = clientFor(config.hubUrl, false);
   // The hub's other replicas: a connection to each, so whichever leads finds this machine at once.
   const others = new HubLinks(config.hubUrl, (u) => clientFor(u, true));
   const origStart = client.start.bind(client);
@@ -128,7 +128,7 @@ export function createNodeDaemon(o: NodeDaemonOptions): NodeDaemon {
       } catch {
         /* read-only home: keep them in memory */
       }
-      others.set(setup.hubs);
+      others.set(otherHubs(setup.hubs, setup.hubIds, client.hubId));
     }
     if (setup.filesName) hubName = setup.filesName;
     if (setup.files && !filesOn && o.files !== false) {
