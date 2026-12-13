@@ -633,25 +633,39 @@ export class Projects {
   }
 
   /**
-   * A project of many repositories as its folder is now (a task starting): a new repository goes to the end of the
-   * order, a vanished one goes (tasks already running keep theirs). A single-repository project is never scanned; a
-   * computer that cannot be asked leaves the project as it was.
+   * The project as its folder is now (a task starting, a ship step, an agent reading it). Whether each repository has
+   * a remote is read again: an origin added or taken away after the project was made counts from now on. A project of
+   * many repositories: a new repository goes to the end of the order, a vanished one goes (tasks already running keep
+   * theirs). A single repository never becomes many here. A computer that cannot be asked leaves the project as it was.
    */
   async refreshRepos(p: Project): Promise<Project> {
-    if (!p.repos?.length) return p;
+    if (!p.repos?.length) {
+      const found = await this.there(p, () => repoDetect(p.path), "repo.detect", { path: p.path }, 30_000).catch(() => undefined);
+      if (!found || found.remote === p.remote) return p;
+      return this.saveRefreshed({ ...p, remote: found.remote, updatedAt: nowIso() });
+    }
     const now = await this.scan(p).catch(() => undefined);
     if (!now?.repos.length) return p;
     // A repository whose .git is there but did not read this time (a broken HEAD, a lock) stays: only a gone one goes.
+    const fresh = (r: ProjectRepo): ProjectRepo => {
+      const x = now.repos.find((x) => x.path === r.path);
+      return x && x.remote !== r.remote ? { ...r, remote: x.remote } : r;
+    };
     const kept = p.repos.filter((r) => now.repos.some((x) => x.path === r.path) || now.unreadable?.includes(r.path));
     const added = now.repos.filter((x) => !p.repos!.some((r) => r.path === x.path));
     const removed = p.repos.filter((r) => !kept.includes(r));
-    if (!added.length && !removed.length) return p;
-    const repos = [...kept, ...added];
+    const repos = [...kept.map(fresh), ...added];
+    const flipped = repos.some((r, i) => i < kept.length && r !== kept[i]);
+    if (!added.length && !removed.length && !flipped) return p;
     const none = t("projects.repos.none");
-    const note = t("projects.repos.changed", { added: added.map((r) => r.path).join(", ") || none, removed: removed.map((r) => r.path).join(", ") || none });
-    const next: Project = { ...p, repos, baseBranch: repos[0].baseBranch, remote: repos.some((r) => r.remote), meta: { ...p.meta, notes: { ...p.meta?.notes, repos: note } }, updatedAt: nowIso() };
+    const note = added.length || removed.length ? t("projects.repos.changed", { added: added.map((r) => r.path).join(", ") || none, removed: removed.map((r) => r.path).join(", ") || none }) : undefined;
+    const meta = note ? { ...p.meta, notes: { ...p.meta?.notes, repos: note } } : p.meta;
+    return this.saveRefreshed({ ...p, repos, baseBranch: repos[0].baseBranch, remote: repos.some((r) => r.remote), ...(meta ? { meta } : {}), updatedAt: nowIso() });
+  }
+
+  private saveRefreshed(next: Project): Project {
     this.store.put(next);
-    this.forges.forget(p.id);
+    this.forges.forget(next.id);
     return this.emit(next);
   }
 

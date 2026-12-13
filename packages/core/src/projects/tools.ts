@@ -558,8 +558,10 @@ export function registerProjectTools(hub: Hub): void {
       inputSchema: { type: "object", properties: { project: { type: "string", description: "The project's name or id" } }, required: ["project"] },
     },
     async (i, ctx) => {
-      const p = projectFor(ctx, i.project);
-      if (!p) return text(`No project “${i.project}”. See project_list.`, true);
+      const known = projectFor(ctx, i.project);
+      if (!known) return text(`No project “${i.project}”. See project_list.`, true);
+      // As its folder is now: a remote added or changed since the project was made shows here.
+      const p = await hub.projects.refreshRepos(known).catch(() => known);
       const detected = await hub.projects.detect(p).catch(() => undefined);
       const loose = p.repos?.length ? (await hub.projects.scan(p).catch(() => undefined))?.loose : undefined;
       const meta = { ...(detected ?? {}), ...(p.meta ?? {}) };
@@ -718,8 +720,10 @@ export function registerProjectTools(hub: Hub): void {
       },
     },
     async (i, ctx) => {
-      const p = projectFor(ctx, i.project);
-      if (!p) return text(`No project “${i.project}”. See project_list.`, true);
+      const known = projectFor(ctx, i.project);
+      if (!known) return text(`No project “${i.project}”. See project_list.`, true);
+      // Checked against the repository as it is now: a remote added since the project was made allows a PR.
+      const p = await hub.projects.refreshRepos(known).catch(() => known);
       const id = typeof i.id === "string" && i.id.trim() ? i.id.trim() : undefined;
       const save = () => {
         const now = hub.projects.saveWorkflow(p.id, i.workflow, id ? { id } : {});
