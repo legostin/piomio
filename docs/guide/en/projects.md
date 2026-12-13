@@ -104,7 +104,7 @@ In the chat: "archive the site project", "archive it and delete its branches", "
 
 ## GitLab and Bitbucket
 
-A workflow's ship step opens the pull request, waits for CI and merges on the service your repository's remote points at: GitHub, GitLab (gitlab.com or your own GitLab) or Bitbucket. Piomio tells them apart by the remote's address; to set it yourself, tell the project's agent ("the site project is on GitLab").
+A workflow's ship step opens the pull request, waits for CI and merges on the service your repository's remote points at: GitHub, GitLab (gitlab.com or your own GitLab) or Bitbucket. Piomio tells them apart by the remote's address; to set it yourself, tell the project's agent ("the site project is on GitLab"). A remote added or changed after the project was made counts right away: Piomio reads it again when a task starts, before its ship step and when a workflow is saved.
 
 - **GitHub**: the GitHub CLI on the project's computer, signed in there: `gh auth login`.
 - **GitLab**: the GitLab CLI on the project's computer, signed in there: `glab auth login` (for your own GitLab, `glab auth login --hostname gitlab.example.com`). Merge requests, pipelines and failing jobs' logs go through it.
