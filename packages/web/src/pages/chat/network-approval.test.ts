@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { MessagePart } from "@piomio/shared";
 import { NetworkApprovalCard } from "./NetworkApprovalCard";
+import { ReadWebLine } from "./ReadWebLine";
 
 const part: Extract<MessagePart, { type: "approval" }> = {
   type: "approval", approvalId: "a-test", status: "pending", summary: "Allow network",
@@ -45,5 +46,22 @@ describe("network permission card", () => {
     expect(html).toContain("connection closed"); expect(html).not.toMatch(/<button[^>]*>Allow once<\/button>/);
     expect(html).toContain("does not approve access");
     expect(render({ ...part, status: "expired", ask: { ...part.ask!, networkRetryRequestedAt: new Date().toISOString() } })).not.toContain("<button");
+  });
+});
+
+describe("reading any site in a task", () => {
+  it("a task's card offers it, alive or stopped by auto mode; a card outside a task does not", () => {
+    const html = render({ ...part, ask: { ...part.ask!, readWeb: true } });
+    expect(html).toContain("Read any site in this task");
+    expect(html.match(/<button/g)).toHaveLength(4);
+    const stopped = render({ ...part, status: "blocked", auto: { rule: "unrelated host", reason: "Not needed." }, ask: { ...part.ask!, readWeb: true } });
+    expect(stopped).toContain("Read any site in this task");
+    expect(render()).not.toContain("Read any site in this task");
+  });
+  it("the task's line says it reads any site and turns it off", () => {
+    const html = renderToStaticMarkup(createElement(ReadWebLine, { taskId: "t1", readWeb: true, status: "running" }));
+    expect(html).toContain("Reads any site"); expect(html).toContain("Turn off");
+    expect(renderToStaticMarkup(createElement(ReadWebLine, { taskId: "t1", readWeb: true, status: "done" }))).toBe("");
+    expect(renderToStaticMarkup(createElement(ReadWebLine, { taskId: "t1", status: "running" }))).toBe("");
   });
 });

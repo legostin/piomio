@@ -207,6 +207,7 @@ export default {
   // approvals & notifications
   "approval.notFound": "Подтверждение не найдено",
   "approval.readWebNoTask": "Читать любые сайты можно разрешить только задаче",
+  "approval.readWebNotApproved": "Сначала разрешите карточку, потом — чтение любых сайтов",
   "approval.alreadyResolved": "Подтверждение уже обработано ({status})",
   "approval.badSignature": "Неверная подпись кнопки",
   "approval.channelAsk": "🔐 {agent} просит подтвердить:\n{summary}",

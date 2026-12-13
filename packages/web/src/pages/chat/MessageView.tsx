@@ -2,6 +2,7 @@
 // (chat.toolResult); overrides run inside an error boundary that falls back to the core rendering.
 
 import { ApprovalActions } from "./ApprovalActions";
+import { ReadWebButton } from "./ReadWebButton";
 import { NetworkApprovalCard } from "./NetworkApprovalCard";
 import { memo, useState } from "react";
 import { Check, CircleAlert, Copy, CornerUpLeft, FilePen, FileText, Mic, Play, ShieldAlert, SquareTerminal, X } from "lucide-react";
@@ -100,7 +101,7 @@ function AskedLine({ part }: { part: Extract<MessagePart, { type: "approval" }> 
 }
 
 /** "Allow" on an action auto mode stopped: it goes through once, when the agent runs the same call again. */
-function AllowStopped({ approvalId }: { approvalId: string }) {
+function AllowStopped({ approvalId, readWeb = false }: { approvalId: string; readWeb?: boolean }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const allow = async () => {
@@ -118,6 +119,7 @@ function AllowStopped({ approvalId }: { approvalId: string }) {
       <Button variant="secondary" loading={busy} disabled={busy} onClick={() => void allow()}>
         {t("message.approval.approve")}
       </Button>
+      {readWeb && <ReadWebButton approvalId={approvalId} disabled={busy} />}
       {error && (
         <div className="text-xs break-words text-danger" role="alert">
           {error}
@@ -163,7 +165,7 @@ function ApprovalCard({ part }: { part: Extract<MessagePart, { type: "approval" 
           <span className={open ? "block" : "line-clamp-3"}>{detail}</span>
         </button>
       )}
-      {stopped ? <AllowStopped approvalId={part.approvalId} /> : pending && <ApprovalActions approvalId={part.approvalId} always={!part.once} />}
+      {stopped ? <AllowStopped approvalId={part.approvalId} readWeb={!!part.ask?.readWeb} /> : pending && <ApprovalActions approvalId={part.approvalId} always={!part.once} readWeb={!!part.ask?.readWeb} />}
     </div>
   );
 }

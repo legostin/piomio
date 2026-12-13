@@ -255,6 +255,16 @@ describe("quiet rows, Later and bursts (integration)", () => {
       await until(() => !hub.runner.isRunning(conv), "the agent's turn to end");
     });
 
+    it("a task's stopped link offers letting the task read any site", async () => {
+      const task = hub.store.createTask({ agentId: "desk", title: "Dossier", goal: "Dossier", createdBy: "user", background: true, parentConversationId: conv, status: "running" });
+      const a = hub.approvals.block({ sessionId: "s_test", conversationId: task.conversationId, taskId: task.id, agentId: "desk", tool: "WebFetch", input: { url: "https://archive.example/x" }, summary: "Open https://archive.example/x", ask: { kind: "tool", detail: "https://archive.example/x", readWeb: true }, effect: "external", tainted: true, auto: { rule: "unrelated host", reason: "Not needed" } });
+      const item = (await until(() => added.find((x) => x.item.id === `stop:${a.id}`), "the row")).item;
+      expect(item.stop).toMatchObject({ id: a.id, readWeb: true });
+      expect((await call("POST", `/api/approvals/${a.id}`, { decision: "approve", readWeb: true })).status).toBe(200);
+      expect(hub.store.getTask(task.id)?.readWeb).toBe(true);
+      hub.runner.cancelTask(task.id);
+    });
+
     it("is put away with Done, and leaves when the person writes in that chat", async () => {
       const a = stop("Send the letter");
       const id = `stop:${a.id}`;

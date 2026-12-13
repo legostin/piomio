@@ -208,6 +208,7 @@ export default {
   // approvals & notifications
   "approval.notFound": "Approval not found",
   "approval.readWebNoTask": "Only a task’s card can let it read any site",
+  "approval.readWebNotApproved": "Allow the card first, then let the task read any site",
   "approval.alreadyResolved": "This approval has already been handled ({status})",
   "approval.badSignature": "Invalid button signature",
   "approval.channelAsk": "🔐 {agent} asks you to confirm:\n{summary}",

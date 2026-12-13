@@ -3,10 +3,14 @@ import { api, errorText } from "../../lib/api";
 import { approvals } from "../../lib/approve";
 import { Button } from "../../components/ui";
 import { t } from "../../i18n";
+import { ReadWebButton } from "./ReadWebButton";
 
-/** The card's buttons, as in any agent: allow once, allow always (a rule from the card) unless there is none to make, or deny. */
-export function ApprovalActions({ approvalId, network = false, always = true }: { approvalId: string; network?: boolean; always?: boolean }) {
-  const [busy, setBusy] = useState<"approve" | "always" | "deny" | null>(null);
+/**
+ * The card's buttons, as in any agent: allow once, allow always (a rule from the card) unless there is none to make, or
+ * deny; on a task's network or link card also "read any site in this task" (`readWeb`).
+ */
+export function ApprovalActions({ approvalId, network = false, always = true, readWeb = false }: { approvalId: string; network?: boolean; always?: boolean; readWeb?: boolean }) {
+  const [busy, setBusy] = useState<"approve" | "always" | "deny" | "readWeb" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const answer = async (kind: "approve" | "always" | "deny") => {
     setBusy(kind);
@@ -40,6 +44,7 @@ export function ApprovalActions({ approvalId, network = false, always = true }: 
           {t("message.approval.always")}
         </button>
       )}
+      {readWeb && <ReadWebButton approvalId={approvalId} disabled={busy !== null && busy !== "readWeb"} onBusy={(b) => setBusy(b ? "readWeb" : null)} />}
       {error && (
         <div className="text-xs break-words text-danger" role="alert">
           {error}

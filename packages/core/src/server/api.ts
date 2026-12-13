@@ -270,6 +270,17 @@ export async function registerApi(api: FastifyInstance, hub: Hub, opts: ApiOptio
     return { id: a.id, status: a.status };
   });
 
+  // "Read any site in this task" after the iPhone app's own signed yes (Face ID), which carries only the decision.
+  api.post("/api/approvals/:id/read-web", async (req) => {
+    const a = hub.approvals.get((req.params as { id: string }).id);
+    if (!a) throw new HttpError(404, "approval.notFound");
+    if (!a.taskId || !a.ask?.readWeb) throw new HttpError(400, "approval.readWebNoTask");
+    if (a.status !== "approved" && a.status !== "executed") throw new HttpError(409, "approval.readWebNotApproved");
+    const task = setReadWeb({ store: hub.store, audit: hub.audit, bus: hub.bus }, a.taskId, true, opts.kind === "device" ? "device" : "web");
+    if (!task) throw new HttpError(404, "task.notFound");
+    return { id: task.id, readWeb: true };
+  });
+
   // A separate user action requests a fresh decision in the agent's current context; it grants no access itself.
   api.post("/api/approvals/:id/network-retry", async (req, reply) => {
     const id = (req.params as { id: string }).id;

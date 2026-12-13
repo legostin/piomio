@@ -1367,7 +1367,8 @@ export interface AttentionItem {
    */
   quiet?: true;
   /** A "stop": what auto mode stopped and why. "Allow" is POST /api/approvals/:id {decision: "approve"}: the agent may run that call once. */
-  stop?: { id: string; rule: string; reason: string };
+  /** `readWeb`: a task's link the person may answer with "read any site in this task" (core read-web.ts). */
+  stop?: { id: string; rule: string; reason: string; readWeb?: boolean };
 }
 
 export interface AttentionView {

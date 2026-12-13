@@ -198,7 +198,7 @@ export class Attention {
         body: truncate(a.auto.reason, BODY_MAX),
         createdAt: a.createdAt,
         path: this.path(c, task, a.agentId),
-        stop: { id: a.id, rule: a.auto.rule, reason: a.auto.reason },
+        stop: { id: a.id, rule: a.auto.rule, reason: a.auto.reason, ...(a.taskId && a.ask?.readWeb ? { readWeb: true } : {}) },
       });
     }
     return out;

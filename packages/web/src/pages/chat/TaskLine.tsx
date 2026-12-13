@@ -18,6 +18,7 @@ import { brainMachine, brains } from "../../state/brains";
 import { olderTasks, readOlderTask } from "../../state/older-tasks";
 import { lineTask } from "../../lib/task-line";
 import { stepText, useWork } from "./LiveStep";
+import { ReadWebLine } from "./ReadWebLine";
 import { AgentAvatar } from "../../components/AgentAvatar";
 import { Markdown } from "../../components/markdown";
 import { cx } from "../../components/ui";
@@ -90,6 +91,7 @@ export function TaskLine({ taskId, text, reply, from }: { taskId: string; text?:
         <Status label={now ?? st.label} tone={st.tone} working={working} />
       </Link>
       <Progress task={task} inset="px-3.5" />
+      <ReadWebLine taskId={task.id} readWeb={task.readWeb} status={task.status} />
     </div>
   );
 }
