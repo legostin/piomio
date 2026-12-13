@@ -435,6 +435,17 @@ describe("a task allowed to read any site", () => {
     approvals.resolve(own.id, "deny", { via: "web" }); await declined;
   });
 
+  it("never opens a host to a command run with vault secrets", async () => {
+    store.updateTask(taskId, { readWeb: true });
+    settings.update({ approvalMode: "ask" });
+    const task = store.getTask(taskId)!;
+    const execToken = proxy.issueToken("brain:exec:call_1", ["listed.example"], { sessionId, conversationId: task.conversationId, agentId: "developer", taskId });
+    const waiting = (proxy as unknown as { authorize: (t: string, h: string, p: number) => Promise<string[]> }).authorize(execToken, "any.example", 443); const closed = expect(waiting).rejects.toThrow("user declined");
+    const card = await pending();
+    expect(card.ask).toMatchObject({ host: "any.example" });
+    approvals.resolve(card.id, "deny", { via: "web" }); await closed;
+  });
+
   it("asks as before once the grant is turned off", async () => {
     store.updateTask(taskId, { readWeb: false });
     await ask();

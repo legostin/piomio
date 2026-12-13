@@ -341,7 +341,8 @@ export class EgressProxy {
       }
     };
     // A host inside the person's network is never opened this way: resolve() leaves it to its own card below.
-    const open = !!g.context && ((!verdict.ok && !g.once.has(address)) || look) && this.readWeb(g.context);
+    // Never for a command run with vault secrets (vault_exec's brain:exec: tokens): its card is the second gate.
+    const open = !!g.context && !g.owner.startsWith("brain:exec:") && ((!verdict.ok && !g.once.has(address)) || look) && this.readWeb(g.context);
     if ((verdict.ok && !look) || g.once.has(address) || open) {
       const addrs = await resolve();
       if (signal?.aborted || g.cancel.signal.aborted) throw new Error(`Host ${address} is not allowed: request cancelled`);
