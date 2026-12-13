@@ -145,7 +145,7 @@ function watch(page, label) {
 }
 
 // 1. The landing page: the live window comes up, the parts are there in order, every link within the page leads to one
-// of them, the flow explorer shows seven flows with the first one chosen, another is picked by a click and the next by
+// of them, the flow explorer shows eight flows with the first one chosen, another is picked by a click and the next by
 // the keyboard, "Watch it play" plays the flow's chapter in the first screen's window (full screen on a phone), the
 // mechanisms' switcher shows one block at a time and stays low, and nothing is wider than a phone's screen.
 const visiblePanels = (page, part, mark) =>

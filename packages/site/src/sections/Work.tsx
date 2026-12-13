@@ -203,7 +203,7 @@ export function Personal() {
   );
 }
 
-/** The app's own window: several conversations on screen, one search, answers where you are. */
+/** The app's own window: several conversations on screen, one search, answers where you are, pins and links. */
 export function Window() {
   const { t } = useI18n();
   return (
@@ -211,7 +211,7 @@ export function Window() {
       <Heading eyebrow={t("window.eyebrow")} title={t("window.title")} lead={t("window.lead")} />
       <div className="mt-10 grid items-start gap-8 lg:grid-cols-12 lg:gap-12">
         <ul className="flex flex-col gap-6 lg:col-span-5">
-          {(["p1", "p2", "p3"] as const).map((p) => (
+          {(["p1", "p2", "p3", "p4"] as const).map((p) => (
             <li key={p} className="reveal">
               <h3 className="text-[16.5px] leading-tight font-semibold tracking-[-0.015em]">{t(`window.${p}.title`)}</h3>
               <p className="mt-2 text-[15px] leading-relaxed text-fg-2 text-pretty">{t(`window.${p}.text`)}</p>
@@ -231,7 +231,10 @@ export function Window() {
   );
 }
 
-/** How a request reaches the person: answered where they are, put off, or kept quiet. */
+/**
+ * How a request reaches the person: answered where they are, put off, or kept quiet. The demo's "Waiting for you"
+ * chapter plays the first two: a card answered in the corner of another chat, and a question put off with "Later".
+ */
 export function Attention() {
   const { t } = useI18n();
   return (
@@ -242,8 +245,8 @@ export function Attention() {
           <div className="mx-auto w-full max-w-[680px] lg:ml-0">
             <AttentionDiagram />
           </div>
-          <div className="mt-4 flex">
-            <DocsLink slug="tasks" />
+          <div className="mt-4">
+            <SeeAlso demo={["waiting"]} docs="tasks" />
           </div>
         </div>
         <ul className="flex flex-col gap-6 lg:col-span-5">

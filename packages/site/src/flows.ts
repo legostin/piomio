@@ -1,4 +1,4 @@
-// The worked examples (/<lang>/flows/ and the explorer on the landing page): seven flows, each built from what the
+// The worked examples (/<lang>/flows/ and the explorer on the landing page): eight flows, each built from what the
 // product does and nothing else. The words are in the catalogs (`flows.*`); here is what does not translate: the
 // clock, who acts, the commands and names shown as chips, the numbers of the ledger and the docs sections that
 // describe each mechanism.
@@ -9,8 +9,8 @@
 
 import type { MessageKey } from "./i18n";
 
-export type FlowId = "repos" | "overnight" | "signal" | "review" | "machines" | "routine" | "phone";
-export const FLOW_IDS: readonly FlowId[] = ["repos", "overnight", "signal", "review", "machines", "routine", "phone"];
+export type FlowId = "repos" | "overnight" | "signal" | "review" | "machines" | "routine" | "phone" | "goal";
+export const FLOW_IDS: readonly FlowId[] = ["repos", "overnight", "signal", "review", "machines", "routine", "phone", "goal"];
 
 /** Who acts in a step: the person, the hub itself, or one of the demo's team. */
 export type FlowActor = "person" | "hub" | "pio" | "leo" | "bit";
@@ -73,6 +73,11 @@ export const DOCS = {
   phoneNotes: doc("phone", "flows.doc.phoneNotes", "notifications", "уведомления"),
   faceId: doc("phone", "flows.doc.faceId", "approvals-on-the-phone", "подтверждения-на-телефоне"),
   outside: doc("approvals", "flows.doc.outside", "after-outside-content", "после-внешнего-контента"),
+  phoneInbox: doc("phone", "flows.doc.phoneInbox", "waiting-for-you-on-the-phone", "ждут-вас-на-телефоне"),
+  goalGive: doc("goals", "flows.doc.goalGive", "give-a-goal-or-let-it-propose", "дать-цель-или-позволить-предложить"),
+  goalFreely: doc("goals", "flows.doc.goalFreely", "how-freely-it-works", "насколько-свободно-он-работает"),
+  goalBudget: doc("goals", "flows.doc.goalBudget", "the-daily-budget", "дневной-бюджет"),
+  goalNow: doc("goals", "flows.doc.goalNow", "the-now-pane", "панель-сейчас"),
 } as const satisfies Record<string, DocRef>;
 
 export type DocKey = keyof typeof DOCS;
@@ -210,10 +215,11 @@ export const FLOWS: readonly Flow[] = [
     docs: ["making", "stage", "fails", "proof", "review", "nodeSpend"],
   },
   {
-    // A stage on another computer and a hub that outlives the one that led it: workflows.md "Where a node runs",
-    // machines.md "The hub on several computers", tasks.md "Rules for where work goes".
+    // A stage on another computer and a task that outlives a restart of the computer that leads the hub: workflows.md
+    // "Where a node runs", machines.md "The hub on several computers" (a standby waits for the leader and takes the
+    // lead only after 30 minutes without it: cluster.ts TAKEOVER_AFTER_MS), tasks.md "Rules for where work goes".
     id: "machines",
-    marks: ["MacBook", "Linux", "8 s"],
+    marks: ["MacBook", "Linux", "e2e"],
     steps: [
       { time: "15:00", who: "person", text: "flows.machines.s1" },
       { time: "15:00", who: "hub", text: "flows.machines.s2", code: ["e2e → server"] },
@@ -226,7 +232,7 @@ export const FLOWS: readonly Flow[] = [
     ],
     ledger: [
       [{ min: 25 }, "flows.machines.l1"],
-      [{ sec: 8 }, "flows.machines.l2"],
+      [{ min: 30 }, "flows.machines.l2"],
       [{ min: 3 }, "flows.machines.l3"],
     ],
     stops: ["flows.machines.stop1", "flows.machines.stop2"],
@@ -267,9 +273,10 @@ export const FLOWS: readonly Flow[] = [
     docs: ["teach", "scripts", "noModel", "showMac"],
   },
   {
-    // What waits for the person reaches the phone: tasks.md "Waiting for you", phone.md "Notifications" and "Approvals
-    // on the phone" (one tap by default; Face ID is a switch in the app, off by default), workflows.md "Ahead of your
-    // decision".
+    // What waits for the person reaches the phone: tasks.md "Waiting for you", phone.md "Notifications" (an approval's
+    // notification has Allow and Deny), "Waiting for you on the phone" (the Inbox tab: Done, Later, Earlier) and
+    // "Approvals on the phone" (one tap by default; Face ID is a switch in the app, off by default), workflows.md "Ahead
+    // of your decision".
     id: "phone",
     marks: ["iPhone", "13:21 → 13:29"],
     steps: [
@@ -281,6 +288,7 @@ export const FLOWS: readonly Flow[] = [
       { time: "13:27", who: "hub", text: "flows.phone.s6" },
       { time: "13:28", who: "person", text: "flows.phone.s7", presses: ["diagram.waiting.allow"] },
       { time: "13:29", who: "hub", text: "flows.phone.s8", code: ["PR #57"] },
+      { time: "13:30", who: "person", text: "flows.phone.s9" },
     ],
     ledger: [
       [{ min: 2 }, "flows.phone.l1"],
@@ -294,6 +302,40 @@ export const FLOWS: readonly Flow[] = [
       ["flows.phone.r2", "flows.phone.r2.hand", "flows.phone.r2.hub"],
       ["flows.phone.r3", "flows.phone.r3.hand", "flows.phone.r3.hub"],
     ],
-    docs: ["waiting", "phoneNotes", "faceId", "ahead", "decisions"],
+    docs: ["waiting", "phoneNotes", "phoneInbox", "faceId", "ahead", "decisions"],
+  },
+  {
+    // A goal an agent works towards by itself: goals.md "Give a goal or let it propose" (a goal asked for in the
+    // person's own words starts at once), "How freely it works" (more room waits for a tap on a card; a research
+    // goal's sessions only read; in Goals mode a goal that changes things waits for Start), "The daily budget" (the
+    // extra for today is half the day's budget, rounded: goals/engine.ts), "The Now pane", "Where the work runs". The
+    // demo has no chapter for it: the flow is only read.
+    id: "goal",
+    marks: ["$5", "package-lock.json"],
+    steps: [
+      { day: "flows.day.mon", time: "09:10", who: "person", text: "flows.goal.s1" },
+      { day: "flows.day.mon", time: "09:10", who: "leo", text: "flows.goal.s2" },
+      { day: "flows.day.mon", time: "09:11", who: "person", text: "flows.goal.s3", presses: ["diagram.waiting.allow"] },
+      { day: "flows.day.mon", time: "09:12", who: "hub", text: "flows.goal.s4" },
+      { day: "flows.day.mon", time: "09:40", who: "leo", text: "flows.goal.s5", code: ["package-lock.json"] },
+      { day: "flows.day.tue", time: "09:40", who: "hub", text: "flows.goal.s6" },
+      { day: "flows.day.thu", time: "11:05", who: "hub", text: "flows.goal.s7", code: ["$5.04 / $5.00"] },
+      { day: "flows.day.fri", time: "00:05", who: "leo", text: "flows.goal.s8" },
+      { day: "flows.day.fri", time: "09:15", who: "person", text: "flows.goal.s9", presses: ["flows.goal.notNow", "flows.goal.start"] },
+      { day: "flows.day.fri", time: "09:16", who: "hub", text: "flows.goal.s10" },
+    ],
+    ledger: [
+      [{ n: 4 }, "flows.goal.l1"],
+      [{ n: 2 }, "flows.goal.l2"],
+      [{ n: 2 }, "flows.goal.l3"],
+    ],
+    stops: ["flows.goal.stop1", "flows.goal.stop2", "flows.goal.stop3", "flows.goal.stop4"],
+    gets: ["flows.goal.get1", "flows.goal.get2", "flows.goal.get3"],
+    rows: [
+      ["flows.goal.r1", "flows.goal.r1.hand", "flows.goal.r1.hub"],
+      ["flows.goal.r2", "flows.goal.r2.hand", "flows.goal.r2.hub"],
+      ["flows.goal.r3", "flows.goal.r3.hand", "flows.goal.r3.hub"],
+    ],
+    docs: ["goalGive", "goalFreely", "goalBudget", "goalNow", "waiting"],
   },
 ];

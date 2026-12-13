@@ -1,6 +1,8 @@
 // Waiting for you: while the person talks to Leo, Pio (in its own dialog) needs a yes to pay for the train ticket. The
 // card comes up in the corner of Leo's chat and is answered there. Then Ada holds her turn on a question with quick
-// replies: it is answered from the Inbox, under "Waiting for you". The person never leaves the chat they are in.
+// replies. In the Inbox, under "Waiting for you", the person first puts it off with "Later" (it leaves the list and the
+// count; the demo has no clock, so "Bring back" on the "Put off" line returns it), then answers it there. The person
+// never leaves the chat they are in.
 
 import { t as ui } from "../../i18n";
 import type { Chapter } from "./types";
@@ -50,9 +52,17 @@ export const waiting: Chapter = {
     q.done();
     h.hub.holdQuestion(q.id);
     await d.wait(2400);
-    // Answered from the Inbox: the count in the top bar opens it, and the question stands under "Waiting for you".
+    // The count in the top bar opens the Inbox, and the question stands under "Waiting for you".
     await d.press(() => document.querySelector(`button[title="${ui("status.waiting.title")}"]`), "the count of what waits");
     await d.wait(1800);
+    // Not now: "Later", then "In an hour". The question leaves the list and the count, and one line says it was put off.
+    await d.pressText(ui("attention.later"));
+    await d.wait(700);
+    await d.pressText(ui("attention.later.hour"));
+    await d.wait(2200);
+    // "Bring back" returns it, and it is answered right there.
+    await d.pressText(ui("inbox.later.back"));
+    await d.wait(1400);
     await d.choose(t.choices[0]);
     await d.wait(900);
     await d.pressIfThere(() => document.querySelector(`button[aria-label="${ui("layout.closePanel")}"]`), "the Inbox's close button");
