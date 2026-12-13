@@ -251,6 +251,52 @@ describe("a project task through its workflow (integration)", () => {
     await hub.runner.flows.act(t.id, "finish");
   }, 60_000);
 
+  it("parallel reviews that each ask for changes: the coder hears all of them, and each re-review checks its own notes", async () => {
+    project = hub.projects.saveWorkflow(project.id, {
+      name: "Three looks",
+      maxRounds: 3,
+      stages: [
+        { id: "code", nodes: [{ id: "code", kind: "code" }] },
+        {
+          id: "looks",
+          nodes: [
+            { id: "facts", kind: "review", prompt: "VERDICTS changes,pass NOTE alpha" },
+            { id: "clarity", kind: "review", prompt: "VERDICTS changes,pass NOTE beta" },
+            { id: "style", kind: "review", prompt: "VERDICTS pass NOTE gamma" },
+          ],
+        },
+      ],
+    });
+    const main = hub.store.agentConversation("assistant");
+    await hub.runner.userMessage(main.id, 'CALL project_task_create {"project":"Site","title":"Three looks","workflow":"Three looks","goal":"Write the intro."}');
+    const t = await until(() => hub.store.projectTasks(project.id).find((x) => x.title === "Three looks" && x.kind !== "stage"), "the project task");
+    const done = await endOf(hub, t.id);
+    expect(done.status, JSON.stringify(done.flow, null, 1)).toBe("done");
+    // One round back for both reviews' changes, not one per review.
+    expect(done.flow!.round).toBe(1);
+
+    // The coder heard both reviews' notes in one turn; the person saw one note naming both.
+    const msgs = hub.store.listMessages(done.conversationId, { limit: 200 });
+    const turn = msgs.map(textOf).find((x) => x.includes("Fix alpha"));
+    expect(turn).toContain("Fix beta");
+    expect(turn).toContain("Fix all 2 of these");
+    const notes = msgs.flatMap((m) => m.parts.flatMap((p) => (p.type === "note" ? [p.text] : [])));
+    expect(notes).toHaveLength(1);
+    expect(notes[0]).toMatch(/round 1 of 3.*Fix alpha.*Fix beta/);
+
+    // The second pass: each reviewer hears its own verdict and why the work went back (all of it).
+    const children = hub.store.projectTasks(project.id).filter((x) => x.kind === "stage" && x.parentTaskId === t.id);
+    const of = (note: string) => children.filter((c) => c.goal.includes(`What to look at: VERDICTS`) && c.goal.includes(`NOTE ${note}`)).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    for (const note of ["alpha", "beta", "gamma"]) expect(of(note)).toHaveLength(2);
+    const [first, second] = of("alpha");
+    expect(first.goal).not.toContain("previous pass");
+    expect(second.goal).toContain("Your own verdict on the previous pass (round 0): changes");
+    expect(second.goal).toContain("re-review");
+    expect(second.goal).toMatch(/Why the work went back[\s\S]*Fix alpha[\s\S]*Fix beta/);
+    expect(of("gamma")[1].goal).toContain("You passed it then");
+    expect(done.flow!.lastRework?.round).toBe(1);
+  });
+
   it("a workflow that only reads: no branch, no worktree; its node reads the project folder, read-only", async () => {
     project = hub.projects.saveWorkflow(project.id, { name: "Look", maxRounds: 3, stages: [{ id: "look", nodes: [{ id: "look", kind: "agent", workspace: "read", prompt: "READS?" }] }] });
     const before = git(site.dir, "worktree", "list").split("\n").length;

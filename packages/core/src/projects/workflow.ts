@@ -42,6 +42,8 @@ export const NO_CHECKS_MS = 3 * 60_000;
 const FAILURE_LOG = 4000;
 /** The "So far" block an agent node reads: every earlier node's summary and result. */
 const SO_FAR = 6000;
+/** How much of why the work went back the review and agent nodes of the next pass hear. */
+const REWORK_TEXT = 8000;
 /** How often a node waiting for its computer looks whether it came online, and how long it waits. */
 export const MACHINE_POLL_MS = 15_000;
 export const MACHINE_WAIT_MS = 24 * 60 * 60_000;
@@ -498,7 +500,7 @@ export class WorkflowEngine {
         if (was.status !== "pending") continue;
       }
       if (was.status === "passed" || was.status === "skipped") continue;
-      f.jobs[n.id] = { status: n.kind === "gate" ? "waiting" : "running", attempts: was.attempts + 1, startedAt: nowIso(), ...(was.cost ? { cost: was.cost } : {}), ...(was.staleTurns ? { staleTurns: was.staleTurns } : {}) };
+      f.jobs[n.id] = { status: n.kind === "gate" ? "waiting" : "running", attempts: was.attempts + 1, startedAt: nowIso(), ...(was.cost ? { cost: was.cost } : {}), ...(was.staleTurns ? { staleTurns: was.staleTurns } : {}), ...(was.prev ? { prev: was.prev } : {}) };
       start.push(n);
     }
     // Everything here ran ahead already: the stage is through (or red, or still at work) without starting anything.
@@ -922,6 +924,23 @@ export class WorkflowEngine {
     return done.length ? ["So far (latest first):", ...done] : [];
   }
 
+  /**
+   * What a review or agent node said on an earlier pass, for its next child. A re-review checks its own notes first and
+   * asks for more only for real problems: a fresh reviewer each round would find new taste to grade and never pass.
+   */
+  private againLines(n: WorkflowNode, prev: JobRun["prev"]): string[] {
+    if (!prev) return [];
+    const said = [prev.summary, prev.log && prev.log.trim() !== prev.summary ? prev.log.trim() : undefined].filter(Boolean).join("\n");
+    if (n.kind === "agent") return [`Your result on the previous pass (round ${prev.round}):\n${said || "—"}`, "Build on it: keep what still holds and change what this rework needs, rather than starting over."];
+    if (n.kind !== "review") return [];
+    return [
+      `Your own verdict on the previous pass (round ${prev.round}): ${prev.verdict ?? "none"}${said ? `\n${said}` : ""}`,
+      prev.verdict === "pass"
+        ? "You passed it then and it changed since: look at what changed. Ask for changes only for a real problem the rework brought, not for taste you did not raise before."
+        : "This is a re-review, not a fresh one. First check each of your earlier notes against the change as it is now and say which are fixed and which are not. Ask for more only for real problems: what the rework broke or brought, or what still keeps the change from its goal. Do not grade it again from scratch or add polish you did not ask for before. Pass when your earlier notes are fixed and nothing blocking is left.",
+    ];
+  }
+
   private startChild(task: Task, n: WorkflowNode): Task {
     const f = task.flow!;
     const p = this.project(task);
@@ -935,6 +954,10 @@ export class WorkflowEngine {
     const worktree = away?.worktree ?? task.worktree;
     const where = worktree ? `the task's git worktree ${worktree}${away ? ` on ${this.h.computerName(m!)}` : ""} (branch ${task.branch}, from ${p?.baseBranch ?? "the base"})` : p ? `the project's folder ${p.path} (read only: this stage has no worktree)` : "the task's worktree";
     const head = `This is one node of the workflow “${f.name}” of the project task “${task.title}”${p ? ` (project ${p.name})` : ""}: stage ${at + 1} of ${f.stages.length}, “${stageLabel(f.stages[at])}”${f.round ? `, rework round ${f.round}` : ""}.`;
+    // Sent back by the person to this stage: the child hears their words, with what this stage answered the last time.
+    const back = f.sentBack?.stage === f.stages[f.at].id ? f.sentBack : undefined;
+    // A later pass: why the work went back, and what this node itself said the last time.
+    const again = [...(f.lastRework && !back ? [`Why the work went back (rework round ${f.lastRework.round}):\n${f.lastRework.text}`] : []), ...this.againLines(n, back ? undefined : f.jobs[n.id]?.prev)];
     const goal =
       n.kind === "review"
         ? [
@@ -943,6 +966,7 @@ export class WorkflowEngine {
             ...(job ? [`What to look at: ${job}`] : []),
             `The task's goal, for context:\n${task.goal}`,
             ...this.soFarLines(f),
+            ...again,
             'End with workflow_verdict: verdict "pass" when it is good to go, "changes" with notes (what to fix and where) when it needs work, "fail" when it cannot pass at all. Then end your turn with a short summary.',
           ]
         : [
@@ -951,10 +975,9 @@ export class WorkflowEngine {
             `You may use any of your tools for it; files of the project are in ${where}.`,
             `The task's goal, for context:\n${task.goal}`,
             ...this.soFarLines(f),
+            ...again,
             'When you are done, say what you did in a few lines. If the work must go back to the coder, call workflow_verdict with "changes" and notes; if this stage cannot pass, "fail" with why.',
           ];
-    // Sent back by the person to this stage: the child hears their words, with what this stage answered the last time.
-    const back = f.sentBack?.stage === f.stages[f.at].id ? f.sentBack : undefined;
     if (back) {
       goal.splice(1, 0, `Sent back by the person:\n${back.text}`, ...(back.prevResult ? [`Your previous result:\n${back.prevResult}`] : []));
       delete f.sentBack;
@@ -1009,8 +1032,9 @@ export class WorkflowEngine {
       if (jobs.every(([n, j]) => (j?.status !== "running" && j?.status !== "waiting") || (n.kind === "gate" && j?.status === "waiting"))) this.runAhead(task);
       return;
     }
-    const failed = jobs.find(([n, j]) => j?.status === "failed" && !n.allowFailure);
-    if (failed) return this.failed(task, failed[0], failed[1]);
+    // Every red node of the stage at once: parallel checks each said something, the coder hears all of it.
+    const failed = jobs.filter((x): x is readonly [WorkflowNode, JobRun] => x[1]?.status === "failed" && !x[0].allowFailure);
+    if (failed.length) return this.failed(task, failed);
     // The boundary: nothing is delivered, and the task does not end, on a choice the person has not had a word on.
     const next = f.stages[f.at + 1];
     if (!next || next.nodes.some((n) => n.kind === "ship")) {
@@ -1057,30 +1081,38 @@ export class WorkflowEngine {
     this.startStage(this.save(task, f));
   }
 
-  private failed(task: Task, node: WorkflowNode, job: JobRun): void {
+  /** The stage's red nodes (one or more, in the stage's order): back to the earliest stage any of them goes back to, or stop. */
+  private failed(task: Task, red: ReadonlyArray<readonly [WorkflowNode, JobRun]>): void {
     const f = task.flow!;
     const stage = f.stages[f.at];
     // "changes": back to the coder whatever onFail says about red; "fail" and the rest go by onFail.
-    const target = job.verdict === "changes" ? reworkStage(f.stages, f.at, { ...node, onFail: node.onFail === "stop" ? undefined : node.onFail }) : reworkStage(f.stages, f.at, node);
-    const what = `${stageLabel(stage)}${stage.nodes.length > 1 ? ` / ${nodeLabel(node)}` : ""}`;
+    const targets = red.map(([node, job]) => (job.verdict === "changes" ? reworkStage(f.stages, f.at, { ...node, onFail: node.onFail === "stop" ? undefined : node.onFail }) : reworkStage(f.stages, f.at, node)));
+    const label = (node: WorkflowNode) => `${stageLabel(stage)}${stage.nodes.length > 1 ? ` / ${nodeLabel(node)}` : ""}`;
+    const what = stage.nodes.length > 1 ? `${stageLabel(stage)} / ${red.map(([n]) => nodeLabel(n)).join(", ")}` : stageLabel(stage);
+    const summary = red.map(([, j]) => j.summary ?? "").filter(Boolean).join("; ");
     // Some of a project's repositories are merged already: no way back to the coder, the person says what next.
-    const partly = node.kind === "ship" && !!f.merged?.length;
-    if (target === undefined || f.round >= f.maxRounds || partly) {
-      const question = f.round >= f.maxRounds && target !== undefined && !partly ? t("workflow.roundsUsed", { stage: what, summary: job.summary ?? "", n: f.maxRounds }) : t("workflow.stopped", { stage: what, summary: job.summary ?? "" });
+    const partly = red.some(([n]) => n.kind === "ship") && !!f.merged?.length;
+    const nowhere = targets.some((x) => x === undefined);
+    if (nowhere || f.round >= f.maxRounds || partly) {
+      const question = f.round >= f.maxRounds && !nowhere && !partly ? t("workflow.roundsUsed", { stage: what, summary, n: f.maxRounds }) : t("workflow.stopped", { stage: what, summary });
       f.stopped = question;
       const now = this.save(task, f, { status: "waiting_input", question });
-      this.h.audit.append("core", "workflow.stop", task.id, { stage: stage.id, node: node.id });
+      this.h.audit.append("core", "workflow.stop", task.id, { stage: stage.id, node: red[0][0].id, nodes: red.map(([n]) => n.id) });
       void this.h.notifyStopped(now, question);
       return;
     }
-    const log = job.log?.trim() ?? "";
     const text = [
-      `${what} failed: ${job.summary ?? "no reason given"}`,
-      // A review's notes are its summary already: the log only when it says more.
-      ...(log && !(job.summary ?? "").includes(log) ? [tailOf(log, FAILURE_LOG)] : []),
-      "Fix it, commit with project_commit, and end your turn.",
+      ...red.flatMap(([node, job]) => {
+        const log = job.log?.trim() ?? "";
+        return [
+          `${label(node)} failed: ${job.summary ?? "no reason given"}`,
+          // A review's notes are its summary already: the log only when it says more.
+          ...(log && !(job.summary ?? "").includes(log) ? [tailOf(log, FAILURE_LOG)] : []),
+        ];
+      }),
+      red.length > 1 ? `Fix all ${red.length} of these, commit with project_commit, and end your turn.` : "Fix it, commit with project_commit, and end your turn.",
     ].join("\n");
-    this.rework(task, target, text, t("workflow.reworkNote", { stage: what, round: f.round + 1, max: f.maxRounds, summary: job.summary ?? "" }));
+    this.rework(task, Math.min(...(targets as number[])), text, t("workflow.reworkNote", { stage: what, round: f.round + 1, max: f.maxRounds, summary }));
   }
 
   /** Back to `target`: a round more, that stage and those after it from scratch, the coder told why. */
@@ -1095,12 +1127,17 @@ export class WorkflowEngine {
         if (j?.taskId && j.status === "running") this.cancelChild(j.taskId);
         // A coder's turn still running ends after this: its end is not the new attempt's.
         const stale = (j?.staleTurns ?? 0) + (n.kind === "code" && j?.status === "running" && i === f.at && !f.moving ? 1 : 0);
+        // What a review or agent node said this pass stays with it: its next child checks against it (a node that did
+        // not get to run keeps what it said before).
+        const said = (n.kind === "review" || n.kind === "agent") && (j?.status === "passed" || j?.status === "failed") && (j.summary || j.log);
+        const prev = said ? { round: f.round, ...(j!.verdict ? { verdict: j!.verdict } : {}), ...(j!.summary ? { summary: j!.summary } : {}), ...(j!.log ? { log: j!.log } : {}) } : j?.prev;
         // What the node spent stays with it across rounds.
-        f.jobs[n.id] = { status: "pending", attempts: j?.attempts ?? 0, ...(j?.cost ? { cost: j.cost } : {}), ...(stale ? { staleTurns: stale } : {}) };
+        f.jobs[n.id] = { status: "pending", attempts: j?.attempts ?? 0, ...(j?.cost ? { cost: j.cost } : {}), ...(stale ? { staleTurns: stale } : {}), ...(prev ? { prev } : {}) };
       }
     }
     // The person's other answer to a decision is no failure: it takes no round.
     if (!o.free) f.round++;
+    f.lastRework = { round: f.round, text: head(text, REWORK_TEXT) };
     f.at = target;
     delete f.stopped;
     delete f.held;
@@ -1526,7 +1563,7 @@ export class WorkflowEngine {
       if (jobs.some((j) => j?.ahead)) return;
       for (const n of stage.nodes) {
         const was = f.jobs[n.id] ?? { status: "pending", attempts: 0 };
-        f.jobs[n.id] = { status: "running", attempts: was.attempts + 1, startedAt: nowIso(), ahead: true, ...(was.cost ? { cost: was.cost } : {}) };
+        f.jobs[n.id] = { status: "running", attempts: was.attempts + 1, startedAt: nowIso(), ahead: true, ...(was.cost ? { cost: was.cost } : {}), ...(was.prev ? { prev: was.prev } : {}) };
       }
       let now = this.save(task, f);
       this.h.audit.append("core", "workflow.ahead", task.id, { stage: stage.id });
