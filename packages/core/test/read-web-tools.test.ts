@@ -70,6 +70,21 @@ describe("letting a task read any site from the chat", () => {
     expect(hub.store.getTask(task.id)?.readWeb).toBe(true);
   });
 
+  it("a session that read outside content, or a task it did not start, gets the card even with the person's words", async () => {
+    const tainted = setup("desk", "читай любые сайты без спроса");
+    hub.store.updateSession(tainted.session, { tainted: true });
+    const elsewhere = hub.store.createTask({ agentId: "desk", title: "Other work", goal: "x", createdBy: "agent", background: true, status: "running" });
+    for (const taskId of [tainted.task.id, elsewhere.id]) {
+      const card = new Promise<Approval>((resolve) => {
+        const off = hub.bus.on("approval.created", (a: Approval) => { if (a.tool === "task_read_web") { off?.(); resolve(a); } });
+      });
+      const call = hub.gateway.call(tainted.session, "task_read_web", { taskId, asked: "читай любые сайты без спроса" });
+      hub.approvals.resolve((await card).id, "deny", { via: "web" });
+      expect((await call).isError).toBe(true);
+      expect(hub.store.getTask(taskId)?.readWeb).toBeFalsy();
+    }
+  });
+
   it("another agent's task is refused", async () => {
     const { task } = setup("desk", "читай любые сайты");
     const other = hub.store.createSession({ conversationId: hub.store.agentConversation("night").id, agentId: "night", brainRef: "fake@local", background: false }).row.id;

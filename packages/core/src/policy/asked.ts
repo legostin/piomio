@@ -11,6 +11,11 @@ import { hostOf } from "@piomio/shared";
 const LETTER = "a-z0-9\\u0430-\\u044f\\u0451";
 const word = (alternatives: string) => new RegExp(`(?<![${LETTER}])(?:${alternatives})(?![${LETTER}])`, "u");
 
+/** For "read_web": a quantifier, a web noun, and not asking. */
+const READ_ANY = "(?:any|all|every|whatever|whichever|люб\\p{L}*|все|всё|всех|какие угодно|какие нужно|что угодно|что нужно)";
+const READ_WEB = "(?:(?:web)?sites?|web ?pages?|pages|links?|urls?|domains?|internet|сайт\\p{L}*|ссылк\\p{L}*|ссылок|страниц\\p{L}*|интернет\\p{L}*)";
+const READ_FREE = "(?:without asking|no need to ask|don t ask|dont ask|freely|без спроса|не спрашивая|не спрашивай|без вопросов|свободно)";
+
 /** Verbs of each kind in English (with -s, -d, -ed) and Russian (imperative and infinitive: the person's words and a Russian site's buttons). */
 const KINDS: Record<AskedKind, RegExp> = {
   delete: word(
@@ -25,12 +30,15 @@ const KINDS: Record<AskedKind, RegExp> = {
   upload: word("(?:upload|attach)(?:s|ed)?|загрузи|загрузите|загрузить|прикрепи|прикрепите|прикрепить|залей|залейте|залить|выложи|выложите|выложить"),
   confirm: word("(?:confirm|submit|approve|verify|accept)(?:s|d|ed)?|подтверди|подтвердите|подтвердить|одобри|одобрите|одобрить|прими|примите|принять"),
   unsubscribe: word("unsubscribe[sd]?|отпишись|отпишитесь|отписаться|отпиши|отпишите"),
-  // Letting a task read the web: words of sites, the internet, links and not asking.
+  // Letting a task read the web: a grant, not a topic. «any site», «любые сайты», or sites with «without asking»
+  // (a word or a few apart); a site or a link mentioned in passing is not one.
   read_web: word(
-    "(?:web)?sites?|web|internet|links?|brows(?:e|ing)|without asking|" +
-      "сайт\\p{L}*|интернет\\p{L}*|ссылк\\p{L}*|ссылок|веб|без спроса|не спрашивая",
+    `${READ_ANY}(?: \\S+){0,2} ${READ_WEB}|${READ_WEB}(?: \\S+){0,4} ${READ_FREE}|${READ_FREE}(?: \\S+){0,4} ${READ_WEB}`,
   ),
 };
+
+/** «Don't open links», «не открывай сайты»: a no, whatever else is in it. «Don't ask» is the yes. */
+const READ_NO = word("(?:don t|do not|dont)(?! ask)|never|нельзя|не надо|не нужно|запрещ\\p{L}*|не (?:открывай|читай|ходи|заходи|смотри|трогай|бери|лезь)");
 
 /** Words of paying, ordering, booking and signing up for something: a control with one always asks. */
 const MONEY = word(
@@ -128,8 +136,8 @@ export function checkAsked(spec: AskedSpec, input: unknown, person: PersonWords)
     if (!quote.some((q) => q.startsWith(stem))) return no(`«${w}» on the control is not in the words`);
   }
 
-  // A grant to read any site names no site of its own.
-  if (kind === "read_web") return { ok: true, reason: "the person let the task read any site" };
+  // A grant to read any site names no site of its own; a no in the same words is not one.
+  if (kind === "read_web") return READ_NO.test(said) ? no("the words say not to") : { ok: true, reason: "the person let the task read any site" };
   const site = siteOf(String(field(spec.site) ?? ""));
   if (!site) return no("the action has no site");
   const all = ` ${texts.map((t) => t.join(" ")).join(" ")} `;

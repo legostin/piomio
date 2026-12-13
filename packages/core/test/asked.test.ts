@@ -27,12 +27,21 @@ describe("asked: letting a task read any site", () => {
   it("their words about reading sites, no site to name", () => {
     expect(ok(READ, { asked: "любые сайты без спроса" }, ["Ок, досье, читай любые сайты без спроса"])).toBe(true);
     expect(ok(READ, { asked: "let it browse any site" }, ["just let it browse any site it needs"])).toBe(true);
-    expect(ok(READ, { asked: "ходи по ссылкам сам" }, ["ходи по ссылкам сам, не дёргай меня"])).toBe(true);
+    expect(ok(READ, { asked: "ходи по любым ссылкам сам" }, ["ходи по любым ссылкам сам, не дёргай меня"])).toBe(true);
   });
   it("other words or words the person did not write still ask", () => {
     expect(ok(READ, { asked: "удали файл" }, ["удали файл"])).toBe(false);
     expect(ok(READ, { asked: "читай любые сайты" }, ["подготовь досье"])).toBe(false);
     expect(ok(READ, {}, ["читай любые сайты"])).toBe(false);
+  });
+  it("a site or a link mentioned in passing, or a no, is not a yes", () => {
+    expect(ok(READ, { asked: "site" }, ["Make a dossier, start from their site example.com"])).toBe(false);
+    expect(ok(READ, { asked: "ссылке" }, ["Посмотри что по ссылке"])).toBe(false);
+    expect(ok(READ, { asked: "web" }, ["fix the web UI bug"])).toBe(false);
+    expect(ok(READ, { asked: "don't open any links" }, ["please don't open any links"])).toBe(false);
+    expect(ok(READ, { asked: "не открывай любые сайты" }, ["не открывай любые сайты"])).toBe(false);
+    expect(ok(READ, { asked: "open any site you need, don't ask" }, ["open any site you need, don't ask"])).toBe(true);
+    expect(ok(READ, { asked: "по ссылкам ходи без спроса" }, ["по ссылкам ходи без спроса"])).toBe(true);
   });
 });
 

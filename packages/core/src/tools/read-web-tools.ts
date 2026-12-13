@@ -67,7 +67,10 @@ export function registerReadWebTools(d: ReadWebToolDeps): void {
       if (task.readWeb) return text(`Task ${task.id} “${task.title}” already reads any site.`);
       const summary = t("task.readWebCard", { title: task.title });
       const base = { sessionId: ctx.sessionId, conversationId: ctx.conversationId, taskId: ctx.taskId, agentId: ctx.agentId, tool: "task_read_web", input: { taskId: task.id }, summary, effect: "external" as const, tainted: !!ctx.tainted };
-      const words = typeof i.asked === "string" ? checkAsked({ kind: "read_web" }, i, d.personWords({ conversationId: ctx.conversationId, taskId: ctx.taskId })) : undefined;
+      // The person's words count only in a session no outside content reached (a page could tell the agent what to
+      // quote), and only for this session's own task or one it started: the words were about that work.
+      const near = task.id === ctx.taskId || task.parentConversationId === ctx.conversationId || (!!ctx.taskId && task.parentTaskId === ctx.taskId);
+      const words = typeof i.asked === "string" && near && !ctx.tainted ? checkAsked({ kind: "read_web" }, i, d.personWords({ conversationId: ctx.conversationId, taskId: ctx.taskId })) : undefined;
       if (words?.ok) {
         d.approvals.record({ ...base, reason: words.reason });
         setReadWeb(d, task.id, true, "request");
