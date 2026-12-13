@@ -328,14 +328,15 @@ describe("CodexStreamParser", () => {
       ...p.push({ type: "item.started", item: { id: "i1", type: "mcp_tool_call", server: "piomio", tool: "notify", arguments: { title: "x" } } }),
       ...p.push({ type: "item.completed", item: { id: "i1", type: "mcp_tool_call", status: "completed", result: { content: [{ type: "text", text: "ok" }] } } }),
       ...p.push({ type: "item.completed", item: { id: "i2", type: "agent_message", text: "Готово" } }),
-      ...p.push({ type: "turn.completed", usage: { input_tokens: 5, cached_input_tokens: 1, output_tokens: 2 } }),
+      ...p.push({ type: "turn.completed", usage: { input_tokens: 5, cached_input_tokens: 1, cache_write_input_tokens: 0, output_tokens: 2 } }),
     ];
     expect(p.threadId).toBe("th1");
     expect(ev).toEqual([
       { type: "tool_call", id: "i1", name: "notify", input: { title: "x" } },
       { type: "tool_result", id: "i1", output: "ok", isError: false },
       { type: "text", delta: "Готово\n" },
-      { type: "usage", inputTokens: 6, outputTokens: 2 },
+      // Codex's input_tokens already holds the cached part (cached_input_tokens <= input_tokens).
+      { type: "usage", inputTokens: 5, outputTokens: 2, cacheReadTokens: 1, cacheWriteTokens: 0 },
     ]);
   });
 
@@ -366,7 +367,7 @@ describe("Codex provider (fake CLI)", () => {
     expect(text(first)).toMatch(/^echo:ping\nthread=th-\d+ model=gpt-x\n$/);
     expect(first).toContainEqual({ type: "tool_call", id: "m1", name: "notify", input: { title: "x" } });
     expect(first).toContainEqual({ type: "tool_result", id: "m1", output: "ok", isError: false });
-    expect(first).toContainEqual({ type: "usage", inputTokens: 7, outputTokens: 2 });
+    expect(first).toContainEqual({ type: "usage", inputTokens: 7, outputTokens: 2, cacheReadTokens: 0, cacheWriteTokens: 0 });
     const thread = (first.at(-1) as any).resumeToken;
     expect(thread).toMatch(/^th-/);
     const second = await collect(s.send({ text: "again" }));
