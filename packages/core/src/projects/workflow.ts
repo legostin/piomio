@@ -113,10 +113,27 @@ interface Outcome {
 
 /** A line about one of a project's repositories: "web: PR #41 merged". */
 const inRepo = (repo: string, what: string): string => t("workflow.ship.cardRepo", { repo, what });
+
+/** A commit hash (7–40 hex digits, letters and digits both): the coder's words, not the person's. */
+const COMMIT_HASH = /\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b/i;
+
 const firstLine = (s: string, n = 200): string => {
   const l = s.trim().split("\n").find((x) => x.trim())?.trim() ?? "";
   return l.length > n ? `${l.slice(0, n - 1)}…` : l;
 };
+
+/**
+ * A verdict's line for the person (the node's line, the question when the work waits for them): the reviewer's words
+ * for them (`gist`), else the notes' first line unless it is the coder's (commit hashes mean nothing to a person).
+ */
+export function verdictSummary(verdict: "pass" | "fail" | "changes", notes: string, gist = ""): string {
+  const first = firstLine(notes.trim(), 160);
+  const plain = firstLine(gist.trim(), 160) || (COMMIT_HASH.test(first) ? "" : first);
+  if (verdict === "pass") return plain || t("workflow.approved");
+  if (verdict === "changes") return plain ? t("workflow.changes", { notes: plain }) : t("workflow.changesPlain");
+  return plain ? t("workflow.failedVerdict", { notes: plain }) : t("workflow.failedPlain");
+}
+
 /** A node's cost so far plus what it spent now. */
 function addCost(a: JobRun["cost"], b: { usd?: number; tokens?: number } | undefined): JobRun["cost"] {
   if (!b || (!b.usd && !b.tokens)) return a;
@@ -459,7 +476,7 @@ export class WorkflowEngine {
    * workflow_verdict from an agent node: pass, fail (red; onFail applies) or changes (back to the coder with the
    * notes). Kept on its job; its turn's end decides.
    */
-  verdict(taskId: string, verdict: "pass" | "fail" | "changes", notes: string): Promise<{ ok: boolean; text: string }> {
+  verdict(taskId: string, verdict: "pass" | "fail" | "changes", notes: string, gist = ""): Promise<{ ok: boolean; text: string }> {
     const task = this.get(taskId);
     if (!task) return Promise.resolve({ ok: false, text: "This task no longer exists." });
     const owner = task.kind === "stage" ? task.parentTaskId : task.flow ? task.id : undefined;
@@ -471,8 +488,7 @@ export class WorkflowEngine {
       const id = task.kind === "stage" ? Object.keys(f.jobs).find((k) => f.jobs[k].taskId === task.id && f.jobs[k].status === "running") : f.stages[f.at].nodes.find((n) => n.kind === "code" && f.jobs[n.id]?.status === "running")?.id;
       if (!id) return { ok: false, text: "The workflow is not at a node of yours now." };
       const said = notes.trim();
-      const summary =
-        verdict === "pass" ? (said ? firstLine(said) : t("workflow.approved")) : verdict === "changes" ? t("workflow.changes", { notes: firstLine(said, 160) || "—" }) : t("workflow.failedVerdict", { notes: firstLine(said, 160) || "—" });
+      const summary = verdictSummary(verdict, said, gist);
       f.jobs[id] = { ...f.jobs[id], verdict, summary, ...(said ? { log: head(said, FAILURE_LOG) } : {}) };
       this.save(parent, f);
       const next = verdict === "pass" ? "The stage passes with it." : verdict === "changes" ? "The work goes back to the coder with your notes." : "The stage is red with it.";
@@ -967,7 +983,7 @@ export class WorkflowEngine {
             `The task's goal, for context:\n${task.goal}`,
             ...this.soFarLines(f),
             ...again,
-            'End with workflow_verdict: verdict "pass" when it is good to go, "changes" with notes (what to fix and where) when it needs work, "fail" when it cannot pass at all. Then end your turn with a short summary.',
+            'End with workflow_verdict: verdict "pass" when it is good to go, "changes" with notes (what to fix and where) when it needs work, "fail" when it cannot pass at all; its gist says it to the person in one plain sentence. Then end your turn with a short summary.',
           ]
         : [
             head,

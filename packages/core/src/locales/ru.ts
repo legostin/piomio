@@ -87,6 +87,8 @@ export default {
   "workflow.approvedByYou": "Одобрено вами",
   "workflow.changes": "Просят правок: {notes}",
   "workflow.failedVerdict": "Не прошло: {notes}",
+  "workflow.changesPlain": "Просят правок в коде",
+  "workflow.failedPlain": "Ревьюер не пропустил",
   "workflow.noVerdict": "Ревью закончилось без вердикта",
   "workflow.cancelledNode": "Отменено",
   "workflow.gate": "«{stage}»: ваш ход. Одобрите, чтобы идти дальше, или напишите, что поменять.",
