@@ -686,6 +686,8 @@ export interface Task {
   progress?: { text: string; at: ISODate };
   /** Its starter wrote to it (task_message) and has not heard back: the next task_tell reaches them at once. */
   owesReply?: boolean;
+  /** The person let this task read any public site (core read-web.ts): no network or link cards; its child tasks too. */
+  readWeb?: boolean;
   /**
    * "message": a thread between two agents of the team (team_message); it reads like a conversation, not a job.
    * "goal": a long goal (the /goal command): it keeps going round after round until the agent reports it reached.

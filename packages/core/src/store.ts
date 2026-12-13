@@ -92,6 +92,7 @@ const taskFrom = (r: any): Task => ({
   question: r.question ?? undefined,
   ...(r.progress ? { progress: { text: r.progress, at: r.progress_at ?? r.updated_at } } : {}),
   ...(r.owes_reply ? { owesReply: true } : {}),
+  ...(r.read_web ? { readWeb: true } : {}),
   ...(r.kind === "message" || r.kind === "goal" || r.kind === "errand" || r.kind === "stage" ? { kind: r.kind as NonNullable<Task["kind"]> } : {}),
   ...(r.kind === "goal" ? { rounds: r.rounds ?? 0 } : {}),
   ...(r.from_agent ? { from: r.from_agent } : {}),
@@ -586,6 +587,16 @@ export class Store {
     return r ? taskFrom(r) : undefined;
   }
 
+  /** The task, or a running task it was started from (up to six levels), holds the person's read-any-site grant. */
+  taskReadsWeb(taskId: string): boolean {
+    let task = this.getTask(taskId);
+    for (let depth = 0; task && depth <= 6; depth++) {
+      if (task.readWeb && !["done", "failed", "cancelled"].includes(task.status)) return true;
+      task = task.parentTaskId ? this.getTask(task.parentTaskId) : undefined;
+    }
+    return false;
+  }
+
   listTasks(opts: { status?: TaskStatus[]; limit?: number } = {}): Task[] {
     const limit = opts.limit ?? 200;
     if (opts.status?.length) {
@@ -669,7 +680,7 @@ export class Store {
       .get(after.conversationId, after.id, after.createdAt, after.createdAt, after.id);
   }
 
-  updateTask(id: string, patch: Partial<Pick<Task, "status" | "brainRef" | "machineId" | "result" | "error" | "resumeAt" | "title" | "question" | "tainted" | "rounds" | "kind" | "rule" | "thinking" | "progress" | "owesReply" | "branch" | "worktree" | "flow" | "repos">>): Task | undefined {
+  updateTask(id: string, patch: Partial<Pick<Task, "status" | "brainRef" | "machineId" | "result" | "error" | "resumeAt" | "title" | "question" | "tainted" | "rounds" | "kind" | "rule" | "thinking" | "progress" | "owesReply" | "readWeb" | "branch" | "worktree" | "flow" | "repos">>): Task | undefined {
     const cols: Record<string, string> = { status: "status", brainRef: "brain_ref", machineId: "machine_id", result: "result", error: "error", resumeAt: "resume_at", title: "title", question: "question", rounds: "rounds", kind: "kind", rule: "rule", branch: "branch", worktree: "worktree" };
     for (const [k, col] of Object.entries(cols)) {
       if (k in patch) this.db.prepare(`update tasks set ${col} = ? where id = ?`).run((patch as any)[k] ?? null, id);
@@ -680,6 +691,7 @@ export class Store {
     if (patch.tainted !== undefined) this.db.prepare("update tasks set tainted = ? where id = ?").run(patch.tainted ? 1 : 0, id);
     if ("progress" in patch) this.db.prepare("update tasks set progress = ?, progress_at = ? where id = ?").run(patch.progress?.text ?? null, patch.progress?.at ?? null, id);
     if (patch.owesReply !== undefined) this.db.prepare("update tasks set owes_reply = ? where id = ?").run(patch.owesReply ? 1 : 0, id);
+    if (patch.readWeb !== undefined) this.db.prepare("update tasks set read_web = ? where id = ?").run(patch.readWeb ? 1 : 0, id);
     if ("flow" in patch) this.db.prepare("update tasks set flow = ? where id = ?").run(patch.flow ? JSON.stringify(patch.flow) : null, id);
     if ("repos" in patch) this.db.prepare("update tasks set repos = ? where id = ?").run(patch.repos?.length ? JSON.stringify(patch.repos) : null, id);
     this.db.prepare("update tasks set updated_at = ? where id = ?").run(nowIso(), id);
