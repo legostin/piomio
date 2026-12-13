@@ -434,6 +434,8 @@ export class SessionRunner {
           ...(o.machineId ? { machineId: o.machineId } : {}),
           ...(o.thinking ? { thinking: o.thinking } : {}),
           ...(parent.tainted ? { tainted: true } : {}),
+          // The files the task was handed (a screenshot of the bug, a log) are its stages' too.
+          ...this.handedFiles(parent),
         }),
       cancelTask: (id) => void this.cancelTask(id),
       prepareWorkspace: (task) => this.prepareFlowWorkspace(task),
@@ -1286,6 +1288,13 @@ export class SessionRunner {
     return task;
   }
 
+  /** The files a task was created with: its opening message's, as `createTask`'s `attachments`. */
+  private handedFiles(task: Task): { attachments?: AttachmentPart[] } {
+    const first = this.d.store.firstMessage(task.conversationId);
+    const parts = first?.role === "user" ? first.parts.filter((p): p is AttachmentPart => p.type === "attachment") : [];
+    return parts.length ? { attachments: parts } : {};
+  }
+
   /**
    * The group chat goes to the archive or away: its round stops and the tasks started there are cancelled. A deleted
    * one (`close`) also closes its members' live brain sessions, whose rows go with it. `keepTurn`: a member asked for it
@@ -1382,7 +1391,10 @@ export class SessionRunner {
       const now = this.d.store.getTask(task.id);
       if (!now || now.status === "cancelled" || this.stopped) return;
       this.d.store.updateTask(now.id, { status: "running", resumeAt: undefined, error: undefined });
-      const r = await this.runTurn(conv, text, { task: now });
+      // The task's first turn of its own (its workflow began with other stages): the files it was handed come with it.
+      const first = !this.d.store.listMessages(conv.id, { limit: 50 }).some((m) => m.role === "assistant");
+      const files = first ? this.handedFiles(now).attachments : undefined;
+      const r = await this.runTurn(conv, text, { task: now, ...(files ? { attachments: files, handed: true } : {}) });
       await this.afterTaskTurn(now.id, r);
     });
   }

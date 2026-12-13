@@ -252,6 +252,26 @@ describe("project tools", () => {
     expect(hub.projects.get(p.id)?.archivedAt).toBeUndefined();
   });
 
+  it("task_delegate hands a project task files that are not the project's, and its workflow's stages get them too", async () => {
+    const p = await hub.projects.create({ name: "With files", machine: "local", path: repo("files"), agents: ["assistant"] });
+    const conversationId = hub.store.agentConversation("assistant").id;
+    const workspace = hub.runner.workspacePath({ agentId: "assistant", conversationId });
+    mkdirSync(workspace, { recursive: true });
+    writeFileSync(join(workspace, "bug.png"), "png");
+    const ctx = { sessionId: "s", agentId: "assistant", conversationId, callId: "c", tainted: false, background: false, machineId: "local", workspace } as unknown as ToolCallContext;
+    const r = await hub.tools.get("task_delegate")!.invoke({ project: p.id, goal: "Fix the layout on the screenshot", title: "Layout", files: ["bug.png"] }, ctx);
+    expect(r.isError, textOf(r)).toBeFalsy();
+    const id = /Task created: (\S+)/.exec(textOf(r))![1];
+    const task = hub.store.getTask(id)!;
+    expect(task.projectId).toBe(p.id);
+    expect(hub.store.firstMessage(task.conversationId)!.parts.find((x) => x.type === "attachment")).toMatchObject({ name: "bug.png", size: 3 });
+    // A stage the workflow starts carries the same files in its opening message.
+    const stage = hub.runner.createTask({ agentId: "assistant", goal: "Review", title: "Review", parentTaskId: id, background: false, createdBy: "agent", kind: "stage", projectId: p.id, ...(hub.runner as any).handedFiles(task) });
+    expect(hub.store.firstMessage(stage.conversationId)!.parts.find((x) => x.type === "attachment")).toMatchObject({ name: "bug.png" });
+    hub.runner.cancelTask(stage.id);
+    hub.runner.cancelTask(id);
+  });
+
   it("project_list hides archived unless asked; project_task_create refuses an archived project", async () => {
     const p = await hub.projects.create({ name: "Old", machine: "local", path: repo("old") });
     await hub.projects.archive(p.id, { removeFiles: false });

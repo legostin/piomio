@@ -952,7 +952,7 @@ export function registerProjectTools(hub: Hub): void {
 /** A project's task from an agent's call (project_task_create, task_delegate's project, a trigger's wake). */
 export function startProjectTask(
   hub: Hub,
-  i: { project: string; goal: string; title?: string; agent?: string; workflow?: string; once?: { stages: unknown; name?: string; maxRounds?: number }; thinking?: import("@piomio/shared").ThinkingChoice; triggerId?: string; criteria?: unknown; budgetUsd?: unknown },
+  i: { project: string; goal: string; title?: string; agent?: string; workflow?: string; once?: { stages: unknown; name?: string; maxRounds?: number }; thinking?: import("@piomio/shared").ThinkingChoice; triggerId?: string; criteria?: unknown; budgetUsd?: unknown; attachments?: import("../attachments.ts").AttachmentPart[] },
   ctx: ToolCallContext,
 ): { text: string; task: Task } | { error: string } {
   const p = hub.projects.find(i.project);
@@ -984,6 +984,7 @@ export function startProjectTask(
     ...(i.triggerId ? { triggerId: i.triggerId } : {}),
     ...(thinking ? { thinking } : {}),
     ...(ctx.tainted ? { tainted: true } : {}),
+    ...(i.attachments?.length ? { attachments: i.attachments } : {}),
   });
   if (ctx.conversationId) hub.runner.attachPart(ctx.conversationId, { type: "task", taskId: t.id });
   const busy = hub.store.projectTasks(p.id, ["running"]).filter((x) => x.kind !== "stage").length;

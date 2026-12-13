@@ -37,6 +37,18 @@ describe("attachments", () => {
     expect(long.endsWith(".jpeg")).toBe(true);
   });
 
+  it("names a file with plain spaces, so a model that types its path back finds it", () => {
+    // macOS screenshots: no-break spaces around the dash and before the time.
+    expect(safeFileName("Снимок экрана\u00a0— 2026-12-13 в\u00a023.27.56.png")).toBe("Снимок экрана — 2026-12-13 в 23.27.56.png");
+    expect(safeFileName("Screenshot 2026-12-13 at 11.27.56\u202fPM.png")).toBe("Screenshot 2026-12-13 at 11.27.56 PM.png");
+    expect(safeFileName("a\u200b\ufeffb\u2003\u2003c.txt")).toBe("ab c.txt");
+    // Decomposed letters (as some file pickers give them) come composed.
+    expect(safeFileName("отче\u0308т.pdf")).toBe("отчёт.pdf");
+    const part = saveAttachment(root, conv, { name: "Снимок экрана\u00a0— 1.png", data: Buffer.from("x") }, at);
+    expect(part.name).toBe("Снимок экрана — 1.png");
+    expect(attachmentFromPath(root, conv, part.path)?.name).toBe(part.name);
+  });
+
   it("knows types by extension and keeps a given one", () => {
     expect(mimeOf("a.JPG")).toBe("image/jpeg");
     expect(mimeOf("a.pdf")).toBe("application/pdf");

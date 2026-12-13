@@ -84,7 +84,8 @@
       "agents.list",
       "speech.transcribe",
       "files.fetch",
-      "plugins.enabled"
+      "plugins.enabled",
+      "machines.list"
     ],
     "ui": [
       "live.view",
