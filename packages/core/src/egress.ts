@@ -167,6 +167,8 @@ interface Grant {
   allow: string[];
   context?: NetworkContext;
   once: Set<string>;
+  /** Opened under the task's read-any-site grant (audited once each); open only while the grant stands. */
+  readWebOnce?: Set<string>;
   cancel: AbortController;
 }
 interface Pending {
@@ -174,6 +176,9 @@ interface Pending {
   cancel: AbortController;
   users: number;
 }
+
+/** What "read any site" opens: the web's ports. */
+const READ_WEB_PORTS = new Set([80, 443, 8080, 8443]);
 
 export class EgressProxy {
   private grants = new Map<string, Grant>();
@@ -341,14 +346,15 @@ export class EgressProxy {
       }
     };
     // A host inside the person's network is never opened this way: resolve() leaves it to its own card below.
-    // Never for a command run with vault secrets (vault_exec's brain:exec: tokens): its card is the second gate.
-    const open = !!g.context && !g.owner.startsWith("brain:exec:") && ((!verdict.ok && !g.once.has(address)) || look) && this.readWeb(g.context);
+    // Never for a command run with vault secrets (vault_exec's brain:exec: tokens): its card is the second gate. Web
+    // ports only. Checked on every connection, so turning the grant off closes what it opened.
+    const open = !!g.context && !g.owner.startsWith("brain:exec:") && READ_WEB_PORTS.has(port) && ((!verdict.ok && !g.once.has(address)) || look) && this.readWeb(g.context);
     if ((verdict.ok && !look) || g.once.has(address) || open) {
       const addrs = await resolve();
       if (signal?.aborted || g.cancel.signal.aborted) throw new Error(`Host ${address} is not allowed: request cancelled`);
       if (addrs) {
-        if (open) {
-          g.once.add(address);
+        if (open && !(g.readWebOnce ??= new Set()).has(address)) {
+          g.readWebOnce.add(address);
           this.audit?.append(`agent:${g.context!.agentId}`, "egress.decision", host, { port, sessionId: g.context!.sessionId, taskId: g.context!.taskId, outcome: "read_web" });
         }
         return addrs;

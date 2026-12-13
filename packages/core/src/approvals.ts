@@ -200,13 +200,16 @@ export class ApprovalService {
   resolve(id: string, decision: Decision, opts: ResolveOptions): Approval {
     const a = this.get(id);
     if (!a) throw new LocalizedError("approval.notFound", undefined, 404);
-    if (decision === "approve" && opts.readWeb) {
+    const readWeb = decision === "approve" && !!opts.readWeb;
+    if (readWeb) {
       if (!a.taskId || !a.ask?.readWeb) throw new LocalizedError("approval.readWebNoTask", undefined, 400);
-      if (a.status !== "pending" && a.status !== "blocked") throw new LocalizedError("approval.alreadyResolved", { status: a.status }, 409);
       if (!this.onReadWeb) throw new Error("Read-any-site service unavailable");
-      this.onReadWeb(a, opts.via);
     }
-    if (a.status === "blocked" && decision === "approve") return this.allowBlocked(a, opts.via);
+    if (a.status === "blocked" && decision === "approve") {
+      const allowed = this.allowBlocked(a, opts.via);
+      if (readWeb) this.onReadWeb!(a, opts.via);
+      return allowed;
+    }
     if (a.status !== "pending") throw new LocalizedError("approval.alreadyResolved", { status: a.status }, 409);
     const status: ApprovalStatus = decision === "approve" ? "approved" : "denied";
     const network = a.ask?.kind === "network";
@@ -214,6 +217,8 @@ export class ApprovalService {
       this.expire(id, "timeout");
       throw new LocalizedError("approval.alreadyResolved", { status: "expired" }, 409);
     }
+    // The task's grant before the card's waiter wakes: its next host goes through without a card.
+    if (readWeb) this.onReadWeb!(a, opts.via);
     if (network && decision === "approve" && opts.remember) {
       if (!this.onNetworkRemember) throw new Error("Network permission service unavailable");
       this.onNetworkRemember(a);

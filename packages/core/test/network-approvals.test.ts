@@ -446,6 +446,31 @@ describe("a task allowed to read any site", () => {
     approvals.resolve(card.id, "deny", { via: "web" }); await closed;
   });
 
+  it("closes what it opened once the grant is turned off", async () => {
+    store.updateTask(taskId, { readWeb: true });
+    await ask();
+    expect(reviews).toHaveLength(0);
+    store.updateTask(taskId, { readWeb: false });
+    await ask();
+    expect(reviews).toHaveLength(1);
+  });
+
+  it("opens web ports only: another port still asks", async () => {
+    store.updateTask(taskId, { readWeb: true });
+    await ask("any.example", 8443);
+    expect(reviews).toHaveLength(0);
+    await ask("any.example", 22);
+    expect(reviews).toHaveLength(1);
+  });
+
+  it("a card that expired before the tap grants nothing", async () => {
+    settings.update({ approvalMode: "ask" });
+    const a = approvals.create({ sessionId, conversationId: store.getTask(taskId)!.conversationId, taskId, agentId: "developer", tool: "hub_network_request", input: {}, summary: "Network", ask: { kind: "network", detail: "x.example:443", host: "x.example", port: 443, readWeb: true, networkExpiresAt: new Date(Date.now() - 1000).toISOString() }, effect: "read", tainted: true });
+    approvals.onReadWeb = () => store.updateTask(taskId, { readWeb: true });
+    expect(() => approvals.resolve(a.id, "approve", { via: "web", readWeb: true })).toThrow();
+    expect(store.getTask(taskId)?.readWeb).toBeFalsy();
+  });
+
   it("asks as before once the grant is turned off", async () => {
     store.updateTask(taskId, { readWeb: false });
     await ask();
