@@ -89,6 +89,11 @@ export const NODE_AUTH_PREFIX = "piomio-node-auth:";
 /** Close code when a node did not answer the challenge in time; the node tries again (4401 is final for it). */
 export const CLOSE_AUTH_TIMEOUT = 4408;
 
+/** The version in a brain CLI's version text ("codex-cli 0.166.0", "2.1.341 (Claude Code)"). */
+export function cliVersion(text: string | undefined): string | undefined {
+  return /\d+\.\d+\.\d+(?:-[\w.]+)?/.exec(text ?? "")?.[0];
+}
+
 const fromRow = (r: any, online: boolean): Machine => ({
   id: r.id,
   name: r.name,
@@ -522,13 +527,50 @@ export class MachineHub {
       const older = !!this.version && (!i.version || compareVersions(this.version, i.version) > 0);
       return `, Piomio ${i.version ?? "from before 0.2.5"}${older ? ` (older than this hub's ${this.version}: ask the user to install the current Piomio on that computer)` : ""}`;
     };
+    // Each brain's newest version among the computers and where it runs: one behind it there (Codex from npm on a server,
+    // the app's newer copy on a Mac) gets older models and other tools, which agents otherwise find out by failing.
+    const newest = (): Map<string, { version: string; machine: string }> => {
+      const top = new Map<string, { version: string; machine: string }>();
+      for (const m of this.list())
+        for (const c of m.info?.clis ?? []) {
+          const v = cliVersion(c.version);
+          const best = top.get(c.brainId);
+          if (c.available && v && (!best || compareVersions(v, best.version) > 0)) top.set(c.brainId, { version: v, machine: m.sameHost ? (this.here?.().name ?? m.name) : m.name });
+        }
+      return top;
+    };
+    const brainsOf = (i: MachineInfo, top: Map<string, { version: string; machine: string }>) =>
+      i.clis
+        .filter((c) => c.available)
+        .map((c) => {
+          const v = cliVersion(c.version);
+          const best = top.get(c.brainId);
+          const behind = v && best && compareVersions(best.version, v) > 0 ? ` (older than ${best.version} on ${best.machine}: its models and tools may differ here; ask the person to update ${c.brainId} on this computer)` : "";
+          return `${c.brainId}${v ? ` ${v}` : ""}${behind}`;
+        })
+        .join(", ") || "none";
+    // The hub's own computer as a machine (its own node, or a piomio-node next to the hub) refuses what an agent does
+    // there through a task: commands off, folders outside its few. Say so, not only the bare refusal.
+    const onMachine = async <T>(machine: string, method: string, params: unknown, timeoutMs?: number): Promise<T> => {
+      const m = this.find(machine);
+      if (!m?.sameHost) return this.call<T>(machine, method, params, timeoutMs);
+      if (method === "exec.run" && m.info?.commands === false) throw new Error(this.hereText());
+      try {
+        return await this.call<T>(machine, method, params, timeoutMs);
+      } catch (e: any) {
+        throw new Error(`${e?.message ?? e}\n${this.hereText()}`);
+      }
+    };
 
     registry.register(
       { name: "machine_list", owner: "core", effect: "read", description: "List the user's connected computers: status, OS, brains (subscriptions) and allowed directories.", inputSchema: { type: "object", properties: {} } },
       wrap(async () => {
-        const ms = this.list().filter((m) => !m.sameHost);
+        const all = this.list();
+        const ms = all.filter((m) => !m.sameHost);
+        const top = newest();
         const h = this.here?.();
-        const hereLine = h ? `- ${h.name} (${h.id}) — this hub's own computer: agents running there use their own shell; work goes there with machine "${h.id}"` : "";
+        const hereInfo = all.find((m) => m.sameHost && m.info)?.info;
+        const hereLine = h ? `- ${h.name} (${h.id}) — this hub's own computer: agents running there use their own shell; work goes there with machine "${h.id}"${hereInfo ? `, brains: ${brainsOf(hereInfo, top)}` : ""}` : "";
         // Hub replicas behind this hub: nothing runs on a standby, but its Piomio needs updating too.
         const behind = (this.cluster?.states() ?? [])
           .filter((r) => !r.self && this.version && replicaVersionNote(r, this.version))
@@ -536,7 +578,7 @@ export class MachineHub {
         if (!ms.length) return text([hereLine, "No other computers are paired. The user can connect one on the Computers page.", ...behind].filter(Boolean).join("\n"));
         return text(
           [hereLine, ...ms
-            .map((m) => `- ${m.name} (${m.id}) — ${m.status}${m.info ? `, ${m.info.os}/${m.info.arch}${m.info.gpus?.length ? `, GPU: ${m.info.gpus.join(", ")}` : ""}, brains: ${m.info.clis.filter((c) => c.available).map((c) => c.brainId).join(", ") || "none"}, ${commandsOn(m.info)}, folders: ${m.info.allowedDirs.join(", ") || "—"}${m.info.computerUse ? ", apps: agents may work in its apps (computer use)" : ""}${app(m.info)}` : ""}`),
+            .map((m) => `- ${m.name} (${m.id}) — ${m.status}${m.info ? `, ${m.info.os}/${m.info.arch}${m.info.gpus?.length ? `, GPU: ${m.info.gpus.join(", ")}` : ""}, brains: ${brainsOf(m.info, top)}, ${commandsOn(m.info)}, folders: ${m.info.allowedDirs.join(", ") || "—"}${m.info.computerUse ? ", apps: agents may work in its apps (computer use)" : ""}${app(m.info)}` : ""}`),
           "Before you start work on a computer, check that it can do it: commands, folders and brains above. What is not there will not work by trying again: ask the person (hub_machine_commands, hub_access).",
           ...behind,
           ].filter(Boolean).join("\n"),
@@ -557,7 +599,7 @@ export class MachineHub {
         },
       },
       wrap(async (i) => {
-        const r = await this.call<{ code: number; stdout: string; stderr: string }>(i.machine, "exec.run", { command: i.command, cwd: i.cwd, timeoutMs: Math.min(Number(i.timeoutSec ?? 120), 1800) * 1000 }, 1900_000);
+        const r = await onMachine<{ code: number; stdout: string; stderr: string }>(i.machine, "exec.run", { command: i.command, cwd: i.cwd, timeoutMs: Math.min(Number(i.timeoutSec ?? 120), 1800) * 1000 }, 1900_000);
         return text(`exit ${r.code}\n--- stdout ---\n${r.stdout}\n--- stderr ---\n${r.stderr}`, r.code !== 0);
       }),
       undefined,
@@ -571,7 +613,7 @@ export class MachineHub {
         description: "Read a text file on one of the user's computers (inside allowed directories).",
         inputSchema: { type: "object", properties: { machine: machineProp, path: { type: "string" } }, required: ["machine", "path"] },
       },
-      wrap(async (i) => text((await this.call<{ content: string }>(i.machine, "fs.read", { path: i.path })).content)),
+      wrap(async (i) => text((await onMachine<{ content: string }>(i.machine, "fs.read", { path: i.path })).content)),
     );
     registry.register(
       {
@@ -582,7 +624,7 @@ export class MachineHub {
         inputSchema: { type: "object", properties: { machine: machineProp, path: { type: "string" } }, required: ["machine", "path"] },
       },
       wrap(async (i) => {
-        const r = await this.call<{ entries: Array<{ name: string; type: string; size?: number }> }>(i.machine, "fs.list", { path: i.path });
+        const r = await onMachine<{ entries: Array<{ name: string; type: string; size?: number }> }>(i.machine, "fs.list", { path: i.path });
         return text(r.entries.map((e) => `${e.type === "dir" ? "📁" : "📄"} ${e.name}${e.size !== undefined ? ` (${e.size} B)` : ""}`).join("\n") || "(empty)");
       }),
     );
@@ -596,7 +638,7 @@ export class MachineHub {
         inputSchema: { type: "object", properties: { machine: machineProp, path: { type: "string" }, content: { type: "string" } }, required: ["machine", "path", "content"] },
       },
       wrap(async (i) => {
-        const r = await this.call<{ bytes: number }>(i.machine, "fs.write", { path: i.path, content: i.content });
+        const r = await onMachine<{ bytes: number }>(i.machine, "fs.write", { path: i.path, content: i.content });
         return text(`Wrote ${r.bytes} bytes to ${i.path}`);
       }),
     );
