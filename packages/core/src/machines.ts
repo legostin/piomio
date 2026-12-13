@@ -227,8 +227,9 @@ export class MachineHub {
   async pushSetup(machineId: string): Promise<void> {
     const peer = this.peers.get(machineId);
     if (!peer || peer.closed || !this.setups || (this.cluster && !this.cluster.leads())) return;
-    const hubs = this.cluster?.nodeUrls() ?? [];
-    const setup = { ...this.setups.nodeSetup(machineId), ...(hubs.length ? { hubs } : {}), ...(this.cluster ? { files: true, filesName: this.cluster.filesName } : {}) };
+    const owners = this.cluster?.nodeUrlOwners() ?? {};
+    const hubs = Object.keys(owners);
+    const setup = { ...this.setups.nodeSetup(machineId), ...(hubs.length ? { hubs, hubIds: owners } : {}), ...(this.cluster ? { files: true, filesName: this.cluster.filesName } : {}) };
     try {
       await peer.request("node.setup", setup, { timeoutMs: 20_000 });
       this.brains.invalidateMachine(machineId);
@@ -327,7 +328,9 @@ export class MachineHub {
       // Not 4401: a node takes that as "revoked" and stops for good, and a slow hub or link is no reason to.
       if (!authed) ws.close(CLOSE_AUTH_TIMEOUT, "auth timeout");
     }, 15_000);
-    ws.send(JSON.stringify({ type: "challenge", nonce }));
+    // Which hub this is (a replica's id): a machine that reaches it under two addresses keeps one link (client.ts onHub).
+    const hubId = this.cluster?.identity?.id;
+    ws.send(JSON.stringify({ type: "challenge", nonce, ...(hubId ? { hub: hubId } : {}) }));
     const onFirst = (data: unknown) => {
       if (authed) return;
       let msg: any;

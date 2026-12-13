@@ -216,6 +216,14 @@ export function nodeUrlsToPublish(own: string[], published: string[]): string[] 
   return reachable.length ? reachable : own;
 }
 
+/** The replicas' addresses for machines, this replica's first, each with the replica it reaches. */
+export function nodeUrlsFor(rows: Array<{ id: string; nodeUrls: string[] }>, selfId: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  const mine = rows.find((r) => r.id === selfId);
+  for (const r of mine ? [mine, ...rows.filter((x) => x !== mine)] : rows) for (const u of r.nodeUrls) out[u] ??= r.id;
+  return out;
+}
+
 const rowToReplica = (r: any): Replica & { publicKey: string; nodeUrls: string[] } => ({
   id: r.id,
   name: r.name,
@@ -1162,11 +1170,19 @@ export class Cluster {
   }
 
   /** Every replica's address for machines (node.setup), this one's first. */
+  /**
+   * Every replica's address for machines, this replica's first, and whose each one is: a machine skips the addresses
+   * of the hub it already reaches at another one (node daemon.ts), which would only fight its first link (4409, then
+   * each replacing the other) or fail for ever on a name its computer cannot resolve.
+   */
   nodeUrls(): string[] {
-    if (!this.identity) return [];
-    const rows = (this.hub.db.prepare("select * from replicas where revoked = 0 order by priority").all() as any[]).map(rowToReplica);
-    const mine = rows.find((r) => r.id === this.identity!.id);
-    return [...new Set([...(mine?.nodeUrls ?? []), ...rows.flatMap((r) => r.nodeUrls)])];
+    return Object.keys(this.nodeUrlOwners());
+  }
+
+  nodeUrlOwners(): Record<string, string> {
+    if (!this.identity) return {};
+    const rows = this.hub.db.prepare("select id, node_urls from replicas where revoked = 0 order by priority").all() as any[];
+    return nodeUrlsFor(rows.map((r) => ({ id: r.id, nodeUrls: json<string[]>(r.node_urls, []) })), this.identity.id);
   }
 
   private emitState(force = false): void {

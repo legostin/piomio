@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { HubLinks } from "../src/hub-links.ts";
+import { HubLinks, otherHubs } from "../src/hub-links.ts";
 
 class FakeLink {
   url: string;
@@ -66,5 +66,18 @@ describe("a machine's connections to the hub's other replicas", () => {
     await l.stop();
     expect(made.map((c) => c.state)).toEqual(["stopped", "stopped"]);
     expect(l.urls()).toEqual([]);
+  });
+});
+
+describe("the replicas a machine links to besides its main one", () => {
+  const hubs = ["https://piomio.example.ts.net", "https://piomio-vps.example.ts.net"];
+  const ids = { "https://piomio.example.ts.net": "rep_mac", "https://piomio-vps.example.ts.net": "rep_vps" };
+  it("leaves out the hub the main link already reaches", () => {
+    // 2026-12: the Mac's own node (main link 127.0.0.1) dialled its own hub's tailnet name too, for ever.
+    expect(otherHubs(hubs, ids, "rep_mac")).toEqual(["https://piomio-vps.example.ts.net"]);
+  });
+  it("keeps them all while it is not known which hub that is", () => {
+    expect(otherHubs(hubs, ids, undefined)).toEqual(hubs);
+    expect(otherHubs(hubs, undefined, "rep_mac")).toEqual(hubs);
   });
 });

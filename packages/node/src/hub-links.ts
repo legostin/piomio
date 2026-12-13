@@ -49,3 +49,11 @@ export class HubLinks<C extends HubLink> {
     await Promise.all(all.map((c) => c.stop()));
   }
 }
+
+/**
+ * The replicas' addresses a machine links to besides its main one: not those of the hub the main link already reaches
+ * (`mainHub`, from its challenge), which would only fight it or fail for ever on a name this computer cannot resolve.
+ */
+export function otherHubs(hubs: string[], hubIds: Record<string, string> | undefined, mainHub: string | undefined): string[] {
+  return mainHub ? hubs.filter((u) => hubIds?.[u] !== mainHub) : hubs;
+}
