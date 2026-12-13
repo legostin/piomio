@@ -65,6 +65,28 @@ function real(p: string): string {
   }
 }
 
+function shellQuote(s: string): string {
+  return `'${s.replaceAll("'", `'\\''`)}'`;
+}
+
+/**
+ * Runs `wrap` while `process.cwd()` says `cwd`. The sandbox anchors its built-in write denies (.git/config, .git/hooks,
+ * shell rc files…) at the process's working folder, read while it builds the profile; on Linux it also searches that
+ * folder for them. The hub's own folder is not the command's: the desktop app starts the hub in "/", where the denies
+ * covered the whole disk (no `git init` even in the run's temp folder) and left the worktree's own .git unguarded by
+ * name. Only what process.cwd() answers changes, not the real working folder, which children spawned meanwhile
+ * elsewhere in the process would inherit. Runs are queued, so one anchor at a time.
+ */
+async function anchoredAt<T>(cwd: string, wrap: () => Promise<T>): Promise<T> {
+  const own = process.cwd;
+  process.cwd = () => cwd;
+  try {
+    return await wrap();
+  } finally {
+    process.cwd = own;
+  }
+}
+
 /**
  * Ubuntu's AppArmor refuses unprivileged programs the user namespaces the sandbox makes. Instead of lifting that for
  * everyone, Piomio's installer (as root) puts a copy of bwrap here that only Piomio's user may run, under an AppArmor
@@ -119,7 +141,7 @@ async function manager(proxy: string | undefined): Promise<Manager> {
 async function probe(sbx: Manager): Promise<void> {
   const tmp = real(mkdtempSync(join(tmpdir(), "piomio-sbx-")));
   try {
-    const wrapped = await sbx.wrapWithSandbox("true", undefined, { filesystem: { denyRead: [], allowWrite: [tmp], denyWrite: [] } });
+    const wrapped = await anchoredAt(tmp, () => sbx.wrapWithSandbox("true", undefined, { filesystem: { denyRead: [], allowWrite: [tmp], denyWrite: [] } }));
     const r = spawnSync(wrapped, { shell: true, cwd: tmp, encoding: "utf8", timeout: 30_000 });
     if (r.status === 0) return;
     const said = `${r.stderr ?? ""}${r.stdout ?? ""}`.trim().split("\n")[0] || `exit ${r.status ?? r.signal}`;
@@ -155,7 +177,12 @@ async function runOne(spec: SandboxRunSpec, o: { available?: () => boolean }): P
   const tmp = real(mkdtempSync(join(tmpdir(), "piomio-sbx-")));
   const allowWrite = [...new Set([...spec.allowWrite.map(real), tmp])];
   const abort = new AbortController();
-  const wrapped = await sbx.wrapWithSandbox(spec.command, undefined, { filesystem: { denyRead: spec.denyRead.map(real), allowWrite, denyWrite: [] } }, abort.signal, { commandId });
+  // The sandbox sets TMPDIR to its own shared /tmp/claude, which every run may write and nothing clears: the command
+  // gets the run's own folder back first thing.
+  const command = `export TMPDIR=${shellQuote(tmp)} TMP=${shellQuote(tmp)} TEMP=${shellQuote(tmp)}\n${spec.command}`;
+  const wrapped = await anchoredAt(real(spec.cwd), () =>
+    sbx.wrapWithSandbox(command, undefined, { filesystem: { denyRead: spec.denyRead.map(real), allowWrite, denyWrite: [] } }, abort.signal, { commandId }),
+  );
   const before = sbx.getSandboxViolationStore().getTotalCount();
   return await new Promise<SandboxRunResult>((resolve) => {
     const child = spawn(wrapped, { shell: true, cwd: spec.cwd, env: { ...process.env, ...spec.env, TMPDIR: tmp, TMP: tmp, TEMP: tmp }, detached: process.platform !== "win32", stdio: ["ignore", "pipe", "pipe"] });

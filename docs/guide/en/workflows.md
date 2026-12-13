@@ -49,7 +49,7 @@ A stage has one to four nodes that run at the same time; it passes when all of t
 
 Each code, review or agent node can name the agent, its brain, model and effort, and say its job in words. Agent nodes are not limited to the code: "deploy to staging and check the form in the browser", "tell the team in Telegram what shipped, with the link to the pull request". Every agent node gets what the earlier nodes did (their results, the review notes, the pull request, the state of CI).
 
-Script commands run in the same sandbox as setup commands: they can write only in the task's worktree, and each has 30 minutes.
+Script commands run in the same sandbox as setup commands: they can write only in the task's worktree and in a temp folder of their own, which is emptied after each command, and each has 30 minutes. Tests may make git repositories in that temp folder; the worktree's own `.git` settings and hooks stay closed to them.
 
 Rules: one node that changes files (code or agent) per stage; a ship node has a stage of its own and comes once; a pull request and CI need a remote; 1–12 stages; a workflow sends work back at most 1–10 times (3 by default).
 
