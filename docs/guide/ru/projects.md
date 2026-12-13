@@ -104,7 +104,7 @@ description: Агенты работают над кодом твоих git-ре
 
 ## GitLab и Bitbucket
 
-Шаг отправки в воркфлоу открывает pull request, ждёт CI и сливает там, куда указывает remote репозитория: GitHub, GitLab (gitlab.com или свой GitLab) или Bitbucket. Piomio различает их по адресу remote; чтобы указать самому, скажи агенту проекта («проект сайта на GitLab»).
+Шаг отправки в воркфлоу открывает pull request, ждёт CI и сливает там, куда указывает remote репозитория: GitHub, GitLab (gitlab.com или свой GitLab) или Bitbucket. Piomio различает их по адресу remote; чтобы указать самому, скажи агенту проекта («проект сайта на GitLab»). Remote, который добавили или сменили после создания проекта, учитывается сразу: Piomio перечитывает его, когда задача начинается, перед шагом отправки и когда сохраняется воркфлоу.
 
 - **GitHub**: GitHub CLI на компьютере проекта, с входом там: `gh auth login`.
 - **GitLab**: GitLab CLI на компьютере проекта, с входом там: `glab auth login` (для своего GitLab — `glab auth login --hostname gitlab.example.com`). Через него идут merge request’ы, pipelines и логи упавших jobs.

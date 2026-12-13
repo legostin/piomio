@@ -1218,7 +1218,9 @@ export class WorkflowEngine {
 
   private async shipNode(taskId: string, n: WorkflowNode, attempt: number, approved = false): Promise<void> {
     const task = this.get(taskId);
-    const p = task && this.project(task);
+    const stored = task && this.project(task);
+    // Whether the repository has a remote is read again: an origin added since the task began opens a PR.
+    const p = stored && ((await this.h.projects()?.refreshRepos(stored).catch(() => stored)) ?? stored);
     if (!task || !p) return this.done(taskId, n.id, attempt, { status: "failed", summary: t("projects.notFound") });
     const o = n.ship ?? shipDefaults(p.remote);
     const ids: ShipStepId[] = ["commit", ...(o.pr ? (["push", "pr"] as const) : []), ...(o.waitCi && o.pr ? (["ci"] as const) : []), ...(o.merge ? (["merge"] as const) : [])];
