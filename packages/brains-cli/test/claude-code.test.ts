@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { existsSync, mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BrainEvent, BrainSessionOptions } from "@piomio/shared";
@@ -604,6 +604,27 @@ describe("confined brains (BrainSessionOptions.confine)", () => {
     const ev = await collect((await codex.createSession(opts({ confine, env: { FAKE_CODEX_SANDBOX: "dangerFullAccess" } }))).send({ text: "hi" }));
     expect(ev.find((e) => e.type === "error")).toMatchObject({ fatal: true, message: expect.stringMatching(/permission profile/) });
     expect(ev.some((e) => e.type === "text")).toBe(false);
+  });
+
+  it("Codex in a worktree inside the hub's data folder: the folder is closed entry by entry, not whole", async () => {
+    // A command Codex runs outside its sandbox keeps the denies and drops narrower allows: with the whole data folder
+    // denied, Node died there with "EPERM: operation not permitted, uv_cwd".
+    const stateDir = mkdtempSync(join(tmpdir(), "owl-cx-state-"));
+    const codex = createCodexProvider({ command: () => join(import.meta.dirname, "fixtures", "fake-codex.mjs"), stateDir, sandbox: () => "workspace-write" });
+    const data = mkdtempSync(join(tmpdir(), "owl-cx-data-"));
+    writeFileSync(join(data, "piomio.db"), "x");
+    for (const d of ["worktrees/p/t1", "worktrees/p/t2", "workspaces/a/c1", "workspaces/b"]) mkdirSync(join(data, d), { recursive: true });
+    const workspace = join(data, "worktrees/p/t1");
+    const file = join(mkdtempSync(join(tmpdir(), "owl-cx-args-")), "args.jsonl");
+    const o = opts({ workspace, env: { FAKE_ARGS_FILE: file } });
+    o.confine = { denyRead: ["/Users/x/.ssh", data], allowRead: [workspace, join(data, "workspaces/a")], permissionTool: "native_permission" };
+    await collect((await codex.createSession(o)).send({ text: "hi" }));
+    const started = JSON.parse(readFileSync(file, "utf8").trim().split("\n")[0]);
+    const fsArg = (started.args as string[]).find((a) => a.startsWith("permissions.piomio.filesystem="))!;
+    for (const closed of ["/Users/x/.ssh", join(data, "piomio.db"), join(data, "worktrees/p/t2"), join(data, "workspaces/b")]) expect(fsArg).toContain(`${JSON.stringify(closed)}="deny"`);
+    expect(fsArg).toContain(`${JSON.stringify(join(data, "workspaces/a"))}="read"`);
+    expect(fsArg).not.toContain(`${JSON.stringify(data)}="deny"`);
+    expect(fsArg).not.toContain(`${JSON.stringify(workspace)}=`);
   });
 
   it("Codex for auto mode's reviewer is bare: no hub, no tools, none of the person's MCP servers, nothing kept", async () => {

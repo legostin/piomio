@@ -17,6 +17,7 @@ import { isolationConfig } from "./codex-isolation.ts";
 import { codexConnections, codexToolName } from "./connections.ts";
 import { askHub, type HubAnswer } from "./hub-permission.ts";
 import { confinedNetwork, confinedProxyEnv } from "./network.ts";
+import { denyAround } from "./deny-around.ts";
 
 export { parseCodexReset };
 
@@ -191,7 +192,10 @@ class CodexSession implements BrainSessionImpl {
     const readOnly = this.sandbox() === "read-only";
     const network = confinedNetwork(this.o);
     const files = new Map<string, string>();
-    for (const p of c.denyRead) files.set(p, "deny");
+    // Split around the session's own folders: a command Codex runs outside its sandbox keeps the denies but no
+    // narrower allow, and a worktree in the hub's data folder would be closed to it (deny-around.ts).
+    const own = [this.o.workspace, ...c.allowRead, ...(readOnly ? [] : c.allowWrite ?? [])];
+    for (const p of denyAround(c.denyRead, own)) files.set(p, "deny");
     for (const p of c.allowRead) if (p !== this.o.workspace) files.set(p, "read");
     if (!readOnly) for (const p of c.allowWrite ?? []) files.set(p, "write");
     return [
