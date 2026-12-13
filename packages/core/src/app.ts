@@ -435,6 +435,7 @@ export class Hub {
       selfName: () => (this.cluster.identity && this.cluster.replicaPeers().length ? this.cluster.identity.name : undefined),
       // An update waits for the agents' running turns: a restart would cut them off.
       busy: () => this.runner.busyTurns(),
+      busyOn: (id) => this.runner.busyTurns(id),
     });
     this.activity.updates = this.updates;
     this.keepAwake = new KeepAwakeHub({ dataDir: config.dataDir, bus: this.bus, machines: this.machines });

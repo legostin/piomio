@@ -125,13 +125,20 @@ export function parseDesktopAnswer(json: string): DesktopAnswer | undefined {
 
 /**
  * The app's lines on stdin: `stop` (Windows has no SIGTERM for a windowless child), `ticket <t>`,
- * `update-failed <why>` (the Update button's install did not happen: self-update.ts) and `answer {json}` (the person
- * answered a banner: DesktopAnswer). The app closing the pipe (it quit or crashed) stops the hub too, so the hub never
+ * `update-failed <why>` (the Update button's install did not happen: self-update.ts), `install-update [version]` (the
+ * person picked "Install update" in the app's menu: the hub waits for running turns, then has the app install) and
+ * `answer {json}` (the person answered a banner: DesktopAnswer). The app closing the pipe (it quit or crashed) stops the hub too, so the hub never
  * outlives it.
  */
 export function readDesktopCommands(
   input: Readable,
-  on: { stop: () => void; ticket: (t: string) => void; updateFailed?: (why: string) => void; answer?: (a: DesktopAnswer) => void },
+  on: {
+    stop: () => void;
+    ticket: (t: string) => void;
+    updateFailed?: (why: string) => void;
+    installUpdate?: (version?: string) => void;
+    answer?: (a: DesktopAnswer) => void;
+  },
 ): void {
   const lines = createInterface({ input });
   lines.on("line", (line) => {
@@ -139,6 +146,7 @@ export function readDesktopCommands(
     if (cmd === "stop") on.stop();
     else if (cmd === "ticket" && arg) on.ticket(arg);
     else if (cmd === "update-failed") on.updateFailed?.(arg.slice(0, 500));
+    else if (cmd === "install-update") on.installUpdate?.(arg.slice(0, 40) || undefined);
     else if (cmd === "answer") {
       const a = parseDesktopAnswer(arg);
       if (a) on.answer?.(a);

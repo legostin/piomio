@@ -31,7 +31,7 @@ The app looks for a new release a minute after it starts and then every hour; th
 - **In the chat.** When a new version is out, the assistant tells you and offers buttons to update now or not now. It brings up each version once, and no more than once a day. You can also just write "update Piomio".
 - **In the icon's menu.** While a release downloads, the update item shows how much is done (**Downloading update … 20%**); once it's downloaded, the item says **Install update …**. **Check for updates** looks right away.
 
-When you press **Update** or agree in the chat, the hub first lets the agents finish the step they're on, so no answer is cut off halfway; it waits at most 15 minutes. (The icon's menu installs right away.) Then the app stops the hub cleanly (tasks that were running wait in the queue for the new version), installs the update, and starts again. It's back in a minute or two, with all your data. On Windows the installer shows a small progress window and asks nothing.
+When you press **Update** or agree in the chat, the hub first lets the agents finish the step they're on, so no answer is cut off halfway; it waits at most 15 minutes. **Install update** in the icon's menu waits the same way on the hub's computer. Then the app stops the hub cleanly (tasks that were running wait in the queue for the new version), installs the update, and starts again. It's back in a minute or two, with all your data. On Windows the installer shows a small progress window and asks nothing.
 
 If the update can't be done, the app stays on the version it had and the hub keeps running (or starts again). **Update** comes back so you can try later, and the menu item says **Update failed: check again**. When the download fails after you pressed **Update** or agreed in the chat, the assistant tells you why.
 
@@ -66,7 +66,7 @@ Want your own copy before an update? `piomio backup` (after `sudo -iu piomio`) c
 
 A computer joined with `install.sh` and an invite link, or one where you run `piomio-node.mjs` yourself, gets new versions from your hub, not from GitHub. When it runs an older version than the hub, its row under **Computers** shows **Update**. Or ask in the chat, for example "update the computer vps".
 
-The hub sends its own build of the daemon. The computer checks it, keeps the old file next to it, and restarts in a few seconds. It has to be online. So when you update, update the hub first, then your computers.
+The hub sends its own build of the daemon. The computer checks it, keeps the old file next to it, and restarts in a few seconds. If an agent is working on that computer right now, the update first waits for it to finish the step it's on (at most 15 minutes), and the row says it is updating meanwhile. It has to be online. So when you update, update the hub first, then your computers.
 
 A `piomio-node.mjs` from before this feature doesn't report its version, so the hub can't offer it an update. Download it again once from your hub.
 

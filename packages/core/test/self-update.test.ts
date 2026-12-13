@@ -293,6 +293,44 @@ describe("machines", () => {
     u.stop();
   });
 
+  it("updates a machine only once the turns running on it ended, and says so if it went away meanwhile", async () => {
+    const asked: string[] = [];
+    const told: string[] = [];
+    let turns = 1;
+    let wake = () => {};
+    let m = { name: "vps", online: true, info: { ...info("0.2.3", false), desktopApp: true } };
+    const { u } = updates(root("0.2.4"), {
+      machine: () => m,
+      appUpdateNode: async (id) => void asked.push(id),
+      tell: (n) => void told.push(n),
+      busyOn: (id) => (id === "m1" ? turns : 0),
+      sleep: () => new Promise<void>((r) => (wake = r)),
+    });
+    expect(await u.update("m1")).toEqual({ version: "0.2.4" });
+    expect(asked).toEqual([]);
+    expect(u.offerFor("m1", m.info)).toEqual({ update: "0.2.4", updating: true });
+    // A second press while it waits does not queue another.
+    await u.update("m1");
+    turns = 0;
+    wake();
+    await vi.waitFor(() => expect(asked).toEqual(["m1"]));
+    expect(u.offerFor("m1", m.info)).toEqual({ update: "0.2.4", updating: true });
+    m = { ...m, info: { ...info("0.2.4", false), desktopApp: true } };
+    u.machineChanged("m1", m.info);
+    expect(u.offerFor("m1", m.info)).toEqual({});
+    // Gone while it waited: nothing is sent, the row comes back and the person hears why.
+    m = { ...m, info: { ...info("0.2.3", false), desktopApp: true } };
+    turns = 1;
+    await u.update("m1");
+    m = { ...m, online: false };
+    turns = 0;
+    wake();
+    await vi.waitFor(() => expect(told.some((n) => n.includes('"vps" did not start'))).toBe(true));
+    expect(asked).toEqual(["m1"]);
+    expect(u.offerFor("m1", m.info)).toEqual({ update: "0.2.4" });
+    u.stop();
+  });
+
   it("has a machine inside the desktop app install the app's update, from the chat or the button", async () => {
     const asked: string[] = [];
     let m = { online: true, info: { ...info("0.2.3", false), desktopApp: true } };
@@ -382,6 +420,19 @@ describe("the desktop app's update", () => {
     turns = 0;
     wake();
     await vi.waitFor(() => expect(launched).toHaveLength(1));
+    u.stop();
+  });
+
+  it("takes the app menu's Install update like the button: after the running turns, then the app installs", async () => {
+    let turns = 1;
+    let wake = () => {};
+    const { u, launched } = desktop({ busy: () => turns, sleep: () => new Promise<void>((r) => (wake = r)) });
+    u.appAsked("0.3.0");
+    expect(launched).toHaveLength(0);
+    u.appAsked("0.3.0");
+    turns = 0;
+    wake();
+    await vi.waitFor(() => expect(launched).toEqual([["/Applications/Piomio.app/Contents/MacOS/piomio", "--install-update"]]));
     u.stop();
   });
 

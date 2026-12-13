@@ -338,6 +338,8 @@ export interface HubUpdatesDeps {
    * so an update waits for a moment with none, at most IDLE_WAIT_MS.
    */
   busy?: () => number;
+  /** The turns running now on one machine's brains (runner.busyTurns(id)): that machine's update waits for them. */
+  busyOn?: (machineId: string) => number;
   /** Waits that long (tests make it instant). */
   sleep?: (ms: number) => Promise<void>;
   idleWaitMs?: number;
@@ -711,8 +713,40 @@ export class HubUpdates {
     if (!m.info?.selfUpdate && !(m.info?.desktopApp && this.d.appUpdateNode)) throw new UpdateError("notSelf");
     if (!this.nodeNeeds(m.info)) throw new UpdateError("upToDate", m.info.version);
     if (this.machines.has(id)) return { version: this.d.config.version };
+    // Its restart would cut off the turns running on it: the update waits for them in the background (the row says
+    // it is under way meanwhile), at most IDLE_WAIT_MS.
+    const busy = () => this.d.busyOn?.(id) ?? 0;
+    if (busy() > 0) {
+      this.machines.set(id, setTimeout(() => this.machineDone(id), (this.d.idleWaitMs ?? IDLE_WAIT_MS) + 20 * 60_000));
+      this.d.bus.emit("updates.changed", {});
+      void this.untilIdle(busy).then(() => this.sendNodeUpdate(id, true)).catch((e) => {
+        const name = this.d.machine(id)?.name ?? id;
+        console.log(`[piomio] update of ${name}: ${e?.message ?? e}`);
+        this.d.tell(`[System] The update of the computer "${name}" did not start (${String(e?.message ?? e)}). Tell the person in one short message.`);
+      });
+      return { version: this.d.config.version };
+    }
+    return this.sendNodeUpdate(id, false);
+  }
+
+  /** The update itself, once no turn runs on the machine (`waited`: its row already says it is under way). */
+  private async sendNodeUpdate(id: string, waited: boolean): Promise<UpdateStarted> {
+    if (waited) {
+      clearTimeout(this.machines.get(id));
+      this.machines.delete(id);
+      const now = this.d.machine(id);
+      if (!now?.online) {
+        this.d.bus.emit("updates.changed", {});
+        throw new UpdateError("offline");
+      }
+      if (!this.nodeNeeds(now.info)) {
+        this.d.bus.emit("updates.changed", {});
+        return { version: this.d.config.version };
+      }
+    }
+    const m = this.d.machine(id)!;
     // Inside the desktop app: the app downloads its own update and restarts with it (longer than a daemon's swap).
-    if (!m.info.selfUpdate) {
+    if (!m.info?.selfUpdate) {
       this.machines.set(id, setTimeout(() => this.machineDone(id), 15 * 60_000));
       this.d.bus.emit("updates.changed", {});
       try {
@@ -751,6 +785,15 @@ export class HubUpdates {
     this.d.bus.emit("updates.changed", {});
   }
 
+  /**
+   * The person picked "Install update" in the desktop app's menu (its `install-update` line on the hub's stdin): the
+   * same as the Update button, so it waits for the agents' running turns too, then the app installs what it has.
+   */
+  appAsked(version?: string): void {
+    if (this.kind !== "desktop" || this.installing) return;
+    this.installDesktop(version && /^\d+\.\d+\.\d+$/.test(version) ? version : undefined);
+  }
+
   /** The desktop app installs its update itself: this hub stops when it does, or hears why not (desktopFailed). */
   private installDesktop(version?: string): void {
     this.installing = true;
@@ -765,8 +808,7 @@ export class HubUpdates {
    * Resolves once no agent's turn runs (the restart would cut it off), or after IDLE_WAIT_MS: an update the person
    * asked for is not put off for ever by a long task.
    */
-  private async untilIdle(): Promise<void> {
-    const busy = this.d.busy;
+  private async untilIdle(busy = this.d.busy): Promise<void> {
     if (!busy || busy() === 0) return;
     const sleep = this.d.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
     const now = this.d.now ?? Date.now;
