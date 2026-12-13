@@ -36,6 +36,8 @@ describe("a banner's answer the hub does not take", () => {
     await hub.start();
     hub.saveAgent(agentFromMarkdown("desk", "---\nname: Desk\ndescription: Front desk\nbrains: [fake@local]\n---\nYou are Desk.", "user"), "user");
     conv = hub.store.agentConversation("desk").id;
+    // What is told "now" must not depend on the hour the tests run at: by default the night is quiet.
+    hub.settings.update({ timezone: "UTC", quietHours: { enabled: false, start: "23:00", end: "08:00" } });
   });
 
   afterAll(async () => {
