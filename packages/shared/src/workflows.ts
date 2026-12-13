@@ -117,6 +117,11 @@ export interface JobRun {
   staleTurns?: number;
   /** gate: the review the person checks there (reviews table). */
   reviewId?: string;
+  /**
+   * review/agent: what the node said the last time it ran, kept across a rework (its job starts again from pending).
+   * Its next child hears it, so a re-review checks its own earlier notes instead of reviewing from scratch.
+   */
+  prev?: { round: number; verdict?: "pass" | "fail" | "changes"; summary?: string; log?: string };
 }
 
 /**
@@ -263,6 +268,8 @@ export interface WorkflowRun {
   endReview?: { reviewId?: string; asking?: string; at?: string; required: boolean };
   /** A send-back to a stage without a code node: its next child hears it, with what it answered the last time. */
   sentBack?: { stage: string; text: string; prevResult?: string };
+  /** Why the work last went back (what the coder was told): the review and agent nodes of the new pass hear it too. */
+  lastRework?: { round: number; text: string };
   /** The current stage's code is on its way to the computers its nodes run on. */
   moving?: boolean;
   /** The current stage is the first that writes: the task's worktree is being made before its nodes start. */

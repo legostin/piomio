@@ -67,6 +67,8 @@ When none of the project's workflows fits a task (it only needs reading, or you 
 
 A failed node sends the work back to the nearest code stage before it: the coder gets the reason and the end of the log (a failing test, the review's notes, the CI failure) in its chat, fixes it, and the stages from there run again. A node can name another stage to go back to, or to stop instead.
 
+When several nodes of one stage fail at once (two reviewers both ask for changes), the coder gets all their notes in one message and it counts as one round. The coder keeps its chat across rounds, and so does each reviewer in its own way: a review that runs again hears its own verdict from the round before and why the work went back, checks its earlier notes first, and asks for more only for real problems, so it does not grade the work again from scratch. An agent node that runs again gets its previous result to build on.
+
 The task stops and waits for you when there is no code stage to go back to, when a node says to stop, or when the work went back as many times as the workflow allows. It moves to **Needs you** with the reason, and you get a notification. Then:
 
 - write in the task's chat what to change: the work goes back to the coder with your words;

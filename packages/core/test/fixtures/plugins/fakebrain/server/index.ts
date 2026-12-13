@@ -13,6 +13,8 @@
 // "USAGE_EVERY_TURN" anywhere in a turn reports 100 input and 10 output tokens costing $0.01 before it answers.
 // "VERDICTS <v1,v2,…>" anywhere in a workflow review's turn ("You review the change") calls workflow_verdict with the
 // next verdict of that list (the last repeats); elsewhere (the coder's turns) it is just words.
+// "NOTE <word>" in the same turn (a node's own prompt) makes the notes of "changes" "Fix <word>" and gives that
+// reviewer a count of its own, so parallel reviews of one stage can each say something else.
 // "QUIET?" answers "[quiet]" (a quiet look with nothing to say).
 // "TIME?" answers with the turn's "[Now: …]" line (or "none"); a turn with files answers with their paths and the note.
 // "SELF?" answers with the last "[You now]" block the session got (or "none"); "INPUT?" with the rest of the turn's input.
@@ -284,10 +286,12 @@ export default {
             const verdicts = /VERDICTS (\S+)/.exec(turn.text);
             if (verdicts && turn.text.includes("You review the change")) {
               const list = verdicts[1].split(",");
-              const n = verdictsUsed.get(verdicts[1]) ?? 0;
-              verdictsUsed.set(verdicts[1], n + 1);
+              const note = /NOTE (\S+)/.exec(turn.text)?.[1];
+              const key = note ? `${verdicts[1]} ${note}` : verdicts[1];
+              const n = verdictsUsed.get(key) ?? 0;
+              verdictsUsed.set(key, n + 1);
               const verdict = list[Math.min(n, list.length - 1)];
-              const args = { verdict, notes: verdict === "changes" ? "Rename the button to Save" : "Looks good" };
+              const args = { verdict, notes: verdict === "changes" ? (note ? `Fix ${note}` : "Rename the button to Save") : "Looks good" };
               yield { type: "tool_call", id: "v1", name: "workflow_verdict", input: args };
               const r = await mcpCall(o, "workflow_verdict", args);
               yield { type: "tool_result", id: "v1", output: r.text, isError: r.isError };
