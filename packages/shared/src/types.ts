@@ -57,7 +57,8 @@ export interface ToolSpec {
 }
 
 /** What an action is, for matching it to the person's words: the verb on its control, or the one thing a tool does. */
-export type AskedKind = "delete" | "send" | "publish" | "upload" | "confirm" | "unsubscribe";
+/** "read_web": letting a task read any site (core read-web.ts), a grant with no site of its own. */
+export type AskedKind = "delete" | "send" | "publish" | "upload" | "confirm" | "unsubscribe" | "read_web";
 
 /**
  * How the hub tells that the person asked for a call in so many words (core policy/asked.ts). The call carries
@@ -66,8 +67,8 @@ export type AskedKind = "delete" | "send" | "publish" | "upload" | "confirm" | "
  * the action runs without a card and the chat shows a quiet line. Payments never go this way.
  */
 export interface AskedSpec {
-  /** The input field with the page's URL. */
-  site: string;
+  /** The input field with the page's URL; unset only for kind "read_web", which names no site. */
+  site?: string;
   /** The input field with the control's name («Remove», «Delete record»): its verb gives the kind. */
   label?: string;
   /** The kind of a tool that always does one thing (uploading files), instead of a label. */

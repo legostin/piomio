@@ -82,6 +82,13 @@ describe("the [You now] block", () => {
     expect(block.endsWith("The user: Almaty, Dostyk Ave (iPhone, 23:05)")).toBe(true);
   });
 
+  it("tells a task that may read any site so, and no other session", () => {
+    const line = "This task may read any public site: open what the work needs without asking; the person's own network, secrets and actions still ask.";
+    const mine = task({ id: "t_9", agentId: "critic" });
+    expect(situation(facts({ session: { kind: "task", conversationId: "c_t9", machine: "MacBook", local: true, task: mine, readWeb: true } }))).toContain(line);
+    expect(situation(facts({ session: { kind: "task", conversationId: "c_t9", machine: "MacBook", local: true, task: mine } }))).not.toContain(line);
+  });
+
   it("lists the agent's dialog and group chats mid-turn, but not this session's own turn", () => {
     const work = (conversationId: string, title?: string): MachineActivity["work"][number] => ({ agentId: "critic", conversationId, brainId: "fake", step: "writing", startedAt: "2026-10-28T18:00:00Z", ...(title ? { title } : {}) });
     const block = situation(

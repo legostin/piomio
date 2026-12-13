@@ -18,7 +18,7 @@ import { LocalizedError } from "./i18n.ts";
  * there would let the next one through without the person, so it counts as a single yes. The last three are also the
  * tools no rule answers for (policy/engine.ts NO_RULE_TOOLS).
  */
-export const NO_STANDING_YES: ReadonlySet<string> = new Set(["hub_skill_save", "hub_permission_always", "hub_cluster_invite", "hub_replica_unlock", "computer_access", "hub_secret_app", "computer_send"]);
+export const NO_STANDING_YES: ReadonlySet<string> = new Set(["task_read_web", "hub_skill_save", "hub_permission_always", "hub_cluster_invite", "hub_replica_unlock", "computer_access", "hub_secret_app", "computer_send"]);
 
 const fromRow = (r: any): Approval => ({
   id: r.id,

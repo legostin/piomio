@@ -50,6 +50,7 @@ import { registerPageTools } from "./tools/page-tools.ts";
 import { registerCardTools } from "./tools/card-tools.ts";
 import { registerGroupTools } from "./tools/group-tools.ts";
 import { registerTaskTools } from "./tools/task-tools.ts";
+import { registerReadWebTools } from "./tools/read-web-tools.ts";
 import { registerNativePermission } from "./tools/native-permission.ts";
 import { registerVaultExec } from "./tools/vault-exec.ts";
 import { ownedWorkspaces, ownsWorkspacePaths } from "@piomio/shared/agent-workspaces";
@@ -1006,6 +1007,15 @@ export class Hub {
       pin: (id, pinned) => this.pinGroup(id, pinned, "agent"),
       remove: (id, opts) => this.deleteGroup(id, "agent", opts),
       approvals: this.approvals,
+      approvalWaitMs: () => Math.max(120_000, this.settings.get().approvalInlineWaitSec * 1000),
+    });
+    registerReadWebTools({
+      registry: this.tools,
+      store: this.store,
+      audit: this.audit,
+      bus: this.bus,
+      approvals: this.approvals,
+      personWords: (s) => this.gateway.personWords(s),
       approvalWaitMs: () => Math.max(120_000, this.settings.get().approvalInlineWaitSec * 1000),
     });
     registerTaskTools({

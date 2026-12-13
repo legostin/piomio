@@ -25,6 +25,11 @@ const KINDS: Record<AskedKind, RegExp> = {
   upload: word("(?:upload|attach)(?:s|ed)?|загрузи|загрузите|загрузить|прикрепи|прикрепите|прикрепить|залей|залейте|залить|выложи|выложите|выложить"),
   confirm: word("(?:confirm|submit|approve|verify|accept)(?:s|d|ed)?|подтверди|подтвердите|подтвердить|одобри|одобрите|одобрить|прими|примите|принять"),
   unsubscribe: word("unsubscribe[sd]?|отпишись|отпишитесь|отписаться|отпиши|отпишите"),
+  // Letting a task read the web: words of sites, the internet, links and not asking.
+  read_web: word(
+    "(?:web)?sites?|web|internet|links?|brows(?:e|ing)|without asking|" +
+      "сайт\\p{L}*|интернет\\p{L}*|ссылк\\p{L}*|ссылок|веб|без спроса|не спрашивая",
+  ),
 };
 
 /** Words of paying, ordering, booking and signing up for something: a control with one always asks. */
@@ -123,6 +128,8 @@ export function checkAsked(spec: AskedSpec, input: unknown, person: PersonWords)
     if (!quote.some((q) => q.startsWith(stem))) return no(`«${w}» on the control is not in the words`);
   }
 
+  // A grant to read any site names no site of its own.
+  if (kind === "read_web") return { ok: true, reason: "the person let the task read any site" };
   const site = siteOf(String(field(spec.site) ?? ""));
   if (!site) return no("the action has no site");
   const all = ` ${texts.map((t) => t.join(" ")).join(" ")} `;

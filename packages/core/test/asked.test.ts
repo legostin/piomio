@@ -22,6 +22,20 @@ const QUOTE = "Удалите записи заглушки: CNAME www → parki
 const check = (spec: AskedSpec, input: Record<string, unknown>, texts: string[], files: string[] = []) => checkAsked(spec, input, { texts, files });
 const ok = (spec: AskedSpec, input: Record<string, unknown>, texts: string[], files: string[] = []) => check(spec, input, texts, files).ok;
 
+describe("asked: letting a task read any site", () => {
+  const READ: AskedSpec = { kind: "read_web" };
+  it("their words about reading sites, no site to name", () => {
+    expect(ok(READ, { asked: "любые сайты без спроса" }, ["Ок, досье, читай любые сайты без спроса"])).toBe(true);
+    expect(ok(READ, { asked: "let it browse any site" }, ["just let it browse any site it needs"])).toBe(true);
+    expect(ok(READ, { asked: "ходи по ссылкам сам" }, ["ходи по ссылкам сам, не дёргай меня"])).toBe(true);
+  });
+  it("other words or words the person did not write still ask", () => {
+    expect(ok(READ, { asked: "удали файл" }, ["удали файл"])).toBe(false);
+    expect(ok(READ, { asked: "читай любые сайты" }, ["подготовь досье"])).toBe(false);
+    expect(ok(READ, {}, ["читай любые сайты"])).toBe(false);
+  });
+});
+
 describe("asked: what counts as the person's yes", () => {
   it("their words, the verb on the control and the site they named: no card", () => {
     expect(check(SUBMIT, { asked: QUOTE, label: "Remove", url: PANEL }, [DNS])).toEqual({ ok: true, reason: expect.any(String) });

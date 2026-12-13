@@ -39,6 +39,7 @@ import { machineHubUrl, qrSvg } from "../pairing.ts";
 import { attachmentFromPath, discardAttachment, formatSize, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS, saveAttachment, type AttachmentPart } from "../attachments.ts";
 import { MAX_TRANSCRIBE_BYTES, TranscribeError } from "../transcribe.ts";
 import { heardPrefixes } from "../speech/interruption.ts";
+import { setReadWeb } from "../read-web.ts";
 
 /** An ISO timestamp as the hub writes them (nowIso). */
 const ISO = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z$/;
@@ -753,6 +754,14 @@ export async function registerApi(api: FastifyInstance, hub: Hub, opts: ApiOptio
     const ids = (req.body as { ids?: unknown } | undefined)?.ids;
     if (!Array.isArray(ids) || ids.length > 500 || ids.some((x) => typeof x !== "string")) throw new HttpError(400, "task.deleteList");
     return hub.runner.deleteTasks(ids as string[], "user", requestLocale(req));
+  });
+  // "Read any site" on the task's line: the person turns it on or off (read-web.ts).
+  api.post("/api/tasks/:id/read-web", async (req) => {
+    const b = (req.body ?? {}) as { on?: unknown };
+    if (typeof b.on !== "boolean") throw new HttpError(400, "on: boolean");
+    const task = setReadWeb({ store: hub.store, audit: hub.audit, bus: hub.bus }, (req.params as { id: string }).id, b.on, "api");
+    if (!task) throw new HttpError(404, "task.notFound");
+    return { id: task.id, readWeb: !!task.readWeb };
   });
   api.post("/api/tasks/:id/cancel", async (req) => hub.runner.cancelTask((req.params as any).id) ?? { error: "not found" });
   api.post("/api/tasks/:id/retry", async (req) => hub.runner.retryTask((req.params as any).id) ?? { error: "not found" });

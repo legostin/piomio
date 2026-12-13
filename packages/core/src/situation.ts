@@ -22,7 +22,8 @@ export interface SituationFacts {
   /** The agent whose turn it is. */
   agentId: string;
   /** This session: what it is and the computer its brain runs on. */
-  session: { kind: "dialog" | "group" | "task" | "thread"; conversationId: string; machine: string; local: boolean; task?: Task; groupTitle?: string };
+  /** `readWeb`: the person let this session's task read any public site (read-web.ts). */
+  session: { kind: "dialog" | "group" | "task" | "thread"; conversationId: string; machine: string; local: boolean; task?: Task; groupTitle?: string; readWeb?: boolean };
   /** The whole team, this agent included: id and display name. */
   team: Array<{ id: string; name: string }>;
   /** The hub's open tasks, any agent's. */
@@ -44,6 +45,7 @@ export function situation(f: SituationFacts): string {
   const name = (id: string) => f.team.find((a) => a.id === id)?.name ?? id;
   const own = f.session.task?.id;
   const lines = ["[You now]", `This session: ${sessionLine(f, name)}, on the computer "${f.session.machine}"${f.session.local ? " (the hub's own)" : ""}.`];
+  if (f.session.task && f.session.readWeb) lines.push("This task may read any public site: open what the work needs without asking; the person's own network, secrets and actions still ask.");
 
   // The agent's other sessions: its tasks and threads, its dialog or a group chat mid-turn.
   const mine = f.tasks.filter((t) => t.agentId === f.agentId && t.id !== own);
