@@ -127,11 +127,11 @@ async function answer(item: AttentionItem, send: () => Promise<unknown>): Promis
 
 const say = (conversationId: string, text: string) => api.post(`/api/conversations/${enc(conversationId)}/messages`, { text });
 
-/** An approval card: yes (`remember`: always, a rule from the card) or no. */
-export function answerApproval(item: AttentionItem, decision: "approve" | "deny", remember = false): Promise<boolean> {
+/** An approval card: yes (`remember`: always, a rule from the card; `readWeb`: and its task reads any site) or no. */
+export function answerApproval(item: AttentionItem, decision: "approve" | "deny", remember = false, readWeb = false): Promise<boolean> {
   const id = item.approval?.id;
   if (!id) return Promise.resolve(false);
-  return answer(item, () => api.post(`/api/approvals/${enc(id)}`, { decision, remember }));
+  return answer(item, () => api.post(`/api/approvals/${enc(id)}`, { decision, remember, ...(readWeb && decision === "approve" ? { readWeb } : {}) }));
 }
 
 /**
@@ -203,10 +203,10 @@ export async function bringBack(): Promise<void> {
 }
 
 /** An action auto mode stopped: allowed, once (the same yes as on its line in the chat). */
-export function allowStopped(item: AttentionItem): Promise<boolean> {
+export function allowStopped(item: AttentionItem, readWeb = false): Promise<boolean> {
   const id = item.stop?.id;
   if (!id) return Promise.resolve(false);
-  return answer(item, () => api.post(`/api/approvals/${enc(id)}`, { decision: "approve" }));
+  return answer(item, () => api.post(`/api/approvals/${enc(id)}`, { decision: "approve", ...(readWeb ? { readWeb } : {}) }));
 }
 
 /** A workflow's gate: passed. */

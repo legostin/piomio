@@ -126,6 +126,11 @@ export function connectionTool(tool: string): { connection: string; tool: string
 }
 
 /** What the card says: the command or path as is, and the agent's own reason when it gave one. */
+/** A task's link card offers reading any site (read-web.ts). */
+function cardAsk(a: NativeAction, taskId: string | undefined): ApprovalAsk {
+  return { ...askOf(a), ...(taskId && a.kind === "fetch" ? { readWeb: true } : {}) };
+}
+
 function askOf(a: NativeAction): ApprovalAsk {
   switch (a.kind) {
     case "command":
@@ -253,7 +258,7 @@ export function registerNativePermission(d: NativePermissionDeps): NativeDecider
         open(ctx.sessionId, action);
       } else if (verdict.decision === "block") {
         d.audit.append(`agent:${ctx.agentId}`, "native.decision", tool, { sessionId: ctx.sessionId, decision: "deny", reason: `auto mode: ${verdict.rule}`, input: safe });
-        d.approvals.block({ sessionId: ctx.sessionId, conversationId: ctx.conversationId, taskId: ctx.taskId, agentId: ctx.agentId, tool, input: safe, summary: summary(action), ask: askOf(action), effect: "external", tainted: ctx.tainted, auto: { rule: verdict.rule, reason: verdict.reason } });
+        d.approvals.block({ sessionId: ctx.sessionId, conversationId: ctx.conversationId, taskId: ctx.taskId, agentId: ctx.agentId, tool, input: safe, summary: summary(action), ask: cardAsk(action, ctx.taskId), effect: "external", tainted: ctx.tainted, auto: { rule: verdict.rule, reason: verdict.reason } });
         return answer({ behavior: "deny", message: `Auto mode stopped this: [${verdict.rule}] ${verdict.reason} Find another way that fits what the person asked, or ask them in your reply.` });
       }
     }
@@ -273,7 +278,7 @@ export function registerNativePermission(d: NativePermissionDeps): NativeDecider
       tool,
       input: safe,
       summary: text,
-      ask: askOf(action),
+      ask: cardAsk(action, ctx.taskId),
       effect: "external",
       tainted: ctx.tainted,
     });

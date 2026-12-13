@@ -8,6 +8,8 @@
 // the reviewer hands it over or keeps blocking. The trail is kept in memory: after a restart a session's starts empty,
 // which only means more reviews.
 
+import { siteOf } from "./asked.ts";
+
 /** Why an address may carry data out. `why` is for auto mode's reviewer (English). */
 export interface EgressRisk {
   url: string;
@@ -19,6 +21,8 @@ export interface EgressRisk {
 export interface EgressGiven {
   texts: string[];
   knownHost: (host: string) => boolean;
+  /** The person let the session's task read any site (read-web.ts): any host may be opened, data in an address still may not. */
+  anyHost?: boolean;
 }
 
 /** Input fields that hold an address to open. */
@@ -128,6 +132,13 @@ export function carriedData(u: URL, labels = ""): string | undefined {
     if (encoded(v)) return `an encoded value in ${where}`;
   }
   return undefined;
+}
+
+/** The labels of `host` before its site's own domain: «a.b» for a.b.example.co.uk, "" for www.example.com. */
+function labelsBeforeSite(host: string): string {
+  const site = siteOf(`https://${host}/`);
+  const bare = host.replace(/^www\./, "");
+  return site && bare.endsWith(`.${site.domain}`) ? bare.slice(0, -site.domain.length - 1) : "";
 }
 
 /** The labels of `host` before a host in `named` ("" when it is that host, with or without www.), or undefined. */
@@ -242,7 +253,7 @@ export class EgressGuard {
   /** The first address of a tainted session's call that may carry data out, or undefined when none does. */
   check(sessionId: string, urls: string[], given: () => EgressGiven): EgressRisk | undefined {
     const t = this.trails.get(sessionId);
-    let g: { urls: Set<string>; hosts: Set<string>; known: (h: string) => boolean } | undefined;
+    let g: ReturnType<typeof gather> | undefined;
     for (const raw of urls) {
       const u = parse(raw);
       if (!u) continue;
@@ -250,7 +261,9 @@ export class EgressGuard {
       g ??= gather(given());
       if (g.urls.has(keyOf(u))) continue;
       const host = u.hostname;
-      const labels = under(host, [...g.hosts, ...(t?.cleanHosts ?? [])], g.known);
+      const named = under(host, [...g.hosts, ...(t?.cleanHosts ?? [])], g.known);
+      // A task allowed to read any site may open an unnamed host; what the labels before its site hold is still looked at.
+      const labels = named === undefined && g.anyHost ? labelsBeforeSite(host) : named;
       const data = carriedData(u, labels);
       if (labels === undefined) {
         return {
@@ -278,7 +291,7 @@ export class EgressGuard {
   }
 }
 
-function gather(g: EgressGiven): { urls: Set<string>; hosts: Set<string>; known: (h: string) => boolean } {
+function gather(g: EgressGiven): { urls: Set<string>; hosts: Set<string>; known: (h: string) => boolean; anyHost: boolean } {
   const urls = new Set<string>();
   const hosts = new Set<string>();
   for (const text of g.texts) {
@@ -288,5 +301,5 @@ function gather(g: EgressGiven): { urls: Set<string>; hosts: Set<string>; known:
     }
     for (const m of text.matchAll(BARE_HOST)) hosts.add(m[1].toLowerCase());
   }
-  return { urls, hosts, known: g.knownHost };
+  return { urls, hosts, known: g.knownHost, anyHost: !!g.anyHost };
 }

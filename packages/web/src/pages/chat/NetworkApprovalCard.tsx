@@ -2,6 +2,7 @@ import type { MessagePart } from "@piomio/shared";
 import { useEffect, useState } from "react";
 import { Globe, Network } from "lucide-react";
 import { ApprovalActions } from "./ApprovalActions";
+import { ReadWebButton } from "./ReadWebButton";
 import { t } from "../../i18n";
 import { api, errorText } from "../../lib/api";
 import { Button } from "../../components/ui";
@@ -38,7 +39,9 @@ export function NetworkApprovalCard({ part }: { part: Extract<MessagePart, { typ
       {pending && seconds !== undefined && <p className="mt-1 text-xs text-muted" role="timer">{t("message.network.remaining", { minutes: Math.floor(seconds / 60), seconds: seconds % 60 })}</p>}
       <p className="mt-1 text-xs text-muted">{t(ask.private ? "message.network.privateAlways" : ask.listed ? "message.network.listed" : "message.network.always")}</p>
       {ask.ipLiteral && !ask.private && <p role="note" className="mt-2 text-xs font-medium text-warning">{t("message.network.ip")}</p>}
-      {pending ? <ApprovalActions approvalId={part.approvalId} network always={!ask.listed} /> : <div className="mt-2 text-sm">{t(`approvalStatus.${status}`)}</div>}
+      {pending ? <ApprovalActions approvalId={part.approvalId} network always={!ask.listed} readWeb={!!ask.readWeb} /> : <div className="mt-2 text-sm">{t(`approvalStatus.${status}`)}</div>}
+      {/* Auto mode stopped it: the task may still be let read any site, this one included. */}
+      {status === "blocked" && ask.readWeb && <div className="mt-2 flex flex-col"><ReadWebButton approvalId={part.approvalId} /></div>}
       {status === "expired" && <p className="mt-1 text-xs text-muted">{t(ask.networkClosedReason === "connection_closed" ? "message.network.disconnected" : ask.networkClosedReason === "session_ended" ? "message.network.sessionEnded" : ask.networkClosedReason === "timeout" || (part.status === "pending" && !pending) ? "message.network.timedOut" : "message.network.expired")}</p>}
       {["expired", "denied"].includes(status) && (
         requested || ask.networkRetryRequestedAt

@@ -233,13 +233,13 @@ export async function buildDeviceApp(hub: Hub, tls: DeviceTls, opts: { remote?: 
     });
     api.post("/api/approvals/:id/resolve", async (req) => {
       const id = (req.params as { id: string }).id;
-      const b = (req.body ?? {}) as { decision?: unknown; nonce?: unknown; signature?: unknown; remember?: unknown };
+      const b = (req.body ?? {}) as { decision?: unknown; nonce?: unknown; signature?: unknown; remember?: unknown; readWeb?: unknown };
       if (b.decision !== "approve" && b.decision !== "deny") throw new HttpError(400, "decision: approve | deny");
       if (b.decision === "approve" && !hub.devices.verifyApproval(req.device!.id, id, String(b.nonce ?? ""), String(b.signature ?? ""))) {
         hub.audit.append(`device:${req.device!.id}`, "device.approval-refused", id);
         throw new HttpError(403, "device.badSignature");
       }
-      return hub.approvals.resolve(id, b.decision, { via: "device", remember: b.decision === "approve" && b.remember === true });
+      return hub.approvals.resolve(id, b.decision, { via: "device", remember: b.decision === "approve" && b.remember === true, readWeb: b.decision === "approve" && b.readWeb === true });
     });
   });
 

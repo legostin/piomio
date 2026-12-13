@@ -3710,6 +3710,7 @@ export class SessionRunner {
         machine: this.computerName(machineId),
         local: machineId === "local",
         ...(task ? { task } : {}),
+        ...(task && this.d.store.taskReadsWeb(task.id) ? { readWeb: true } : {}),
         ...(conv.kind === "group" ? { groupTitle: conv.title } : {}),
       },
     });

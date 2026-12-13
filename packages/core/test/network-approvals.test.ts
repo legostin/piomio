@@ -11,7 +11,7 @@ import { AuditLog } from "../src/audit.ts";
 import { RuleStore } from "../src/policy/rules.ts";
 import { ApprovalService } from "../src/approvals.ts";
 import { Settings } from "../src/settings.ts";
-import { EgressProxy, NETWORK_APPROVAL_WAIT_MS, networkHost, networkPattern } from "../src/egress.ts";
+import { EgressProxy, NETWORK_APPROVAL_WAIT_MS, PrivateHostError, networkHost, networkPattern } from "../src/egress.ts";
 import { wireNetworkApprovals } from "../src/network-approvals.ts";
 import { AutoMode, type Reviewer } from "../src/policy/auto.ts";
 
@@ -357,5 +357,123 @@ describe("network decisions in auto mode and after outside content", () => {
     expect(card.ask).toMatchObject({ kind: "network", host: "github.com", port: 8443, listed: true });
     approvals.resolve(card.id, "approve", { via: "web", remember: true }); await waiting;
     expect(settings.get().brainEgressAllow).toEqual([]);
+  });
+});
+
+describe("a task allowed to read any site", () => {
+  let db: ReturnType<typeof openDb>;
+  let proxy: EgressProxy;
+  let approvals: ApprovalService;
+  let store: Store;
+  let audit: AuditLog;
+  let bus: EventBus;
+  let sessionId: string;
+  let taskId: string;
+  let reviews: string[];
+  let settings: Settings;
+  const pending = () => until(() => approvals.list(["pending"])[0]);
+  const ask = (host = "any.example", port = 443) => proxy.requestHost(sessionId, host, port);
+
+  beforeEach(() => {
+    db = openDb(join(mkdtempSync(join(tmpdir(), "network-read-web-")), "hub.db"));
+    bus = new EventBus(); store = new Store(db, bus); audit = new AuditLog(db);
+    approvals = new ApprovalService(db, bus, audit, new RuleStore(db));
+    settings = new Settings(db, "UTC");
+    proxy = new EgressProxy(); proxy.extraBrainAllow = () => settings.get().brainEgressAllow; proxy.audit = audit;
+    const task = store.createTask({ agentId: "developer", title: "Dossier", goal: "Dossier", background: true, createdBy: "user" });
+    store.updateTask(task.id, { status: "running" });
+    taskId = task.id;
+    const { row } = store.createSession({ conversationId: task.conversationId, taskId, agentId: "developer", brainRef: "claude-code@local", background: true });
+    sessionId = row.id;
+    proxy.issueToken(`brain:${row.id}`, ["listed.example"], { sessionId, conversationId: task.conversationId, agentId: "developer", taskId });
+    reviews = [];
+    const reviewer: Reviewer = async (prompt) => { reviews.push(prompt); return "ALLOW"; };
+    const auto = new AutoMode({ reviewer: () => reviewer, context: () => ({ person: [], calls: [] }), dataDir: "/hub", language: () => "en", audit });
+    wireNetworkApprovals({ egress: proxy, approvals, settings, store, audit, auto, timeoutMs: 200 });
+    vi.spyOn(proxy, "resolveTarget").mockResolvedValue(["93.184.216.34"]);
+  });
+  afterEach(async () => { await proxy.close(); db.close(); vi.restoreAllMocks(); });
+
+  it("connects to any public host with no card and no reviewer, and audits it once", async () => {
+    store.updateTask(taskId, { readWeb: true });
+    await ask();
+    await ask();
+    await ask("other.example");
+    expect(approvals.list()).toHaveLength(0);
+    expect(reviews).toHaveLength(0);
+    const seen = audit.list({ action: "egress.decision" }).filter((e) => (e.data as { outcome?: string })?.outcome === "read_web");
+    expect(seen.map((e) => e.target).sort()).toEqual(["any.example", "other.example"]);
+  });
+
+  it("does not look again at a listed host after outside content", async () => {
+    store.updateTask(taskId, { readWeb: true });
+    store.updateSession(sessionId, { tainted: true });
+    await ask("listed.example");
+    expect(reviews).toHaveLength(0);
+    expect(approvals.list()).toHaveLength(0);
+  });
+
+  it("still asks the person for a host inside their network", async () => {
+    store.updateTask(taskId, { readWeb: true });
+    vi.mocked(proxy.resolveTarget).mockRejectedValue(new PrivateHostError("nas.example", ["192.168.1.5"], true));
+    const inside = ask("nas.example"); const closed = expect(inside).rejects.toThrow("user declined");
+    const card = await pending();
+    expect(card.ask).toMatchObject({ private: true, addresses: ["192.168.1.5"] });
+    approvals.resolve(card.id, "deny", { via: "web" }); await closed;
+  });
+
+  it("offers the grant on a task's public card, not on a private one", async () => {
+    settings.update({ approvalMode: "ask" });
+    const waiting = ask(); const closed = expect(waiting).rejects.toThrow("user declined");
+    const card = await pending();
+    expect(card.ask).toMatchObject({ host: "any.example", readWeb: true });
+    approvals.resolve(card.id, "deny", { via: "web" }); await closed;
+    vi.mocked(proxy.resolveTarget).mockRejectedValue(new PrivateHostError("nas.example", ["192.168.1.5"], true));
+    const inside = ask("nas.example"); const declined = expect(inside).rejects.toThrow("user declined");
+    const own = await pending();
+    expect(own.ask?.readWeb).toBeUndefined();
+    approvals.resolve(own.id, "deny", { via: "web" }); await declined;
+  });
+
+  it("never opens a host to a command run with vault secrets", async () => {
+    store.updateTask(taskId, { readWeb: true });
+    settings.update({ approvalMode: "ask" });
+    const task = store.getTask(taskId)!;
+    const execToken = proxy.issueToken("brain:exec:call_1", ["listed.example"], { sessionId, conversationId: task.conversationId, agentId: "developer", taskId });
+    const waiting = (proxy as unknown as { authorize: (t: string, h: string, p: number) => Promise<string[]> }).authorize(execToken, "any.example", 443); const closed = expect(waiting).rejects.toThrow("user declined");
+    const card = await pending();
+    expect(card.ask).toMatchObject({ host: "any.example" });
+    approvals.resolve(card.id, "deny", { via: "web" }); await closed;
+  });
+
+  it("closes what it opened once the grant is turned off", async () => {
+    store.updateTask(taskId, { readWeb: true });
+    await ask();
+    expect(reviews).toHaveLength(0);
+    store.updateTask(taskId, { readWeb: false });
+    await ask();
+    expect(reviews).toHaveLength(1);
+  });
+
+  it("opens web ports only: another port still asks", async () => {
+    store.updateTask(taskId, { readWeb: true });
+    await ask("any.example", 8443);
+    expect(reviews).toHaveLength(0);
+    await ask("any.example", 22);
+    expect(reviews).toHaveLength(1);
+  });
+
+  it("a card that expired before the tap grants nothing", async () => {
+    settings.update({ approvalMode: "ask" });
+    const a = approvals.create({ sessionId, conversationId: store.getTask(taskId)!.conversationId, taskId, agentId: "developer", tool: "hub_network_request", input: {}, summary: "Network", ask: { kind: "network", detail: "x.example:443", host: "x.example", port: 443, readWeb: true, networkExpiresAt: new Date(Date.now() - 1000).toISOString() }, effect: "read", tainted: true });
+    approvals.onReadWeb = () => store.updateTask(taskId, { readWeb: true });
+    expect(() => approvals.resolve(a.id, "approve", { via: "web", readWeb: true })).toThrow();
+    expect(store.getTask(taskId)?.readWeb).toBeFalsy();
+  });
+
+  it("asks as before once the grant is turned off", async () => {
+    store.updateTask(taskId, { readWeb: false });
+    await ask();
+    expect(reviews).toHaveLength(1);
   });
 });

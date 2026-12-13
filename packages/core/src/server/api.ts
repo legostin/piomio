@@ -39,6 +39,7 @@ import { machineHubUrl, qrSvg } from "../pairing.ts";
 import { attachmentFromPath, discardAttachment, formatSize, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS, saveAttachment, type AttachmentPart } from "../attachments.ts";
 import { MAX_TRANSCRIBE_BYTES, TranscribeError } from "../transcribe.ts";
 import { heardPrefixes } from "../speech/interruption.ts";
+import { setReadWeb } from "../read-web.ts";
 
 /** An ISO timestamp as the hub writes them (nowIso). */
 const ISO = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z$/;
@@ -259,13 +260,25 @@ export async function registerApi(api: FastifyInstance, hub: Hub, opts: ApiOptio
   });
   // The buttons on an approval card in the chat: allow (once, or always: a rule from the card), or deny.
   api.post("/api/approvals/:id", async (req) => {
-    const b = (req.body ?? {}) as { decision?: unknown; remember?: unknown };
+    const b = (req.body ?? {}) as { decision?: unknown; remember?: unknown; readWeb?: unknown };
     if (b.decision !== "approve" && b.decision !== "deny") throw new HttpError(400, "decision: approve | deny");
     const a = hub.approvals.resolve((req.params as { id: string }).id, b.decision, {
       via: opts.kind === "device" ? "device" : "web",
       remember: b.decision === "approve" && b.remember === true,
+      readWeb: b.decision === "approve" && b.readWeb === true,
     });
     return { id: a.id, status: a.status };
+  });
+
+  // "Read any site in this task" after the iPhone app's own signed yes (Face ID), which carries only the decision.
+  api.post("/api/approvals/:id/read-web", async (req) => {
+    const a = hub.approvals.get((req.params as { id: string }).id);
+    if (!a) throw new HttpError(404, "approval.notFound");
+    if (!a.taskId || !a.ask?.readWeb) throw new HttpError(400, "approval.readWebNoTask");
+    if (a.status !== "approved" && a.status !== "executed") throw new HttpError(409, "approval.readWebNotApproved");
+    const task = setReadWeb({ store: hub.store, audit: hub.audit, bus: hub.bus }, a.taskId, true, opts.kind === "device" ? "device" : "web");
+    if (!task) throw new HttpError(404, "task.notFound");
+    return { id: task.id, readWeb: true };
   });
 
   // A separate user action requests a fresh decision in the agent's current context; it grants no access itself.
@@ -752,6 +765,14 @@ export async function registerApi(api: FastifyInstance, hub: Hub, opts: ApiOptio
     const ids = (req.body as { ids?: unknown } | undefined)?.ids;
     if (!Array.isArray(ids) || ids.length > 500 || ids.some((x) => typeof x !== "string")) throw new HttpError(400, "task.deleteList");
     return hub.runner.deleteTasks(ids as string[], "user", requestLocale(req));
+  });
+  // "Read any site" on the task's line: the person turns it on or off (read-web.ts).
+  api.post("/api/tasks/:id/read-web", async (req) => {
+    const b = (req.body ?? {}) as { on?: unknown };
+    if (typeof b.on !== "boolean") throw new HttpError(400, "on: boolean");
+    const task = setReadWeb({ store: hub.store, audit: hub.audit, bus: hub.bus }, (req.params as { id: string }).id, b.on, "api");
+    if (!task) throw new HttpError(404, "task.notFound");
+    return { id: task.id, readWeb: !!task.readWeb };
   });
   api.post("/api/tasks/:id/cancel", async (req) => hub.runner.cancelTask((req.params as any).id) ?? { error: "not found" });
   api.post("/api/tasks/:id/retry", async (req) => hub.runner.retryTask((req.params as any).id) ?? { error: "not found" });

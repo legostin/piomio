@@ -8,25 +8,39 @@ import { api } from "./api";
 import { native } from "./native";
 
 export interface Approvals {
-  /** Yes: once, or `remember` (allow such things from now on). False when the person backed out of Face ID: nothing was answered. */
-  approve(approvalId: string, remember?: boolean): Promise<boolean>;
+  /**
+   * Yes: once, or `remember` (allow such things from now on); `readWeb`: and let the card's task read any site.
+   * False when the person backed out of Face ID: nothing was answered.
+   */
+  approve(approvalId: string, remember?: boolean, readWeb?: boolean): Promise<boolean>;
 }
 
-export function createApprovals(bridge: NativeBridge | undefined, post: (approvalId: string, remember: boolean) => Promise<unknown>): Approvals {
+export function createApprovals(
+  bridge: NativeBridge | undefined,
+  post: (approvalId: string, remember: boolean, readWeb: boolean) => Promise<unknown>,
+  /** After the app's signed yes: the task's grant, which the app's request does not carry. */
+  grantReadWeb: (approvalId: string) => Promise<unknown> = async () => {},
+): Approvals {
   let viaApp = false;
   bridge?.onEvent((ev) => {
     if (ev.type === "approvals") viaApp = ev.faceID === true;
   });
   return {
-    async approve(approvalId, remember = false) {
+    async approve(approvalId, remember = false, readWeb = false) {
       if (!bridge || !viaApp) {
-        await post(approvalId, remember);
+        await post(approvalId, remember, readWeb);
         return true;
       }
-      return (await bridge.approve(approvalId, remember)).ok === true;
+      const ok = (await bridge.approve(approvalId, remember)).ok === true;
+      if (ok && readWeb) await grantReadWeb(approvalId);
+      return ok;
     },
   };
 }
 
 /** This page's approvals. */
-export const approvals: Approvals = createApprovals(native, (id, remember) => api.post(`/api/approvals/${encodeURIComponent(id)}`, { decision: "approve", remember }));
+export const approvals: Approvals = createApprovals(
+  native,
+  (id, remember, readWeb) => api.post(`/api/approvals/${encodeURIComponent(id)}`, { decision: "approve", remember, ...(readWeb ? { readWeb } : {}) }),
+  (id) => api.post(`/api/approvals/${encodeURIComponent(id)}/read-web`, {}),
+);

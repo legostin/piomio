@@ -57,7 +57,8 @@ export interface ToolSpec {
 }
 
 /** What an action is, for matching it to the person's words: the verb on its control, or the one thing a tool does. */
-export type AskedKind = "delete" | "send" | "publish" | "upload" | "confirm" | "unsubscribe";
+/** "read_web": letting a task read any site (core read-web.ts), a grant with no site of its own. */
+export type AskedKind = "delete" | "send" | "publish" | "upload" | "confirm" | "unsubscribe" | "read_web";
 
 /**
  * How the hub tells that the person asked for a call in so many words (core policy/asked.ts). The call carries
@@ -66,8 +67,8 @@ export type AskedKind = "delete" | "send" | "publish" | "upload" | "confirm" | "
  * the action runs without a card and the chat shows a quiet line. Payments never go this way.
  */
 export interface AskedSpec {
-  /** The input field with the page's URL. */
-  site: string;
+  /** The input field with the page's URL; unset only for kind "read_web", which names no site. */
+  site?: string;
   /** The input field with the control's name («Remove», «Delete record»): its verb gives the kind. */
   label?: string;
   /** The kind of a tool that always does one thing (uploading files), instead of a label. */
@@ -178,6 +179,8 @@ export interface ApprovalAsk {
   networkClosedReason?: "timeout" | "connection_closed" | "session_ended";
   /** A user explicitly requested a fresh decision; this never reopens the old approval. */
   networkRetryRequestedAt?: string;
+  /** A task's card that may grant the task reading any public site in one tap (core read-web.ts). */
+  readWeb?: boolean;
 }
 
 /**
@@ -686,6 +689,8 @@ export interface Task {
   progress?: { text: string; at: ISODate };
   /** Its starter wrote to it (task_message) and has not heard back: the next task_tell reaches them at once. */
   owesReply?: boolean;
+  /** The person let this task read any public site (core read-web.ts): no network or link cards; its child tasks too. */
+  readWeb?: boolean;
   /**
    * "message": a thread between two agents of the team (team_message); it reads like a conversation, not a job.
    * "goal": a long goal (the /goal command): it keeps going round after round until the agent reports it reached.
@@ -1362,7 +1367,8 @@ export interface AttentionItem {
    */
   quiet?: true;
   /** A "stop": what auto mode stopped and why. "Allow" is POST /api/approvals/:id {decision: "approve"}: the agent may run that call once. */
-  stop?: { id: string; rule: string; reason: string };
+  /** `readWeb`: a task's link the person may answer with "read any site in this task" (core read-web.ts). */
+  stop?: { id: string; rule: string; reason: string; readWeb?: boolean };
 }
 
 export interface AttentionView {

@@ -207,6 +207,8 @@ export default {
 
   // approvals & notifications
   "approval.notFound": "Approval not found",
+  "approval.readWebNoTask": "Only a task’s card can let it read any site",
+  "approval.readWebNotApproved": "Allow the card first, then let the task read any site",
   "approval.alreadyResolved": "This approval has already been handled ({status})",
   "approval.badSignature": "Invalid button signature",
   "approval.channelAsk": "🔐 {agent} asks you to confirm:\n{summary}",
@@ -316,6 +318,7 @@ export default {
   "task.deleteAway": "Its work on another computer is not back on the project’s computer yet. Turn that computer on and try again.",
   "task.deleteWorktree": "Its worktree could not be removed, so the task stays: {error}",
   "task.deleteList": "Name the tasks to delete, 500 at most",
+  "task.readWebCard": "Let the task “{title}” read any public site without asking",
   "task.deleteCard": "Delete the task “{title}” for good, with its thread",
   "task.deleteCardWorktree": "Delete the task “{title}” for good, with its thread and its worktree; what is not committed there is lost, and a branch that is not merged stays",
   "task.deleteOldCard": "Delete {n, plural, one {# task} other {# tasks}} that finished over {days, plural, one {# day} other {# days}} ago for good, with their threads",

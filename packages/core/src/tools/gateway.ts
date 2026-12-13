@@ -522,7 +522,9 @@ export class ToolGateway {
    */
   egressGiven(s: Pick<SessionRow, "conversationId" | "taskId">): EgressGiven {
     const task = s.taskId ? this.d.store.getTask(s.taskId) : undefined;
-    return { texts: [...this.personWords(s).texts, ...(task && !task.tainted && task.goal ? [task.goal] : [])], knownHost: (h) => this.d.rules.isKnownTarget(h) };
+    // The person let the task read any site: any host may be opened, so only data in an address is looked at.
+    const anyHost = !!s.taskId && this.d.store.taskReadsWeb(s.taskId);
+    return { texts: [...this.personWords(s).texts, ...(task && !task.tainted && task.goal ? [task.goal] : [])], knownHost: (h) => this.d.rules.isKnownTarget(h), ...(anyHost ? { anyHost } : {}) };
   }
 
   /** Run an approved action later (deferred approval). */

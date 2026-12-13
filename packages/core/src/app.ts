@@ -2,6 +2,7 @@ import { VoiceProviders } from "./speech/providers.ts";
 // Hub composition root: builds every core service, wires them together, starts/stops servers.
 
 import { wireNetworkApprovals } from "./network-approvals.ts";
+import { setReadWeb } from "./read-web.ts";
 import { NetworkDenied, networkPattern, privatePattern } from "./egress.ts";
 import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { userInfo } from "node:os";
@@ -49,6 +50,7 @@ import { registerPageTools } from "./tools/page-tools.ts";
 import { registerCardTools } from "./tools/card-tools.ts";
 import { registerGroupTools } from "./tools/group-tools.ts";
 import { registerTaskTools } from "./tools/task-tools.ts";
+import { registerReadWebTools } from "./tools/read-web-tools.ts";
 import { registerNativePermission } from "./tools/native-permission.ts";
 import { registerVaultExec } from "./tools/vault-exec.ts";
 import { ownedWorkspaces, ownsWorkspacePaths } from "@piomio/shared/agent-workspaces";
@@ -308,6 +310,7 @@ export class Hub {
     this.egress.privateAllow = () => this.settings.get().egressPrivateAllow;
     this.rules = new RuleStore(this.db);
     this.approvals = new ApprovalService(this.db, this.bus, this.audit, this.rules);
+    this.approvals.onReadWeb = (a, via) => void setReadWeb({ store: this.store, audit: this.audit, bus: this.bus }, a.taskId!, true, via);
     this.agents = new AgentRegistry(config.builtinAgentsDir, join(config.dataDir, "agents"));
     this.agentsState = new AgentsStateStore(this.settings);
     this.agents.state = () => this.agentsState.get();
@@ -1004,6 +1007,15 @@ export class Hub {
       pin: (id, pinned) => this.pinGroup(id, pinned, "agent"),
       remove: (id, opts) => this.deleteGroup(id, "agent", opts),
       approvals: this.approvals,
+      approvalWaitMs: () => Math.max(120_000, this.settings.get().approvalInlineWaitSec * 1000),
+    });
+    registerReadWebTools({
+      registry: this.tools,
+      store: this.store,
+      audit: this.audit,
+      bus: this.bus,
+      approvals: this.approvals,
+      personWords: (s) => this.gateway.personWords(s),
       approvalWaitMs: () => Math.max(120_000, this.settings.get().approvalInlineWaitSec * 1000),
     });
     registerTaskTools({

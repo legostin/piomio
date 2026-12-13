@@ -103,6 +103,11 @@ describe("an answer", () => {
     expect(hub.posted).toEqual([{ path: "/api/approvals/a1", body: { decision: "approve", remember: true } }]);
   });
 
+  it("a yes that lets the task read any site says so", async () => {
+    await answerApproval(approval, "approve", false, true);
+    expect(hub.posted).toEqual([{ path: "/api/approvals/a1", body: { decision: "approve", remember: false, readWeb: true } }]);
+  });
+
   it("keeps the item away while the hub still lists it for a moment, and shows it again if the hub keeps it", async () => {
     await answerApproval(approval, "deny");
     // Something else changed and the list is read again before the hub has taken the answer.

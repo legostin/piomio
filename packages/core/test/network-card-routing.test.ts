@@ -54,6 +54,27 @@ describe("a task's network permission in the starter dialog", () => {
     userMessage.mockRestore(); connect.mockRestore();
   });
 
+  it("the card's read-any-site button approves it and lets its task read any site", async () => {
+    const task = hub.store.createTask({ agentId: "assistant", title: "Dossier", goal: "Dossier", createdBy: "user", status: "running" });
+    const a = hub.approvals.create({ sessionId: "s", conversationId: task.conversationId, taskId: task.id, agentId: "assistant", tool: "hub_network_request", input: {}, summary: "Network", ask: { kind: "network", detail: "archive.example:443", host: "archive.example", port: 443, readWeb: true }, effect: "read", tainted: true });
+    const r = await post(`/api/approvals/${a.id}`, { decision: "approve", readWeb: true });
+    expect(r.status).toBe(200);
+    expect(hub.approvals.get(a.id)?.status).toBe("approved");
+    expect(hub.store.getTask(task.id)?.readWeb).toBe(true);
+  });
+
+  it("after a signed yes from the phone, the card's task is let read any site; a card that offers no such thing is refused", async () => {
+    const task = hub.store.createTask({ agentId: "assistant", title: "Dossier 2", goal: "Dossier", createdBy: "user", status: "running" });
+    const a = hub.approvals.create({ sessionId: "s", conversationId: task.conversationId, taskId: task.id, agentId: "assistant", tool: "WebFetch", input: {}, summary: "Open", ask: { kind: "tool", detail: "https://archive.example/x", readWeb: true }, effect: "external", tainted: true });
+    expect((await post(`/api/approvals/${a.id}/read-web`)).status).toBe(409);
+    hub.approvals.resolve(a.id, "approve", { via: "device" });
+    expect((await post(`/api/approvals/${a.id}/read-web`)).status).toBe(200);
+    expect(hub.store.getTask(task.id)?.readWeb).toBe(true);
+    const plain = hub.approvals.create({ ...a, ask: { kind: "tool", detail: "x" } });
+    hub.approvals.resolve(plain.id, "approve", { via: "device" });
+    expect((await post(`/api/approvals/${plain.id}/read-web`)).status).toBe(400);
+  });
+
   it("does not accept retries of a live approval and releases its retry latch if delivery fails", async () => {
     const dialog = hub.store.agentConversation("assistant");
     const a = hub.approvals.create({ sessionId: "s", conversationId: dialog.id, agentId: "assistant", tool: "hub_network_request", input: {}, summary: "Network", ask: { kind: "network", detail: "new.example:443", host: "new.example", port: 443 }, effect: "read", tainted: true });

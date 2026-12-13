@@ -285,6 +285,9 @@ const MIGRATIONS: string[] = [
   // to the person: kept with the task, so a restart does not show it to the person as theirs.
   `create table attention_later(item text primary key, until text not null, done integer not null default 0, created_at text not null);
   alter table tasks add column asks_starter integer not null default 0;`,
+  // The person let a task read any public site (read-web.ts): its sessions connect and fetch without cards; its
+  // child tasks too while it holds the grant.
+  `alter table tasks add column read_web integer not null default 0;`,
 ];
 
 /**

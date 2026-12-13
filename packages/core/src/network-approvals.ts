@@ -27,6 +27,7 @@ export function wireNetworkApprovals(d: {
   const { approvals, settings, audit, store } = d;
   d.egress.tainted = (c) => !!store.getSession(c.sessionId)?.tainted;
   d.egress.ownHosts = BRAIN_MODEL_EGRESS;
+  d.egress.readWeb = (c) => !!c.taskId && store.taskReadsWeb(c.taskId);
   // Sockets cannot survive a restart. Old network cards must not grant access after their request has gone.
   const stale = approvals.db.prepare("select id from approvals where status = 'pending' and tool = 'hub_network_request'").all() as { id: string }[];
   for (const a of stale) approvals.expire(a.id, "session_ended");
@@ -67,7 +68,7 @@ export function wireNetworkApprovals(d: {
       summary: r.private ? t("network.askPrivate", { host: r.host, port: r.port, addresses: r.private.join(", ") }) : t("network.ask", { host: r.host, port: r.port }),
       ask: { kind: "network" as const, detail: `${r.host}:${r.port}`, host: r.host, port: r.port, ipLiteral: !!isIP(r.host),
         agent: agent ? agentName(agent, hubLocale()) : r.agentId, ...(task ? { task: task.title } : {}), ...(r.listed ? { listed: true } : {}),
-        ...(r.private ? { private: true, addresses: r.private } : {}) },
+        ...(r.private ? { private: true, addresses: r.private } : task ? { readWeb: true } : {}) },
       effect: "read" as const, tainted: session.tainted,
     };
     // Nothing limits this agent (UNRESTRICTED_PROFILE): any host, the person's own network too, without a card.

@@ -241,6 +241,11 @@ export function AttentionCard({
                 {t("message.approval.always")}
               </button>
             )}
+            {approval.ask?.readWeb && (
+              <button type="button" className="basis-full rounded px-1 py-1 text-left text-xs font-medium text-accent-text hover:underline" onClick={() => act((i) => answerApproval(i, "approve", false, true))}>
+                {t("message.readWeb")}
+              </button>
+            )}
           </div>
         )}
 
@@ -250,6 +255,11 @@ export function AttentionCard({
             <Button variant="secondary" className="h-8" onClick={() => act(allowStopped)}>
               {t("message.approval.approve")}
             </Button>
+            {item.stop.readWeb && (
+              <button type="button" className="ml-2 rounded px-1 py-1 text-xs font-medium text-accent-text hover:underline" onClick={() => act((i) => allowStopped(i, true))}>
+                {t("message.readWeb")}
+              </button>
+            )}
           </div>
         )}
 

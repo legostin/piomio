@@ -17,8 +17,8 @@ describe("a yes on an approval card", () => {
     await expect(a.approve("a1")).resolves.toBe(true);
     await expect(a.approve("a2", true)).resolves.toBe(true);
     expect(post.mock.calls).toEqual([
-      ["a1", false],
-      ["a2", true],
+      ["a1", false, false],
+      ["a2", true, false],
     ]);
   });
 
@@ -47,7 +47,7 @@ describe("a yes on an approval card", () => {
     expect(post).not.toHaveBeenCalled();
     say({ type: "approvals", faceID: false });
     await a.approve("a3");
-    expect(post.mock.calls).toEqual([["a3", false]]);
+    expect(post.mock.calls).toEqual([["a3", false, false]]);
   });
 
   it("answers nothing when the person backs out of Face ID", async () => {
@@ -65,5 +65,23 @@ describe("a yes on an approval card", () => {
     const a = createApprovals(bridge, vi.fn());
     say({ type: "approvals", faceID: true });
     await expect(a.approve("a1")).rejects.toThrow("Answered");
+  });
+  it("lets the card's task read any site: in one request, or after the app's signed yes", async () => {
+    const post = vi.fn(async () => ({}));
+    const grant = vi.fn(async () => ({}));
+    await createApprovals(undefined, post, grant).approve("a1", false, true);
+    expect(post.mock.calls).toEqual([["a1", false, true]]);
+    expect(grant).not.toHaveBeenCalled();
+    const { bridge, approve, say } = app();
+    const a = createApprovals(bridge, post, grant);
+    say({ type: "approvals", faceID: true });
+    await a.approve("a2", false, true);
+    expect(approve.mock.calls).toEqual([["a2", false]]);
+    expect(grant.mock.calls).toEqual([["a2"]]);
+    const backedOut = app({ ok: false, cancelled: true });
+    const b = createApprovals(backedOut.bridge, post, grant);
+    backedOut.say({ type: "approvals", faceID: true });
+    await b.approve("a3", false, true);
+    expect(grant).toHaveBeenCalledTimes(1);
   });
 });
