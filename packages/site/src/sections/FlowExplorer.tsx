@@ -1,4 +1,4 @@
-// Right under the first screen: the seven worked examples (src/flows.ts) to pick from, and the picked one in short:
+// Right under the first screen: the eight worked examples (src/flows.ts) to pick from, and the picked one in short:
 // what it is, its numbers, how its clock starts. A flow the demo can play (demo/order.ts) plays in the live window of
 // the first screen; the rest of every flow is its part of /<lang>/flows/. On a wide screen the flows are a column next
 // to the picked one, each with its numbers in one line; on a phone, a row of short names above it.

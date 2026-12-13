@@ -47,6 +47,7 @@ export const AUDIENCE_DOCS = {
   serverUpdates: doc("updates", "for.doc.serverUpdates", "a-server-installed-with-installsh", "сервер-установленный-через-installsh"),
   machineUpdates: doc("machines", "for.doc.machineUpdates", "updates", "обновления"),
   policy: doc("machines", "for.doc.policy", "what-agents-may-do-there", "что-агентам-там-можно"),
+  files: doc("machines", "for.doc.files", "what-you-see-on-the-hub", "что-видно-на-хабе"),
   link: doc("anywhere", "for.doc.link", "what-goes-through-the-link", "что-ходит-по-ссылке"),
   passwords: doc("anywhere", "for.doc.passwords", "wrong-passwords", "неверные-пароли"),
   proxy: doc("anywhere", "for.doc.proxy", "your-own-tailscale-or-proxy-instead", "свой-tailscale-или-прокси-вместо-этого"),
@@ -337,11 +338,11 @@ export const AUDIENCES: readonly Audience[] = [
     // The hub on a server that stays on: server.md, machines.md "The hub on several computers", anywhere.md,
     // updates.md, security.md "A server install".
     id: "self-hosted",
-    marks: ["install.sh", "systemd", "8 s"],
+    marks: ["install.sh", "systemd", "piomio replica join"],
     guide: true,
     ledger: [
       [{ n: 1 }, "for.self-hosted.l1"],
-      [{ sec: 8 }, "for.self-hosted.l2"],
+      [{ min: 30 }, "for.self-hosted.l2"],
       [{ min: 1 }, "for.self-hosted.l3"],
     ],
     blocks: [
@@ -368,17 +369,20 @@ export const AUDIENCES: readonly Audience[] = [
         docs: [A.twoWays, A.needs, A.installer, DOCS.replica, A.policy],
       },
       {
-        // machines.md "The hub on several computers" (who leads, the primary, what the leader does), workflows.md
-        // "Schedules and triggers that start project tasks", "Shipping", tasks.md "Waiting for you".
+        // machines.md "The hub on several computers" (who leads: the next replica takes the lead after the primary
+        // has been away for 30 minutes; the primary; what the leader does), "What you see on the hub" (a file a task
+        // makes goes to the chat and stays in the agent's library), workflows.md "Schedules and triggers that start
+        // project tasks", "Shipping", tasks.md "Waiting for you".
         id: "day",
         parts: [
           {
             kind: "timeline",
             steps: [
               { time: "19:04", who: "person", text: "for.self-hosted.day.s1" },
-              { time: "19:04", who: "hub", text: "for.self-hosted.day.s2", code: ["≈ 8 s"] },
+              { time: "19:34", who: "hub", text: "for.self-hosted.day.s2", code: ["19:04 → 19:34"] },
               { time: "21:30", who: "person", text: "for.self-hosted.day.s3" },
               { time: "21:31", who: "hub", text: "for.self-hosted.day.s4", code: ["piomio/order-export", "Codex"] },
+              { time: "22:12", who: "leo", text: "for.self-hosted.day.file" },
               { time: "22:14", who: "hub", text: "for.self-hosted.day.s5", code: ["npm test", "exit 0"] },
               { time: "22:20", who: "person", text: "for.self-hosted.day.s6", presses: ["flows.press.acceptAll"] },
               { time: "22:21", who: "hub", text: "for.self-hosted.day.s7", code: ["gh", "PR", "CI"] },
@@ -396,7 +400,7 @@ export const AUDIENCES: readonly Audience[] = [
           },
         ],
         flows: ["machines", "overnight", "phone"],
-        docs: [DOCS.replica, DOCS.where, DOCS.triggerProject, DOCS.waiting],
+        docs: [DOCS.replica, A.files, DOCS.where, DOCS.triggerProject, DOCS.waiting],
       },
       {
         // server.md "What the installer does", "Ports", "Files and folders", "Sign in to a brain"; machines.md "The hub

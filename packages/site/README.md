@@ -32,7 +32,7 @@ does not reach its end; `--only mail,send`, `--lang ru` and `--speed 4` narrow t
   (`src/demo/DemoWindow.tsx`), which loads `demo/demo.html?lang=…&chapter=…&autoplay=1` and talks to it by
   `postMessage` (`src/demo/protocol.ts`, a copy of `packages/web/src/demo/protocol.ts`; a test keeps the chapter lists
   equal). The page shows the chapters in its own order, the project work first (`src/demo/order.ts`); any part of the
-  page can ask the window for a chapter (`src/demo/watch.ts`). `FlowExplorer.tsx` is the seven worked examples to pick
+  page can ask the window for a chapter (`src/demo/watch.ts`). `FlowExplorer.tsx` is the eight worked examples to pick
   from, right under the first screen (see the flows below). `Features.tsx` is "What the hub holds for you": five
   mechanisms in one switcher, one on screen at a time, meant to fit a laptop's screen (the check fails when the section
   grows past 940px at 1440px wide). `Work.tsx` is the computers, the ways of working and the chores, `Sections.tsx`
