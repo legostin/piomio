@@ -27,6 +27,7 @@ export function wireNetworkApprovals(d: {
   const { approvals, settings, audit, store } = d;
   d.egress.tainted = (c) => !!store.getSession(c.sessionId)?.tainted;
   d.egress.ownHosts = BRAIN_MODEL_EGRESS;
+  d.egress.readWeb = (c) => !!c.taskId && store.taskReadsWeb(c.taskId);
   // Sockets cannot survive a restart. Old network cards must not grant access after their request has gone.
   const stale = approvals.db.prepare("select id from approvals where status = 'pending' and tool = 'hub_network_request'").all() as { id: string }[];
   for (const a of stale) approvals.expire(a.id, "session_ended");

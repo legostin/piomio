@@ -197,6 +197,8 @@ export class EgressProxy {
   tainted: (context: NetworkContext) => boolean = () => false;
   /** What the brains' CLIs themselves talk to (their model APIs): listed, and never asked about. */
   ownHosts: string[] = [];
+  /** The person let this session's task read any site (read-web.ts): any public host, no card, no tainted re-ask. */
+  readWeb: (context: NetworkContext) => boolean = () => false;
 
   /**
    * Resolve once; pinnedLookup uses exactly these checked addresses, never a second DNS lookup. `sessionId`: the
@@ -338,10 +340,18 @@ export class EgressProxy {
         return undefined;
       }
     };
-    if ((verdict.ok && !look) || g.once.has(address)) {
+    // A host inside the person's network is never opened this way: resolve() leaves it to its own card below.
+    const open = !!g.context && ((!verdict.ok && !g.once.has(address)) || look) && this.readWeb(g.context);
+    if ((verdict.ok && !look) || g.once.has(address) || open) {
       const addrs = await resolve();
       if (signal?.aborted || g.cancel.signal.aborted) throw new Error(`Host ${address} is not allowed: request cancelled`);
-      if (addrs) return addrs;
+      if (addrs) {
+        if (open) {
+          g.once.add(address);
+          this.audit?.append(`agent:${g.context!.agentId}`, "egress.decision", host, { port, sessionId: g.context!.sessionId, taskId: g.context!.taskId, outcome: "read_web" });
+        }
+        return addrs;
+      }
     }
     if (!g.context || !this.requestApproval) throw new Error(`Host ${address} is not allowed`);
     if (!inside) {
