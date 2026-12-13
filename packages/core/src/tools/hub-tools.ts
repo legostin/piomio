@@ -1490,8 +1490,13 @@ export function registerHubTools(hub: Hub): void {
         "(id or name) gets this hub's version of its program and restarts in a few seconds; one inside the Piomio app installs the app's update and is back in a few minutes. " +
         "A hub replica behind this hub (cluster_status; id or name) updates itself to this hub's version: it downloads and checks the release, restarts and is back " +
         "in about a minute on a server, a few minutes in the desktop app; a paired machine of the same name is the same computer, and both are updated. " +
-        "The Computers list in the sidebar shows the same Update button.",
-      inputSchema: obj({ machine: { type: "string", description: '"local" for this hub, else a machine\'s or a hub replica\'s id or name' } }),
+        "The Computers list in the sidebar shows the same Update button. " +
+        "A restart would cut off the agents' turns running there, so the update first waits for them to end (at most 15 minutes); the result says so. " +
+        "now: true goes ahead at once, also for an update already waiting, and cuts those turns off: only when the person asks for it.",
+      inputSchema: obj({
+        machine: { type: "string", description: '"local" for this hub, else a machine\'s or a hub replica\'s id or name' },
+        now: { type: "boolean", description: "Don't wait for the agents' running turns there (the person asked to update now)" },
+      }),
     },
     async (i) => {
       const asked = String(i.machine ?? "").trim() || "local";
@@ -1503,8 +1508,15 @@ export function registerHubTools(hub: Hub): void {
       const name = m?.name ?? replica?.name ?? "This hub";
       // A paired machine whose program is behind too: its Update covers both.
       const nodeBehind = !!m && !!hub.updates.offerFor(m.id, m.info).update;
+      const id = m?.id ?? replica?.id ?? "local";
       try {
-        const r = await hub.updates.update(m?.id ?? replica?.id ?? "local");
+        const r = await hub.updates.update(id);
+        if (i.now === true) hub.updates.updateNow(id);
+        // Asked from a chat, the update waits at least for this very turn: said once, so the person knows why it takes a while.
+        const wait = hub.updates.offerFor(id, m?.info).waiting;
+        const waits = wait
+          ? ` It starts once the ${wait.turns} agent turn(s) running there end, or in ${Math.max(1, Math.ceil((wait.until - Date.now()) / 60_000))} min at the latest (the Computers list shows it, with Update now); machine_update with now: true goes ahead at once on the person's word.`
+          : "";
         if (r.replica)
           return text(
             (r.replica.updates === "desktop"
@@ -1515,13 +1527,13 @@ export function registerHubTools(hub: Hub): void {
               " You'll hear if it fails.",
           );
         return text(
-          !local
+          (!local
             ? m?.info?.selfUpdate
               ? `${name} is updating to ${r.version}: it restarts and comes back online in a few seconds.`
               : `The Piomio app on ${name} is updating: it downloads the update and restarts with it, back online in a few minutes.`
             : hub.updates.kind === "desktop"
               ? `The Piomio app is updating to ${r.version}: it downloads the update, then restarts with it (this conversation pauses for a minute or two). If it can't, it stays on ${hub.config.version} and says so.`
-              : `Updating this hub to Piomio ${r.version}: it downloads and checks the release, then restarts (this conversation pauses for about a minute). If something fails it stays on ${hub.config.version} and says so.`,
+              : `Updating this hub to Piomio ${r.version}: it downloads and checks the release, then restarts (this conversation pauses for about a minute). If something fails it stays on ${hub.config.version} and says so.`) + waits,
         );
       } catch (e: any) {
         if (!(e instanceof UpdateError)) return text(`The update failed: ${e?.message ?? e}`, true);

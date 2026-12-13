@@ -31,7 +31,7 @@ The app looks for a new release a minute after it starts and then every hour; th
 - **In the chat.** When a new version is out, the assistant tells you and offers buttons to update now or not now. It brings up each version once, and no more than once a day. You can also just write "update Piomio".
 - **In the icon's menu.** While a release downloads, the update item shows how much is done (**Downloading update … 20%**); once it's downloaded, the item says **Install update …**. **Check for updates** looks right away.
 
-When you press **Update** or agree in the chat, the hub first lets the agents finish the step they're on, so no answer is cut off halfway; it waits at most 15 minutes. **Install update** in the icon's menu waits the same way on the hub's computer. Then the app stops the hub cleanly (tasks that were running wait in the queue for the new version), installs the update, and starts again. It's back in a minute or two, with all your data. On Windows the installer shows a small progress window and asks nothing.
+When you press **Update** or agree in the chat, the hub first makes sure the latest release has a newer version for this computer; if it hasn't, it says so at once. Then it lets the agents finish the step they're on, so no answer is cut off halfway; it waits at most 15 minutes. Meanwhile the line at the bottom of the sidebar says **Waits for agents** (point at it to see how many and until when): press **Now** next to it, or say "update now" in the chat, to stop waiting (the agents' current step is then cut off). **Install update** in the icon's menu waits the same way on the hub's computer. Then the app stops the hub cleanly (tasks that were running wait in the queue for the new version), installs the update, and starts again. It's back in a minute or two, with all your data. On Windows the installer shows a small progress window and asks nothing.
 
 If the update can't be done, the app stays on the version it had and the hub keeps running (or starts again). **Update** comes back so you can try later, and the menu item says **Update failed: check again**. When the download fails after you pressed **Update** or agreed in the chat, the assistant tells you why.
 
@@ -43,7 +43,7 @@ What happens when you agree:
 
 1. The hub downloads the release's archive for its processor (x64 or arm64) and its signature, and checks the signature against Piomio's update key.
 2. It unpacks the new version next to the running one and makes sure it starts and reports the right version.
-3. It waits for the agents to finish the step they're on (at most 15 minutes), so no answer is cut off halfway.
+3. It waits for the agents to finish the step they're on (at most 15 minutes), so no answer is cut off halfway. The server's row shows an hourglass (point at it to see how many agents and until when) and **Now**, which skips the wait.
 4. It keeps a copy of the database as it is, switches to the new version and restarts. Tasks that were running go on after it. It's back in about a minute.
 
 If anything fails before the switch, nothing changes: the hub stays on its version and the assistant says why.
@@ -66,7 +66,7 @@ Want your own copy before an update? `piomio backup` (after `sudo -iu piomio`) c
 
 A computer joined with `install.sh` and an invite link, or one where you run `piomio-node.mjs` yourself, gets new versions from your hub, not from GitHub. When it runs an older version than the hub, its row under **Computers** shows **Update**. Or ask in the chat, for example "update the computer vps".
 
-The hub sends its own build of the daemon. The computer checks it, keeps the old file next to it, and restarts in a few seconds. If an agent is working on that computer right now, the update first waits for it to finish the step it's on (at most 15 minutes), and the row says it is updating meanwhile. It has to be online. So when you update, update the hub first, then your computers.
+The hub sends its own build of the daemon. The computer checks it, keeps the old file next to it, and restarts in a few seconds. If an agent is working on that computer right now, the update first waits for it to finish the step it's on (at most 15 minutes), and the row shows an hourglass meanwhile (how many agents, until when) and **Now** to update without waiting. It has to be online. So when you update, update the hub first, then your computers.
 
 A `piomio-node.mjs` from before this feature doesn't report its version, so the hub can't offer it an update. Download it again once from your hub.
 

@@ -24,7 +24,7 @@ import { copyFileSync, createWriteStream, chmodSync, existsSync, mkdirSync, read
 import { basename, join } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import type { MachineInfo } from "@piomio/shared";
+import type { MachineInfo, UpdateWait } from "@piomio/shared";
 import type { Config } from "./config.ts";
 import type { Db } from "./db.ts";
 import { hubDbFile } from "./db.ts";
@@ -234,6 +234,13 @@ export async function releaseOffer(repo: string, version: string, arch: string, 
   return offer?.version === version ? offer : undefined;
 }
 
+/** What a machine's row offers (MachineActivity): the version Update brings, and how far it is. */
+export interface UpdateOffer {
+  update?: string;
+  updating?: boolean;
+  waiting?: UpdateWait;
+}
+
 /** This hub's own update, as its hello tells the other replicas (cluster.ts). */
 export interface SelfUpdateState {
   /** The version it is installing now. */
@@ -381,6 +388,11 @@ export class HubUpdates {
   /** Since when each replica has been behind this hub (the chat offer waits BEHIND_MS). */
   private behind = new Map<string, number>();
   private replicaKey = "";
+  /**
+   * Updates waiting for the agents' running turns ("local", or a machine's id): until when, and how to stop the wait
+   * (Update now). The row shows it, so a wait of minutes does not look like a hang.
+   */
+  private waits = new Map<string, { until: number; busy: () => number; skip: () => void }>();
   private timer?: NodeJS.Timeout;
   private lastLook = 0;
 
@@ -477,12 +489,31 @@ export class HubUpdates {
   }
 
   /** What the machines block offers on a machine's row ("local": this hub; a replica's id: that replica). */
-  offerFor(id: string, info?: MachineInfo): { update?: string; updating?: boolean } {
-    if (id === "local") return this.offer ? { update: this.offer.version, ...(this.installing ? { updating: true } : {}) } : {};
+  offerFor(id: string, info?: MachineInfo): UpdateOffer {
+    if (id === "local") return this.offer ? { update: this.offer.version, ...(this.installing ? { updating: true, ...this.waiting("local") } : {}) } : {};
     const replica = this.replicaPeer(id);
     if (replica) return this.replicaOffer(replica);
-    if (this.machines.has(id)) return { update: this.d.config.version, updating: true };
+    if (this.machines.has(id)) return { update: this.d.config.version, updating: true, ...this.waiting(id) };
     return this.nodeNeeds(info) ? { update: this.d.config.version } : {};
+  }
+
+  /** An update that waits for the agents' running turns: how many run now, and when it goes on anyway. */
+  private waiting(id: string): { waiting?: UpdateWait } {
+    const w = this.waits.get(id);
+    const turns = w?.busy() ?? 0;
+    return w && turns > 0 ? { waiting: { turns, until: w.until } } : {};
+  }
+
+  /**
+   * Update now: the update of "local" or a machine that waits for the agents' running turns goes on at once, cutting
+   * them off. False when nothing waits there.
+   */
+  updateNow(id: string): boolean {
+    const w = this.waits.get(id);
+    if (!w) return false;
+    console.log(`[piomio] the update goes on now, as the person asked, with ${w.busy()} turn(s) still running`);
+    w.skip();
+    return true;
   }
 
   /** This hub's own update, for its hello: under way, or how the last one failed. */
@@ -665,6 +696,21 @@ export class HubUpdates {
   }
 
   /**
+   * The app's update as latest.json lists it now, not as the last hourly check saw it: the app installs what latest.json
+   * says (update.rs install_now), and finding out there is nothing only after the wait for the agents' turns cost the
+   * person up to IDLE_WAIT_MS for nothing. Without an answer from GitHub, the last check's offer still goes: the app may
+   * have that version downloaded.
+   */
+  private async freshDesktopOffer(): Promise<{ version: string } | undefined> {
+    try {
+      return await this.check();
+    } catch (e: any) {
+      console.log(`[piomio] update check before installing: ${e?.message ?? e}`);
+      return this.offer;
+    }
+  }
+
+  /**
    * Updates a machine: "local" starts this hub's update and resolves once it is under way (the hub restarts when it
    * is ready; a failure before that is told in the chat); a paired machine gets the hub's bundle; a hub replica (its id)
    * updates itself to this hub's version. A machine whose replica of the same name is behind too gets both.
@@ -672,7 +718,8 @@ export class HubUpdates {
   async update(id: string): Promise<UpdateStarted> {
     if (id === "local") {
       if (!this.enabled) throw new UpdateError("notInstalled");
-      const offer = this.offer ?? (await this.check());
+      if (this.installing && this.offer) return { version: this.installingTo ?? this.offer.version };
+      const offer = this.kind === "desktop" ? await this.freshDesktopOffer() : (this.offer ?? (await this.check()));
       if (!offer) throw new UpdateError("upToDate", this.d.config.version);
       if (this.installing) return { version: offer.version };
       // A server's check finds its archive; the desktop app fetches its own files.
@@ -719,7 +766,7 @@ export class HubUpdates {
     if (busy() > 0) {
       this.machines.set(id, setTimeout(() => this.machineDone(id), (this.d.idleWaitMs ?? IDLE_WAIT_MS) + 20 * 60_000));
       this.d.bus.emit("updates.changed", {});
-      void this.untilIdle(busy).then(() => this.sendNodeUpdate(id, true)).catch((e) => {
+      void this.untilIdle(id, busy).then(() => this.sendNodeUpdate(id, true)).catch((e) => {
         const name = this.d.machine(id)?.name ?? id;
         console.log(`[piomio] update of ${name}: ${e?.message ?? e}`);
         this.d.tell(`[System] The update of the computer "${name}" did not start (${String(e?.message ?? e)}). Tell the person in one short message.`);
@@ -801,21 +848,39 @@ export class HubUpdates {
     this.failure = undefined;
     this.d.bus.emit("updates.changed", {});
     if (!this.d.busy?.()) this.launchDesktop();
-    else void this.untilIdle().then(() => this.launchDesktop());
+    else void this.untilIdle("local").then(() => this.launchDesktop());
   }
 
   /**
    * Resolves once no agent's turn runs (the restart would cut it off), or after IDLE_WAIT_MS: an update the person
    * asked for is not put off for ever by a long task.
    */
-  private async untilIdle(busy = this.d.busy): Promise<void> {
+  private async untilIdle(id: string, busy = this.d.busy): Promise<void> {
     if (!busy || busy() === 0) return;
     const sleep = this.d.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
     const now = this.d.now ?? Date.now;
     const until = now() + (this.d.idleWaitMs ?? IDLE_WAIT_MS);
+    let skipped = false;
+    let skip = () => {};
+    const stop = new Promise<void>((r) => (skip = () => ((skipped = true), r())));
+    this.waits.set(id, { until, busy, skip });
+    this.d.bus.emit("updates.changed", {});
     console.log(`[piomio] the update waits for ${busy()} running turn(s) to end`);
-    while (busy() > 0 && now() < until) await sleep(2_000);
-    if (busy() > 0) console.log(`[piomio] the update goes on after ${Math.round((this.d.idleWaitMs ?? IDLE_WAIT_MS) / 60_000)} min with ${busy()} turn(s) still running`);
+    try {
+      // The row shows how many still run: a new count is news.
+      let seen = busy();
+      while (!skipped && busy() > 0 && now() < until) {
+        await Promise.race([sleep(2_000), stop]);
+        if (busy() !== seen) {
+          seen = busy();
+          this.d.bus.emit("updates.changed", {});
+        }
+      }
+      if (!skipped && busy() > 0) console.log(`[piomio] the update goes on after ${Math.round((this.d.idleWaitMs ?? IDLE_WAIT_MS) / 60_000)} min with ${busy()} turn(s) still running`);
+    } finally {
+      this.waits.delete(id);
+      this.d.bus.emit("updates.changed", {});
+    }
   }
 
   private launchDesktop(): void {
@@ -880,7 +945,7 @@ export class HubUpdates {
       const said = (await run(join(dest, "runtime", "bin", "node"), [join(dest, "packaging", "linux", "start.mjs"), "version"], 120_000)).trim();
       if (said !== v) throw new Error(`the new version says it is ${said || "nothing"}`);
       // Everything is ready: the switch and the restart wait for the agents' running turns.
-      await this.untilIdle();
+      await this.untilIdle("local");
       rmSync(l.snapshot, { force: true });
       this.d.db.exec(`vacuum into '${l.snapshot.replace(/'/g, "''")}'`);
       writeFileSync(l.trial, `${currentVersion(root) ?? this.d.config.version} ${v} 0\n`);

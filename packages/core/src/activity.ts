@@ -6,7 +6,7 @@ import type { Approval, MachineActivity, MachineInfo, MachineWork, WorkStep } fr
 import { nowIso, parseBrainRef } from "@piomio/shared";
 import type { EventBus } from "./bus.ts";
 import type { MachineHub } from "./machines.ts";
-import { sameComputer, type ReplicaOffer } from "./self-update.ts";
+import { sameComputer, type ReplicaOffer, type UpdateOffer } from "./self-update.ts";
 
 interface Turn extends MachineWork {
   machineId: string;
@@ -75,7 +75,7 @@ export class MachineActivityFeed {
   bus: EventBus;
   machines: MachineHub;
   /** The "Update" each row offers (self-update.ts), and the hub replicas behind this hub. */
-  updates?: { offerFor(id: string, info?: MachineInfo): { update?: string; updating?: boolean }; replicaOffers?(): ReplicaOffer[] };
+  updates?: { offerFor(id: string, info?: MachineInfo): UpdateOffer; replicaOffers?(): ReplicaOffer[] };
   /** Which rows are kept awake (keep-awake.ts). */
   awake?: { stateOf(id: string): { until?: number } | undefined; localSupported: boolean };
   /** By the streaming message's id: one per turn. */
@@ -183,7 +183,10 @@ export class MachineActivityFeed {
       const updating = row.update ? !!row.updating && !!r.updating : !!r.updating;
       row.update = r.update;
       if (updating) row.updating = true;
-      else delete row.updating;
+      else {
+        delete row.updating;
+        delete row.waiting;
+      }
     }
     return rows;
   }
