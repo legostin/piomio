@@ -18,8 +18,13 @@ export class CodexAppParser {
   completed = false;
   private streamed = new Set<string>();
   private images = new Set<string>();
+  // The turn's tokens, summed over its model calls. Codex's inputTokens holds the cached part too.
   private input = 0;
+  private cacheRead = 0;
+  private cacheWrite = 0;
   private output = 0;
+  /** The thread's running total at the last call counted: Codex may send the same usage again. */
+  private seenTotal?: number;
   turnId?: string;
 
   push(method: string, p: any): BrainEvent[] {
@@ -65,8 +70,12 @@ export class CodexAppParser {
       }
       case "thread/tokenUsage/updated": {
         const last = p.tokenUsage?.last;
-        if (last) {
+        const total = p.tokenUsage?.total?.totalTokens;
+        if (last && !(typeof total === "number" && total === this.seenTotal)) {
+          if (typeof total === "number") this.seenTotal = total;
           this.input += last.inputTokens ?? 0;
+          this.cacheRead += last.cachedInputTokens ?? 0;
+          this.cacheWrite += last.cacheWriteInputTokens ?? 0;
           this.output += last.outputTokens ?? 0;
         }
         break;
@@ -78,7 +87,7 @@ export class CodexAppParser {
         if (this.turnId && p.turn?.id && p.turn.id !== this.turnId) break;
         this.completed = true;
         if (p.turn?.status === "failed") this.fail(p.turn.error);
-        out.push({ type: "usage", inputTokens: this.input, outputTokens: this.output });
+        out.push({ type: "usage", inputTokens: this.input, outputTokens: this.output, cacheReadTokens: this.cacheRead, cacheWriteTokens: this.cacheWrite });
         break;
       }
     }

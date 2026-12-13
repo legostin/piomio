@@ -92,7 +92,8 @@ export class CodexStreamParser {
       case "turn.completed": {
         this.completed = true;
         const u = ev.usage ?? {};
-        out.push({ type: "usage", inputTokens: (u.input_tokens ?? 0) + (u.cached_input_tokens ?? 0), outputTokens: u.output_tokens ?? 0 });
+        // input_tokens holds the cached part already: cached_input_tokens is how much of it the cache served.
+        out.push({ type: "usage", inputTokens: u.input_tokens ?? 0, outputTokens: u.output_tokens ?? 0, cacheReadTokens: u.cached_input_tokens ?? 0, cacheWriteTokens: u.cache_write_input_tokens ?? 0 });
         break;
       }
       case "turn.failed":
