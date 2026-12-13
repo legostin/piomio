@@ -92,6 +92,55 @@ describe.skipIf(!supported)("sandboxRun", () => {
     expect(existsSync(marker)).toBe(false);
   });
 
+  // The sandbox's built-in denies (.git/config, .git/hooks, shell rc files…) are anchored at the process's working
+  // folder. The desktop app starts the hub in "/", which once made them cover the whole disk: a project's tests could
+  // not `git init` a throwaway repository even in their own temp folder.
+  it.skipIf(!nests)("a hub started in / still lets a command make a git repository in its temp folder", async () => {
+    const p = place();
+    const was = process.cwd();
+    process.chdir("/");
+    try {
+      const r = await sandboxRun({
+        command: 'd=$(mktemp -d "$TMPDIR/repo-XXXX") && git init -q "$d" && git -C "$d" config user.name t && echo made',
+        cwd: p.cwd,
+        allowWrite: [p.cwd],
+        denyRead: [],
+        timeoutMs: 30_000,
+      });
+      expect(r.output.trim(), r.output).toBe("made");
+      expect(r.code).toBe(0);
+    } finally {
+      process.chdir(was);
+    }
+  });
+
+  it.skipIf(!nests)("the worktree's own .git config and hooks stay closed", async () => {
+    const p = place();
+    mkdirSync(join(p.cwd, ".git", "hooks"), { recursive: true });
+    writeFileSync(join(p.cwd, ".git", "config"), "[core]\n");
+    const r = await sandboxRun({
+      command: "echo x >> .git/config; echo x > .git/hooks/pre-commit; echo tried",
+      cwd: p.cwd,
+      allowWrite: [p.cwd],
+      denyRead: [],
+      timeoutMs: 30_000,
+    });
+    expect(r.output).toContain("tried");
+    expect(readFileSync(join(p.cwd, ".git", "config"), "utf8")).toBe("[core]\n");
+    expect(existsSync(join(p.cwd, ".git", "hooks", "pre-commit"))).toBe(false);
+  });
+
+  it.skipIf(!nests)("TMPDIR is the run's own folder, gone after the run", async () => {
+    const p = place();
+    const r = await sandboxRun({ command: 'echo "$TMPDIR|$TMP|$TEMP" && touch "$TMPDIR/left"', cwd: p.cwd, allowWrite: [p.cwd], denyRead: [], timeoutMs: 30_000 });
+    expect(r.code, r.output).toBe(0);
+    const [dir, tmp, temp] = r.output.trim().split("|");
+    expect(dir).toContain("piomio-sbx-");
+    expect(tmp).toBe(dir);
+    expect(temp).toBe(dir);
+    expect(existsSync(dir)).toBe(false);
+  });
+
   it("no sandbox → throws, never runs", async () => {
     const p = place();
     const marker = join(p.cwd, "ran.txt");
