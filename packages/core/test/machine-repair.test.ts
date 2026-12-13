@@ -11,7 +11,7 @@ import { openDb } from "../src/db.ts";
 import { EventBus } from "../src/bus.ts";
 import { AuditLog } from "../src/audit.ts";
 import { BrainRegistry } from "../src/brains.ts";
-import { MachineHub } from "../src/machines.ts";
+import { MachineHub, cliVersion } from "../src/machines.ts";
 import { ToolRegistry } from "../src/tools/registry.ts";
 import { Hub, loadConfig } from "../src/index.ts";
 import { allowRule, appRule } from "../src/taught-skills.ts";
@@ -101,6 +101,68 @@ describe("machine_list", () => {
     expect(lines[2]).toMatch(/commands: off \(machine_exec and its brains' shell refuse; the person turns them on with hub_machine_commands\)/);
     expect(lines[1]).toMatch(/commands: on/);
     expect(lines.at(-1)).toMatch(/^Before you start work on a computer, check that it can do it/);
+  });
+});
+
+describe("machine_list and machine tools on the hub's own computer", () => {
+  function setup() {
+    const db = openDb(":memory:");
+    const machines = new MachineHub({ db, bus: new EventBus(), brains: new BrainRegistry(), audit: new AuditLog(db) });
+    machines.here = () => ({ id: "rep_mac", name: "MacBook" });
+    const row = (id: string, name: string, more: Partial<MachineInfo> = {}) =>
+      db.prepare("insert into machines(id, name, public_key, info, created_at) values (?,?,?,?,?)").run(id, name, machineKey(), JSON.stringify({ ...info(name), ...more }), "2026-12-13T10:00:00.000Z");
+    const registry = new ToolRegistry();
+    machines.registerTools(registry);
+    const run = async (tool: string, input: Record<string, unknown>) => {
+      const r = await registry.get(tool)!.invoke(input, {} as never);
+      return { text: r.content.map((c) => (c as { text: string }).text).join(""), isError: !!r.isError };
+    };
+    return { machines, row, run };
+  }
+  const cli = (brainId: string, version: string) => ({ brainId, available: true, authenticated: true, version });
+
+  it("says each brain's version and which computer runs an older one than another", async () => {
+    const { machines, row, run } = setup();
+    // The hub's own computer (its own node) has the ChatGPT app's newer Codex; the server has npm's older one.
+    row("mach_own", "MacBook", { clis: [cli("codex", "codex-cli 0.177.0"), cli("claude-code", "2.1.341 (Claude Code)")] });
+    row("mach_vps", "vps", { clis: [cli("codex", "codex-cli 0.166.0"), cli("claude-code", "2.1.341 (Claude Code)")] });
+    (machines as any).sameHost.add("mach_own");
+    const lines = (await run("machine_list", {})).text.split("\n");
+    expect(lines[0]).toMatch(/^- MacBook \(rep_mac\) — this hub's own computer.+brains: codex 0\.177\.0, claude-code 2\.1\.341$/);
+    expect(lines[1]).toMatch(/^- vps .+brains: codex 0\.166\.0 \(older than 0\.177\.0 on MacBook: its models and tools may differ here; ask the person to update codex on this computer\), claude-code 2\.1\.341,/);
+  });
+
+  it("answers a command on the hub's own computer with commands off by how to work there", async () => {
+    const { machines, row, run } = setup();
+    row("mach_own", "MacBook", { commands: false });
+    (machines as any).sameHost.add("mach_own");
+    const r = await run("machine_exec", { machine: "MacBook", command: "ls" });
+    expect(r.isError).toBe(true);
+    expect(r.text).toMatch(/MacBook is the hub's own computer, not a paired machine.+task_delegate with machine "rep_mac"/);
+  });
+
+  it("adds how to work there to what the hub's own computer refused", async () => {
+    const { machines, row, run } = setup();
+    row("mach_own", "MacBook");
+    (machines as any).sameHost.add("mach_own");
+    (machines as any).peers.set("mach_own", { closed: false, request: async () => { throw new Error("/Users/me/notes is outside the allowed folders"); } });
+    const r = await run("machine_read_file", { machine: "mach_own", path: "/Users/me/notes/a.md" });
+    expect(r.text).toMatch(/^\/Users\/me\/notes is outside the allowed folders\n.+task_delegate with machine "rep_mac"/s);
+  });
+
+  it("leaves another computer's refusal as it is", async () => {
+    const { machines, row, run } = setup();
+    row("mach_vps", "vps");
+    (machines as any).peers.set("mach_vps", { closed: false, request: async () => { throw new Error("outside the allowed folders"); } });
+    expect((await run("machine_read_file", { machine: "vps", path: "/etc/x" })).text).toBe("outside the allowed folders");
+  });
+});
+
+describe("cliVersion", () => {
+  it("finds the version in each CLI's text", () => {
+    expect(cliVersion("codex-cli 0.165.0-alpha.1")).toBe("0.165.0-alpha.1");
+    expect(cliVersion("2.1.341 (Claude Code)")).toBe("2.1.341");
+    expect(cliVersion(undefined)).toBeUndefined();
   });
 });
 
