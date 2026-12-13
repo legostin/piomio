@@ -26,10 +26,10 @@ describe("desktop sign-in tickets", () => {
   it("reads the app's lines and stops when the pipe closes", async () => {
     const input = new PassThrough();
     const seen: string[] = [];
-    readDesktopCommands(input, { stop: () => seen.push("stop"), ticket: (t) => seen.push(`ticket ${t}`), updateFailed: (why) => seen.push(`failed: ${why}`) });
-    input.write(`ticket ${ticket}\nnoise\nupdate-failed error sending request for url (https://github.com/…)\nstop\n`);
+    readDesktopCommands(input, { stop: () => seen.push("stop"), ticket: (t) => seen.push(`ticket ${t}`), updateFailed: (why) => seen.push(`failed: ${why}`), installUpdate: (v) => seen.push(`install ${v ?? "-"}`) });
+    input.write(`ticket ${ticket}\nnoise\nupdate-failed error sending request for url (https://github.com/…)\ninstall-update 0.4.22\ninstall-update\nstop\n`);
     input.end();
-    await vi.waitFor(() => expect(seen).toEqual([`ticket ${ticket}`, "failed: error sending request for url (https://github.com/…)", "stop", "stop"]));
+    await vi.waitFor(() => expect(seen).toEqual([`ticket ${ticket}`, "failed: error sending request for url (https://github.com/…)", "install 0.4.22", "install -", "stop", "stop"]));
   });
 
   it("reads what the person answered on a banner", async () => {

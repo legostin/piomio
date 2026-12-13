@@ -105,11 +105,19 @@ pub fn start(app: &AppHandle) {
   });
 }
 
-/// The menu item: install what is ready, or check now.
+/// The menu item: install what is ready, or check now. A hub hears it first (`install-update <version>` on its stdin):
+/// it waits for the agents' running turns, then has the app install as its Update button does (`--install-update`).
+/// A machine, or a hub that is not running, installs at once.
 pub fn on_menu(app: &AppHandle) {
-  let ready = app.state::<AppState>().updates.ready.lock().unwrap().is_some();
+  let st = app.state::<AppState>();
+  let ready = st.updates.ready.lock().unwrap().as_ref().map(|r| r.update.version.clone());
   let app = app.clone();
-  if ready {
+  if let Some(version) = ready {
+    let hub = st.settings.lock().unwrap().mode == Some(crate::settings::Mode::Hub);
+    if hub && st.supervisor.send_line(&format!("install-update {version}")) {
+      show(&app, Item::Installing);
+      return;
+    }
     std::thread::spawn(move || install(&app));
   } else {
     tauri::async_runtime::spawn(async move {

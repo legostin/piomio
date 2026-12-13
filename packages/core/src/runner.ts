@@ -543,8 +543,14 @@ export class SessionRunner {
   }
 
   /** Turns running now (a replica hands the lead over once they are done). */
-  busyTurns(): number {
-    return this.activeTurns.size;
+  /** Agents' turns running now; with a machine, those whose brain runs on it (its update would cut them off). */
+  busyTurns(machineId?: string): number {
+    if (!machineId) return this.activeTurns.size;
+    const canon = (id: string) => this.d.canonicalMachine?.(id) ?? id;
+    const want = canon(machineId);
+    let n = 0;
+    for (const a of this.activeTurns.values()) if (canon(parseBrainRef(a.row.brainRef).machineId) === want) n++;
+    return n;
   }
 
   async stop(): Promise<void> {
