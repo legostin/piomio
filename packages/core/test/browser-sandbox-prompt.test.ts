@@ -8,12 +8,14 @@ const base: PromptContext = { agent, timezone: "UTC", language: "en", consoleUrl
 const NOTE = "No browser starts inside your sandbox on this Mac";
 
 describe("browsers and the sandbox in the prompt", () => {
-  it("tells a sandboxed brain on a Mac to run browser tests outside the sandbox, for Claude Code and Codex", () => {
+  it("tells a sandboxed brain on a Mac how browser tests run: Claude Code outside the sandbox, Codex not at all", () => {
     const p = buildSystemPrompt({ ...base, platform: "darwin" });
     expect(p).toContain(NOTE);
     expect(p).toContain("Permission denied (1100)");
     expect(p).toContain("dangerouslyDisableSandbox: true");
-    expect(p).toContain('sandbox_permissions: "require_escalated"');
+    // An escalated Codex command still runs in its Seatbelt sandbox (Codex 0.177): asking for it only wastes a review.
+    expect(p).toMatch(/Codex cannot: a command it runs with `sandbox_permissions: "require_escalated"` still runs in its macOS sandbox/);
+    expect(p).toContain("never count them as passed");
   });
 
   it("says nothing of it off macOS, on another computer, or with no limits", () => {

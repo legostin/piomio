@@ -325,10 +325,12 @@ export function buildSystemPrompt(c: PromptContext): string {
     );
     // macOS Seatbelt in every CLI's sandbox denies mach-register, and a browser's first process registers its Mach
     // rendezvous port: Chromium aborts with "bootstrap_check_in … Permission denied (1100)", Firefox and WebKit abort or hang
-    // (checked 2026-12-13 under Codex 0.153 and sandbox-runtime 0.0.83).
+    // (checked 2026-12-13 under Codex 0.153 and sandbox-runtime 0.0.83). A Codex command approved outside its sandbox
+    // still runs under Seatbelt while its permission profile denies anything (the hub's data, the person's
+    // credentials): Chromium dies the same way there (checked 2026-12-14 under Codex 0.177).
     if ((c.platform ?? process.platform) === "darwin") {
       lines.push(
-        "- No browser starts inside your sandbox on this Mac: Chromium, Chrome, Firefox and WebKit fail at launch (Chromium with `bootstrap_check_in … Permission denied (1100)`, the others abort or hang), and no browser flag or other build changes that. Run browser tests and screenshots (Playwright, Puppeteer) as a command outside the sandbox: Claude Code with `dangerouslyDisableSandbox: true`, Codex with `sandbox_permissions: \"require_escalated\"` and a one-line justification. The hub reviews it as it reviews any command outside the sandbox. Never report such tests as impossible before that request was refused.",
+        "- No browser starts inside your sandbox on this Mac: Chromium, Chrome, Firefox and WebKit fail at launch (Chromium with `bootstrap_check_in … Permission denied (1100)`, the others abort or hang), and no browser flag or other build changes that. Claude Code runs browser tests and screenshots (Playwright, Puppeteer) as a command outside the sandbox, with `dangerouslyDisableSandbox: true`; the hub reviews it as it reviews any command outside the sandbox, so never report such tests as impossible before that request was refused. Codex cannot: a command it runs with `sandbox_permissions: \"require_escalated\"` still runs in its macOS sandbox and the browser fails the same way, so do not ask for that or copy the project elsewhere to retry. Look at pages with the `browser_*` tools instead, and say plainly which browser tests did not run and why (never count them as passed); a Claude Code brain for that step, or an agent without limits, can run them.",
       );
     }
   }
