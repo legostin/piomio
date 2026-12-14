@@ -14,7 +14,9 @@ Coverage: 56 checks across Chromium/WebKit. Library, page, settings, an agent's 
 media viewer, photo editor, modal card and command palette at 1100×720 (simulated macOS shell) and 390×844 (phone).
 Checks cover traffic-light clearance, controls fitting horizontally, close/collapse/cancel, desktop inset removal,
 document opacity, responsive settings, an agent's five tabs fitting the panel (or their row scrolling), and a tall
-modal in a short window. Every panel/width is captured.
+modal in a short window. Every panel/width is captured. A project task's workflow strip (a real task's six stages, its coder
+working for 15 hours) is checked at 1280–390 px: stages keep their gap and line, cards stay inside their columns, the
+strip scrolls.
 
 The fixture does not emulate native traffic lights, dragging a real Tauri window, an iOS notch, or touch gestures.
 Browser screenshots cannot prove that the native window is opaque. On macOS put another application with large,
