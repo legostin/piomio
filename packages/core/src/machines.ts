@@ -505,6 +505,11 @@ export class MachineHub {
     for (const p of this.peers.values()) if (!p.closed) p.notify("node.locale", { language });
   }
 
+  /** How many machines are connected to this hub itself (not handed on to another replica). */
+  connectedHere(): number {
+    return this.peers.size;
+  }
+
   closeAll(): void {
     for (const p of this.peers.values()) p.close();
     this.peers.clear();

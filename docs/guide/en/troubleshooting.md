@@ -130,6 +130,7 @@ When a new version doesn't start three times in a row, the server goes back to t
 - "Could not reach the hub": the invite link has to open from the server, so try `curl -I <link>` there. A hub at home needs [access from anywhere](anywhere.md) turned on.
 - "The invite has expired or was already used": each link works once, for an hour. Ask the chat for a new one and run the installer again.
 - The `piomio-node` service stopped: `piomio-node status` says whether it is still paired. A computer removed from **Computers** has to be connected again with a new invite.
+- A replica's own computer (a Mac whose hub stands by while a server leads) stays offline after the Mac slept, and tasks there wait "until it is online": before 0.4.39 it could lose its link to the leader when the lead moved during a sleep, until the hub restarted. Update the hub on every computer.
 
 ## The phone
 
