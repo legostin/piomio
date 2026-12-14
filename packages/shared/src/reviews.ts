@@ -4,7 +4,7 @@
 // docs/superpowers/specs/2026-12-08-review-page-design.md (Part 3).
 
 import type { LibraryItem } from "./types.ts";
-import type { JobStatus } from "./workflows.ts";
+import type { JobStatus, WorkflowRun } from "./workflows.ts";
 import type { Check } from "./forges/types.ts";
 
 /** What an item points at: the hub fills the facts (diff, commits, run, ci, pr, file), the rest is the agent's. */
@@ -35,8 +35,12 @@ export interface ReviewItem {
   prev?: { comment: string; answer?: string };
 }
 
-/** replaced: a facts page the agent's own review took the place of; closed: its gate stopped waiting without an answer (skipped, the task finished or was cancelled). */
-export type ReviewStatus = "open" | "accepted" | "sent_back" | "replaced" | "closed";
+/**
+ * replaced: a facts page the agent's own review took the place of; closed: its gate stopped waiting without an answer
+ * (skipped, the task finished or was cancelled); superseded: left open while its gate went on without it (another page
+ * came for the gate, or the gate passed or was sent back on another one), so no answer to it counts.
+ */
+export type ReviewStatus = "open" | "accepted" | "sent_back" | "replaced" | "closed" | "superseded";
 
 export interface Review {
   id: string;
@@ -57,6 +61,8 @@ export interface Review {
   status: ReviewStatus;
   /** The person's comment on the whole. */
   note?: string;
+  /** A superseded page: the page its gate (or the task's end) went on with, when there is one. */
+  supersededBy?: string;
   /** Who answered it: "user", "agent:<id>". */
   by?: string;
   createdAt: string;
@@ -168,6 +174,25 @@ export function carryPrev(items: ReviewInput["items"], prev: Review | undefined,
       ...(before?.comment ? { prev: { comment: before.comment, ...(answer ? { answer } : {}) } } : {}),
     };
   });
+}
+
+/**
+ * Whether an open review is still the page the flow waits on: its gate waits and points at it, or (no gate) the task's
+ * end review is it. Any other open review is stale: nothing will take its answer.
+ */
+export function reviewIsCurrent(f: Pick<WorkflowRun, "jobs" | "endReview"> | undefined, r: Pick<Review, "id" | "nodeId">): boolean {
+  if (!f) return false;
+  if (r.nodeId) {
+    const j = f.jobs[r.nodeId];
+    return j?.status === "waiting" && j.reviewId === r.id;
+  }
+  return f.endReview?.reviewId === r.id;
+}
+
+/** The page a stale review gave way to: what its gate (or the task's end) points at now, if that is another page. */
+export function currentReviewOf(f: Pick<WorkflowRun, "jobs" | "endReview"> | undefined, r: Pick<Review, "id" | "nodeId">): string | undefined {
+  const id = r.nodeId ? f?.jobs[r.nodeId]?.reviewId : f?.endReview?.reviewId;
+  return id && id !== r.id ? id : undefined;
 }
 
 export function reviewCounts(r: Pick<Review, "items">): { unticked: number; comments: number } {

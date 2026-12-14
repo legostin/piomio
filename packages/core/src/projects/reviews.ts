@@ -91,6 +91,25 @@ export class ReviewStore {
     for (const r of rows) this.put({ ...toReview(r), status: "closed", by, answeredAt: nowIso() });
   }
 
+  /** The task's open reviews, oldest first. */
+  openOf(taskId: string): Review[] {
+    return (this.db.prepare("select * from reviews where task_id = ? and status = 'open' order by created_at, rowid").all(taskId) as unknown as Row[]).map(toReview);
+  }
+
+  /** Tasks with a review still open (the sweep that finds stale pages looks at these). */
+  tasksWithOpen(): string[] {
+    return (this.db.prepare("select distinct task_id from reviews where status = 'open'").all() as Array<{ task_id: string }>).map((r) => r.task_id);
+  }
+
+  /** An open review nothing waits on now: "superseded" (pointing at the page its gate went on with, if any) or, the task being over, "closed". */
+  supersede(id: string, o: { by: string; current?: string; closed?: boolean }): Review | undefined {
+    const r = this.get(id);
+    if (!r || r.status !== "open") return undefined;
+    const next: Review = o.closed ? { ...r, status: "closed", by: o.by, answeredAt: nowIso() } : { ...r, status: "superseded", by: o.by, answeredAt: nowIso(), ...(o.current ? { supersededBy: o.current } : {}) };
+    this.put(next);
+    return next;
+  }
+
   /** The agent's own review takes the place of the hub's facts page: the old one is "replaced", the new one open. */
   replace(id: string, next: Omit<Review, "id" | "createdAt" | "status">): Review {
     const old = this.mustOpen(id);
@@ -101,6 +120,7 @@ export class ReviewStore {
   private mustOpen(id: string): Review {
     const r = this.get(id);
     if (!r) throw new LocalizedError("review.notFound", undefined, 404);
+    if (r.status === "superseded") throw new LocalizedError("review.superseded", undefined, 409);
     if (r.status !== "open") throw new LocalizedError("review.closed", undefined, 409);
     return r;
   }

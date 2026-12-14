@@ -4,13 +4,14 @@
 // Phones show the list, then one item at a time. Keys: j/k or ↓/↑, x, c, ⌘⏎. An answered review is read-only.
 
 import { useEffect, useRef, useState } from "react";
-import { ArrowLeft, Check, TriangleAlert, Undo2 } from "lucide-react";
+import { Link } from "wouter";
+import { ArrowLeft, ArrowRight, Check, TriangleAlert, Undo2 } from "lucide-react";
 import type { Task } from "@piomio/shared";
 import { canSendBack, reviewCounts, type Review, type ReviewItem } from "@piomio/shared/reviews";
 import { useStore } from "../../../lib/store";
 import { errorText } from "../../../lib/api";
 import { answeredLine, commentToSave, nextItem, pendingSaves, reviewKey } from "../../../lib/review";
-import { acceptAll as acceptEvery, markItem, sendBackReview } from "../../../state/reviews";
+import { acceptAll as acceptEvery, markItem, reviewHref, sendBackReview } from "../../../state/reviews";
 import { agents } from "../../../state/app";
 import { toast } from "../../../state/toast";
 import { Badge, Button, cx } from "../../../components/ui";
@@ -20,7 +21,7 @@ import { EvidenceView } from "./EvidenceView";
 import { ItemList } from "./ItemList";
 import { t } from "../../../i18n";
 
-const STATUS_TONE = { open: "warning", accepted: "success", sent_back: "danger", replaced: "neutral", closed: "neutral" } as const;
+const STATUS_TONE = { open: "warning", accepted: "success", sent_back: "danger", replaced: "neutral", closed: "neutral", superseded: "neutral" } as const;
 
 export function ReviewPage({ review: r, task, where }: { review: Review; task: Task; where: string }) {
   const list = useStore(agents);
@@ -126,6 +127,7 @@ export function ReviewPage({ review: r, task, where }: { review: Review; task: T
               {r.facts && <span className="italic">· {t("review.facts")}</span>}
             </div>
             {answered && <p className="text-[13px] text-muted">{answered}</p>}
+            {r.status === "superseded" && task.projectId && <OnwardLink projectId={task.projectId} taskId={task.id} current={r.supersededBy} />}
             <Markdown text={r.summary} />
             {r.doubts && (
               <div className="rounded-xl bg-warning-soft px-3 py-2.5 text-[13px] text-warning">
@@ -195,5 +197,16 @@ export function ReviewPage({ review: r, task, where }: { review: Review; task: T
         </footer>
       )}
     </div>
+  );
+}
+
+/** Where a page that is no longer current leads: the page its gate went on with, else the task itself. */
+function OnwardLink({ projectId, taskId, current }: { projectId: string; taskId: string; current?: string }) {
+  const href = current ? reviewHref(projectId, taskId, current) : `/projects/${encodeURIComponent(projectId)}/${encodeURIComponent(taskId)}`;
+  return (
+    <Link href={href} className="press inline-flex items-center gap-1.5 self-start text-[13px] font-medium text-link hover:underline">
+      {t(current ? "review.toCurrent" : "review.toTask")}
+      <ArrowRight className="size-3.5" />
+    </Link>
   );
 }

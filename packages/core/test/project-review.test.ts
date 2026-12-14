@@ -178,6 +178,52 @@ describe("reviews in a project task's workflow", () => {
     await until(() => hub.reviews.get(cancelled.r.id)!.status === "closed", "the cancelled task's review closed");
   }, 60_000);
 
+  it("a page its gate does not point at is superseded: answering it is refused, a read heals it, the gate's answer closes it", async () => {
+    const t = start("Two pages", "Code then look", "Fix it.");
+    const r = await until(() => reviewOf(t.id), "the review");
+    // A page another replica made for the same gate while it also led: open, but the gate waits on `r`.
+    const stray = () => hub.reviews.create({ taskId: t.id, nodeId: "you", round: r.round, summary: "the other replica's page", items: [{ id: "i1", title: "X", evidence: [] }] });
+    const first = stray();
+    await expect(hub.runner.flows.answerReview(first.id, "accept", { by: "user" })).rejects.toMatchObject({ key: "review.superseded" });
+    expect(hub.reviews.get(first.id)).toMatchObject({ status: "superseded", supersededBy: r.id, by: "hub" });
+    // Nothing moved: the gate still waits on its own page.
+    expect(task(t.id).flow!.jobs.you).toMatchObject({ status: "waiting", reviewId: r.id });
+    expect(hub.reviews.get(r.id)!.status).toBe("open");
+    expect(() => hub.reviews.mark(first.id, "i1", { ok: true })).toThrow(expect.objectContaining({ key: "review.superseded" }));
+    // A read (the page, the task's list) puts a stray page right.
+    const second = stray();
+    hub.runner.flows.healReviews(t.id);
+    expect(hub.reviews.get(second.id)!.status).toBe("superseded");
+    // The gate's own answer leaves no other page of it open.
+    const third = stray();
+    await hub.runner.flows.answerReview(r.id, "accept", { by: "user" });
+    expect(hub.reviews.get(r.id)!.status).toBe("accepted");
+    expect(hub.reviews.get(third.id)).toMatchObject({ status: "superseded", supersededBy: r.id });
+    expect(hub.reviews.open(t.id)).toBeUndefined();
+    await until(() => task(t.id).status === "done" || task(t.id).status === "waiting_input", "the end");
+    if (task(t.id).status !== "done") await hub.runner.flows.act(t.id, "finish");
+  }, 60_000);
+
+  it("the hub's start puts right pages left open that nothing points at; a task that is over closes them", async () => {
+    const t = start("Stray at start", "Code then look", "Fix it.");
+    const r = await until(() => reviewOf(t.id), "the review");
+    await hub.runner.flows.act(t.id, "finish");
+    // An older hub left one open after the task was over, and one at a gate that passed on another page.
+    const leftOver = hub.reviews.create({ taskId: t.id, nodeId: "you", round: r.round, summary: "left over", items: [] });
+    const t2 = start("Passed on another page", "Code then look", "Fix it.");
+    const r2 = await until(() => reviewOf(t2.id), "the second review");
+    const stale = hub.reviews.create({ taskId: t2.id, nodeId: "you", round: r2.round, summary: "stale", items: [] });
+    // As an older hub left it: the gate passed and nothing closed the other page.
+    hub.store.db.prepare("update reviews set status = 'accepted' where id = ?").run(r2.id);
+    const f = task(t2.id).flow!;
+    f.jobs.you = { ...f.jobs.you, status: "passed" };
+    hub.store.updateTask(t2.id, { flow: f });
+    hub.runner.flows.resume();
+    expect(hub.reviews.get(leftOver.id)!.status).toBe("closed");
+    expect(hub.reviews.get(stale.id)).toMatchObject({ status: "superseded", supersededBy: r2.id });
+    await hub.runner.flows.act(t2.id, "finish").catch(() => {});
+  }, 60_000);
+
   it("Back to rework from the panel (or a tool) carries the item comments too, with the note", async () => {
     const t = start("Panel send back", "Code then look", "Fix it. LINGER");
     await until(() => task(t.id).worktree && task(t.id).flow?.jobs.code?.status === "running", "the coder");

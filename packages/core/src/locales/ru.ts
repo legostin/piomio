@@ -68,6 +68,7 @@ export default {
   "workflow.notFound": "В этом проекте нет такого воркфлоу",
   "review.notFound": "Такой проверки нет",
   "review.closed": "Эта проверка уже закрыта",
+  "review.superseded": "Эта страница уже неактуальна: работа пошла дальше по другой странице. Откройте задачу, чтобы увидеть, где она сейчас",
   "review.changesIn": "Изменения в {repo}",
   "review.pullRequest": "Пулл-реквест #{n}",
   "review.result": "Результат",

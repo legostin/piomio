@@ -66,6 +66,7 @@ export function answeredLine(r: Pick<Review, "status" | "by">, agentName: (id: s
   if (r.status === "open") return undefined;
   if (r.status === "replaced") return t("review.answered.replaced");
   if (r.status === "closed") return t("review.answered.closed");
+  if (r.status === "superseded") return t("review.answered.superseded");
   const who = !r.by || r.by === "user" ? t("review.who.you") : r.by.startsWith("agent:") ? agentName(r.by.slice(6)) : r.by;
   return t(r.status === "accepted" ? "review.answered.accepted" : "review.answered.sent_back", { who });
 }

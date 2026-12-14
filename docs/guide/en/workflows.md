@@ -102,7 +102,7 @@ You can answer in the chat as well: "looks good" accepts, "the button should say
 
 If the agent sends no page within 10 minutes, or its turn ends without one, the hub makes one from the facts: **Built from facts: the agent sent no review**, with the changes, the commits, each script's result and the pull request. The agent can still send its own page until you mark anything.
 
-After **Send back** the next page, in the next round, shows under each item what you said last time and what the agent answered. The earlier rounds stay under **Rounds**, read-only, with how each was answered. A page nobody answered, because the stage was skipped or the task finished or was cancelled, is **Closed**. **Back to rework** from the workflow panel takes your comments on the page too.
+After **Send back** the next page, in the next round, shows under each item what you said last time and what the agent answered. The earlier rounds stay under **Rounds**, read-only, with how each was answered. A page nobody answered, because the stage was skipped or the task finished or was cancelled, is **Closed**. A page the stage went on without, because another page came for it or it was answered on another one, is **Not current**: it takes no answer and links to the page that counts now (or to the task). It is not listed under **Rounds**. **Back to rework** from the workflow panel takes your comments on the page too.
 
 ### At the end of a task
 
