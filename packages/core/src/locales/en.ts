@@ -69,6 +69,7 @@ export default {
   "workflow.notFound": "No such workflow in this project",
   "review.notFound": "No such review",
   "review.closed": "This review is answered already",
+  "review.superseded": "This page is no longer current: the work went on with another page. Open the task to see where it is now",
   "review.changesIn": "Changes in {repo}",
   "review.pullRequest": "Pull request #{n}",
   "review.result": "Result",

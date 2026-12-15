@@ -56,13 +56,15 @@ export function ProjectTaskPage({ projectId, taskId, review }: { projectId: stri
   const current = view?.project.id === projectId ? view : undefined;
   const task = current?.tasks.find((x) => x.id === taskId);
   const [selected, select] = useFlowSelection(task);
-  // A facts page the agent's own review took the place of is not a round of its own.
-  const reviews = useMemo(() => (allReviews[taskId] ?? []).filter((r) => r.status !== "replaced").sort((a, b) => a.createdAt.localeCompare(b.createdAt)), [allReviews, taskId]);
+  // A facts page the agent's own review took the place of is not a round of its own, nor a page its gate went on
+  // without (superseded): that one still opens by its own address, to say it is no longer current.
+  const all = useMemo(() => [...(allReviews[taskId] ?? [])].sort((a, b) => a.createdAt.localeCompare(b.createdAt)), [allReviews, taskId]);
+  const reviews = useMemo(() => all.filter((r) => r.status !== "replaced" && r.status !== "superseded"), [all]);
   const open = [...reviews].reverse().find((r) => r.status === "open");
   // The tab: the address says Review, else the person's pick, else Review while one waits for them.
   const [picked, pick] = useState<"work" | "review">();
   const tab = review ? "review" : (picked ?? (open ? "review" : "work"));
-  const shown: Review | undefined = typeof review === "string" ? reviews.find((r) => r.id === review) : (open ?? reviews.at(-1));
+  const shown: Review | undefined = typeof review === "string" ? all.find((r) => r.id === review) : (open ?? reviews.at(-1));
   if (error && !current) return <ErrorNote onRetry={() => void loadProject(projectId).catch((e) => setError(errorText(e)))}>{error}</ErrorNote>;
   if (!current) return <Loading />;
   if (!task) return <EmptyState icon="list-todo" title={t("task.notFound")} />;

@@ -1,7 +1,7 @@
 // The review contract (reviews.ts): what an agent hands in is checked and cut, items carry the previous round's comment
 // and answer, and a send-back is one structured text for the agent.
 import { describe, expect, it } from "vitest";
-import { canSendBack, carryPrev, cleanReviewInput, REVIEW_LIMITS, reviewCounts, sendBackText, type Review, type ReviewInput } from "../src/reviews.ts";
+import { canSendBack, carryPrev, cleanReviewInput, currentReviewOf, REVIEW_LIMITS, reviewCounts, reviewIsCurrent, sendBackText, type Review, type ReviewInput } from "../src/reviews.ts";
 
 const review = (items: Review["items"], o: Partial<Review> = {}): Review => ({ id: "rv_1", taskId: "t1", round: 0, summary: "Did it", items, status: "open", createdAt: "2026-12-09T00:00:00.000Z", ...o });
 
@@ -109,5 +109,22 @@ describe("sendBackText", () => {
     expect(sendBackText(review([{ id: "i1", title: "A", evidence: [], ok: true }], { note: "rename X" }))).toBe(
       ["The person checked your work and sent it back. Change what each item says, then end your turn; on the next review answer each comment (review_submit answers).", "", "On the whole: rename X"].join("\n"),
     );
+  });
+});
+
+describe("which open review is current", () => {
+  const jobs = (you: Record<string, unknown>) => ({ you: { attempts: 1, ...you } }) as never;
+  it("a gate's page is current only while the gate waits and points at it", () => {
+    expect(reviewIsCurrent({ jobs: jobs({ status: "waiting", reviewId: "rv_a" }) }, { id: "rv_a", nodeId: "you" })).toBe(true);
+    expect(reviewIsCurrent({ jobs: jobs({ status: "waiting", reviewId: "rv_b" }) }, { id: "rv_a", nodeId: "you" })).toBe(false);
+    expect(reviewIsCurrent({ jobs: jobs({ status: "passed", reviewId: "rv_a" }) }, { id: "rv_a", nodeId: "you" })).toBe(false);
+    expect(reviewIsCurrent(undefined, { id: "rv_a", nodeId: "you" })).toBe(false);
+    expect(currentReviewOf({ jobs: jobs({ status: "passed", reviewId: "rv_b" }) }, { id: "rv_a", nodeId: "you" })).toBe("rv_b");
+    expect(currentReviewOf({ jobs: jobs({ status: "waiting", reviewId: "rv_a" }) }, { id: "rv_a", nodeId: "you" })).toBeUndefined();
+  });
+  it("an end review is current while the task's end points at it", () => {
+    expect(reviewIsCurrent({ jobs: {}, endReview: { required: true, reviewId: "rv_e" } }, { id: "rv_e" })).toBe(true);
+    expect(reviewIsCurrent({ jobs: {}, endReview: { required: true, reviewId: "rv_f" } }, { id: "rv_e" })).toBe(false);
+    expect(currentReviewOf({ jobs: {}, endReview: { required: true, reviewId: "rv_f" } }, { id: "rv_e" })).toBe("rv_f");
   });
 });

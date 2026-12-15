@@ -716,12 +716,16 @@ export async function registerApi(api: FastifyInstance, hub: Hub, opts: ApiOptio
   api.get("/api/tasks/:id/reviews", async (req) => {
     const id = (req.params as { id: string }).id;
     if (!hub.store.getTask(id)) throw new HttpError(404, "task.notFound");
+    // A page left open that its gate no longer waits on is put right before it is shown (workflow.ts tidyReviews).
+    hub.runner.flows.healReviews(id);
     return hub.reviews.forTask(id);
   });
   const reviewOf = (id: string) => {
     const r = hub.reviews.get(id);
     if (!r) throw new HttpError(404, "review.notFound");
-    return r;
+    if (r.status !== "open") return r;
+    hub.runner.flows.healReviews(r.taskId);
+    return hub.reviews.get(id) ?? r;
   };
   api.get("/api/reviews/:id", async (req) => reviewOf((req.params as { id: string }).id));
   // A tick or a comment on one item (null clears it): every device sees it (review.updated).

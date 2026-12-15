@@ -113,6 +113,21 @@ describe("reviews API", () => {
     if (task(t.id).status !== "done") await hub.runner.flows.act(t.id, "finish");
   }, 60_000);
 
+  it("a page its gate went on without reads as superseded and refuses an answer in words, not 'nothing waits'", async () => {
+    const { t, r } = await atGate("stale");
+    const stray = hub.reviews.create({ taskId: t.id, nodeId: "you", round: r.round, summary: "the other replica's page", items: [{ id: "i1", title: "X", evidence: [] }] });
+    const listed = (await (await get(`/api/tasks/${t.id}/reviews`)).json()) as Review[];
+    expect(listed.find((x) => x.id === stray.id)).toMatchObject({ status: "superseded", supersededBy: r.id });
+    expect(listed.find((x) => x.id === r.id)!.status).toBe("open");
+    const again = hub.reviews.create({ taskId: t.id, nodeId: "you", round: r.round, summary: "another", items: [{ id: "i1", title: "X", evidence: [] }] });
+    const accept = await send("POST", `/api/reviews/${again.id}/accept`, {});
+    expect(accept.status).toBe(409);
+    expect(((await accept.json()) as { error: string }).error).toContain("no longer current");
+    expect(hub.reviews.get(again.id)!.status).toBe("superseded");
+    expect(task(t.id).flow!.jobs.you).toMatchObject({ status: "waiting", reviewId: r.id });
+    await hub.runner.flows.act(t.id, "finish");
+  }, 60_000);
+
   it("send back needs an unticked item or a note; then the review is sent back", async () => {
     const { t, r } = await atGate("sent");
     for (const i of r.items) await send("PATCH", `/api/reviews/${r.id}/items/${i.id}`, { ok: true });

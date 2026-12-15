@@ -18,7 +18,7 @@
 // a red one goes back to the coder, and one with no proof holds the flow for the person.
 
 import type { Approval, FlowCriterion, FlowDecision, FlowProof, JobRun, JobStatus, Project, ProjectRepo, Review, ReviewInput, ShipOptions, ShipStep, ShipStepId, Task, ThinkingChoice, Workflow, WorkflowNode, WorkflowRun, WorkflowStage } from "@piomio/shared";
-import { aheadOf, allRemote, carryPrev, findNode, MAX_OPEN_DECISIONS, nowIso, ONCE_WORKFLOW_ID, openDecisions, QUICK_WORKFLOW, reworkStage, sameAnswer, sendBackText, shipDefaults, unproven, stageNeedsWorktree, startRun, validateWorkflow, workflowFor } from "@piomio/shared";
+import { aheadOf, allRemote, carryPrev, currentReviewOf, findNode, MAX_OPEN_DECISIONS, nowIso, ONCE_WORKFLOW_ID, openDecisions, QUICK_WORKFLOW, reviewIsCurrent, reworkStage, sameAnswer, sendBackText, shipDefaults, unproven, stageNeedsWorktree, startRun, validateWorkflow, workflowFor } from "@piomio/shared";
 import { ghUnavailableReason, runIdsOf, type Check } from "@piomio/shared/repo-flow";
 import { checksUrl, forgeUnavailableReason, reviewLabel } from "@piomio/shared/forges";
 import { NOT_FAST_FORWARD } from "@piomio/shared/repo";
@@ -172,6 +172,8 @@ export class WorkflowEngine {
   private chain = new Map<string, Promise<unknown>>();
   private timers = new Set<NodeJS.Timeout>();
   private stopped = false;
+  /** Started on the hub that leads: only there does a read of reviews heal stale pages (a standby only shows them). */
+  private started = false;
 
   constructor(h: FlowHost, o: FlowOptions = {}) {
     this.h = h;
@@ -216,12 +218,14 @@ export class WorkflowEngine {
 
   stop(): void {
     this.stopped = true;
+    this.started = false;
     for (const timer of this.timers) clearTimeout(timer);
     this.timers.clear();
   }
 
   start(): void {
     this.stopped = false;
+    this.started = true;
   }
 
   /** The workflow a new task of the project goes through: the one named, else the project's default, else Quick. */
@@ -256,7 +260,35 @@ export class WorkflowEngine {
 
   private save(task: Task, flow: WorkflowRun, patch: Parameters<Store["updateTask"]>[1] = {}): Task {
     this.tick(flow, patch.status ?? task.status);
-    return this.h.store.updateTask(task.id, { ...patch, flow }) ?? { ...task, flow };
+    const now = this.h.store.updateTask(task.id, { ...patch, flow }) ?? { ...task, flow };
+    // A gate that got a new page, passed, was skipped or sent back, a task that ended: no other page of it waits now.
+    this.tidyReviews(now);
+    return now;
+  }
+
+  /**
+   * The task's open reviews that no waiting gate and no end review points at (a page another replica made while it
+   * also led, one its gate went on without): superseded, pointing at the page that counts now; closed when the task is
+   * over. A page is made and pointed at in one synchronous step (keepReview), so this never sees one half made.
+   */
+  private tidyReviews(task: Task): void {
+    if (task.kind === "stage") return;
+    const open = this.h.reviews.openOf(task.id);
+    if (!open.length) return;
+    const over = task.status === "done" || task.status === "cancelled";
+    for (const r of open) {
+      if (!over && reviewIsCurrent(task.flow, r)) continue;
+      const current = over ? undefined : currentReviewOf(task.flow, r);
+      if (!this.h.reviews.supersede(r.id, { by: "hub", ...(over ? { closed: true } : current ? { current } : {}) })) continue;
+      this.h.audit.append("core", "review.superseded", task.id, { review: r.id, ...(current ? { current } : {}) });
+    }
+  }
+
+  /** Before a review is shown or answered: a stale page of the task is put right (on the leading hub only). */
+  healReviews(taskId: string): void {
+    if (!this.started) return;
+    const task = this.get(taskId);
+    if (task?.flow) this.tidyReviews(task);
   }
 
   /** The ledger: the time since the last change goes to what the task was doing, and what it does now is noted. */
@@ -2098,8 +2130,9 @@ export class WorkflowEngine {
   async answerReview(reviewId: string, action: "accept" | "send_back", o: { note?: string; by: string }): Promise<Task> {
     const r = this.h.reviews.get(reviewId);
     if (!r) throw new LocalizedError("review.notFound", undefined, 404);
+    if (r.status === "superseded") throw new LocalizedError("review.superseded", undefined, 409);
     if (r.status !== "open") throw new LocalizedError("review.closed", undefined, 409);
-    return this.act(r.taskId, action === "accept" ? "approve" : "rework", { ...(r.nodeId ? { node: r.nodeId } : {}), ...(o.note?.trim() ? { note: o.note } : {}), by: o.by, fromPage: true });
+    return this.act(r.taskId, action === "accept" ? "approve" : "rework", { ...(r.nodeId ? { node: r.nodeId } : {}), ...(o.note?.trim() ? { note: o.note } : {}), by: o.by, fromPage: true, review: r.id });
   }
 
   // ----- the person's actions -----
@@ -2137,7 +2170,7 @@ export class WorkflowEngine {
   }
 
   /** rework, retry, skip, approve (a gate, or a ship node's card), finish. Throws a LocalizedError when it cannot. */
-  act(taskId: string, action: FlowAction, o: { node?: string; note?: string; quiet?: boolean; by?: string; cards?: false; fromPage?: boolean } = {}): Promise<Task> {
+  act(taskId: string, action: FlowAction, o: { node?: string; note?: string; quiet?: boolean; by?: string; cards?: false; fromPage?: boolean; review?: string } = {}): Promise<Task> {
     return this.locked(taskId, async () => {
       const { LocalizedError } = await import("../i18n.ts");
       const task = this.get(taskId);
@@ -2145,6 +2178,14 @@ export class WorkflowEngine {
       const f = task.flow;
       if (!f || task.kind === "stage") throw new LocalizedError("workflow.notFlow", undefined, 400);
       if (task.status === "cancelled") throw new LocalizedError("workflow.cancelled", undefined, 409);
+      // An answer on a page answers that page only: one its gate no longer waits on takes none (and is put right now).
+      if (o.review) {
+        const page = this.h.reviews.get(o.review);
+        if (page?.status === "open" && !reviewIsCurrent(f, page)) this.tidyReviews(task);
+        const now = this.h.reviews.get(o.review);
+        if (now?.status === "superseded") throw new LocalizedError("review.superseded", undefined, 409);
+        if (now?.status !== "open") throw new LocalizedError("review.closed", undefined, 409);
+      }
       const finished = f.at >= f.stages.length;
       const note = o.note?.trim();
       this.h.audit.append(o.by ?? "user", `workflow.${action}`, task.id, { node: o.node ?? null });
@@ -2276,6 +2317,11 @@ export class WorkflowEngine {
 
   /** Flows that were at work when the hub stopped go on: run nodes run again, ship nodes pick up (push, PR, CI, merge). */
   resume(): void {
+    // Pages left open that nothing waits on (an older hub never closed them): put right before anyone opens them.
+    for (const id of this.h.reviews.tasksWithOpen()) {
+      const task = this.get(id);
+      if (task) this.tidyReviews(task);
+    }
     const rows = this.h.store.db.prepare("select id from tasks where flow is not null and status in ('running', 'waiting_approval', 'waiting_input', 'queued') and (kind is null or kind != 'stage')").all() as Array<{ id: string }>;
     for (const r of rows) {
       void this.locked(r.id, () => {

@@ -54,6 +54,7 @@ describe("how an answered review says it was answered", () => {
     expect(answeredLine(r("sent_back", "agent:assistant"), () => "Ada")).toBe("Sent back by Ada");
     expect(answeredLine(r("replaced"))).toBe("Replaced by the agent's own review");
     expect(answeredLine(r("closed", "user"))).toBe("Closed without an answer");
+    expect(answeredLine(r("superseded", "hub"))).toBe("No longer current: the work went on with another page, so this one takes no answer.");
     expect(answeredLine(r("open"))).toBeUndefined();
   });
 });
