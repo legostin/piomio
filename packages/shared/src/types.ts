@@ -1668,6 +1668,15 @@ export interface MachineWork {
   startedAt: ISODate;
 }
 
+/**
+ * An update that waits for the agents' running turns before it restarts Piomio (a restart would cut them off): how
+ * many run now, and when (ms since the epoch) it goes on anyway.
+ */
+export interface UpdateWait {
+  turns: number;
+  until: number;
+}
+
 /** A computer agents run on and what they do there now (GET /api/machines/activity, "machines.activity"). */
 export interface MachineActivity {
   /** "local" for the hub's own computer. */
@@ -1682,6 +1691,8 @@ export interface MachineActivity {
   update?: string;
   /** That update is under way. */
   updating?: boolean;
+  /** It waits for the agents' running turns there first (POST /api/machines/<id>/update { now: true } stops the wait). */
+  waiting?: UpdateWait;
   /** Kept from sleeping (the cup): until `until` (ms since the epoch), or until turned off when it has none. */
   awake?: { until?: number };
   /** The cup can be offered: the hub's computer on a known system, or a machine online. */

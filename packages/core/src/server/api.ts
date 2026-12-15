@@ -1107,9 +1107,13 @@ export async function registerApi(api: FastifyInstance, hub: Hub, opts: ApiOptio
     return { ok: true };
   });
   // "Update" on a machine's row: this hub's own update on a server install ("local"), or a machine's daemon.
+  // { now: true } ("Update now" while it waits for the agents' running turns): no wait, the turns are cut off.
   api.post("/api/machines/:id/update", async (req) => {
+    const id = (req.params as { id: string }).id;
     try {
-      return await hub.updates.update((req.params as { id: string }).id);
+      const started = await hub.updates.update(id);
+      if ((req.body as { now?: unknown } | undefined)?.now === true) hub.updates.updateNow(id);
+      return started;
     } catch (e) {
       if (e instanceof UpdateError) throw new HttpError(409, `update.${e.reason}`, { version: e.version ?? "" });
       throw e;

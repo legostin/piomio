@@ -9,6 +9,7 @@ import { DatabaseSync } from "node:sqlite";
 import { EventBus } from "../src/bus.ts";
 import {
   HubUpdates,
+  IDLE_WAIT_MS,
   archiveName,
   clearRolledBack,
   confirmStarted,
@@ -293,6 +294,23 @@ describe("machines", () => {
     u.stop();
   });
 
+  it("updates a machine now when the person says so, cutting its running turns off", async () => {
+    const asked: string[] = [];
+    const m = { name: "vps", online: true, info: { ...info("0.2.3", false), desktopApp: true } };
+    const { u } = updates(root("0.2.4"), {
+      machine: () => m,
+      appUpdateNode: async (id) => void asked.push(id),
+      busyOn: () => 3,
+      sleep: () => new Promise<void>(() => {}),
+    });
+    await u.update("m1");
+    expect(u.offerFor("m1", m.info).waiting?.turns).toBe(3);
+    expect(u.updateNow("m1")).toBe(true);
+    await vi.waitFor(() => expect(asked).toEqual(["m1"]));
+    expect(u.offerFor("m1", m.info)).toEqual({ update: "0.2.4", updating: true });
+    u.stop();
+  });
+
   it("updates a machine only once the turns running on it ended, and says so if it went away meanwhile", async () => {
     const asked: string[] = [];
     const told: string[] = [];
@@ -308,7 +326,7 @@ describe("machines", () => {
     });
     expect(await u.update("m1")).toEqual({ version: "0.2.4" });
     expect(asked).toEqual([]);
-    expect(u.offerFor("m1", m.info)).toEqual({ update: "0.2.4", updating: true });
+    expect(u.offerFor("m1", m.info)).toMatchObject({ update: "0.2.4", updating: true, waiting: { turns: 1 } });
     // A second press while it waits does not queue another.
     await u.update("m1");
     turns = 0;
@@ -415,7 +433,7 @@ describe("the desktop app's update", () => {
     const { u, launched } = desktop({ busy: () => turns, sleep: () => new Promise<void>((r) => (wake = r)) });
     await u.check();
     await u.update("local");
-    expect(u.offerFor("local")).toEqual({ update: "0.3.0", updating: true });
+    expect(u.offerFor("local")).toMatchObject({ update: "0.3.0", updating: true, waiting: { turns: 1 } });
     expect(launched).toHaveLength(0);
     turns = 0;
     wake();
@@ -433,6 +451,47 @@ describe("the desktop app's update", () => {
     turns = 0;
     wake();
     await vi.waitFor(() => expect(launched).toEqual([["/Applications/Piomio.app/Contents/MacOS/piomio", "--install-update"]]));
+    u.stop();
+  });
+
+  it("shows on the row how many turns it waits for and until when, and Update now stops the wait", async () => {
+    let turns = 2;
+    const { u, launched, later } = desktop({ busy: () => turns, sleep: () => new Promise<void>(() => {}) });
+    await u.check();
+    const at = Date.parse("2026-11-02T10:00:00Z");
+    await u.update("local");
+    expect(u.offerFor("local")).toEqual({ update: "0.3.0", updating: true, waiting: { turns: 2, until: at + IDLE_WAIT_MS } });
+    turns = 1;
+    later(1000);
+    expect(u.offerFor("local").waiting).toEqual({ turns: 1, until: at + IDLE_WAIT_MS });
+    expect(launched).toHaveLength(0);
+    // Nothing to skip on another machine; here the wait ends at once and the app is asked.
+    expect(u.updateNow("m1")).toBe(false);
+    expect(u.updateNow("local")).toBe(true);
+    await vi.waitFor(() => expect(launched).toHaveLength(1));
+    expect(u.offerFor("local")).toEqual({ update: "0.3.0", updating: true });
+    expect(u.updateNow("local")).toBe(false);
+    u.stop();
+  });
+
+  it("looks for the app's newer version before it waits: none, and the button says so at once", async () => {
+    let feed = jsonFetch(latest("0.3.0"));
+    const { u, launched } = desktop({ fetch: (async (...a: Parameters<typeof fetch>) => feed(...a)) as typeof fetch, busy: () => 1, sleep: () => new Promise<void>(() => {}) });
+    await u.check();
+    expect(u.offerFor("local")).toEqual({ update: "0.3.0" });
+    // The release the hourly check saw is gone for this computer (pulled, or not built for it yet).
+    feed = jsonFetch(latest("0.3.0", ["windows-x86_64"]));
+    await expect(u.update("local")).rejects.toMatchObject({ reason: "upToDate" });
+    expect(u.offerFor("local")).toEqual({});
+    expect(launched).toHaveLength(0);
+    // No answer from GitHub: what the last check found still goes (the app may have it downloaded).
+    feed = jsonFetch(latest("0.3.1"));
+    await u.check();
+    feed = (async () => {
+      throw new Error("fetch failed");
+    }) as unknown as typeof fetch;
+    expect(await u.update("local")).toEqual({ version: "0.3.1" });
+    expect(u.offerFor("local")).toMatchObject({ update: "0.3.1", updating: true, waiting: { turns: 1 } });
     u.stop();
   });
 
