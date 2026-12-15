@@ -1,6 +1,6 @@
 // Actual production panels with local fixture data. No hub, authentication or native commands.
 import { desktopApp } from "../src/lib/desktop";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { LibrarySheet } from "../src/components/LibrarySheet";
 import { PageViewer } from "../src/pages/chat/PageCard";
@@ -19,6 +19,8 @@ import { liveWindowActions } from "../src/plugins/liveview";
 import { RightPane } from "../src/plugins/slots";
 import { addFiles, pendingFiles } from "../src/state/attachments";
 import { openViewer } from "../src/state/viewer";
+import { PipelineStrip } from "../src/pages/projects/workflows/Pipeline";
+import type { JobRun, WorkflowStage } from "@piomio/shared/workflows";
 import "../src/index.css";
 
 const params = new URLSearchParams(location.search);
@@ -55,6 +57,31 @@ if (["media", "edit"].includes(params.get("panel") ?? "")) {
   openViewer({ kind: "pending", conversationId: "fixture" }, `pending:${pendingFiles("fixture")[0].id}`, { edit: params.get("panel") === "edit" });
 }
 
+// A project task's workflow as its page shows it: a code node working for hours, parallel checks and reviews after it.
+const claude = { brain: "claude-code" };
+const stripStages: WorkflowStage[] = [
+  { id: "plan", title: "План", nodes: [{ id: "plan", kind: "agent", title: "План изменений", thinking: claude, workspace: "read" }] },
+  { id: "code", title: "Реализация в ветке", nodes: [{ id: "code", kind: "code", title: "Реализация", thinking: claude }] },
+  { id: "checks", title: "Тесты, сборка, линтеры", nodes: [{ id: "checks", kind: "run", title: "pnpm verify", commands: ["pnpm verify"] }] },
+  { id: "review", title: "Ревью другим агентом", nodes: [
+    { id: "review", kind: "review", title: "Код-ревью (вторая модель)", thinking: { brain: "codex" } },
+    { id: "review-2", kind: "review", title: "Ревью", thinking: claude },
+  ] },
+  { id: "approve", title: "Одобрение владельца", nodes: [{ id: "approve", kind: "gate", title: "Владелец: merge?" }] },
+  { id: "merge", title: "PR, CI, merge", nodes: [{ id: "merge", kind: "ship", title: "PR → зелёный CI → squash-merge в main (stage; прод — при PROD_DEPLOY≠false)" }] },
+];
+const hoursAgo = (h: number) => new Date(Date.now() - h * 3_600_000).toISOString();
+// It comes alive as on the page: the coder starts (its time and brain show up) and its card gets opened.
+const idle: Record<string, JobRun> = { plan: { status: "passed", attempts: 1, startedAt: hoursAgo(16), endedAt: hoursAgo(15.5), summary: "Ниже план для стадии «Реализация». Код я не трогал.", cost: { usd: 1.84 } } };
+const working: Record<string, JobRun> = { ...idle, code: { status: "running", attempts: 1, startedAt: hoursAgo(15.47) } };
+function StripFixture() {
+  const [live, setLive] = useState(false);
+  useEffect(() => { const id = setTimeout(() => setLive(true), 300); return () => clearTimeout(id); }, []);
+  return <div data-strip data-live={live || undefined} className="relative bg-surface"><div className="no-scrollbar overflow-x-auto px-4 pt-2 pb-3">
+    <PipelineStrip stages={stripStages} jobs={live ? working : idle} at={1} size="full" selected={live ? "code" : undefined} onSelect={() => {}} />
+  </div></div>;
+}
+
 function Fixture() {
   const [open, setOpen] = useState(true);
   return <>
@@ -67,6 +94,7 @@ function Fixture() {
     {params.get("panel") === "live" && <LiveViewWindow />}
     {params.get("panel") === "palette" && <CommandPalette />}
     {["media", "edit"].includes(params.get("panel") ?? "") && <MediaViewer />}
+    {params.get("panel") === "strip" && <StripFixture />}
     {params.get("panel") === "map" && <div style={{ position: "relative", paddingTop: 100 }}><MapCard part={{ type: "map", lat: 43.2, lon: 76.9, title: "Fixture map" }} /></div>}
   </>;
 }

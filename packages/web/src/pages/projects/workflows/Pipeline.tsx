@@ -95,12 +95,14 @@ export function PipelineStrip(props: StripProps) {
   const now = useNow(live && size !== "dots");
   if (size === "dots") return <Dots {...props} />;
   const g = geometry(size, !!jobs);
+  // As wide as its stages, never narrower: a strip longer than its box scrolls there (every place that shows one
+  // scrolls it). A stage that gave way would let its column, which keeps its width, run over the line and the next card.
   return (
-    <div className={cx("flex items-start", props.className)} role="list">
+    <div className={cx("flex w-max items-start", props.className)} role="list">
       {stages.map((s, i) => {
         const before = i > 0 ? stageStatus(stages[i - 1], jobs) : undefined;
         return (
-          <div key={s.id} className="flex items-start" role="listitem">
+          <div key={s.id} className="flex shrink-0 items-start" role="listitem">
             {i > 0 && (
               <span
                 aria-hidden
@@ -153,8 +155,9 @@ function Column({ stage, index, jobs, at, size, selected, onSelect, marks, stage
                 <span aria-hidden className="absolute top-1/2 right-0 h-px bg-border" style={{ width: g.stub }} />
               </>
             )}
+            {/* A card as wide as its column: under a stage name wider than itself the line still starts at its edge. */}
             {size === "full" ? (
-              <NodeChip node={n} job={jobs?.[n.id]} run={!!jobs} selected={selected === n.id} onSelect={onSelect} mark={marks?.[n.id]} now={now} fill={many} remote={remote} forge={forge} />
+              <NodeChip node={n} job={jobs?.[n.id]} run={!!jobs} selected={selected === n.id} onSelect={onSelect} mark={marks?.[n.id]} now={now} fill remote={remote} forge={forge} />
             ) : (
               <NodeTile node={n} job={jobs?.[n.id]} run={!!jobs} mark={marks?.[n.id]} now={now} />
             )}
