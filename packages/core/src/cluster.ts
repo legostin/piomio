@@ -573,6 +573,13 @@ export class Cluster {
     // Phones and windows in the wrong place reconnect: those a standby served while it had no leader now that it reaches
     // one, and those passed on to a replica that no longer leads, as when this one took the lead.
     this.hub.realtime.closeMoved();
+    // So do the machines a standby took itself while it reached no leader (server/forward.ts pipeToLeader): here they
+    // run nothing, and the leader would see them offline for as long as their sockets last.
+    const leader = this.leaderTarget();
+    if (leader?.link && this.hub.machines.connectedHere() > 0) {
+      console.log(`[cluster] ${this.identity?.name}: machines connected here go to the leader ${leader.name}`);
+      this.hub.machines.closeAll();
+    }
     this.emitState();
   }
 

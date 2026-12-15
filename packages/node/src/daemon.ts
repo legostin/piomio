@@ -7,7 +7,7 @@ import { PolicyStore } from "./policy.ts";
 import { BrainHost, type BrainHostOptions } from "./brains.ts";
 import { NodeService } from "./service.ts";
 import { NodeClient } from "./client.ts";
-import { HubLinks, otherHubs } from "./hub-links.ts";
+import { HubLinks } from "./hub-links.ts";
 import type { Logger } from "./info.ts";
 import { ModelGateway } from "./gateway.ts";
 import { AppLink } from "./app-link.ts";
@@ -84,11 +84,21 @@ export function createNodeDaemon(o: NodeDaemonOptions): NodeDaemon {
       minBackoffMs: o.minBackoffMs,
       maxBackoffMs: o.maxBackoffMs,
       brainRecheckMs: o.brainRecheckMs,
-      ...(secondary ? { secondary: true, onHub: (id: string): boolean => id !== client.hubId } : { onFatal: o.onFatal }),
+      ...(secondary
+        ? { secondary: true, onHub: (id: string): boolean => id !== client.hubId }
+        : {
+            onFatal: o.onFatal,
+            // Which hub the main link reaches changes (a standby hands it on to the leader, or keeps it while it
+            // reaches none): the other links follow it (hub-links.ts).
+            onHub: (id: string): boolean => {
+              others.mainReached(id);
+              return true;
+            },
+          }),
     });
-  const client: NodeClient = clientFor(config.hubUrl, false);
   // The hub's other replicas: a connection to each, so whichever leads finds this machine at once.
   const others = new HubLinks(config.hubUrl, (u) => clientFor(u, true));
+  const client: NodeClient = clientFor(config.hubUrl, false);
   const origStart = client.start.bind(client);
   client.start = () => {
     origStart();
@@ -128,7 +138,7 @@ export function createNodeDaemon(o: NodeDaemonOptions): NodeDaemon {
       } catch {
         /* read-only home: keep them in memory */
       }
-      others.set(otherHubs(setup.hubs, setup.hubIds, client.hubId));
+      others.set(setup.hubs, setup.hubIds);
     }
     if (setup.filesName) hubName = setup.filesName;
     if (setup.files && !filesOn && o.files !== false) {
