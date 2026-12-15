@@ -873,17 +873,21 @@ export function registerProjectTools(hub: Hub): void {
       name: "workflow_verdict",
       effect: "read",
       description:
-        "Inside a node of a project task's workflow (a review, or any agent node): your verdict on the work. pass: it is good to go; changes: back to the coder with `notes` (what to fix and where); fail: this stage cannot pass (why in notes). A review without a verdict fails; an agent node without one passes. Call it once, then end your turn with a short summary.",
+        "Inside a node of a project task's workflow (a review, or any agent node): your verdict on the work. pass: it is good to go; changes: back to the coder with `notes` (what to fix and where); fail: this stage cannot pass (why in notes). `gist` is what the person sees on the task and in the question when the work waits for them: one plain sentence in the person's language, no commit hashes, ids or code. A review without a verdict fails; an agent node without one passes. Call it once, then end your turn with a short summary.",
       inputSchema: {
         type: "object",
-        properties: { verdict: { type: "string", enum: ["pass", "changes", "fail"] }, notes: { type: "string", description: "What to fix and where (changes), or why (fail), or what you checked (pass)" } },
+        properties: {
+          verdict: { type: "string", enum: ["pass", "changes", "fail"] },
+          notes: { type: "string", description: "For the coder: what to fix and where (changes), or why (fail), or what you checked (pass)" },
+          gist: { type: "string", description: "For the person: the verdict in one plain sentence in their language (what is wrong, or what passed), without commit hashes, ids or code" },
+        },
         required: ["verdict"],
       },
     },
     async (i, ctx) => {
       if (!ctx.taskId) return text("workflow_verdict works only inside a node of a project task's workflow.", true);
       if (!["pass", "changes", "fail"].includes(i.verdict)) return text("verdict is pass, changes or fail.", true);
-      const r = await hub.runner.flows.verdict(ctx.taskId, i.verdict, typeof i.notes === "string" ? i.notes : "");
+      const r = await hub.runner.flows.verdict(ctx.taskId, i.verdict, typeof i.notes === "string" ? i.notes : "", typeof i.gist === "string" ? i.gist : "");
       return text(r.text, !r.ok);
     },
   );
@@ -952,7 +956,7 @@ export function registerProjectTools(hub: Hub): void {
 /** A project's task from an agent's call (project_task_create, task_delegate's project, a trigger's wake). */
 export function startProjectTask(
   hub: Hub,
-  i: { project: string; goal: string; title?: string; agent?: string; workflow?: string; once?: { stages: unknown; name?: string; maxRounds?: number }; thinking?: import("@piomio/shared").ThinkingChoice; triggerId?: string; criteria?: unknown; budgetUsd?: unknown },
+  i: { project: string; goal: string; title?: string; agent?: string; workflow?: string; once?: { stages: unknown; name?: string; maxRounds?: number }; thinking?: import("@piomio/shared").ThinkingChoice; triggerId?: string; criteria?: unknown; budgetUsd?: unknown; attachments?: import("../attachments.ts").AttachmentPart[] },
   ctx: ToolCallContext,
 ): { text: string; task: Task } | { error: string } {
   const p = hub.projects.find(i.project);
@@ -984,6 +988,7 @@ export function startProjectTask(
     ...(i.triggerId ? { triggerId: i.triggerId } : {}),
     ...(thinking ? { thinking } : {}),
     ...(ctx.tainted ? { tainted: true } : {}),
+    ...(i.attachments?.length ? { attachments: i.attachments } : {}),
   });
   if (ctx.conversationId) hub.runner.attachPart(ctx.conversationId, { type: "task", taskId: t.id });
   const busy = hub.store.projectTasks(p.id, ["running"]).filter((x) => x.kind !== "stage").length;

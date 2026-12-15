@@ -89,6 +89,8 @@ export default {
   "workflow.approvedByYou": "Approved by you",
   "workflow.changes": "Changes asked: {notes}",
   "workflow.failedVerdict": "Failed: {notes}",
+  "workflow.changesPlain": "Changes asked in the code",
+  "workflow.failedPlain": "The reviewer did not pass it",
   "workflow.noVerdict": "The review ended without a verdict",
   "workflow.cancelledNode": "Cancelled",
   "workflow.gate": "“{stage}”: your turn. Approve it to go on, or write what to change.",

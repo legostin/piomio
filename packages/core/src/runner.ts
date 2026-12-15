@@ -434,6 +434,8 @@ export class SessionRunner {
           ...(o.machineId ? { machineId: o.machineId } : {}),
           ...(o.thinking ? { thinking: o.thinking } : {}),
           ...(parent.tainted ? { tainted: true } : {}),
+          // The files the task was handed (a screenshot of the bug, a log) are its stages' too.
+          ...this.handedFiles(parent),
         }),
       cancelTask: (id) => void this.cancelTask(id),
       prepareWorkspace: (task) => this.prepareFlowWorkspace(task),
@@ -1286,6 +1288,13 @@ export class SessionRunner {
     return task;
   }
 
+  /** The files a task was created with: its opening message's, as `createTask`'s `attachments`. */
+  private handedFiles(task: Task): { attachments?: AttachmentPart[] } {
+    const first = this.d.store.firstMessage(task.conversationId);
+    const parts = first?.role === "user" ? first.parts.filter((p): p is AttachmentPart => p.type === "attachment") : [];
+    return parts.length ? { attachments: parts } : {};
+  }
+
   /**
    * The group chat goes to the archive or away: its round stops and the tasks started there are cancelled. A deleted
    * one (`close`) also closes its members' live brain sessions, whose rows go with it. `keepTurn`: a member asked for it
@@ -1382,7 +1391,10 @@ export class SessionRunner {
       const now = this.d.store.getTask(task.id);
       if (!now || now.status === "cancelled" || this.stopped) return;
       this.d.store.updateTask(now.id, { status: "running", resumeAt: undefined, error: undefined });
-      const r = await this.runTurn(conv, text, { task: now });
+      // The task's first turn of its own (its workflow began with other stages): the files it was handed come with it.
+      const first = !this.d.store.listMessages(conv.id, { limit: 50 }).some((m) => m.role === "assistant");
+      const files = first ? this.handedFiles(now).attachments : undefined;
+      const r = await this.runTurn(conv, text, { task: now, ...(files ? { attachments: files, handed: true } : {}) });
       await this.afterTaskTurn(now.id, r);
     });
   }
@@ -3647,14 +3659,19 @@ export class SessionRunner {
       const placed = forSession(opts.attachments.filter(synced), join(this.d.config.dataDir, "workspaces"), folder);
       const seen = opts.attachments.map((part): SessionFile => placed.find((f) => f.part === part) ?? { part });
       const files = seen.map((f) => (opts.speech?.[f.part.path] ? { ...f, speech: opts.speech[f.part.path] } : f));
-      // A project task on this computer works in its worktree, not in the folder the files are put in: the note and
-      // the brain get them by their full paths. (Another computer fetches them into the folder its session works in.)
-      const apart = local && this.sessionWorkspace(row) !== folder;
-      const named = apart ? files.map((f) => (f.path ? { ...f, path: join(folder, f.path) } : f)) : files;
-      text = [text, attachmentNote(named, { remote: !local, ...(apart ? { folder } : {}), ...(opts.handed ? { handed: true } : {}) })].filter(Boolean).join("\n\n");
-      paths = named.flatMap((f) => (f.path ? [f.path] : []));
+      // A project task works in its worktree, not in the folder the files are put in: the note and the brain get them
+      // by their full paths, never as paths of the worktree (they would land in the repository, and in its commits).
+      const apart = this.sessionWorkspace(row) !== folder;
+      // On another computer that folder is the task's own there; file sync brings them (nothing fetched into the worktree).
+      const there = apart && !local ? this.sessionFolder({ ...row, machineId: parseBrainRef(row.brainRef).machineId }).there : undefined;
+      const sep = there?.includes("\\") ? "\\" : "/";
+      const full = (rel: string) => (local ? join(folder, rel) : there ? [there, ...rel.split("/")].join(sep) : rel);
+      const named = apart ? files.map((f) => (f.path ? { ...f, path: full(f.path) } : f)) : files;
+      const shown = local ? folder : (there ?? "your task's own folder on this computer, not the worktree");
+      text = [text, attachmentNote(named, { remote: !local, ...(apart ? { folder: shown } : {}), ...(opts.handed ? { handed: true } : {}) })].filter(Boolean).join("\n\n");
+      paths = apart && !local ? [] : named.flatMap((f) => (f.path ? [f.path] : []));
       // The machine fetches them right away rather than wait for the sync; a big one is still left to the sync.
-      if (!local) fetch = files.flatMap((f) => (f.path ? [f.path] : [])).flatMap((path) => {
+      if (!local && !apart) fetch = files.flatMap((f) => (f.path ? [f.path] : [])).flatMap((path) => {
         const abs = join(folder, path);
         if (!existsSync(abs) || statSync(abs).size > FETCH_NOW_BYTES) return [];
         return [{ path, source: `${row.agentId}/${this.workspaceKey(row)}/${path}`, sha: createHash("sha256").update(readFileSync(abs)).digest("hex") }];

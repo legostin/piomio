@@ -37,6 +37,24 @@ describe("the person's files for a brain on another computer", () => {
       expect(forTask.files).toEqual([{ path: "attachments/shot.jpeg", source: `assistant/${task.id}/attachments/shot.jpeg`, sha }]);
       expect(existsSync(join(taskFolder, "attachments", "shot.jpeg"))).toBe(true);
 
+      // A project task there works in its worktree: the file goes to the task's own folder there by file sync, and the
+      // brain gets its full path, never a path of the worktree (that would put it in the repository and its commits).
+      const runner = hub.runner as any;
+      const [workspace, folderOf] = [runner.sessionWorkspace, runner.sessionFolder];
+      runner.sessionWorkspace = () => "/home/me/piomio/projects/prj_1/t_proj";
+      runner.sessionFolder = () => ({ hub: taskFolder, there: `/home/me/piomio/assistant/${task.id}` });
+      try {
+        const inProject = turn({ taskId: task.id, conversationId: task.conversationId }, [shot]);
+        expect(inProject.files).toBeUndefined();
+        expect(inProject.attachments).toBeUndefined();
+        expect(inProject.text).toContain(`- /home/me/piomio/assistant/${task.id}/attachments/shot.jpeg (image/jpeg, 4 B)`);
+        expect(inProject.text).toContain(`saved in your task's own folder (/home/me/piomio/assistant/${task.id})`);
+        expect(inProject.text).not.toContain("projects/prj_1");
+      } finally {
+        runner.sessionWorkspace = workspace;
+        runner.sessionFolder = folderOf;
+      }
+
       // Too big to sync: it stays on the hub, and the note says so.
       const film = { ...shot, path: `assistant/${dialog.id}/attachments/film.mov`, name: "film.mov", mimeType: "video/quicktime", size: 300 * 1024 * 1024 };
       writeFileSync(join(folder, "attachments", "film.mov"), "mov");

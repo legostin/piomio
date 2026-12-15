@@ -82,10 +82,20 @@ const TYPES: Record<string, string> = {
   ".mkv": "video/x-matroska",
 };
 
-/** Plain file name: no path separators, control characters or leading dots, at most 150 characters with the extension kept. */
+/**
+ * Plain file name: no path separators, control characters or leading dots, at most 150 characters with the extension kept.
+ * Spaces are plain ones and letters composed (NFC): macOS names screenshots with no-break spaces, and a model that
+ * writes the path back types ordinary ones, so the file it was given "does not exist".
+ */
 export function safeFileName(name: string): string {
-  const base = String(name ?? "").split(/[\\/]/).pop() ?? "";
-  let clean = base.replace(/[\u0000-\u001f<>:"|?*]/g, "_").replace(/^[.\s]+/, "").trim();
+  const base = String(name ?? "").normalize("NFC").split(/[\\/]/).pop() ?? "";
+  let clean = base
+    .replace(/[\u0000-\u001f<>:"|?*]/g, "_")
+    .replace(/[​-‍⁠﻿]/g, "")
+    .replace(/[^\S\n]/gu, " ")
+    .replace(/ {2,}/g, " ")
+    .replace(/^[.\s]+/, "")
+    .trim();
   if (clean.length > MAX_NAME) {
     const ext = extname(clean).slice(0, 16);
     clean = clean.slice(0, MAX_NAME - ext.length).trimEnd() + ext;

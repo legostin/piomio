@@ -31,7 +31,7 @@ export interface CoreToolDeps {
   notifier: Notifier;
   agents: AgentRegistry;
   /** A project's task (projects/tools.ts startProjectTask). */
-  projectTask?: (i: { project: string; goal: string; title?: string; agent?: string; workflow?: string; thinking?: ThinkingChoice }, ctx: ToolCallContext) => { text: string } | { error: string };
+  projectTask?: (i: { project: string; goal: string; title?: string; agent?: string; workflow?: string; thinking?: ThinkingChoice; attachments?: AttachmentPart[] }, ctx: ToolCallContext) => { text: string } | { error: string };
   createTask: (t: { agentId: string; goal: string; title: string; parentConversationId?: string; parentTaskId?: string; background: boolean; createdBy: "agent"; machineId?: string; tainted?: boolean; thinking?: ThinkingChoice; kind?: "errand"; attachments?: AttachmentPart[] }) => { id: string; title: string };
   /** The live line between tasks and whoever started them (SessionRunner). */
   tasks: TaskLine;
@@ -481,7 +481,8 @@ export function registerCoreTools(d: CoreToolDeps): void {
             items: { type: "string" },
             description:
               "Files the task needs, handed over with it: paths in your working folder, or refs from library_find. They are put in the task's own folder " +
-              "(on another computer too: they come over from the hub), and the task is told where. This is how a file gets to a task on another computer.",
+              "(on another computer too: they come over from the hub), and the task is told where. This is how a file gets to a task on another computer. " +
+              "With project: files that are not the project's (a screenshot, a log, a mockup) go with the task beside its worktree, and with its workflow's stages; the project's own files come from its repository.",
           },
           agent: { type: "string", description: "Agent id (default: you). See task_agents." },
           machine: { type: "string", description: "Computer id or name to run on, when the work needs that computer's files, apps or hardware (default: the agent's usual brain). See task_agents." },
@@ -546,9 +547,14 @@ export function registerCoreTools(d: CoreToolDeps): void {
         ...(effort ? { effort } : {}),
         ...(skill ? { skill } : {}),
       };
+      // One file given as a plain string is a list of one.
+      const files: unknown[] = Array.isArray(i.files) ? i.files : typeof i.files === "string" && i.files.trim() ? [i.files] : [];
+      if (files.length > MAX_SEND_FILES) return text(`At most ${MAX_SEND_FILES} files with a task; put the rest in an archive.`, true);
+      const handed = files.length ? await ownFileParts(files, ctx) : undefined;
+      if (handed?.problems.length) return text(`No task created: its files could not be handed over. ${handed.problems.join("; ")}.`, true);
       if (typeof i.project === "string" && i.project.trim()) {
         if (!d.projectTask) return text("Projects are not available here.", true);
-        if ((Array.isArray(i.files) && i.files.length) || typeof i.files === "string") return text("A project task takes its files from the project's repository, not from `files`: commit them to the project, or leave `project` out.", true);
+        // Files that are not the project's (a screenshot, a log, a mockup) go with the task, beside its worktree.
         const r = d.projectTask(
           {
             project: i.project,
@@ -558,16 +564,12 @@ export function registerCoreTools(d: CoreToolDeps): void {
             ...(i.agent ? { agent: agentId } : {}),
             ...(typeof i.workflow === "string" && i.workflow.trim() ? { workflow: i.workflow } : {}),
             ...(Object.keys(thinking).length ? { thinking } : {}),
+            ...(handed?.parts.length ? { attachments: handed.parts } : {}),
           },
           ctx,
         );
         return "error" in r ? text(r.error, true) : text(r.text);
       }
-      // One file given as a plain string is a list of one.
-      const files: unknown[] = Array.isArray(i.files) ? i.files : typeof i.files === "string" && i.files.trim() ? [i.files] : [];
-      if (files.length > MAX_SEND_FILES) return text(`At most ${MAX_SEND_FILES} files with a task; put the rest in an archive.`, true);
-      const handed = files.length ? await ownFileParts(files, ctx) : undefined;
-      if (handed?.problems.length) return text(`No task created: its files could not be handed over. ${handed.problems.join("; ")}.`, true);
       const t = d.createTask({
         agentId,
         goal,
