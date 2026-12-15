@@ -30,7 +30,7 @@ import { json } from "./db.ts";
 import { LocalizedError, t } from "./i18n.ts";
 import type { Hub } from "./app.ts";
 import { ruleMatches } from "./policy/engine.ts";
-import { dialLink, linkPeer, serveLink, type LinkAnswer, type LinkCall } from "./replica-link.ts";
+import { dialLink, linkCall, linkPeer, serveLink, type LinkAnswer, type LinkCall } from "./replica-link.ts";
 import { UpdateError, type ReplicaPeer, type SelfUpdateState, type UpdateKind, type UpdateRefusal } from "./self-update.ts";
 
 /** How long an invite for a new replica lasts: it is used at once, on a machine the person is setting up. */
@@ -135,6 +135,11 @@ export const WAKE_GRACE_MS = 30_000;
 /** How long a leader waits for its turns before it hands over. */
 const DRAIN_MS = 120_000;
 const FILES_EVERY_MS = 5_000;
+/**
+ * A page of database changes stops at about this many bytes of rows (one bigger row goes alone): an older replica takes
+ * each page whole, and a long turn's messages run to megabytes each.
+ */
+const CHANGES_BYTES = 2 * 1024 * 1024;
 /** A file over a link goes in pieces this big: small enough that hellos and phones' requests don't wait long behind one. */
 const FILE_PIECE = 1024 * 1024;
 
@@ -362,6 +367,8 @@ export class Cluster {
   awakeBeforeLead = AWAKE_BEFORE_LEAD_MS;
   /** How long the replica ahead of this one is away before this one leads in its place (tests shorten it). */
   takeoverAfter = TAKEOVER_AFTER_MS;
+  /** How often a link pings its peer (replica-link.ts linkPeer; tests lengthen it). */
+  linkPingMs = 10_000;
   /** Tells this replica's main app that a call came over a link (replica-link.ts LINK_MARK); it never leaves this process. */
   private readonly mark = randomBytes(32).toString("base64url");
 
@@ -506,7 +513,7 @@ export class Cluster {
   private async call(p: Peer, method: string, path: string, body?: unknown, timeoutMs = 5_000): Promise<{ status: number; body: Buffer }> {
     const link = this.links.get(p.id);
     if (link && !link.closed) {
-      const a = await link.request<LinkAnswer>("replica.call", { method, path, body } satisfies LinkCall, { timeoutMs });
+      const a = await linkCall(link, { method, path, body }, timeoutMs);
       return { status: a.status, body: a.binary ? Buffer.from(String(a.body), "base64") : Buffer.from(JSON.stringify(a.body ?? null)) };
     }
     const text = body === undefined ? "" : JSON.stringify(body);
@@ -553,7 +560,11 @@ export class Cluster {
           p.online = true;
           p.lastSeen = Date.now();
         } catch {
-          if (Date.now() - p.lastSeen > GONE_MS) p.online = false;
+          // A peer whose link is up is there, though its answers wait (behind a big one on a slow path, 2026-12-14: the
+          // standby led too while the leader's link still ponged). The link's watchdog closes a dead one within two
+          // pings (replica-link.ts linkPeer); without a link, its last bytes count for GONE_MS.
+          if (this.linkUp(p.id)) p.online = true;
+          else if (Date.now() - p.lastSeen > GONE_MS) p.online = false;
         }
       }),
     );
@@ -670,6 +681,7 @@ export class Cluster {
   private attachLink(ws: WebSocket, peerId: string): void {
     // Bytes on its link keep a peer seen while a hello waits behind a file's piece on a slow uplink.
     const rpc = linkPeer(ws, {
+      pingMs: this.linkPingMs,
       onBytes: () => {
         const p = this.peers.get(peerId);
         if (p) p.lastSeen = Date.now();
@@ -688,6 +700,12 @@ export class Cluster {
     rpc.onClose(() => {
       if (this.links.get(peerId) === rpc) this.links.delete(peerId);
     });
+  }
+
+  /** A link to the peer is open (its watchdog has heard it within the last two pings). */
+  private linkUp(peerId: string): boolean {
+    const l = this.links.get(peerId);
+    return !!l && !l.closed;
   }
 
   /** Is this the mark this replica puts on the calls its peers send it over a link. */
@@ -790,6 +808,9 @@ export class Cluster {
   private async decide(): Promise<void> {
     const me = this.self();
     if (!me) return;
+    // A peer that is there but has not said who it is yet (its first hello waits behind a big answer): no switch until
+    // it does, or this replica might lead next to a leader it cannot hear.
+    if ([...this.peers.values()].some((p) => p.online && !p.hello)) return;
     const now = Date.now();
     // Pulls are long polls (20 s): one that came back with nothing more within that time means caught up.
     const fresh = (p: Peer, db: DbName) => now - p.current[db] < 25_000;
@@ -1043,8 +1064,8 @@ export class Cluster {
     const repl = this.repl(db);
     if (!repl) throw new Error(`unknown database ${db}`);
     repl.drain();
-    let r = repl.changesSince(vector ?? {}, 500);
-    if (!r.entries.length && waitMs > 0 && (await repl.waitForChanges(vector ?? {}, Math.min(waitMs, 25_000)))) r = repl.changesSince(vector ?? {}, 500);
+    let r = repl.changesSince(vector ?? {}, 500, CHANGES_BYTES);
+    if (!r.entries.length && waitMs > 0 && (await repl.waitForChanges(vector ?? {}, Math.min(waitMs, 25_000)))) r = repl.changesSince(vector ?? {}, 500, CHANGES_BYTES);
     return r;
   }
 

@@ -127,8 +127,12 @@ export class DbReplicator {
     return v;
   }
 
-  /** Every logged entry a replica at `vector` has not seen: in clock order, each origin's in seq order. */
-  changesSince(vector: Record<string, number>, limit = 1000): { entries: ReplEntry[]; more: boolean } {
+  /**
+   * Every logged entry a replica at `vector` has not seen: in clock order, each origin's in seq order. At most `limit`
+   * entries and, past the first, about `maxBytes` of rows: a page with a long turn's messages (megabytes each) went out
+   * as one message too big to cross a slow link in time.
+   */
+  changesSince(vector: Record<string, number>, limit = 1000, maxBytes = Infinity): { entries: ReplEntry[]; more: boolean } {
     const max = Math.max(1, Math.floor(limit));
     const streams: { rows: LogRow[]; i: number }[] = [];
     for (const r of this.all("select origin from repl_vector")) {
@@ -138,13 +142,19 @@ export class DbReplicator {
     }
     // Merging the origins' streams keeps each one a prefix, so a cut at the limit never skips an entry.
     const entries: ReplEntry[] = [];
+    let bytes = 0;
     while (entries.length < max) {
       let best: { rows: LogRow[]; i: number } | undefined;
       for (const s of streams) {
         if (s.i < s.rows.length && (!best || before(s.rows[s.i], best.rows[best.i]))) best = s;
       }
       if (!best) break;
-      entries.push(toEntry(best.rows[best.i++]));
+      const row = best.rows[best.i];
+      const size = row.pk.length + (row.row?.length ?? 0);
+      if (entries.length && bytes + size > maxBytes) break;
+      bytes += size;
+      best.i++;
+      entries.push(toEntry(row));
     }
     return { entries, more: streams.some((s) => s.i < s.rows.length) };
   }

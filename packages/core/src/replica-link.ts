@@ -23,8 +23,12 @@ export const LINK_MARK = "x-piomio-link";
 export const LINK_SESSION = "x-piomio-session";
 /** A forwarded request's body stays under this, so it fits one link message (64 MB frames, base64). */
 export const MAX_LINK_BODY = 40 * 1024 * 1024;
-/** A forwarded answer bigger than this travels in pieces: no frame too big, and other calls don't wait long behind it. */
-const HTTP_PIECE = 8 * 1024 * 1024;
+/**
+ * A forwarded answer or a replica call's answer bigger than this travels in pieces: no frame too big, and other calls
+ * (a hello, a ping) don't wait long behind it on a slow path. 2026-12-14: whole answers of tens of megabytes over the
+ * tailnet outlasted their callers, who asked again, and the link carried answers nobody waited for any more.
+ */
+const PIECE = 1024 * 1024;
 /** How long a piece-wise answer waits for its next piece. */
 const HELD_MS = 120_000;
 
@@ -72,7 +76,16 @@ const pinOk = (s: unknown, fingerprint: string) => pinMatches(s as TLSSocket, fi
 
 /** Serves a link: the peer's calls, and its forwarded HTTP requests and WebSockets to this replica's apps. */
 export function serveLink(rpc: RpcPeer, from: string, server: LinkServer): void {
-  rpc.handle("replica.call", (c: LinkCall) => server.call(from, c));
+  // A peer that asks for pieces gets a big answer piece by piece (an older one gets it whole, as before).
+  rpc.handle("replica.call", async (c: LinkCall & { pieces?: boolean }) => {
+    const a = await server.call(from, { method: c.method, path: c.path, body: c.body });
+    if (!c.pieces) return a;
+    const bytes = Buffer.from(JSON.stringify(a));
+    if (bytes.length <= PIECE) return a;
+    const rest = randomUUID();
+    hold(rest, bytes);
+    return { status: a.status, body: null, pieces: { rest, total: bytes.length, body: bytes.subarray(0, PIECE).toString("base64") } } satisfies PiecedAnswer;
+  });
   /** The main app or the console on loopback; undefined for the device app (TLS, pinned). */
   const loopback = (app?: LinkApp): string | undefined => (app === "main" ? server.mainUrl() : app === "console" ? server.consoleUrl() : undefined);
   /** Headers for the main app or console: never a peer's own x-piomio-*; the mark goes with the session the peer vouches for. */
@@ -104,18 +117,19 @@ export function serveLink(rpc: RpcPeer, from: string, server: LinkServer): void 
     const headers: Record<string, string | string[]> = {};
     for (const [k, v] of Object.entries(res.headers)) if (v !== undefined && !/^(connection|keep-alive|transfer-encoding|content-length)$/i.test(k)) headers[k] = v;
     // A peer that asks for pieces gets a big answer piece by piece (an older one gets it whole, as before).
-    if (r.pieces && res.body.length > HTTP_PIECE) {
+    if (r.pieces && res.body.length > PIECE) {
       const rest = randomUUID();
       hold(rest, res.body);
-      return { status: res.status, headers, body: res.body.subarray(0, HTTP_PIECE).toString("base64"), total: res.body.length, rest };
+      return { status: res.status, headers, body: res.body.subarray(0, PIECE).toString("base64"), total: res.body.length, rest };
     }
     return { status: res.status, headers, body: res.body.toString("base64") };
   });
+  // The next piece of any answer held here, an HTTP one's or a replica call's.
   rpc.handle("replica.http.piece", (p: { rest: string; offset: number }) => {
     const h = held.get(p.rest);
     if (!h) throw new Error("the answer is gone");
     const offset = Number(p.offset) || 0;
-    const piece = h.body.subarray(offset, offset + HTTP_PIECE);
+    const piece = h.body.subarray(offset, offset + PIECE);
     if (offset + piece.length >= h.body.length) {
       clearTimeout(h.timer);
       held.delete(p.rest);
@@ -204,6 +218,29 @@ export function linkPeer(ws: WebSocket, o: { onBytes?: () => void; pingMs?: numb
   t.unref();
   ws.on("close", () => clearInterval(t));
   return rpc;
+}
+
+/** A replica call's answer too big for one message: its JSON's first piece, and how to get the rest. */
+interface PiecedAnswer {
+  status: number;
+  body: null;
+  pieces: { rest: string; total: number; body: string };
+}
+
+/** A replica call over a link: the answer as the peer's device app would give it, fetched piece by piece when big. */
+export async function linkCall(rpc: RpcPeer, c: LinkCall, timeoutMs: number): Promise<LinkAnswer> {
+  const a = await rpc.request<LinkAnswer | PiecedAnswer>("replica.call", { ...c, pieces: true }, { timeoutMs });
+  if (!("pieces" in a) || !a.pieces) return a as LinkAnswer;
+  const parts = [Buffer.from(a.pieces.body, "base64")];
+  let got = parts[0].length;
+  while (got < a.pieces.total) {
+    const p = await rpc.request<{ body: string }>("replica.http.piece", { rest: a.pieces.rest, offset: got }, { timeoutMs });
+    const piece = Buffer.from(p.body, "base64");
+    if (!piece.length) throw new Error("the answer ended early");
+    parts.push(piece);
+    got += piece.length;
+  }
+  return JSON.parse(Buffer.concat(parts).toString()) as LinkAnswer;
 }
 
 /** A forwarded HTTP request over a link: the leader's device app answers it, or its main app or console (`session`: checked here). */
