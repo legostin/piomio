@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 import WebSocket, { WebSocketServer } from "ws";
-import { linkPeer } from "../src/replica-link.ts";
+import { linkCall, linkPeer, serveLink, type LinkAnswer, type LinkServer } from "../src/replica-link.ts";
 
 const open: { wss: WebSocketServer; client: WebSocket; timer?: NodeJS.Timeout }[] = [];
 
@@ -44,5 +44,40 @@ describe("a replica link", () => {
     linkPeer(client, { pingMs: 100 });
     await once(client, "close");
     expect(client.readyState).toBe(WebSocket.CLOSED);
+  });
+});
+
+describe("a replica call over a link", () => {
+  it("brings a big answer in pieces to a caller that asks for them, and whole to an older one", async () => {
+    const { client, server } = await deafPeer();
+    const big = { entries: Array.from({ length: 30 }, (_, i) => ({ i, row: "é".repeat(100_000) })), more: false };
+    const seen: unknown[] = [];
+    const answers: LinkServer = {
+      call: async (_from, c) => {
+        seen.push(c);
+        return { status: 200, body: c.path === "/api/replica/hello" ? { role: "leader" } : big };
+      },
+      deviceUrl: () => "https://127.0.0.1:1",
+      mainUrl: () => "http://127.0.0.1:1",
+      consoleUrl: () => "http://127.0.0.1:1",
+      mark: () => "m",
+      fingerprint: () => "f",
+    };
+    serveLink(linkPeer(server), "rep_a", answers);
+    const rpc = linkPeer(client);
+    const messages: number[] = [];
+    client.on("message", (d: Buffer) => messages.push(d.length));
+
+    const a = await linkCall(rpc, { method: "POST", path: "/api/replica/changes", body: { db: "main" } }, 10_000);
+    expect(a).toEqual({ status: 200, body: big });
+    // Six megabytes of JSON came as pieces of about a megabyte each (base64).
+    expect(messages.length).toBeGreaterThan(4);
+    expect(Math.max(...messages)).toBeLessThan(1.5 * 1024 * 1024);
+    // The handler saw the call as before, without the ask for pieces.
+    expect(seen[0]).toEqual({ method: "POST", path: "/api/replica/changes", body: { db: "main" } });
+
+    // A small answer comes whole; so does a big one to a caller that does not ask for pieces (an older replica).
+    expect(await linkCall(rpc, { method: "GET", path: "/api/replica/hello" }, 10_000)).toEqual({ status: 200, body: { role: "leader" } });
+    expect(await rpc.request<LinkAnswer>("replica.call", { method: "POST", path: "/api/replica/changes" }, { timeoutMs: 10_000 })).toEqual({ status: 200, body: big });
   });
 });

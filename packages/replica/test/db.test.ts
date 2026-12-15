@@ -254,6 +254,25 @@ describe("database replication", () => {
     expect(b.r.vector().z).toBe(1);
   });
 
+  it("pages big rows by size: one alone, the rest within the budget, nothing skipped", () => {
+    // 2026-12-14: a page of 500 entries with a long turn's messages (5–16 MB each) came to 29 MB in one link message.
+    const a = replica("rep_a");
+    const b = replica("rep_b");
+    const big = "x".repeat(50_000);
+    for (let i = 0; i < 6; i++) a.run("insert into messages(id, conversation_id, text) values (?, 'c', ?)", `m${i}`, i === 2 ? big + big + big : big);
+    a.r.drain();
+    const sizes: number[] = [];
+    for (;;) {
+      const { entries, more } = a.r.changesSince(b.r.vector(), 500, 120_000);
+      sizes.push(entries.length);
+      b.r.apply(JSON.parse(JSON.stringify(entries)) as ReplEntry[]);
+      if (!more) break;
+    }
+    // Two of 50 kB fit in 120 kB; the 150 kB one goes alone.
+    expect(sizes).toEqual([2, 1, 2, 1]);
+    expect(msgs(b)).toEqual(msgs(a));
+  });
+
   it("carries blobs through JSON", () => {
     const a = replica("a");
     const b = replica("b");
