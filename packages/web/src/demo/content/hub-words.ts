@@ -8,7 +8,7 @@ import { format, type Locale } from "@piomio/shared/i18n";
 export const HUB_WORDS = {
   en: {
     "workflow.gate": "“{stage}”: your turn. Approve it to go on, or write what to change.",
-    "workflow.reworkNote": "“{stage}” sent the work back (round {round} of {max}): {summary}",
+    "workflow.reworkNote": "“{stage}” sent the work back (round {round}): {summary}",
     "workflow.roundsUsed": "“{stage}” failed: {summary}. The work went back {n, plural, one {once} other {# times}} already, so it waits for you: rework, retry, skip it, or write what to change.",
     "workflow.decisions.asked": "A choice for you: {question} — going on with “{assume}” meanwhile.",
     "workflow.decisions.confirmed": "{question} — “{answer}”, as assumed.",
@@ -31,7 +31,7 @@ export const HUB_WORDS = {
   },
   ru: {
     "workflow.gate": "«{stage}»: ваш ход. Одобрите, чтобы идти дальше, или напишите, что поменять.",
-    "workflow.reworkNote": "«{stage}» — обратно на доработку (круг {round} из {max}): {summary}",
+    "workflow.reworkNote": "«{stage}» — обратно на доработку (круг {round}): {summary}",
     "workflow.roundsUsed": "«{stage}» не прошло: {summary}. Работа уже {n, plural, one {# раз возвращалась} few {# раза возвращалась} many {# раз возвращалась} other {# раза возвращалась}} на доработку, поэтому ждёт вас: доработка, повтор, пропуск — или напишите, что поменять.",
     "workflow.decisions.asked": "Решение за вами: {question} — пока иду с вариантом «{assume}».",
     "workflow.decisions.confirmed": "{question} — «{answer}», как и предполагалось.",

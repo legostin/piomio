@@ -64,6 +64,7 @@ import type { Habits } from "./habits/index.ts";
 import type { Projects } from "./projects/index.ts";
 import { pipelineLine, SHIP_CARD, WorkflowEngine } from "./projects/workflow.ts";
 import { TaskBudgets } from "./projects/budget.ts";
+import { projectFlaky } from "./projects/stats.ts";
 import type { GoalEngine } from "./goals/engine.ts";
 import { ReviewStore } from "./projects/reviews.ts";
 import { readSkillScript } from "./taught-skills.ts";
@@ -454,6 +455,8 @@ export class SessionRunner {
         void await this.d.notifier.notify({ level: "notify", wait: true, title: t("workflow.stoppedTitle", { title: task.title }), body: question, agentId: task.agentId, taskId: task.id }),
       spent: (conversationId, since) => conversationSpend(this.d.store.db, conversationId, since),
       tainted: (task) => this.flowTainted(task),
+      // Checks that flaked in two or more of the project's recent tasks: a red there runs again before it counts.
+      flaky: (projectId) => projectFlaky({ store: deps.store }, projectId),
     });
     // The engine's own queue for a task's flow (private there): what the budget and the overlaps write goes through it too.
     const flowLock = <T,>(id: string, fn: () => T): Promise<T> => this.flows.locked(id, fn);

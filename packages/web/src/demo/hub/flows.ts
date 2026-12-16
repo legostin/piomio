@@ -255,8 +255,9 @@ export class DemoFlows {
   }
 
   /**
-   * POST /api/tasks/:id/flow {action: "rework", note}: a stopped task goes back to its coder with the person's words,
-   * the stages from the code on from scratch. Undefined for a task that is not stopped.
+   * POST /api/tasks/:id/flow {action: "rework", note}: a stopped task goes back to its coder with the person's words.
+   * What passed after the code stays passed, kept (the hub weighs it against the fix); the rest starts again. Undefined
+   * for a task that is not stopped.
    */
   rework(id: string, note?: string): Task | undefined {
     const task = this.task(id);
@@ -265,7 +266,13 @@ export class DemoFlows {
     const target = f.stages.findIndex((st) => st.nodes.some((n) => n.kind === "code"));
     if (target < 0) return undefined;
     this.change(id, (t) => {
-      for (let i = target; i < f.stages.length; i++) for (const n of f.stages[i].nodes) if (f.jobs[n.id]) f.jobs[n.id] = { status: "pending", attempts: f.jobs[n.id].attempts, ...(f.jobs[n.id].cost ? { cost: f.jobs[n.id].cost } : {}) };
+      for (let i = target; i < f.stages.length; i++)
+        for (const n of f.stages[i].nodes) {
+          const j = f.jobs[n.id];
+          if (!j) continue;
+          if (i > target && j.status === "passed" && n.kind !== "gate" && n.kind !== "ship") f.jobs[n.id] = { ...j, kept: { why: "paths", at: iso() } };
+          else f.jobs[n.id] = { status: "pending", attempts: j.attempts, ...(j.cost ? { cost: j.cost } : {}) };
+        }
       for (const n of f.stages[target].nodes) f.jobs[n.id] = { ...f.jobs[n.id], status: "running", attempts: (f.jobs[n.id]?.attempts ?? 0) + 1, startedAt: iso() };
       f.at = target;
       delete f.stopped;

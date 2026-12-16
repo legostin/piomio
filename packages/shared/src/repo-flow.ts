@@ -112,9 +112,11 @@ async function identity(cwd: string): Promise<string[]> {
  * The branch's change against the base: the files and lines, and the diff's start (a reviewer reads the rest itself).
  * `path`: one file only; `max`: where the diff is cut (default LOG_TAIL), `truncated` says it was.
  */
-export async function repoDiff(o: { worktree: string; base: string; path?: string; max?: number }): Promise<{ stat: string; diff: string; head: string; truncated: boolean }> {
+export async function repoDiff(o: { worktree: string; base: string; path?: string; max?: number; since?: string }): Promise<{ stat: string; diff: string; head: string; truncated: boolean }> {
   safeRef(o.base);
-  const range = `${o.base}...HEAD`;
+  if (o.since !== undefined && !/^[0-9a-f]{7,40}$/.test(o.since)) throw new Error(`bad commit: ${o.since}`);
+  // Since a commit the person saw: what changed after it; else the task's whole change.
+  const range = o.since ? `${o.since}..HEAD` : `${o.base}...HEAD`;
   const max = o.max ?? LOG_TAIL;
   const head = line((await git(o.worktree, ["rev-parse", "HEAD"])).out);
   if (o.path) {
@@ -347,4 +349,124 @@ export async function repoInfo(o: { repo: string; base?: string }): Promise<Repo
 export async function deleteRemoteBranch(o: { worktree: string; branch: string }): Promise<void> {
   safeRef(o.branch);
   await git(o.worktree, ["push", "--quiet", "origin", "--delete", o.branch], [0, 1, 128]).catch(() => undefined);
+}
+
+// ----- facts on commits (docs/superpowers/specs/2026-12-15-targeted-rework-design.md §1) -----
+
+/** `git patch-id --stable` of a diff: its first field, "" for an empty diff. */
+function patchId(cwd: string, diff: string): Promise<string> {
+  if (!diff.trim()) return Promise.resolve("");
+  return new Promise((done, fail) => {
+    const p = spawn("git", ["patch-id", "--stable"], { cwd, env: { ...process.env, LC_ALL: "C" } });
+    let out = "";
+    p.stdout.setEncoding("utf8").on("data", (d: string) => (out += d));
+    p.on("error", fail);
+    p.on("close", () => done(out.trim().split(/\s+/)[0] ?? ""));
+    p.stdin.end(diff);
+  });
+}
+
+const baseRefOf = (base: string, upstream?: boolean): string => (upstream ? `origin/${safeRef(base)}` : safeRef(base));
+
+async function mergeBase(cwd: string, a: string, b: string): Promise<string> {
+  return line((await git(cwd, ["merge-base", a, b])).out);
+}
+
+/**
+ * Where the task's change starts at `at`: its merge-base with the base, or with origin's base when the branch caught
+ * up with that one (the hub merges origin's base when a PR cannot merge): a merged base moves no patch.
+ */
+async function changeBase(cwd: string, base: string, upstream: boolean | undefined, at: string): Promise<string> {
+  const mb = await mergeBase(cwd, baseRefOf(base, upstream), at);
+  if (upstream) return mb;
+  const ref = `refs/remotes/origin/${safeRef(base)}`;
+  if ((await git(cwd, ["rev-parse", "--verify", "--quiet", ref], [0, 1])).code !== 0) return mb;
+  const other = line((await git(cwd, ["merge-base", ref, at], [0, 1])).out);
+  if (!other || other === mb) return mb;
+  // The later of the two: the one the other is an ancestor of.
+  return (await git(cwd, ["merge-base", "--is-ancestor", mb, other], [0, 1])).code === 0 ? other : mb;
+}
+
+/** The repository's HEAD and the patch-id of the task's change (merge-base...HEAD). */
+export async function repoFacts(o: { worktree: string; base: string; upstream?: boolean }): Promise<{ sha: string; patch: string }> {
+  const sha = line((await git(o.worktree, ["rev-parse", "HEAD"])).out);
+  const mb = await changeBase(o.worktree, o.base, o.upstream, "HEAD");
+  const diff = (await git(o.worktree, ["diff", "--no-color", "--no-ext-diff", mb, "HEAD"])).out;
+  return { sha, patch: await patchId(o.worktree, diff) };
+}
+
+/** A diff split by file, each file's lines that say what changed (line numbers and blob ids left out). */
+function byFile(diff: string): Map<string, string> {
+  const out = new Map<string, string>();
+  let name: string | undefined;
+  let body: string[] = [];
+  const flush = () => {
+    if (name !== undefined) out.set(name, body.join("\n"));
+  };
+  for (const l of diff.split("\n")) {
+    const head = /^diff --git a\/(.*) b\/(.*)$/.exec(l);
+    if (head) {
+      flush();
+      name = head[2];
+      body = [];
+      continue;
+    }
+    if (l.startsWith("+++") || l.startsWith("---") || l.startsWith("index ") || l.startsWith("@@")) continue;
+    if (/^[+\- ]|^(new|deleted) file mode|^rename |^Binary files /.test(l)) body.push(l.startsWith(" ") ? "" : l);
+  }
+  flush();
+  return out;
+}
+
+/**
+ * The files whose part of the task's change differs between `from` and HEAD (the base may have moved under both):
+ * lines added and deleted between the two, the status, and whether the change touched the file already at `from`.
+ */
+export async function repoDelta(o: { worktree: string; base: string; from: string; upstream?: boolean }): Promise<Array<{ path: string; added: number; deleted: number; status: "A" | "M" | "D" | "R"; inChange: boolean }>> {
+  if (!/^[0-9a-f]{7,64}$/.test(o.from)) throw new Error(`bad commit: ${o.from}`);
+  const diff = async (a: string, b: string) => byFile((await git(o.worktree, ["diff", "--no-color", "--no-ext-diff", "--no-renames", "-U0", a, b])).out);
+  const before = await diff(await changeBase(o.worktree, o.base, o.upstream, o.from), o.from);
+  const now = await diff(await changeBase(o.worktree, o.base, o.upstream, "HEAD"), "HEAD");
+  const kept = [...new Set([...before.keys(), ...now.keys()])].filter((n) => before.get(n) !== now.get(n));
+  if (!kept.length) return [];
+  const only = ["--", ...kept.map((n) => `:(literal)${n}`)];
+  const nums = new Map<string, [number, number]>();
+  for (const l of (await git(o.worktree, ["diff", "--numstat", "--no-renames", o.from, "HEAD", ...only])).out.split("\n")) {
+    const m = /^(\d+|-)\t(\d+|-)\t(.*)$/.exec(l);
+    if (m) nums.set(m[3], [Number(m[1]) || 0, Number(m[2]) || 0]);
+  }
+  const status = new Map<string, "A" | "M" | "D" | "R">();
+  for (const l of (await git(o.worktree, ["diff", "--name-status", "--no-renames", o.from, "HEAD", ...only])).out.split("\n")) {
+    const m = /^([AMDRTC])\d*\t(.*)$/.exec(l);
+    if (m) status.set(m[2], m[1] === "A" || m[1] === "D" || m[1] === "R" ? m[1] : "M");
+  }
+  // A file whose part of the change differs but whose content is the same at both ends (the base caught up) changed nothing here.
+  return kept.filter((n) => status.has(n)).map((path) => ({ path, added: nums.get(path)?.[0] ?? 0, deleted: nums.get(path)?.[1] ?? 0, status: status.get(path)!, inChange: before.has(path) }));
+}
+
+/**
+ * The base merged into the task's branch: fetched first when there is a remote. Clean: the new HEAD (`already` when it
+ * was up to date). Conflicts: the merge is left for the writer to resolve, and the conflicted files come back.
+ */
+export async function repoBaseMerge(o: { worktree: string; base: string }): Promise<{ merged: true; sha: string; already?: true } | { conflicts: string[] }> {
+  safeRef(o.base);
+  const remote = line((await git(o.worktree, ["remote"])).out).split("\n").includes("origin");
+  if (remote) await git(o.worktree, ["fetch", "--quiet", "origin", o.base]);
+  const from = remote ? `origin/${o.base}` : o.base;
+  const before = line((await git(o.worktree, ["rev-parse", "HEAD"])).out);
+  const id = await identity(o.worktree);
+  const r = await git(o.worktree, [...id, "merge", "--no-edit", "--quiet", "--no-verify", from], [0, 1]);
+  if (r.code !== 0) {
+    const conflicts = line((await git(o.worktree, ["diff", "--name-only", "--diff-filter=U"])).out).split("\n").filter(Boolean);
+    if (!conflicts.length) throw new Error(`git merge: ${(r.err || r.out).trim()}`);
+    return { conflicts };
+  }
+  const sha = line((await git(o.worktree, ["rev-parse", "HEAD"])).out);
+  return sha === before ? { merged: true, sha, already: true } : { merged: true, sha };
+}
+
+/** Whether the branch merges into the base cleanly (`git merge-tree --write-tree`); undefined when git cannot tell. */
+export async function repoMergeable(o: { repo: string; base: string; branch: string }): Promise<boolean | undefined> {
+  const r = await git(o.repo, ["merge-tree", "--write-tree", "--quiet", safeRef(o.base), safeRef(o.branch)], [0, 1, 128, 129]);
+  return r.code === 0 ? true : r.code === 1 ? false : undefined;
 }

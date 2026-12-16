@@ -9,6 +9,7 @@ import type { MachineInfo, Project, Task, Workflow } from "@piomio/shared";
 import { RpcCodes } from "@piomio/shared";
 import { awayRemove, awayWorktree, remoteUrl, repoStatus } from "@piomio/shared/repo";
 import type { SandboxRunResult, SandboxRunSpec } from "@piomio/shared/sandbox-run";
+import { fakeGh } from "@piomio/testkit";
 import { openDb } from "../src/db.ts";
 import { EventBus } from "../src/bus.ts";
 import { Projects, branchFor } from "../src/projects/index.ts";
@@ -984,5 +985,90 @@ describe("a workflow from outside keeps what a node says about its worktree", ()
     expect(w("read")).toBe("read");
     expect(w("write")).toBe("write");
     expect(w("bogus")).toBeUndefined();
+  });
+});
+
+describe("a workflow and project facts keep what targeted rework reads", () => {
+  it("cleanWorkflow keeps paths and repeat", async () => {
+    const { cleanWorkflow } = await import("../src/projects/index.ts");
+    const w = cleanWorkflow({
+      name: "W",
+      maxRounds: 3,
+      stages: [{ id: "a", nodes: [{ id: "tr", kind: "agent", paths: [" content/ru/** ", "../x", "/abs", "a/../b"], repeat: "once" }, { id: "rv", kind: "review", repeat: "once" }] }],
+    });
+    expect(w.stages[0].nodes[0].paths).toEqual(["content/ru/**"]);
+    expect(w.stages[0].nodes[0].repeat).toBe("once");
+    expect(w.stages[0].nodes[1].repeat).toBeUndefined();
+    expect(w.stages[0].nodes[1].paths).toBeUndefined();
+  });
+
+  it("cleanMeta keeps keepApproval and protectedPaths", async () => {
+    const { cleanMeta } = await import("../src/projects/index.ts");
+    expect(cleanMeta({ keepApproval: "same", protectedPaths: ["infra/**"] })).toEqual({ keepApproval: "same", protectedPaths: ["infra/**"] });
+    expect(cleanMeta({ keepApproval: "sometimes" })).toEqual({});
+  });
+});
+
+describe("commit facts, deltas and CI re-runs through the project", () => {
+  it("a single repository: facts under '.', a delta with project-relative paths", async () => {
+    const s = setup();
+    const p = await s.projects.create({ machine: "local", path: s.dir });
+    const t = task("t_facts1", "Facts", p.id);
+    const w = await s.projects.prepareWorktree(t, p);
+    const tw = { ...t, worktree: w.worktree, branch: w.branch };
+    writeFileSync(join(w.worktree, "a.txt"), "a\n");
+    git(w.worktree, "add", "-A");
+    git(w.worktree, "-c", "user.email=t@e.st", "-c", "user.name=T", "commit", "-q", "-m", "a");
+    const f = await s.projects.facts(tw, p);
+    expect(Object.keys(f!)).toEqual(["."]);
+    expect(f!["."].patch).toMatch(/^[0-9a-f]{40}$/);
+    writeFileSync(join(w.worktree, "b.txt"), "b\n");
+    git(w.worktree, "add", "-A");
+    git(w.worktree, "-c", "user.email=t@e.st", "-c", "user.name=T", "commit", "-q", "-m", "b");
+    expect(await s.projects.delta(tw, p, f!)).toEqual({ files: [{ path: "b.txt", added: 1, deleted: 0, status: "A", inChange: false }] });
+  });
+
+  it("many repositories: facts per repository; a delta joins the repository's path and skips unchanged ones", async () => {
+    const s = setup();
+    const p = await s.projects.create({ machine: "local", path: manyRepos(s.root) });
+    const t = task("t_facts2", "Facts", p.id);
+    const w = await s.projects.prepareWorktree(t, p);
+    const tw = { ...t, worktree: w.worktree, branch: w.branch, repos: w.repos };
+    const f = await s.projects.facts(tw, p);
+    expect(Object.keys(f!).sort()).toEqual(["api", "web"]);
+    expect(f!.api.patch).toBe("");
+    writeFileSync(join(w.worktree, "web", "w.txt"), "w\n");
+    git(join(w.worktree, "web"), "add", "-A");
+    git(join(w.worktree, "web"), "-c", "user.email=t@e.st", "-c", "user.name=T", "commit", "-q", "-m", "w");
+    expect(await s.projects.delta(tw, p, f!)).toEqual({ files: [{ path: "web/w.txt", added: 1, deleted: 0, status: "A", inChange: false }] });
+  });
+
+  it("a computer too old for repo.facts gives no facts, with no throw", async () => {
+    const s = setup({
+      call: async (_m, method) => {
+        if (method === "repo.detect") return { root: "/home/me/code/app", baseBranch: "main", remote: true, dirty: false };
+        if (method === "repo.facts") throw Object.assign(new Error("Method not found"), { code: RpcCodes.MethodNotFound });
+        return {};
+      },
+    });
+    const p = await s.projects.create({ machine: "PC", path: "/home/me/code/app" });
+    expect(await s.projects.facts({ worktree: "/home/me/piomio/projects/x/t" }, p)).toBeUndefined();
+  });
+
+  it("ciRerun re-runs the failing GitHub runs; a forge without it says no", async () => {
+    const gh = fakeGh({});
+    const restore = gh.install();
+    try {
+      const s = setup();
+      const p = await s.projects.create({ machine: "local", path: s.dir });
+      const gp = s.projects.update(p.id, { meta: { forge: "github" } });
+      expect(await s.projects.ciRerun({ worktree: s.dir }, gp, ["777", "x; rm"])).toBe(true);
+      expect(gh.state().calls).toContainEqual(["run", "rerun", "777", "--failed"]);
+      expect(gh.state().calls!.length).toBe(1);
+      const gl = s.projects.update(p.id, { meta: { forge: "gitlab" } });
+      expect(await s.projects.ciRerun({ worktree: s.dir }, gl, ["777"])).toBe(false);
+    } finally {
+      restore();
+    }
   });
 });

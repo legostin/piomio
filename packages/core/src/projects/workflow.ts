@@ -17,8 +17,8 @@
 // itself (project_task_proof) or with its word; the hub runs the commands again on the work as it stands before delivery,
 // a red one goes back to the coder, and one with no proof holds the flow for the person.
 
-import type { Approval, FlowCriterion, FlowDecision, FlowProof, JobRun, JobStatus, Project, ProjectRepo, Review, ReviewInput, ShipOptions, ShipStep, ShipStepId, Task, ThinkingChoice, Workflow, WorkflowNode, WorkflowRun, WorkflowStage } from "@piomio/shared";
-import { aheadOf, allRemote, carryPrev, currentReviewOf, findNode, MAX_OPEN_DECISIONS, nowIso, ONCE_WORKFLOW_ID, openDecisions, QUICK_WORKFLOW, reviewIsCurrent, reworkStage, sameAnswer, sendBackText, shipDefaults, unproven, stageNeedsWorktree, startRun, validateWorkflow, workflowFor } from "@piomio/shared";
+import type { Approval, CommitFacts, FailureClass, VerdictNote, FlowCriterion, FlowDecision, FlowProof, FlowTally, JobRun, TaskDelta, JobStatus, Project, ProjectRepo, Review, ReviewInput, ShipOptions, ShipStep, ShipStepId, Task, ThinkingChoice, Workflow, WorkflowNode, WorkflowRun, WorkflowStage } from "@piomio/shared";
+import { aheadOf, allRemote, approvalHolds, carryPrev, classify, currentReviewOf, failureSig, findNode, freshness, progressed, samePatch, sameSha, MAX_OPEN_DECISIONS, nowIso, ONCE_WORKFLOW_ID, openDecisions, QUICK_WORKFLOW, reviewIsCurrent, reworkStage, sameAnswer, sendBackText, shipDefaults, unproven, stageNeedsWorktree, startRun, validateWorkflow, workflowFor } from "@piomio/shared";
 import { ghUnavailableReason, runIdsOf, type Check } from "@piomio/shared/repo-flow";
 import { checksUrl, forgeUnavailableReason, reviewLabel } from "@piomio/shared/forges";
 import { NOT_FAST_FORWARD } from "@piomio/shared/repo";
@@ -49,6 +49,10 @@ export const MACHINE_POLL_MS = 15_000;
 export const MACHINE_WAIT_MS = 24 * 60 * 60_000;
 /** How long a gate waits for the worker's review before it shows the hub's facts page. */
 export const REVIEW_WAIT_MS = 10 * 60_000;
+/** A node the computer failed (not the code) runs again once by itself after this pause. */
+export const ENV_RETRY_MS = 30_000;
+/** A check red on a patch it was green on runs again at most this many times before it counts as the code's. */
+export const FLAKE_RERUNS = 2;
 /** The card a ship node of a tainted task asks on (not a tool: the engine answers it, runner.onDeferredApproved). */
 export const SHIP_CARD = "workflow_ship";
 
@@ -91,6 +95,8 @@ export interface FlowHost {
   evidence(): EvidenceHub | undefined;
   /** The quick model that reads the person's words at an open review (unset: words send the work back). */
   quick?(): QuickModel | undefined;
+  /** Commands and checks of the project that flaked in more than one task lately: a red one is run again first. */
+  flaky?(projectId: string): string[];
 }
 
 export interface FlowOptions {
@@ -100,6 +106,7 @@ export interface FlowOptions {
   machinePollMs?: number;
   machineWaitMs?: number;
   reviewWaitMs?: number;
+  envRetryMs?: number;
 }
 
 interface Outcome {
@@ -109,7 +116,49 @@ interface Outcome {
   links?: { label: string; url: string }[];
   steps?: ShipStep[];
   verdict?: JobRun["verdict"];
+  /** What the failure was, to tell progress from one attempt to the next (JobRun.sig). */
+  sig?: string;
+  /** Triage already done where the failure was seen (CI re-runs in the ship node). */
+  class?: Exclude<FailureClass, "dispute">;
+  /** run: sandbox violations in the failing command. */
+  violations?: number;
+  /** run: the failing command's own output (its tail): what triage reads, not the other commands' output. */
+  failOut?: string;
+  /** The node's brain turn broke. */
+  brainError?: boolean;
+  /** ship, a project of many: the repositories the failure is in. */
+  repos?: string[];
 }
+
+/** A pull request's CI as it ended: red with what failed (and, after re-runs, what that is), or green. */
+interface CiResult {
+  failed: boolean;
+  summary: string;
+  log?: string;
+  head?: string;
+  sig?: string;
+  /** Only the failing runs' log (triage reads it: none is the computer's). */
+  failLog?: string;
+  checks?: Check[];
+  names?: string[];
+  runs?: string[];
+  class?: Exclude<FailureClass, "dispute">;
+}
+
+/** A note of workflow_verdict as the agent gives it. */
+export interface NoteInput {
+  id?: string;
+  file?: string;
+  line?: number;
+  text: string;
+  blocking?: boolean;
+}
+const noteNum = (id: string): number => Number(/^n(\d+)$/.exec(id)?.[1] ?? 0);
+/** The open notes that send the work back, by id: "n2,n5". */
+const openBlocking = (notes: VerdictNote[] | undefined): string[] =>
+  (notes ?? []).filter((x) => x.state === "open" && x.blocking).map((x) => x.id).sort((a, b) => noteNum(a) - noteNum(b));
+/** "- [n2] web/a.ts:12 — rename x" (`ids`: with the id). */
+const noteLine = (x: VerdictNote, ids = true): string => `- ${ids ? `[${x.id}] ` : ""}${x.file ? `${x.file}${x.line ? `:${x.line}` : ""} — ` : ""}${x.text}`;
 
 /** A line about one of a project's repositories: "web: PR #41 merged". */
 const inRepo = (repo: string, what: string): string => t("workflow.ship.cardRepo", { repo, what });
@@ -142,6 +191,23 @@ function addCost(a: JobRun["cost"], b: { usd?: number; tokens?: number } | undef
   return { ...(usd ? { usd: Math.round(usd * 1e6) / 1e6 } : {}), ...(tokens ? { tokens } : {}) };
 }
 const head = (s: string, n: number): string => (s.length > n ? `${s.slice(0, n)}…` : s);
+/** "1a2b3c4d" for one repository, "web 1a2b3c4d, api 5e6f7a8b" for several. */
+const shortShas = (f: CommitFacts | undefined): string => Object.entries(f ?? {}).map(([r, x]) => (r === "." ? x.sha.slice(0, 8) : `${r} ${x.sha.slice(0, 8)}`)).join(", ");
+/** The diff command(s) from a pass's commits to now. */
+const diffSince = (f: CommitFacts): string => Object.entries(f).map(([r, x]) => `\`git diff ${x.sha.slice(0, 8)}..HEAD\`${r === "." ? "" : ` in ${r}`}`).join(", ");
+export const emptyTally = (): FlowTally => ({ conflict: 0, environment: 0, flake: 0, defect: 0, dispute: 0, kept: 0, yesKept: 0, yesAsked: 0 });
+/** What a job keeps from one attempt to the next: its cost and its earlier word, its notes and how its fixes went. */
+function carried(j: JobRun | undefined): Partial<JobRun> {
+  if (!j) return {};
+  const out: Partial<JobRun> = {};
+  for (const k of ["cost", "staleTurns", "prev", "notes", "fixes", "stuck", "sig", "class", "ciGreen", "approved", "flaky"] as const) if (j[k] !== undefined) (out as Record<string, unknown>)[k] = j[k];
+  return out;
+}
+/**
+ * How many times a red on a patch that was green is run again: twice on the very same commits; once when the base was
+ * merged in since, for then the base may be what broke it (and a defect goes to the coder after one re-run).
+ */
+const flakeReruns = (green: CommitFacts | undefined, now: CommitFacts | undefined): number => (sameSha(green, now) ? FLAKE_RERUNS : 1);
 const tailOf = (s: string, n: number): string => (s.length > n ? `…${s.slice(-n)}` : s);
 
 /** What a node is, in words the person reads. */
@@ -186,6 +252,7 @@ export class WorkflowEngine {
   private machinePollMs: number;
   private machineWaitMs: number;
   private reviewWaitMs = REVIEW_WAIT_MS;
+  private envRetryMs = ENV_RETRY_MS;
   private chain = new Map<string, Promise<unknown>>();
   private timers = new Set<NodeJS.Timeout>();
   private stopped = false;
@@ -209,6 +276,7 @@ export class WorkflowEngine {
     if (o.machinePollMs !== undefined) this.machinePollMs = o.machinePollMs;
     if (o.machineWaitMs !== undefined) this.machineWaitMs = o.machineWaitMs;
     if (o.reviewWaitMs !== undefined) this.reviewWaitMs = o.reviewWaitMs;
+    if (o.envRetryMs !== undefined) this.envRetryMs = o.envRetryMs;
   }
 
   /** Changes to one task's flow, one at a time. The runner's budget and overlap writes go through it too. */
@@ -361,7 +429,7 @@ export class WorkflowEngine {
         if (now.flow?.moving || now.flow?.preparing) return { turn: false };
         return code ? { turn: true, extra: this.codeBrief(now, code, { first: true }) } : { turn: false };
       }
-      if (f.moving || f.preparing) return { turn: false };
+      if (f.moving || f.preparing || f.weighing) return { turn: false };
       if (code && ["running", "failed"].includes(f.jobs[code.id]?.status ?? "")) {
         if (f.jobs[code.id].status === "failed") {
           f.jobs[code.id] = { ...f.jobs[code.id], status: "running", attempts: f.jobs[code.id].attempts + 1, startedAt: nowIso() };
@@ -419,7 +487,9 @@ export class WorkflowEngine {
         const back = await this.handBack(task, code);
         if (back) [failed, summary, log] = [true, back.summary, back.log];
       }
-      f.jobs[code.id] = { ...job, status: failed ? "failed" : "passed", endedAt: nowIso(), summary, log, ...(cost ? { cost } : {}) };
+      // What it left uncommitted is committed: the facts its result stands on cover what the next nodes read.
+      if (!failed) f.facts = await this.takeFacts(task, { writer: code });
+      f.jobs[code.id] = { ...job, status: failed ? "failed" : "passed", endedAt: nowIso(), summary, log, ...(cost ? { cost } : {}), ...(!failed ? { facts: f.facts } : {}) };
       const now = this.save(task, f, { result: said || task.result, status: "running" });
       this.advance(now);
     });
@@ -464,7 +534,7 @@ export class WorkflowEngine {
   // ----- child tasks (review and agent nodes) -----
 
   /** A child's turn ended (or broke): its node passes or fails by its verdict. */
-  stageTaskEnded(childId: string, r: { text: string; answer?: string; error?: string }): Promise<void> {
+  stageTaskEnded(childId: string, r: { text: string; answer?: string; error?: string; cancelled?: boolean }): Promise<void> {
     const child = this.get(childId);
     if (!child?.parentTaskId) return Promise.resolve();
     return this.locked(child.parentTaskId, async () => {
@@ -484,9 +554,9 @@ export class WorkflowEngine {
       const job = f.jobs[id];
       const said = (r.answer || r.text || "").trim();
       let out: Outcome;
-      if (r.error) out = { status: "failed", summary: firstLine(r.error), log: head([r.error, said].filter(Boolean).join("\n\n"), FAILURE_LOG) };
+      if (r.error) out = { status: "failed", summary: firstLine(r.error), log: head([r.error, said].filter(Boolean).join("\n\n"), FAILURE_LOG), ...(r.cancelled ? {} : { brainError: true }) };
       else if (job.verdict === "pass") out = { status: "passed", summary: job.summary || firstLine(said) || t("workflow.approved"), log: head([job.log, said].filter(Boolean).join("\n\n"), FAILURE_LOG) };
-      else if (job.verdict) out = { status: "failed", summary: job.summary || firstLine(said), log: head([job.log, said].filter(Boolean).join("\n\n"), FAILURE_LOG), verdict: job.verdict };
+      else if (job.verdict) out = { status: "failed", summary: job.summary || firstLine(said), log: head([job.log, said].filter(Boolean).join("\n\n"), FAILURE_LOG), verdict: job.verdict, ...(job.notes ? { sig: openBlocking(job.notes).join(",") } : {}) };
       else if (node.kind === "review") out = { status: "failed", summary: t("workflow.noVerdict"), log: head(said, FAILURE_LOG) };
       else out = { status: "passed", summary: firstLine(said) || t("workflow.done"), log: head(said, FAILURE_LOG) };
       if (out.status === "passed") {
@@ -495,20 +565,25 @@ export class WorkflowEngine {
       }
       const cost = addCost(job.cost, this.h.spent?.(child.conversationId));
       if (cost) f.jobs[id] = { ...f.jobs[id], cost };
+      // A writing agent's result: what it left is committed and the work stands on new facts.
+      if (out.status === "passed" && this.writes(node) && !job.ahead) {
+        f.facts = await this.takeFacts(task, { writer: node });
+        f.jobs[id] = { ...f.jobs[id], facts: f.facts };
+      }
       this.apply(task, f, id, out);
     });
   }
 
   /** A child task was cancelled (from its own page): its node is red. */
   stageTaskCancelled(childId: string): void {
-    void this.stageTaskEnded(childId, { text: "", error: t("workflow.cancelledNode") });
+    void this.stageTaskEnded(childId, { text: "", error: t("workflow.cancelledNode"), cancelled: true });
   }
 
   /**
    * workflow_verdict from an agent node: pass, fail (red; onFail applies) or changes (back to the coder with the
    * notes). Kept on its job; its turn's end decides.
    */
-  verdict(taskId: string, verdict: "pass" | "fail" | "changes", notes: string, gist = ""): Promise<{ ok: boolean; text: string }> {
+  verdict(taskId: string, verdict: "pass" | "fail" | "changes", notes: string | NoteInput[], still?: string[], gist = ""): Promise<{ ok: boolean; text: string }> {
     const task = this.get(taskId);
     if (!task) return Promise.resolve({ ok: false, text: "This task no longer exists." });
     const owner = task.kind === "stage" ? task.parentTaskId : task.flow ? task.id : undefined;
@@ -519,26 +594,141 @@ export class WorkflowEngine {
       if (!parent || !f || f.at >= f.stages.length) return { ok: false, text: "The workflow is not at a node of yours now." };
       const id = task.kind === "stage" ? Object.keys(f.jobs).find((k) => f.jobs[k].taskId === task.id && f.jobs[k].status === "running") : f.stages[f.at].nodes.find((n) => n.kind === "code" && f.jobs[n.id]?.status === "running")?.id;
       if (!id) return { ok: false, text: "The workflow is not at a node of yours now." };
-      const said = notes.trim();
-      const summary = verdictSummary(verdict, said, gist);
-      f.jobs[id] = { ...f.jobs[id], verdict, summary, ...(said ? { log: head(said, FAILURE_LOG) } : {}) };
+      const plain = typeof notes === "string" ? notes.trim() : "";
+      // A plain string is one note: it sends the work back (changes, fail); on a pass it is what was checked, no note.
+      const given: NoteInput[] =
+        typeof notes === "string"
+          ? plain && verdict !== "pass"
+            ? [{ text: plain, blocking: true }]
+            : []
+          : (Array.isArray(notes) ? notes : []).filter((x) => x && typeof x.text === "string" && x.text.trim()).slice(0, 40);
+      // A re-check: the earlier open notes it does not name in `still` are fixed.
+      const before = f.jobs[id].notes ?? [];
+      const stand = new Set((still ?? []).filter((x) => typeof x === "string"));
+      const wasOpen = new Set(before.filter((x) => x.state === "open").map((x) => x.id));
+      const list: VerdictNote[] = before.map((x) => (x.state === "open" && !stand.has(x.id) ? { ...x, state: "resolved" } : { ...x }));
+      let next = Math.max(0, ...list.map((x) => noteNum(x.id))) + 1;
+      for (const x of given) {
+        const text = x.text.trim().slice(0, 2000);
+        const blocking = verdict === "pass" ? false : x.blocking !== false;
+        const where = { ...(typeof x.file === "string" && x.file.trim() ? { file: x.file.trim().slice(0, 300) } : {}), ...(typeof x.line === "number" && Number.isInteger(x.line) && x.line > 0 ? { line: x.line } : {}) };
+        // The same note again (by its id, or the same words, as a reviewer that does not use `still` says it): it stands.
+        const same = list.find((y) => wasOpen.has(y.id) && ((x.id && y.id === x.id) || y.text === text));
+        if (same) Object.assign(same, { state: "open", blocking, text, ...where });
+        else list.push({ id: `n${next++}`, text, blocking, ...where, state: "open" });
+      }
+      // A pass: what still stands rides along, it sends nothing back.
+      if (verdict === "pass") for (const x of list) if (x.state === "open") x.blocking = false;
+      const blocking = list.filter((x) => x.state === "open" && x.blocking);
+      // Changes with nothing blocking open: the node passes, its other notes ride along.
+      const really = verdict === "changes" && !blocking.length ? "pass" : verdict;
+      const items = typeof notes !== "string" || list.length > 0;
+      const open = list.filter((x) => x.state === "open");
+      const words = plain || blocking.map((x) => x.text).join("; ") || open.map((x) => x.text).join("; ");
+      const summary = verdictSummary(really, really === "pass" ? plain : words, gist);
+      const log = items && open.length ? open.map((x) => noteLine(x)).join("\n") : plain;
+      f.jobs[id] = { ...f.jobs[id], verdict: really, summary, ...(log ? { log: head(log, FAILURE_LOG) } : {}), ...(list.length ? { notes: list } : {}) };
       this.save(parent, f);
-      const next = verdict === "pass" ? "The stage passes with it." : verdict === "changes" ? "The work goes back to the coder with your notes." : "The stage is red with it.";
-      return { ok: true, text: `Verdict noted (${verdict}). ${next} End your turn now with a short summary.` };
+      const then =
+        really === "pass"
+          ? verdict === "changes"
+            ? "None of your notes blocks, so the stage passes; they ride along."
+            : "The stage passes with it."
+          : really === "changes"
+            ? `The work goes back to the coder with your notes (${blocking.map((x) => x.id).join(", ")}), then comes back to you.`
+            : "The stage is red with it.";
+      return { ok: true, text: `Verdict noted (${really}). ${then} End your turn now with a short summary.` };
     });
   }
 
   // ----- stages -----
 
-  /** The current stage's nodes start (each one not passed yet). `ownTurn`: the runner runs the code node's turn itself. */
-  private startStage(task: Task, o: { ownTurn?: boolean; codeText?: string } = {}): Task {
+  /**
+   * The flow comes to the current stage (forward, or back after a fix): a passed node there is weighed against the
+   * facts the work stands on now. When one needs to know what changed since its pass (its `paths`, a gate's OK), that
+   * is read first (`weighing`), then the stage starts.
+   */
+  private enterStage(task: Task, o: { ownTurn?: boolean; codeText?: string } = {}): Task {
+    const f = task.flow!;
+    delete f.weighing;
+    // A fix changed a repository merged already: that needs a follow-up of its own, the person says.
+    const moved = (f.merged ?? []).filter((r) => f.mergedAt?.[r] && f.facts?.[r] && f.facts[r].sha !== f.mergedAt[r]);
+    if (moved.length) {
+      f.stopped = t("workflow.merged.needsFollowUp", { repos: moved.join(", ") });
+      f.stopKind = "merged";
+      const now = this.save(task, f, { status: "waiting_input", question: f.stopped });
+      this.h.audit.append("core", "workflow.stop", task.id, { stage: f.stages[f.at]?.id ?? null, kind: "merged", repos: moved });
+      void this.h.notifyStopped(now, f.stopped);
+      return now;
+    }
+    const stage = f.stages[f.at];
+    const need = stage.nodes.some((n) => {
+      const j = f.jobs[n.id];
+      if (n.kind === "gate") return j?.status === "passed" && !!j.approved && !!f.facts && !samePatch(j.approved.facts, f.facts);
+      return j?.status === "passed" && !j.ahead && !!j.facts && !!f.facts && !samePatch(j.facts, f.facts) && !!n.paths?.length;
+    });
+    if (!need || !this.project(task)) return this.startStage(task, { ...o, weigh: true });
+    const token = `w${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+    f.weighing = token;
+    const now = this.save(task, f, { status: "running", question: undefined });
+    void this.weigh(now.id, token, o);
+    return now;
+  }
+
+  /** What changed in the task's change since each passed node's pass (one read per distinct pass), then the stage starts. */
+  private async weigh(taskId: string, token: string, o: { codeText?: string }): Promise<void> {
+    const first = this.get(taskId);
+    const f0 = first?.flow;
+    const p = first && this.project(first);
+    if (!first || !f0 || f0.weighing !== token) return;
+    const at = f0.at;
+    const deltas = new Map<string, TaskDelta>();
+    const projects = this.h.projects();
+    if (p && projects && f0.facts && first.worktree) {
+      let v: { task: Task; p: Project } | undefined;
+      try {
+        v = this.view(first, p, f0.head ?? p.machine);
+      } catch {
+        v = undefined;
+      }
+      const read = new Map<string, TaskDelta | undefined>();
+      for (const n of f0.stages[at].nodes) {
+        const j = f0.jobs[n.id];
+        // A gate's change is counted from the person's OK.
+        const from = n.kind === "gate" && j?.approved ? j.approved.facts : j?.facts;
+        if (!v || j?.status !== "passed" || !from || samePatch(from, f0.facts)) continue;
+        const key = Object.entries(from).map(([r, x]) => `${r}:${x.sha}`).sort().join("|");
+        if (!read.has(key)) read.set(key, await projects.delta(v.task, v.p, from).catch(() => undefined));
+        const d = read.get(key);
+        if (d) deltas.set(n.id, d);
+      }
+    }
+    await this.locked(taskId, () => {
+      const now = this.get(taskId);
+      const f = now?.flow;
+      // The hub stops: the flag stays for resume(). The flow moved on meanwhile (an act, a rework): this weigh is stale.
+      if (!now || !f || this.stopped || f.weighing !== token || f.at !== at || now.status === "cancelled") return;
+      delete f.weighing;
+      this.startStage(now, { ...o, weigh: true, deltas });
+    });
+  }
+
+  /**
+   * The current stage's nodes start (each one not passed yet). `ownTurn`: the runner runs the code node's turn itself.
+   * `weigh`: the flow came here on its way (not a retry): a passed node is kept only while the facts it looked at hold.
+   */
+  private startStage(task: Task, o: { ownTurn?: boolean; codeText?: string; weigh?: boolean; deltas?: Map<string, TaskDelta> } = {}): Task {
     const f = task.flow!;
     // An earlier stage's move (or worktree) that never ended (the work went back meanwhile) is not this stage's.
     delete f.moving;
     delete f.preparing;
+    delete f.weighing;
     const stage = f.stages[f.at];
     const start: WorkflowNode[] = [];
     let kept = false;
+    const keptNow: WorkflowNode[] = [];
+    const againNow: WorkflowNode[] = [];
+    const heldNow: string[] = [];
     for (const n of stage.nodes) {
       const was = f.jobs[n.id] ?? { status: "pending", attempts: 0 };
       // Run ahead of a gate: what it found counts now, and one still at work goes on.
@@ -547,12 +737,71 @@ export class WorkflowEngine {
         kept = true;
         if (was.status !== "pending") continue;
       }
-      if (was.status === "passed" || was.status === "skipped") continue;
-      f.jobs[n.id] = { status: n.kind === "gate" ? "waiting" : "running", attempts: was.attempts + 1, startedAt: nowIso(), ...(was.cost ? { cost: was.cost } : {}), ...(was.staleTurns ? { staleTurns: was.staleTurns } : {}), ...(was.prev ? { prev: was.prev } : {}) };
+      if (was.status === "skipped") continue;
+      let mode: JobRun["mode"];
+      // A gate asked again shows what changed since the person last saw the work (their OK, or the page they sent back).
+      let gateSince: CommitFacts | undefined = n.kind === "gate" && was.status !== "passed" ? was.since : undefined;
+      if (was.status === "passed") {
+        if (!o.weigh) continue;
+        // The person's OK holds across a change of the same intent (approvalHolds); otherwise the gate asks again and
+        // its page shows what changed since the OK.
+        if (n.kind === "gate" && was.approved) {
+          const meta = this.project(task)?.meta;
+          const delta = o.deltas?.get(n.id);
+          const hold = approvalHolds(meta?.keepApproval ?? "small", was.approved.facts, f.facts, delta, meta?.protectedPaths ?? []);
+          f.tally = { ...emptyTally(), ...f.tally };
+          if (hold.holds) {
+            f.tally.yesKept++;
+            const small = hold.why !== "same";
+            const files = (delta?.files ?? []).map((x) => x.path);
+            const line = small ? t("workflow.yes.held", { lines: `+${(delta?.files ?? []).reduce((a, x) => a + x.added, 0)} −${(delta?.files ?? []).reduce((a, x) => a + x.deleted, 0)}`, files: (files.length > 5 ? [...files.slice(0, 5), "…"] : files).join(", ") }) : undefined;
+            f.jobs[n.id] = { ...was, kept: { why: small ? "yesSmall" : "yesSame", at: nowIso() }, ...(line ? { summary: line } : {}) };
+            if (line) heldNow.push(line);
+            else keptNow.push(n);
+            continue;
+          }
+          f.tally.yesAsked++;
+          gateSince = was.approved.facts;
+        }
+        const fr = n.kind === "gate" ? ({ do: "again" } as const) : freshness(n, was, f.facts, o.deltas?.get(n.id));
+        if (fr.do === "keep") {
+          f.jobs[n.id] = { ...was, kept: { why: fr.why, at: nowIso() } };
+          keptNow.push(n);
+          continue;
+        }
+        if (fr.do === "delta" || fr.do === "catchUp") mode = fr.do;
+        againNow.push(n);
+      }
+      // What a review or agent node said when it passed: its next child hears it.
+      const said = was.status === "passed" && (n.kind === "review" || n.kind === "agent") && (was.summary || was.log);
+      const prev = said ? { round: f.round, ...(was.verdict ? { verdict: was.verdict } : {}), ...(was.summary ? { summary: was.summary } : {}), ...(was.log ? { log: was.log } : {}) } : was.prev;
+      f.jobs[n.id] = {
+        ...carried(was),
+        status: n.kind === "gate" ? "waiting" : "running",
+        attempts: was.attempts + 1,
+        startedAt: nowIso(),
+        ...(prev ? { prev } : {}),
+        ...(mode && was.facts ? { mode, since: was.facts } : {}),
+        ...(gateSince ? { since: gateSince } : {}),
+      };
+      if (!prev) delete f.jobs[n.id].prev;
+      // A gate that asks again asks anew: the OK it had is no longer one.
+      if (n.kind === "gate") delete f.jobs[n.id].approved;
       start.push(n);
     }
-    // Everything here ran ahead already: the stage is through (or red, or still at work) without starting anything.
-    if (!start.length && kept) {
+    if (keptNow.length) {
+      f.tally = { ...emptyTally(), ...f.tally };
+      f.tally.kept += keptNow.length;
+      const sha = shortShas(f.jobs[keptNow[0].id].facts);
+      this.h.store.addMessage({ conversationId: task.conversationId, role: "system", parts: [{ type: "note", text: t("workflow.converge.kept", { nodes: keptNow.map(nodeLabel).join(", "), sha }) }], status: "complete", taskId: task.id });
+    }
+    if (againNow.length) this.h.store.addMessage({ conversationId: task.conversationId, role: "system", parts: [{ type: "note", text: t("workflow.converge.again", { nodes: againNow.map(nodeLabel).join(", ") }) }], status: "complete", taskId: task.id });
+    for (const line of heldNow) this.h.store.addMessage({ conversationId: task.conversationId, role: "system", parts: [{ type: "note", text: line }], status: "complete", taskId: task.id });
+    // A code node that catches up with work made after it: it hears what changed.
+    const catching = stage.nodes.find((n) => n.kind === "code" && start.includes(n) && f.jobs[n.id].mode === "catchUp");
+    if (catching && !o.codeText) o = { ...o, codeText: `The work you build on changed since your result (${diffSince(f.jobs[catching.id].since!)}): bring your part in line with it, or say nothing needs to change. Commit with project_commit and end your turn.` };
+    // Everything here ran ahead already, or was kept: the stage is through (or red, or still at work) without starting anything.
+    if (!start.length && (kept || keptNow.length || heldNow.length)) {
       this.advance(this.save(task, f, { status: "running", question: undefined }));
       return this.get(task.id) ?? task;
     }
@@ -607,7 +856,7 @@ export class WorkflowEngine {
     } catch (e) {
       error = e as Error;
     }
-    await this.locked(taskId, () => {
+    await this.locked(taskId, async () => {
       const now = this.get(taskId);
       const f = now?.flow;
       // The hub stops: the flag stays for resume() to make it (again).
@@ -633,6 +882,8 @@ export class WorkflowEngine {
         return;
       }
       for (const n of live) if (n.kind !== "gate" && f.jobs[n.id]) delete f.jobs[n.id].summary;
+      // The facts of the new branch (the nodes start on them).
+      f.facts = await this.takeFacts(this.save(now, f));
       const saved = this.save(now, f);
       // The setup's note goes to whoever works in the worktree first: the coder's turn, else the task's chat.
       const code = live.find((n) => n.kind === "code");
@@ -648,6 +899,9 @@ export class WorkflowEngine {
     let now = task;
     const f = now.flow!;
     const p = this.project(now);
+    // The commits each attempt runs on (a writer's are taken again when it ends).
+    for (const n of start) f.jobs[n.id] = { ...f.jobs[n.id], facts: f.facts };
+    now = this.save(now, f);
     for (const n of start) {
       const attempt = f.jobs[n.id].attempts;
       if (n.kind === "code") {
@@ -809,12 +1063,16 @@ export class WorkflowEngine {
       for (const n of left) if (n.kind !== "gate") await this.done(taskId, n.id, attempts.get(n.id)!, out);
       return;
     }
+    // What was left uncommitted went with the code: the facts are taken again.
+    const moved = this.get(taskId);
+    const facts = moved ? await this.takeFacts(moved) : undefined;
     await this.locked(taskId, () => {
       const still = live();
       if (!still.length) return;
       const now = this.get(taskId)!;
       const f = now.flow!;
       delete f.moving;
+      f.facts = facts;
       f.away = { ...(f.away ?? {}), ...away };
       if (!Object.keys(f.away).length) delete f.away;
       f.head = this.keeper(p, nodes);
@@ -976,8 +1234,10 @@ export class WorkflowEngine {
    * What a review or agent node said on an earlier pass, for its next child. A re-review checks its own notes first and
    * asks for more only for real problems: a fresh reviewer each round would find new taste to grade and never pass.
    */
-  private againLines(n: WorkflowNode, prev: JobRun["prev"]): string[] {
+  private againLines(n: WorkflowNode, prev: JobRun["prev"], notes?: VerdictNote[]): string[] {
     if (!prev) return [];
+    const open = (notes ?? []).filter((x) => x.state === "open");
+    const items = n.kind === "review" && open.length ? [`Your notes still open:\n${open.map((x) => noteLine(x)).join("\n")}`, "Call workflow_verdict with `still`: the ids of your notes that still stand; add new notes only for real problems."] : [];
     const said = [prev.summary, prev.log && prev.log.trim() !== prev.summary ? prev.log.trim() : undefined].filter(Boolean).join("\n");
     if (n.kind === "agent") return [`Your result on the previous pass (round ${prev.round}):\n${said || "—"}`, "Build on it: keep what still holds and change what this rework needs, rather than starting over."];
     if (n.kind !== "review") return [];
@@ -986,6 +1246,7 @@ export class WorkflowEngine {
       prev.verdict === "pass"
         ? "You passed it then and it changed since: look at what changed. Ask for changes only for a real problem the rework brought, not for taste you did not raise before."
         : "This is a re-review, not a fresh one. First check each of your earlier notes against the change as it is now and say which are fixed and which are not. Ask for more only for real problems: what the rework broke or brought, or what still keeps the change from its goal. Do not grade it again from scratch or add polish you did not ask for before. Pass when your earlier notes are fixed and nothing blocking is left.",
+      ...items,
     ];
   }
 
@@ -1005,7 +1266,15 @@ export class WorkflowEngine {
     // Sent back by the person to this stage: the child hears their words, with what this stage answered the last time.
     const back = f.sentBack?.stage === f.stages[f.at].id ? f.sentBack : undefined;
     // A later pass: why the work went back, and what this node itself said the last time.
-    const again = [...(f.lastRework && !back ? [`Why the work went back (rework round ${f.lastRework.round}):\n${f.lastRework.text}`] : []), ...this.againLines(n, back ? undefined : f.jobs[n.id]?.prev)];
+    const mine = f.jobs[n.id];
+    // It passed before and the work changed since: it checks what changed (delta) or brings its part in line (catchUp).
+    const since =
+      mine?.mode === "delta" && mine.since
+        ? [`You passed this at commit ${shortShas(mine.since)}. The work changed since: look at ${diffSince(mine.since)}. Does your pass still hold? Pass if it does; ask for changes only for a problem the change brought.`]
+        : mine?.mode === "catchUp" && mine.since
+          ? [`The work you build on changed since your result (${diffSince(mine.since)}): bring your part in line with it, or say nothing needs to change.`]
+          : undefined;
+    const again = [...(f.lastRework && !back ? [`Why the work went back (rework round ${f.lastRework.round}):\n${f.lastRework.text}`] : []), ...(since ?? this.againLines(n, back ? undefined : mine?.prev, mine?.notes))];
     const goal =
       n.kind === "review"
         ? [
@@ -1049,14 +1318,16 @@ export class WorkflowEngine {
   }
 
   /** Progress inside a node (a ship node's steps) without ending it. */
-  private progress(taskId: string, nodeId: string, attempt: number, patch: Partial<JobRun>, flowPatch: Partial<WorkflowRun> = {}): Promise<boolean> {
+  private progress(taskId: string, nodeId: string, attempt: number, patch: Partial<JobRun> | ((j: JobRun, f: WorkflowRun) => [Partial<JobRun>, Partial<WorkflowRun>?]), flowPatch: Partial<WorkflowRun> = {}): Promise<boolean> {
     return this.locked(taskId, () => {
       const task = this.get(taskId);
       const f = task?.flow;
       const j = f?.jobs[nodeId];
       if (!task || !f || !j || task.status === "cancelled" || j.attempts !== attempt || (j.status !== "running" && j.status !== "waiting")) return false;
-      f.jobs[nodeId] = { ...j, ...patch };
-      Object.assign(f, flowPatch);
+      // A function reads the job as it is now (CI of many repositories settles side by side).
+      const [jp, fp] = typeof patch === "function" ? patch(j, f) : [patch, flowPatch];
+      f.jobs[nodeId] = { ...j, ...jp };
+      Object.assign(f, fp ?? {});
       const waiting = Object.values(f.jobs).some((x) => x.status === "waiting" && x.approvalId);
       this.save(task, f, waiting ? { status: "waiting_approval" } : task.status === "waiting_approval" && !f.stopped ? { status: "running" } : {});
       return true;
@@ -1064,6 +1335,39 @@ export class WorkflowEngine {
   }
 
   private apply(task: Task, f: WorkflowRun, nodeId: string, out: Outcome): void {
+    const j = f.jobs[nodeId];
+    const node = findNode(f.stages, nodeId)?.node;
+    // Progress from the attempt before: a failure like the last one counts towards stuck; a pass or progress clears it.
+    if (out.status === "passed") {
+      // Red, then green on the same patch: it flaked.
+      if (j.class === "flake" && j.tries?.check) {
+        const name = j.tries.check;
+        j.flaky = [...new Set([...(j.flaky ?? []), name])];
+        f.tally = { ...emptyTally(), ...f.tally };
+        f.tally.flaky = [...new Set([...(f.tally.flaky ?? []), name])];
+        out = { ...out, summary: t("workflow.triage.flaky", { summary: out.summary ?? "", check: name }) };
+      }
+      if (node?.kind === "run" && j.facts) j.ciGreen = j.facts;
+      delete j.sig;
+      delete j.stuck;
+    } else if (out.status === "failed" && node) {
+      // What the failure is decides where it goes (failed()); only the code's own failures count towards its limits.
+      const cls = out.class ?? this.triage(task, f, node, j, out);
+      j.class = cls;
+      if (out.repos?.length) j.failedIn = out.repos;
+      else delete j.failedIn;
+      f.tally = { ...emptyTally(), ...f.tally };
+      f.tally[cls]++;
+      if (cls === "flake") j.tries = { ...j.tries, check: (out.sig ?? "").split("\n")[0] || nodeLabel(node) };
+    }
+    if (out.status === "failed" && j.class === "defect") {
+      const sig = out.sig ?? firstLine(out.summary ?? "", 300);
+      const items = !!j.notes && out.sig !== undefined && !!out.verdict;
+      const ids = (s: string | undefined) => (s ? s.split(",") : []);
+      const was = j.sig;
+      j.stuck = was === undefined ? 0 : progressed({ status: "failed", sig: was, ...(items ? { open: ids(was) } : {}) }, { status: "failed", sig, ...(items ? { open: ids(sig) } : {}) }) ? 0 : (j.stuck ?? 0) + 1;
+      j.sig = sig;
+    }
     f.jobs[nodeId] = { ...f.jobs[nodeId], status: out.status, endedAt: out.status === "waiting" ? undefined : nowIso(), ...(out.summary !== undefined ? { summary: out.summary } : {}), ...(out.log !== undefined ? { log: out.log } : {}), ...(out.links ? { links: out.links } : {}), ...(out.steps ? { steps: out.steps } : {}), ...(out.verdict ? { verdict: out.verdict } : {}) };
     if (!f.jobs[nodeId].endedAt) delete f.jobs[nodeId].endedAt;
     this.advance(this.save(task, f));
@@ -1099,13 +1403,14 @@ export class WorkflowEngine {
       const red = (f.criteria ?? []).filter((c) => !c.waived && c.proof?.kind === "failed");
       let target: number | undefined;
       for (let i = f.at; i >= 0; i--) if (f.stages[i].nodes.some((n) => n.kind === "code")) { target = i; break; }
-      if (red.length && target !== undefined && f.round < f.maxRounds && !f.merged?.length) {
+      const coder = target === undefined ? undefined : f.stages[target].nodes.find((n) => n.kind === "code");
+      if (red.length && target !== undefined && (coder ? (f.jobs[coder.id]?.fixes ?? 0) : f.round) < 3 * f.maxRounds && !f.merged?.length) {
         const text = [
           "Before delivery the hub ran the checks of what done means again, on the work as it stands. These failed:",
           ...red.flatMap((c) => [`- ${c.id} “${c.text}”: \`${c.proof!.command}\` exited ${c.proof!.code ?? "with an error"}`, ...(c.proof!.output ? [tailOf(c.proof!.output, 1500)] : [])]),
           "Fix it, commit with project_commit, show each again with project_task_proof, and end your turn.",
         ].join("\n");
-        return this.rework(task, target, text, t("workflow.criteria.reworkNote", { n: red.length, round: f.round + 1, max: f.maxRounds }));
+        return this.rework(task, target, coder ? [coder.id] : [], text, t("workflow.criteria.reworkNote", { n: red.length, round: f.round + 1 }));
       }
       const open = openDecisions(f);
       const missing = unproven(f);
@@ -1126,32 +1431,86 @@ export class WorkflowEngine {
       void this.finish(task);
       return;
     }
-    this.startStage(this.save(task, f));
+    this.enterStage(this.save(task, f));
   }
 
   /** The stage's red nodes (one or more, in the stage's order): back to the earliest stage any of them goes back to, or stop. */
   private failed(task: Task, red: ReadonlyArray<readonly [WorkflowNode, JobRun]>): void {
     const f = task.flow!;
     const stage = f.stages[f.at];
+    // The automatic ways first (triage): the computer again after a pause, a flaky run again, the base merged by the hub.
+    const later: Array<() => void> = [];
+    for (const [node, job] of red) {
+      if (job.class === "environment" && (job.tries?.environment ?? 0) < 1) {
+        const { endedAt: _, ...rest } = job;
+        f.jobs[node.id] = { ...rest, status: "running", summary: t("workflow.triage.envRetry"), retryAt: new Date(Date.now() + this.envRetryMs).toISOString(), tries: { ...job.tries, environment: (job.tries?.environment ?? 0) + 1 } };
+        later.push(() => this.envRetry(task.id, node.id, job.attempts, this.envRetryMs));
+      } else if (job.class === "flake" && node.kind === "run") {
+        const { endedAt: _, ...rest } = job;
+        f.jobs[node.id] = { ...rest, status: "running", tries: { ...job.tries, flake: (job.tries?.flake ?? 0) + 1 } };
+        later.push(() => void this.runNode(task.id, node, job.attempts));
+      } else if (job.class === "conflict" && node.kind === "ship") {
+        const { endedAt: _, ...rest } = job;
+        f.jobs[node.id] = { ...rest, status: "running", summary: t("workflow.triage.merging") };
+        later.push(() => void this.conflict(task.id, node, job.attempts, job.failedIn?.[0]));
+      }
+    }
+    if (later.length) {
+      this.save(task, f, { status: "running", question: undefined });
+      for (const go of later) go();
+      return;
+    }
     // "changes": back to the coder whatever onFail says about red; "fail" and the rest go by onFail.
     const targets = red.map(([node, job]) => (job.verdict === "changes" ? reworkStage(f.stages, f.at, { ...node, onFail: node.onFail === "stop" ? undefined : node.onFail }) : reworkStage(f.stages, f.at, node)));
     const label = (node: WorkflowNode) => `${stageLabel(stage)}${stage.nodes.length > 1 ? ` / ${nodeLabel(node)}` : ""}`;
     const what = stage.nodes.length > 1 ? `${stageLabel(stage)} / ${red.map(([n]) => nodeLabel(n)).join(", ")}` : stageLabel(stage);
     const summary = red.map(([, j]) => j.summary ?? "").filter(Boolean).join("; ");
-    // Some of a project's repositories are merged already: no way back to the coder, the person says what next.
-    const partly = red.some(([n]) => n.kind === "ship") && !!f.merged?.length;
     const nowhere = targets.some((x) => x === undefined);
-    if (nowhere || f.round >= f.maxRounds || partly) {
-      const question = f.round >= f.maxRounds && !nowhere && !partly ? t("workflow.roundsUsed", { stage: what, summary, n: f.maxRounds }) : t("workflow.stopped", { stage: what, summary });
+    const stop = (question: string, kind?: WorkflowRun["stopKind"]) => {
       f.stopped = question;
+      if (kind) f.stopKind = kind;
+      else delete f.stopKind;
       const now = this.save(task, f, { status: "waiting_input", question });
-      this.h.audit.append("core", "workflow.stop", task.id, { stage: stage.id, node: red[0][0].id, nodes: red.map(([n]) => n.id) });
+      this.h.audit.append("core", "workflow.stop", task.id, { stage: stage.id, node: red[0][0].id, nodes: red.map(([n]) => n.id), ...(kind ? { kind } : {}) });
       void this.h.notifyStopped(now, question);
-      return;
+    };
+    // The computer failed it again: the person says (no round, the coder is not asked to fix a computer).
+    const env = red.find(([, j]) => j.class === "environment");
+    if (env) {
+      const p = this.project(task);
+      const computer = this.h.computerName(p ? (this.machineOf(p, env[0]) ?? p.machine) : "");
+      return stop(t("workflow.triage.envStop", { stage: what, computer, summary: env[1].summary ?? "" }), "environment");
     }
+    if (nowhere) return stop(t("workflow.stopped", { stage: what, summary }));
+    // The limits are the node's own and measure progress: the same failure twice with nothing moving is a dispute the
+    // person settles; a node that keeps moving goes on up to 3 × maxRounds fixes.
+    const disputed = red.find(([, j]) => (j.stuck ?? 0) >= 2 || ((j.fixes ?? 0) >= f.maxRounds && (j.stuck ?? 0) >= 1));
+    if (disputed) {
+      f.tally = { ...emptyTally(), ...f.tally };
+      f.tally.dispute++;
+      const [node, job] = disputed;
+      const writer = f.stages.slice(0, f.at + 1).flatMap((s) => s.nodes).filter((n) => this.writes(n)).map((n) => f.jobs[n.id]).reverse().find((j) => j?.summary);
+      const answered = firstLine(task.result ?? writer?.summary ?? "", 300) || "—";
+      return stop(t("workflow.triage.dispute", { node: label(node), says: job.summary ?? "—", answered }), "dispute");
+    }
+    const spent = red.find(([, j]) => (j.fixes ?? 0) >= 3 * f.maxRounds);
+    if (spent) return stop(t("workflow.roundsUsed", { stage: what, summary, n: spent[1].fixes ?? 0 }));
+    // The task's ceiling: 3 × maxRounds fixes in all, whichever nodes asked for them (the person's send-backs are free).
+    const fixes = Object.values(f.jobs).reduce((n, x) => n + (x?.fixes ?? 0), 0);
+    if (fixes >= 3 * f.maxRounds) return stop(t("workflow.roundsUsed", { stage: what, summary, n: fixes }));
     const text = [
       ...red.flatMap(([node, job]) => {
         const log = job.log?.trim() ?? "";
+        // Notes as items: what blocks, by id and place; what does not, if it is cheap.
+        const open = (job.notes ?? []).filter((x) => x.state === "open");
+        if (job.verdict && open.length) {
+          const soft = open.filter((x) => !x.blocking);
+          return [
+            `${label(node)} ${job.verdict === "changes" ? "asks for changes" : `failed: ${job.summary ?? "no reason given"}`}:`,
+            ...open.filter((x) => x.blocking).map((x) => noteLine(x)),
+            ...(soft.length ? ["Also, if cheap while you are there:", ...soft.map((x) => noteLine(x))] : []),
+          ];
+        }
         return [
           `${label(node)} failed: ${job.summary ?? "no reason given"}`,
           // A review's notes are its summary already: the log only when it says more.
@@ -1160,18 +1519,32 @@ export class WorkflowEngine {
       }),
       red.length > 1 ? `Fix all ${red.length} of these, commit with project_commit, and end your turn.` : "Fix it, commit with project_commit, and end your turn.",
     ].join("\n");
-    this.rework(task, Math.min(...(targets as number[])), text, t("workflow.reworkNote", { stage: what, round: f.round + 1, max: f.maxRounds, summary }));
+    this.rework(task, Math.min(...(targets as number[])), red.map(([n]) => n.id), text, t("workflow.reworkNote", { stage: what, round: f.round + 1, summary }));
   }
 
-  /** Back to `target`: a round more, that stage and those after it from scratch, the coder told why. */
-  private rework(task: Task, target: number, text: string, note: string, o: { free?: boolean } = {}): void {
+  /**
+   * Back to `target`, the coder told why. The red nodes and the target stage's writer start again; what passed stays
+   * passed and is weighed against the new facts when the flow gets back to it (enterStage). `reset` (a decision
+   * answered otherwise, the person's "from scratch", a flow from before facts, a stage with no writer): every stage
+   * from the target on starts from scratch, as before. `free`: the red nodes' fixes are not counted (the person's
+   * send-back, the hub's base merge): their limits measure the work's own failures. `sameRound`: no new pass.
+   */
+  private rework(task: Task, target: number, red: string[], text: string, note: string, o: { free?: boolean; sameRound?: boolean; reset?: boolean } = {}): void {
     const f = task.flow!;
     // The task's own review turn, if it still runs, is marked `writing`: its end is not the new attempt's.
     delete f.reviewAsk;
     delete f.endReview;
+    delete f.weighing;
+    const reset = o.reset ?? (!f.facts || !f.stages[target].nodes.some((n) => this.writes(n)));
     for (let i = target; i < f.stages.length; i++) {
       for (const n of f.stages[i].nodes) {
         const j = f.jobs[n.id];
+        const isRed = red.includes(n.id);
+        // A node the person skipped runs on the new work, unless they accepted what it says as is.
+        const skipped = j?.status === "skipped" && !j.asIs;
+        const busy = j?.status === "running" || j?.status === "waiting" || !!j?.ahead;
+        // Kept as it is: the walk back weighs it.
+        if (!reset && (!j || (!isRed && !busy && !skipped && !(i === target && this.writes(n))))) continue;
         if (j?.taskId && j.status === "running") this.cancelChild(j.taskId);
         // A coder's turn still running ends after this: its end is not the new attempt's.
         const stale = (j?.staleTurns ?? 0) + (n.kind === "code" && j?.status === "running" && i === f.at && !f.moving ? 1 : 0);
@@ -1179,15 +1552,33 @@ export class WorkflowEngine {
         // not get to run keeps what it said before).
         const said = (n.kind === "review" || n.kind === "agent") && (j?.status === "passed" || j?.status === "failed") && (j.summary || j.log);
         const prev = said ? { round: f.round, ...(j!.verdict ? { verdict: j!.verdict } : {}), ...(j!.summary ? { summary: j!.summary } : {}), ...(j!.log ? { log: j!.log } : {}) } : j?.prev;
-        // What the node spent stays with it across rounds.
-        f.jobs[n.id] = { status: "pending", attempts: j?.attempts ?? 0, ...(j?.cost ? { cost: j.cost } : {}), ...(stale ? { staleTurns: stale } : {}), ...(prev ? { prev } : {}) };
+        // What the node spent stays with it across rounds, and so do its notes and how its fixes went.
+        const kept = carried(j);
+        delete kept.staleTurns;
+        delete kept.prev;
+        delete kept.approved;
+        f.jobs[n.id] = {
+          ...kept,
+          status: "pending",
+          attempts: j?.attempts ?? 0,
+          ...(stale ? { staleTurns: stale } : {}),
+          ...(prev ? { prev } : {}),
+          ...(isRed && !o.free ? { fixes: (j?.fixes ?? 0) + 1 } : {}),
+          // The gate the person sent back from: its next page shows what changed since the one they saw.
+          ...(n.kind === "gate" && isRed && j?.facts ? { since: j.facts } : {}),
+        };
       }
     }
     // The person's other answer to a decision is no failure: it takes no round.
-    if (!o.free) f.round++;
-    f.lastRework = { round: f.round, text: head(text, REWORK_TEXT) };
+    // A new pass (its pages and briefs say which); the person's other answer to a decision and a base merged by the hub
+    // are no new pass.
+    if (!o.sameRound) f.round++;
+    // Part of a project of many is merged: the coder leaves it as it is.
+    if (text && f.merged?.length) text = `${text}\n\nThese repositories are merged already: do not change them: ${f.merged.join(", ")}.`;
+    if (text) f.lastRework = { round: f.round, text: head(text, REWORK_TEXT) };
     f.at = target;
     delete f.stopped;
+    delete f.stopKind;
     delete f.held;
     // The work changes: the checks run again before delivery, and the coder may be reminded of them again.
     delete f.proved;
@@ -1197,10 +1588,138 @@ export class WorkflowEngine {
     // The person sees the way back in the task's chat; the coder gets `text` as its next turn.
     this.h.store.addMessage({ conversationId: task.conversationId, role: "system", parts: [{ type: "note", text: note }], status: "complete", taskId: task.id });
     const hasCode = f.stages[target].nodes.some((n) => n.kind === "code");
-    if (!hasCode) this.h.store.addMessage({ conversationId: task.conversationId, role: "system", parts: [{ type: "text", text }], status: "complete", taskId: task.id });
+    if (!hasCode && text) this.h.store.addMessage({ conversationId: task.conversationId, role: "system", parts: [{ type: "text", text }], status: "complete", taskId: task.id });
     const now = this.save(task, f, { question: undefined });
     const code = f.stages[target].nodes.find((n) => n.kind === "code");
-    this.startStage(now, code ? { codeText: [text, ...(code.prompt?.trim() ? ["", `This stage's job: ${code.prompt.trim()}`] : [])].join("\n") } : {});
+    this.enterStage(now, code ? { codeText: [text, ...(code.prompt?.trim() ? ["", `This stage's job: ${code.prompt.trim()}`] : [])].join("\n") } : {});
+  }
+
+  /** What a node's failure is (spec §2): the rules in shared/triage, then what this node and its tries allow. */
+  private triage(task: Task, f: WorkflowRun, node: WorkflowNode, j: JobRun, out: Outcome): Exclude<FailureClass, "dispute"> {
+    const p = this.project(task);
+    const name = node.kind === "run" ? (out.sig ?? "").split("\n")[0] : "";
+    const cls = classify({
+      kind: node.kind,
+      summary: out.summary,
+      log: out.failOut ?? out.log,
+      violations: out.violations,
+      brainError: out.brainError,
+      verdict: out.verdict,
+      step: out.steps?.find((s) => s.status === "failed")?.id,
+      passedSamePatch: node.kind === "run" && !!j.ciGreen && !!j.facts && samePatch(j.ciGreen, j.facts),
+      knownFlaky: !!name && !!p && (this.h.flaky?.(p.id) ?? []).includes(name),
+    });
+    // A coder is not run again for its computer (its turn's own failure is a stop, as before).
+    if (cls === "environment" && node.kind === "code") return "defect";
+    // A run red after its re-runs, or a flake where nothing re-runs: the code's.
+    if (cls === "flake" && (node.kind !== "run" || (j.tries?.flake ?? 0) >= flakeReruns(j.ciGreen, j.facts))) return "defect";
+    // A conflict is the base's on the way to merging only (in the rest of a project of many too).
+    if (cls === "conflict" && node.kind !== "ship") return "defect";
+    return cls;
+  }
+
+  /** The node the computer failed runs again after `ms` (a new attempt), unless the flow moved on meanwhile. */
+  private envRetry(taskId: string, nodeId: string, attempt: number, ms: number): void {
+    void this.sleep(ms).then(() =>
+      this.locked(taskId, () => {
+        if (this.stopped) return;
+        const task = this.get(taskId);
+        const f = task?.flow;
+        const j = f?.jobs[nodeId];
+        if (!task || !f || task.status === "cancelled" || task.status === "done" || !j || j.attempts !== attempt || j.status !== "running" || !j.retryAt) return;
+        const found = findNode(f.stages, nodeId);
+        if (!found || (found.stage !== f.at && !j.ahead)) return;
+        const { retryAt: _, summary: __, ...rest } = j;
+        f.jobs[nodeId] = { ...rest, attempts: attempt + 1, startedAt: nowIso() };
+        this.launch(this.save(task, f), [found.node], {});
+      }),
+    );
+  }
+
+  /**
+   * The pull request cannot merge: the hub merges the base into the task's branch itself. Clean: the work goes on from
+   * the first stage after the last one that writes (what the merge changed is weighed there; the person's send-backs
+   * and rounds are not spent). Conflicts: the nearest writer resolves them, and only them.
+   */
+  private async conflict(taskId: string, node: WorkflowNode, attempt: number, repo?: string): Promise<void> {
+    const task = this.get(taskId);
+    const p = task && this.project(task);
+    const projects = this.h.projects();
+    let r: { merged: string[]; conflicts: Record<string, string[]> } | undefined;
+    let error = "";
+    if (task && p && projects && task.worktree) {
+      try {
+        const v = this.view(task, p, task.flow?.head ?? p.machine);
+        // A project of many: the base of the repository that cannot merge (the merged ones are left as they are).
+        r = await projects.baseMerge(v.task, v.p, repo);
+        if (!Object.keys(r.conflicts).length && (task.flow?.pr || (repo !== undefined && task.flow?.prs?.[repo]))) await projects.push(v.task, v.p);
+      } catch (e) {
+        error = (e as Error).message;
+        r = undefined;
+      }
+    }
+    const clean = !!r && !Object.keys(r.conflicts).length;
+    const facts = clean ? await this.takeFacts(this.get(taskId) ?? task!) : undefined;
+    await this.locked(taskId, () => {
+      const now = this.get(taskId);
+      const f = now?.flow;
+      const j = f?.jobs[node.id];
+      if (!now || !f || !j || this.stopped || now.status === "cancelled" || j.attempts !== attempt || j.status !== "running") return;
+      const shipAt = findNode(f.stages, node.id)?.stage ?? f.at;
+      let writer: number | undefined;
+      for (let i = shipAt - 1; i >= 0; i--)
+        if (f.stages[i].nodes.some((n) => this.writes(n))) {
+          writer = i;
+          break;
+        }
+      const base = p?.baseBranch ?? "main";
+      // The computer cannot merge the base itself (an older node): the coder merges it, as before.
+      if (!r && writer !== undefined) {
+        const text = `Merge origin/${base} into the task's branch and resolve any conflicts. Change nothing else. Commit with project_commit and end your turn.`;
+        this.rework(now, writer, [node.id], text, t("workflow.triage.mergeByCoder", { base }), { free: true, sameRound: true });
+        return;
+      }
+      if (!r || (!clean && writer === undefined)) {
+        const summary = error ? firstLine(error) : (j.summary ?? "");
+        f.jobs[node.id] = { ...j, status: "failed", endedAt: nowIso(), summary };
+        f.stopped = t("workflow.stopped", { stage: stageLabel(f.stages[shipAt]), summary });
+        const saved = this.save(now, f, { status: "waiting_input", question: f.stopped });
+        this.h.audit.append("core", "workflow.stop", now.id, { stage: f.stages[shipAt].id, node: node.id, kind: "conflict" });
+        void this.h.notifyStopped(saved, f.stopped);
+        return;
+      }
+      if (clean) {
+        // What the merge brought in is not what was checked: facts that cannot be read keep nothing.
+        f.facts = facts;
+        this.rework(now, writer === undefined ? 0 : Math.min(writer + 1, shipAt), [node.id], "", t("workflow.triage.baseMerged", { base }), { free: true, sameRound: true, reset: false });
+        return;
+      }
+      const where = Object.entries(r.conflicts).map(([repo, files]) => `${repo === "." ? "" : ` in ${repo}`}: ${files.join(", ")}`);
+      const text = `Resolve the merge conflicts with ${base}${where.join(";")}. Change nothing else. Commit with project_commit and end your turn.`;
+      const files = Object.entries(r.conflicts).flatMap(([repo, list]) => list.map((x) => (repo === "." ? x : `${repo}/${x}`)));
+      this.rework(now, writer!, [node.id], text, t("workflow.triage.conflict", { base, files: files.join(", ") }), { free: true, sameRound: true });
+    });
+  }
+
+  /**
+   * The commits the work stands on now, where the newest work is (flow.head); undefined when that cannot be told. After
+   * a writer (`writer`): what it left uncommitted is committed where it ran first.
+   */
+  private async takeFacts(task: Task, o: { writer?: WorkflowNode } = {}): Promise<CommitFacts | undefined> {
+    const p = this.project(task);
+    const f = task.flow;
+    const projects = this.h.projects();
+    if (!p || !f || !projects || !task.worktree) return undefined;
+    try {
+      if (o.writer) {
+        const v = this.view(task, p, this.machineOf(p, o.writer));
+        await projects.commit(v.task, this.leftovers(task, o.writer), undefined, v.p);
+      }
+      const v = this.view(task, p, f.head ?? p.machine);
+      return await projects.facts(v.task, v.p);
+    } catch {
+      return undefined;
+    }
   }
 
   private cancelChild(id: string): void {
@@ -1216,6 +1735,7 @@ export class WorkflowEngine {
     const f = task.flow!;
     f.at = f.stages.length;
     delete f.stopped;
+    delete f.stopKind;
     if (this.endReviewMayCome(task, f)) {
       f.endReview = { required: false };
       this.save(task, f, { status: "running", question: undefined });
@@ -1230,9 +1750,15 @@ export class WorkflowEngine {
     const f = task.flow!;
     f.at = f.stages.length;
     delete f.stopped;
+    delete f.stopKind;
     const ship = f.stages.flatMap((s) => s.nodes).find((n) => n.kind === "ship");
     const shipped = ship && f.jobs[ship.id]?.status === "passed" ? f.jobs[ship.id].summary : undefined;
-    const result = [task.result?.trim(), shipped].filter(Boolean).join("\n\n");
+    // What the reviews noted without blocking, and no fix picked up: the person sees it with the result.
+    const left = f.stages.flatMap((s) => s.nodes).flatMap((n) => (f.jobs[n.id]?.notes ?? []).filter((x) => x.state === "open" && !x.blocking));
+    const notesLeft = left.length ? t("workflow.notesLeft", { notes: left.map((x) => noteLine(x, false)).join("\n") }) : "";
+    // Where the person's OK held across a fix: they hear it with the result.
+    const held = f.stages.flatMap((s) => s.nodes).flatMap((n) => (f.jobs[n.id]?.kept?.why === "yesSmall" && f.jobs[n.id].summary ? [f.jobs[n.id].summary!] : []));
+    const result = [task.result?.trim(), shipped, ...held, notesLeft].filter(Boolean).join("\n\n");
     const now = this.save(task, f, { status: "done", result: result || t("workflow.done"), error: undefined, question: undefined });
     this.h.audit.append("core", "workflow.done", task.id, { workflow: f.workflowId, rounds: f.round });
     // Its worktrees on other computers go (after this change of the flow is through).
@@ -1271,7 +1797,7 @@ export class WorkflowEngine {
       const log = results.map((r) => `$ ${r.command}\n${r.output.trim()}${r.violations.length ? `\n[sandbox blocked: ${r.violations.join("; ")}]` : ""}`).join("\n\n");
       const bad = results.find((r) => r.code !== 0);
       out = bad
-        ? { status: "failed", summary: bad.timedOut ? t("workflow.run.timedOut", { command: bad.command }) : t("workflow.run.failed", { command: bad.command, code: bad.code }), log: tailOf(log, 20_000) }
+        ? { status: "failed", summary: bad.timedOut ? t("workflow.run.timedOut", { command: bad.command }) : t("workflow.run.failed", { command: bad.command, code: bad.code }), log: tailOf(log, 20_000), sig: `${bad.command}\n${failureSig(bad.output)}`, violations: bad.violations.length, failOut: bad.output.trim().split("\n").slice(-50).join("\n") }
         : { status: "passed", summary: t("workflow.run.passed", { n: results.length }), log: tailOf(log, 20_000) };
       if (out.status === "passed") {
         const back = await this.handBack(this.get(taskId) ?? task, n);
@@ -1354,7 +1880,9 @@ export class WorkflowEngine {
       const v = this.view(task, p, m);
       await set("commit", { status: "running" });
       const c = await projects.commit(v.task, `${task.title}\n\n${firstLine(task.result ?? "", 400)}`.trim(), undefined, v.p);
-      await set("commit", { status: "passed", summary: "nothing" in c ? t("workflow.ship.nothing") : t("workflow.ship.committed", { sha: c.commit.slice(0, 8) }) });
+      // What it committed is part of the work now: the facts move with it.
+      const moved = "nothing" in c ? undefined : await this.takeFacts(this.get(taskId) ?? task);
+      await set("commit", { status: "passed", summary: "nothing" in c ? t("workflow.ship.nothing") : t("workflow.ship.committed", { sha: c.commit.slice(0, 8) }) }, "nothing" in c ? {} : { facts: moved });
       let pr = task.flow?.pr;
       if (o.pr) {
         at = "push";
@@ -1372,12 +1900,12 @@ export class WorkflowEngine {
       if (o.pr && o.waitCi && pr) {
         at = "ci";
         await set("ci", { status: "running", summary: t("workflow.ship.ciPending"), url: checksUrl(pr) });
-        const ci = await this.waitCi(taskId, n.id, attempt, v.task, v.p, pr.number);
+        const ci = await this.ciSettled(taskId, n.id, attempt, v.task, v.p, pr.number);
         if (!ci) return; // stopped meanwhile
         headSha = ci.head;
         if (ci.failed) {
           await set("ci", { status: "failed", summary: ci.summary });
-          return this.done(taskId, n.id, attempt, { status: "failed", summary: ci.summary, log: ci.log, steps: [...steps], links: [{ label: reviewLabel(pr), url: pr.url }] });
+          return this.done(taskId, n.id, attempt, { status: "failed", summary: ci.summary, log: ci.log, sig: ci.sig, ...(ci.class ? { class: ci.class } : {}), steps: [...steps], links: [{ label: reviewLabel(pr), url: pr.url }] });
         }
         await set("ci", { status: "passed", summary: ci.summary });
       }
@@ -1435,7 +1963,9 @@ export class WorkflowEngine {
       const v = this.view(task, p, m);
       await set("commit", { status: "running" });
       const c = await projects.commit(v.task, `${task.title}\n\n${firstLine(task.result ?? "", 400)}`.trim(), undefined, v.p);
-      await set("commit", { status: "passed", summary: "nothing" in c ? t("workflow.ship.nothing") : (c.repos ?? []).map((x) => inRepo(x.path, t("workflow.ship.committed", { sha: x.commit.slice(0, 8) }))).join(" · ") });
+      // What it committed is part of the work now: the facts move with it (CI and merges are told apart by them).
+      const moved = "nothing" in c ? undefined : await this.takeFacts(this.get(taskId) ?? task);
+      await set("commit", { status: "passed", summary: "nothing" in c ? t("workflow.ship.nothing") : (c.repos ?? []).map((x) => inRepo(x.path, t("workflow.ship.committed", { sha: x.commit.slice(0, 8) }))).join(" · ") }, "nothing" in c ? {} : { facts: moved });
       // The repositories the task changed and that are not merged yet (a retry after a partial merge: the rest).
       const changed = new Set((await projects.changed(v.task, v.p)).map((r) => r.path));
       const targets = projects.perRepo(v.task, v.p).filter((x) => changed.has(x.r.path) && !merged.includes(x.r.path));
@@ -1475,18 +2005,43 @@ export class WorkflowEngine {
         at = "ci";
         await set("ci", { status: "running", summary: t("workflow.ship.ciPending"), url: checksUrl(prs[withPr[0].r.path]) });
         const passed: string[] = [];
-        for (const x of withPr) {
-          const pr = prs[x.r.path];
-          const ci = await this.waitCi(taskId, n.id, attempt, x.task, x.p, pr.number);
-          if (!ci) return; // stopped meanwhile
-          if (ci.head) heads[x.r.path] = ci.head;
-          if (ci.failed) {
-            const summary = t("workflow.ship.repoCi", { repo: x.r.path, summary: ci.summary });
-            await set("ci", { status: "failed", summary, url: checksUrl(pr) });
-            return finish({ status: "failed", summary, log: ci.log });
-          }
-          passed.push(inRepo(x.r.path, ci.summary));
-          await set("ci", { status: "running", summary: passed.join(" · ") });
+        // Side by side: every pull request's CI settles; a repository whose head CI passed on already is not waited for.
+        const now = this.get(taskId)?.flow;
+        const green = now?.jobs[n.id]?.ciGreen ?? {};
+        const ends = await Promise.all(
+          withPr.map(async (x) => {
+            const at = now?.facts?.[x.r.path]?.sha;
+            if (at && green[x.r.path]?.sha === at) {
+              heads[x.r.path] = at;
+              passed.push(inRepo(x.r.path, t("workflow.ship.ciKept", { sha: at.slice(0, 8) })));
+              await set("ci", { status: "running", summary: passed.join(" · ") });
+              return { x, ci: { failed: false, summary: "" } as CiResult };
+            }
+            const ci = await this.ciSettled(taskId, n.id, attempt, x.task, x.p, prs[x.r.path].number, x.r.path);
+            if (ci?.head) heads[x.r.path] = ci.head;
+            if (ci && !ci.failed) {
+              passed.push(inRepo(x.r.path, ci.summary));
+              await set("ci", { status: "running", summary: passed.join(" · ") });
+            }
+            return { x, ci };
+          }),
+        );
+        if (ends.some((e) => !e.ci)) return; // stopped meanwhile
+        const red = ends.filter((e) => e.ci!.failed);
+        if (red.length) {
+          // The first red one (in the project's order) decides; the summary names each.
+          const first = red[0];
+          const summary = red.map((e) => t("workflow.ship.repoCi", { repo: e.x.r.path, summary: e.ci!.summary })).join(" · ");
+          await set("ci", { status: "failed", summary, url: checksUrl(prs[first.x.r.path]) });
+          const cls = red.some((e) => e.ci!.class === "defect" || !e.ci!.class) ? "defect" : first.ci!.class;
+          return finish({
+            status: "failed",
+            summary,
+            log: red.map((e) => `${e.x.r.path}:\n${e.ci!.log ?? ""}`).join("\n\n"),
+            sig: red.map((e) => `${e.x.r.path}:${e.ci!.sig ?? e.ci!.summary}`).join("\n"),
+            ...(cls ? { class: cls } : {}),
+            repos: red.map((e) => e.x.r.path),
+          });
         }
         await set("ci", { status: "passed", summary: passed.join(" · ") });
       }
@@ -1502,22 +2057,38 @@ export class WorkflowEngine {
           await projects.catchUp(task, p);
         }
         const lines: string[] = [];
+        // Nothing merges until everything can: before the first merge each one is asked (a conflict goes to triage while
+        // nothing is merged).
+        if (!merged.length && targets.length > 1) {
+          for (const x of targets) {
+            const pr = viaPr(x.r) ? prs[x.r.path] : undefined;
+            const ok = pr ? (await projects.prView(x.task, x.p, pr.number))?.mergeable !== "CONFLICTING" : (await projects.mergeable(task, p, x.r.path).catch(() => undefined)) !== false;
+            if (ok) continue;
+            const summary = inRepo(x.r.path, t("workflow.ship.conflicting", { base: x.r.baseBranch }));
+            await set("merge", { status: "failed", summary });
+            return finish({ status: "failed", summary, log: `${x.r.path}: merge conflict with ${x.r.baseBranch}: the branch cannot be merged`, repos: [x.r.path] });
+          }
+        }
+        const mergedAt = { ...(this.get(taskId)?.flow?.mergedAt ?? {}) };
         for (const x of targets) {
           const pr = viaPr(x.r) ? prs[x.r.path] : undefined;
           const here = local.get(x.r.path)!;
           try {
             await projects.merge(pr ? x.task : here.task, pr ? x.p : here.p, { method: o.method ?? "squash", ...(pr ? { pr: pr.number } : {}), ...(pr && heads[x.r.path] ? { head: heads[x.r.path] } : {}), message: task.title });
           } catch (e) {
-            // Nothing merged yet: a failure like any other. Some merged: say what is where and stop.
+            // Nothing merged yet: a failure like any other. Some merged: say what is where; triage sends it on (a conflict
+            // in the rest: the base merged there; anything else: the coder, who leaves the merged ones as they are).
             if (!merged.length) throw e;
             const left = targets.filter((y) => !merged.includes(y.r.path)).map((y) => y.r.path);
             const partial = t("workflow.ship.partial", { merged: merged.join(", "), left: left.join(", "), why: this.why(e, p, { machine: m, branch: task.branch }) });
             await set("merge", { status: "failed", summary: partial });
-            return finish({ status: "failed", summary: partial, log: (e as Error).message });
+            return finish({ status: "failed", summary: partial, log: (e as Error).message, repos: [x.r.path] });
           }
           merged.push(x.r.path);
+          const sha = heads[x.r.path] ?? this.get(taskId)?.flow?.facts?.[x.r.path]?.sha;
+          if (sha) mergedAt[x.r.path] = sha;
           lines.push(inRepo(x.r.path, pr ? t("workflow.ship.merged", { pr: reviewLabel(pr) }) : t("workflow.ship.mergedLocal", { base: x.r.baseBranch })));
-          await set("merge", { status: "running", summary: lines.join(" · ") }, { merged: [...merged] });
+          await set("merge", { status: "running", summary: lines.join(" · ") }, { merged: [...merged], mergedAt: { ...mergedAt } });
         }
         summary = lines.join(" · ");
         await set("merge", { status: "passed", summary });
@@ -1536,8 +2107,56 @@ export class WorkflowEngine {
     }
   }
 
+  /**
+   * CI on a pull request until it settles. A red the computer made (cancelled, no log) runs again once after a pause; a
+   * red on a patch it was green on (or a check known to flake) runs again up to FLAKE_RERUNS times and, green then,
+   * counts as flaky. What stays red carries its class for failed(). Undefined when the node stopped meanwhile.
+   */
+  private async ciSettled(taskId: string, nodeId: string, attempt: number, task: Task, p: Project, pr: number, repo?: string): Promise<CiResult | undefined> {
+    const projects = this.h.projects()!;
+    const known = this.h.flaky?.(p.id) ?? [];
+    let flaked: string[] = [];
+    // One repository's facts of a project of many (its own CI), or all of them.
+    const mine = (x: CommitFacts | undefined): CommitFacts | undefined => (repo === undefined ? x : x?.[repo] ? { [repo]: x[repo] } : undefined);
+    for (;;) {
+      const ci = await this.waitCi(taskId, nodeId, attempt, task, p, pr);
+      if (!ci) return undefined;
+      const f = this.get(taskId)?.flow;
+      const j = f?.jobs[nodeId];
+      if (!f || !j) return undefined;
+      if (!ci.failed) {
+        const green = mine(f.facts);
+        const got = flaked;
+        await this.progress(taskId, nodeId, attempt, (jj, ff) => {
+          const patch: Partial<JobRun> = green ? { ciGreen: { ...jj.ciGreen, ...green } } : {};
+          if (!got.length) return [patch];
+          const tally = { ...emptyTally(), ...ff.tally };
+          tally.flaky = [...new Set([...(tally.flaky ?? []), ...got])];
+          return [{ ...patch, flaky: [...new Set([...(jj.flaky ?? []), ...got])] }, { tally }];
+        });
+        return got.length ? { ...ci, summary: t("workflow.triage.flaky", { summary: ci.summary, check: got.join(", ") }) } : ci;
+      }
+      // No log counts as the computer's only where a run's log could be read; a check without a run has none to give.
+      const cls = classify({ kind: "ship", step: "ci", summary: ci.summary, log: ci.runs?.length ? ci.failLog : ci.log, checks: ci.checks, passedSamePatch: !!mine(j.ciGreen) && !!mine(f.facts) && samePatch(mine(j.ciGreen)!, mine(f.facts)!), knownFlaky: (ci.names ?? []).some((x) => known.includes(x)) });
+      const tries = j.tries ?? {};
+      const again = cls === "flake" ? (tries.flake ?? 0) < flakeReruns(mine(j.ciGreen), mine(f.facts)) : cls === "environment" ? (tries.environment ?? 0) < 1 : false;
+      const settled = (): CiResult => ({ ...ci, class: cls === "flake" ? "defect" : cls === "environment" ? "environment" : "defect" });
+      if (!again || !ci.runs?.length) return settled();
+      const kind = cls as "flake" | "environment";
+      const moved = await this.progress(taskId, nodeId, attempt, (jj, ff) => {
+        const tally = { ...emptyTally(), ...ff.tally };
+        tally[kind]++;
+        return [{ tries: { ...jj.tries, [kind]: (jj.tries?.[kind] ?? 0) + 1 } }, { tally }];
+      });
+      if (!moved) return undefined;
+      if (kind === "environment") await this.sleep(this.envRetryMs);
+      if (!(await projects.ciRerun(task, p, ci.runs))) return settled();
+      if (kind === "flake") flaked = [...new Set([...flaked, ...(ci.names ?? [])])];
+    }
+  }
+
   /** Polls the PR's checks for the commit just pushed: undefined when the node stopped meanwhile. */
-  private async waitCi(taskId: string, nodeId: string, attempt: number, task: Task, p: Project, pr: number): Promise<{ failed: boolean; summary: string; log?: string; head?: string } | undefined> {
+  private async waitCi(taskId: string, nodeId: string, attempt: number, task: Task, p: Project, pr: number): Promise<CiResult | undefined> {
     const projects = this.h.projects()!;
     // From the push (now), not the node's start: a late yes on the card must still give CI its time to show up.
     const since = Date.now();
@@ -1555,7 +2174,8 @@ export class WorkflowEngine {
         const bad = c.checks.filter((x) => x.bucket === "fail" || x.bucket === "cancel");
         if (bad.length) {
           const log = await projects.ciLog(task, p, runIdsOf(bad)).catch((e: Error) => e.message);
-          return { failed: true, summary: t("workflow.ship.ciFailed", { names: bad.map((x) => x.name).join(", ") }), log: [checksText(c.checks), log].filter(Boolean).join("\n\n"), head: view?.headRefOid };
+          const names = bad.map((x) => x.name);
+          return { failed: true, summary: t("workflow.ship.ciFailed", { names: names.join(", ") }), log: [checksText(c.checks), log].filter(Boolean).join("\n\n"), head: view?.headRefOid, sig: [...names].sort().join(","), failLog: log, checks: c.checks, names, runs: runIdsOf(bad) };
         }
         if (c.none && Date.now() - since > this.noChecksMs) return { failed: false, summary: t("workflow.ship.ciNone"), head: view?.headRefOid };
         if (!c.none && c.checks.every((x) => x.bucket === "pass" || x.bucket === "skipping")) return { failed: false, summary: t("workflow.ship.ciPassed", { n: c.checks.length }), head: view?.headRefOid };
@@ -1611,7 +2231,7 @@ export class WorkflowEngine {
       if (jobs.some((j) => j?.ahead)) return;
       for (const n of stage.nodes) {
         const was = f.jobs[n.id] ?? { status: "pending", attempts: 0 };
-        f.jobs[n.id] = { status: "running", attempts: was.attempts + 1, startedAt: nowIso(), ahead: true, ...(was.cost ? { cost: was.cost } : {}), ...(was.prev ? { prev: was.prev } : {}) };
+        f.jobs[n.id] = { ...carried(was), status: "running", attempts: was.attempts + 1, startedAt: nowIso(), ahead: true, ...(f.facts ? { facts: f.facts } : {}) };
       }
       let now = this.save(task, f);
       this.h.audit.append("core", "workflow.ahead", task.id, { stage: stage.id });
@@ -1732,7 +2352,7 @@ export class WorkflowEngine {
           changed.checkpoint ? `You asked at commit ${changed.checkpoint}: \`git diff ${changed.checkpoint.split(",")[0]}..HEAD\` shows what you built on the assumption since.` : "",
           "Change what depends on it and keep the rest. Commit with project_commit, and end your turn.",
         ].filter(Boolean).join("\n");
-        this.rework(task, target, text, t("workflow.decisions.reworkNote", { answer: firstLine(changed.answer ?? "", 200) }), { free: true });
+        this.rework(task, target, [], text, t("workflow.decisions.reworkNote", { answer: firstLine(changed.answer ?? "", 200) }), { free: true, sameRound: true, reset: true });
         return;
       }
     }
@@ -1905,6 +2525,14 @@ export class WorkflowEngine {
     if (open.length) lines.push("", `Beside your page the person sees the ${open.length === 1 ? "choice" : "choices"} you left to them and went on (${open.map((d) => `${d.id}: ${firstLine(d.question, 120)} → ${d.assume}`).join("; ")}): accepting the page confirms them as you assumed.`);
     const lines2 = this.criteriaLines(f);
     if (lines2.length) lines.push("", "Beside your page the person sees what done means and where each line's proof stands:", ...lines2.slice(1, 1 + (f.criteria?.length ?? 0)));
+    const since = gateId ? f.jobs[gateId]?.since : undefined;
+    if (since) {
+      const sha = shortShas(since);
+      lines.push(
+        "",
+        `${f.jobs[gateId!]?.attempts && this.sentBackBefore(task, f, gateId) ? `The person saw this at ${sha} and sent it back` : `The person approved this at ${sha}`}; show what changed since then (${diffSince(since)}): point diff evidence at it with since (the commit), not at the whole change.`,
+      );
+    }
     const commented = prev?.items.filter((i) => i.comment?.trim() || !i.ok) ?? [];
     if (prev && (commented.length || prev.note?.trim())) {
       lines.push("", "The person's comments on the last review, to answer in review_submit answers (itemId + what you did):");
@@ -1956,7 +2584,8 @@ export class WorkflowEngine {
     const task = this.get(taskId);
     if (!task?.flow) return;
     const hub = this.h.evidence();
-    const items = hub ? await factsItems(hub, task).catch(() => []) : [];
+    const since = gateId ? task.flow.jobs[gateId]?.since : undefined;
+    const items = hub ? await factsItems(hub, task, since ? { since } : {}).catch(() => []) : [];
     const now = this.get(taskId);
     const f = now?.flow;
     if (!now || !f || now.status === "cancelled" || now.status === "done") return;
@@ -2159,8 +2788,6 @@ export class WorkflowEngine {
     if (!f || task.kind === "stage" || task.status === "cancelled") return false;
     // The person's check at the end: their words send the work back.
     if (f.at >= f.stages.length) return task.status !== "done" && !!this.openEndReview(f);
-    // Part of a project of many is merged: words cannot send the work back (act refuses a rework then).
-    if (f.merged?.length) return false;
     return !!f.stopped || !!f.held || f.stages[f.at].nodes.some((n) => n.kind === "gate" && f.jobs[n.id]?.status === "waiting");
   }
 
@@ -2181,12 +2808,15 @@ export class WorkflowEngine {
       await this.answerReview(open.id, meaning === "accept" ? "accept" : "send_back", { note: words, by: "user" }).catch(fail);
       return "handled";
     }
+    // A fix that needs a change in a merged repository: the person's words are for the task's agent (a follow-up task),
+    // not a way back to the coder.
+    if (f?.stopped && f.stopKind === "merged") return "message";
     await this.act(taskId, "rework", { note: words, quiet: true }).catch(fail);
     return "handled";
   }
 
   /** rework, retry, skip, approve (a gate, or a ship node's card), finish. Throws a LocalizedError when it cannot. */
-  act(taskId: string, action: FlowAction, o: { node?: string; note?: string; quiet?: boolean; by?: string; cards?: false; fromPage?: boolean; review?: string } = {}): Promise<Task> {
+  act(taskId: string, action: FlowAction, o: { node?: string; note?: string; quiet?: boolean; by?: string; cards?: false; fromPage?: boolean; review?: string; scratch?: boolean } = {}): Promise<Task> {
     return this.locked(taskId, async () => {
       const { LocalizedError } = await import("../i18n.ts");
       const task = this.get(taskId);
@@ -2225,6 +2855,7 @@ export class WorkflowEngine {
           }
         f.at = f.stages.length;
         delete f.stopped;
+        delete f.stopKind;
         delete f.held;
         delete f.moving;
         this.accepted(task, f, f.stages.length, o.by ?? "user");
@@ -2240,7 +2871,6 @@ export class WorkflowEngine {
         o.node ? stage.nodes.find((n) => n.id === o.node && want(n, f.jobs[n.id])) : stage.nodes.find((n) => want(n, f.jobs[n.id]));
       if (action === "rework") {
         // A ship that merged some repositories of a project of many: a new round would lose their branches' work.
-        if (f.merged?.length && !finished) throw new LocalizedError("workflow.partlyMerged", { merged: f.merged.join(", ") }, 409);
         let target: number | undefined;
         for (let i = at; i >= 0; i--) if (f.stages[i].nodes.some((n) => n.kind === "code")) { target = i; break; }
         // No code stage: the last stage an agent worked in takes the work back.
@@ -2269,7 +2899,9 @@ export class WorkflowEngine {
           f.at = at;
           f.stages[at].nodes.forEach((n) => (f.jobs[n.id] = { ...f.jobs[n.id], status: "pending" }));
         }
-        this.rework(task, target, text, note ? t("workflow.reworkByYouNote", { note: note.slice(0, 300) }) : t("workflow.reworkByYou"));
+        // What sends it back: the red node of the stage, or the gate the person answered.
+        const back = stage.nodes.filter((n) => f.jobs[n.id]?.status === "failed" || (n.kind === "gate" && f.jobs[n.id]?.status === "waiting")).map((n) => n.id);
+        this.rework(task, target, back, text, note ? t("workflow.reworkByYouNote", { note: note.slice(0, 300) }) : t("workflow.reworkByYou"), { free: true, ...(o.scratch ? { reset: true } : {}) });
         return this.get(taskId)!;
       }
       if (action === "approve" && f.held && !pick((n, j) => n.kind === "gate" && j?.status === "waiting")) {
@@ -2286,7 +2918,10 @@ export class WorkflowEngine {
           const review = this.openReviewAt(f, stage, gate.id);
           if (review) this.h.reviews.answer(review.id, "accepted", { by: o.by ?? "user", ...(note ? { note } : {}) });
           delete f.stopped;
+          delete f.stopKind;
           this.accepted(task, f, at, o.by ?? "user");
+          // The person's OK and the work it was given on: it may hold across a small fix later (startStage).
+          if (f.facts) f.jobs[gate.id] = { ...f.jobs[gate.id], approved: { facts: f.facts, at: nowIso() } };
           this.apply(task, f, gate.id, { status: "passed", summary: t("workflow.approvedByYou") });
           return this.get(taskId)!;
         }
@@ -2311,8 +2946,11 @@ export class WorkflowEngine {
         // A gate skipped: its page waits for no answer now.
         const open = n.kind === "gate" ? this.openReviewAt(f, stage, n.id) : undefined;
         if (open) this.h.reviews.answer(open.id, "closed", { by: o.by ?? "user" });
+        // A dispute settled "as is": what the node still says goes with the result, nothing sends the work back for it.
+        const asIs = f.stopKind === "dispute" && j.status === "failed";
         delete f.stopped;
-        f.jobs[n.id] = { ...j, status: "skipped", endedAt: nowIso(), summary: t("workflow.skipped") };
+        delete f.stopKind;
+        f.jobs[n.id] = { ...j, status: "skipped", endedAt: nowIso(), summary: asIs ? t("workflow.triage.acceptedAsIs") : t("workflow.skipped"), ...(asIs ? { asIs: true } : {}), ...(asIs && j.notes ? { notes: j.notes.map((x) => (x.state === "open" ? { ...x, blocking: false } : x)) } : {}) };
         const now = this.save(task, f, { status: "running", question: undefined });
         this.advance(now);
         return this.get(taskId)!;
@@ -2321,6 +2959,7 @@ export class WorkflowEngine {
       const again = stage.nodes.filter((n) => (o.node ? n.id === o.node : true) && f.jobs[n.id]?.status === "failed");
       if (!again.length) throw new LocalizedError("workflow.nothingToRetry", undefined, 409);
       delete f.stopped;
+      delete f.stopKind;
       for (const n of again) f.jobs[n.id] = { ...f.jobs[n.id], status: "pending" };
       const now = this.save(task, f, { question: undefined, error: undefined });
       const code = again.find((n) => n.kind === "code");
@@ -2354,6 +2993,12 @@ export class WorkflowEngine {
           if (f.endReview && !f.endReview.reviewId && task.status !== "done") void Promise.resolve().then(() => this.locked(task.id, () => (f.endReview?.asking ? this.endReviewTurnEnded(this.get(task.id)!) : this.startEndReview(task.id))));
           return;
         }
+        // It was weighing the stage's passed nodes: it weighs again, then the stage starts.
+        if (f.weighing) {
+          const code = f.stages[f.at].nodes.find((n) => n.kind === "code" && f.jobs[n.id]?.status === "pending" && f.jobs[n.id].attempts > 0);
+          void this.weigh(task.id, f.weighing, code && f.lastRework ? { codeText: f.lastRework.text } : {});
+          return;
+        }
         // Its worktree was being made: it is made (again), then the stage's nodes start.
         if (f.preparing) {
           void this.prepare(task.id, f.stages[f.at].nodes.filter((n) => ["running", "waiting"].includes(f.jobs[n.id]?.status ?? "")), {});
@@ -2383,7 +3028,9 @@ export class WorkflowEngine {
         for (const n of f.stages[f.at].nodes) {
           const j = f.jobs[n.id];
           if (!j) continue;
-          if (n.kind === "run" && j.status === "running") void this.runNode(task.id, n, j.attempts);
+          // It waited to run again after its computer failed it: it does, when its time comes.
+          if (j.status === "running" && j.retryAt) this.envRetry(task.id, n.id, j.attempts, Math.max(0, Date.parse(j.retryAt) - Date.now()));
+          else if (n.kind === "run" && j.status === "running") void this.runNode(task.id, n, j.attempts);
           else if (n.kind === "ship" && (j.status === "running" || (j.status === "waiting" && j.approvalId))) void this.shipNode(task.id, n, j.attempts);
           else if ((n.kind === "review" || n.kind === "agent") && j.status === "running" && j.taskId) {
             const child = this.get(j.taskId);

@@ -51,7 +51,7 @@ function safeRef(name: string): string {
 const line = (s: string) => s.trim();
 
 
-const prFields = "number,url,state,headRefOid,mergedAt";
+const prFields = "number,url,state,headRefOid,mergedAt,mergeable";
 function toPr(v: any): PullRequest {
   return {
     number: Number(v.number),
@@ -59,6 +59,7 @@ function toPr(v: any): PullRequest {
     state: v.state === "MERGED" || v.state === "CLOSED" ? v.state : "OPEN",
     ...(v.headRefOid ? { headRefOid: String(v.headRefOid) } : {}),
     ...(v.mergedAt ? { mergedAt: String(v.mergedAt) } : {}),
+    ...(v.mergeable === "MERGEABLE" || v.mergeable === "CONFLICTING" || v.mergeable === "UNKNOWN" ? { mergeable: v.mergeable } : {}),
   };
 }
 
@@ -135,4 +136,12 @@ export async function prEdit(o: { worktree: string; pr: number; body: string }):
   await gh(o.worktree, ["pr", "edit", String(o.pr), "--body", o.body.slice(0, 60_000)]);
 }
 
-export const github: Forge = { kind: "github", prView, prCreate, prChecks, ciLog, merge: prMerge, prEdit };
+/** The failed jobs of these Actions runs, run again (a flaky check). */
+export async function ciRerun(o: { worktree: string; runs: string[] }): Promise<void> {
+  for (const id of o.runs.slice(0, 5)) {
+    if (!/^\d{1,20}$/.test(id)) continue;
+    await gh(o.worktree, ["run", "rerun", id, "--failed"]);
+  }
+}
+
+export const github: Forge = { kind: "github", prView, prCreate, prChecks, ciLog, merge: prMerge, prEdit, ciRerun };

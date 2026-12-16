@@ -6,10 +6,10 @@
 import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, isAbsolute, join } from "node:path";
-import type { FolderCheck, Locale, MachineInfo, Project, ProjectMeta, ProjectRepo, ShipOptions, Task, Workflow, WorkflowNode, WorkflowStage } from "@piomio/shared";
+import type { CommitFacts, FolderCheck, Locale, MachineInfo, Project, ProjectMeta, ProjectRepo, RepoFact, ShipOptions, Task, TaskDelta, Workflow, WorkflowNode, WorkflowStage } from "@piomio/shared";
 import { allRemote, newId, reposOf, nowIso, parseThinkingChoice, RpcCodes, validateWorkflow, WORKFLOW_NODE_KINDS } from "@piomio/shared";
 import type { Check, MergeMethod, PullRequest, RepoInfo } from "@piomio/shared/repo-flow";
-import { deleteRemoteBranch, LOG_TAIL, repoDiff, repoHead, repoInfo, repoLog, repoMerge, repoPush, repoReadFile, tail } from "@piomio/shared/repo-flow";
+import { deleteRemoteBranch, LOG_TAIL, repoBaseMerge, repoDelta, repoDiff, repoFacts, repoHead, repoInfo, repoLog, repoMerge, repoMergeable, repoPush, repoReadFile, tail } from "@piomio/shared/repo-flow";
 import { folderPreview, listFolders, type FolderList } from "@piomio/shared/folders";
 import { awayRemove, awayWorktree, branchesState, initRepo, remoteUrl, repoCommit, repoDetect, repoScan, repoStatus, SCAN_MAX, worktreeAdd, worktreeCatchUp, worktreeRemove } from "@piomio/shared/repo";
 import type { SandboxRunResult, SandboxRunSpec } from "@piomio/shared/sandbox-run";
@@ -158,8 +158,20 @@ export function cleanMeta(v: unknown): ProjectMeta {
     const notes = Object.entries(o.notes as Record<string, unknown>).slice(0, 30).flatMap(([k, val]) => (str(k, 60) && str(val, 1000) ? [[str(k, 60)!, str(val, 1000)!] as const] : []));
     if (notes.length) out.notes = Object.fromEntries(notes);
   }
-  for (const k of ["stack", "links"] as const) if (out[k] && !out[k]!.length) delete out[k];
+  if (o.keepApproval === "small" || o.keepApproval === "same" || o.keepApproval === "never") out.keepApproval = o.keepApproval;
+  if (Array.isArray(o.protectedPaths)) out.protectedPaths = cleanPaths(o.protectedPaths, 30);
+  for (const k of ["stack", "links", "protectedPaths"] as const) if (out[k] && !out[k]!.length) delete out[k];
   return out;
+}
+
+/** Globs relative to the project folder: trimmed, no leading "/", no ".." segment. */
+function cleanPaths(v: unknown[], max: number): string[] {
+  return v
+    .flatMap((x) => {
+      const s = str(x, 200);
+      return s && !s.startsWith("/") && !s.split("/").includes("..") ? [s] : [];
+    })
+    .slice(0, max);
 }
 
 function cleanShip(o: Record<string, unknown>): ShipOptions {
@@ -178,6 +190,7 @@ export function cleanWorkflow(v: unknown): Workflow {
     const kind = WORKFLOW_NODE_KINDS.find((k) => k === x.kind);
     if (!kind) throw bad("workflow");
     const thinking = parseThinkingChoice(x.thinking);
+    const paths = Array.isArray(x.paths) && kind !== "ship" && kind !== "gate" && kind !== "run" ? cleanPaths(x.paths, 20) : undefined;
     const commands = Array.isArray(x.commands) ? x.commands.flatMap((c) => (str(c, 2000) ? [str(c, 2000)!] : [])).slice(0, 20) : undefined;
     return {
       id: String(x.id ?? "").trim(),
@@ -191,6 +204,8 @@ export function cleanWorkflow(v: unknown): Workflow {
       ...(str(x.onFail, 40) ? { onFail: str(x.onFail, 40) } : {}),
       ...(str(x.machine, 80) ? { machine: str(x.machine, 80) } : {}),
       ...(x.workspace === "read" || x.workspace === "write" ? { workspace: x.workspace } : {}),
+      ...(paths?.length ? { paths } : {}),
+      ...(kind === "agent" && x.repeat === "once" ? { repeat: "once" as const } : {}),
       ...(kind === "ship" && x.ship && typeof x.ship === "object" ? { ship: cleanShip(x.ship as Record<string, unknown>) } : {}),
     };
   };
@@ -923,10 +938,10 @@ export class Projects {
   }
 
   /** A review's diff: one repository (or the only one), one file or all of it, cut at `max`. */
-  async reviewDiff(task: Pick<Task, "worktree" | "repos">, p: Project, o: { repo?: string; path?: string; max: number }): Promise<{ diff: string; truncated: boolean }> {
+  async reviewDiff(task: Pick<Task, "worktree" | "repos">, p: Project, o: { repo?: string; path?: string; since?: string; max: number }): Promise<{ diff: string; truncated: boolean }> {
     const v = this.repoOf(task, p, o.repo);
     if (!v) throw new Error(`no repository ${o.repo ?? ""} in this task`.trim());
-    const a = { worktree: v.worktree, base: v.base, ...(o.path ? { path: o.path } : {}), max: o.max };
+    const a = { worktree: v.worktree, base: v.base, ...(o.path ? { path: o.path } : {}), ...(o.since ? { since: o.since } : {}), max: o.max };
     const r = await this.there(v.p, () => repoDiff(a), "repo.diff", a);
     return { diff: r.diff, truncated: r.truncated ?? r.diff.endsWith("\n…") };
   }
@@ -954,6 +969,84 @@ export class Projects {
       heads.push(this.isLocal(v.p) ? await repoHead(o.worktree) : (await this.there<{ head: string }>(v.p, async () => ({ head: "" }), "repo.head", o)).head);
     }
     return heads.join(",");
+  }
+
+  // ----- facts on commits (docs/superpowers/specs/2026-12-15-targeted-rework-design.md §1) -----
+
+  /** A repository view's own call: the local function here, the node's RPC there; undefined when that computer is too old or unreachable. */
+  private async maybe<T>(p: Project, local: () => Promise<T>, method: string, params: unknown): Promise<T | undefined> {
+    try {
+      return this.isLocal(p) ? await local() : await this.h.call<T>(p.machine, method, params, 120_000);
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** The commits the task's work stands on, per repository; undefined when any repository's computer cannot say. */
+  async facts(task: Pick<Task, "worktree" | "repos">, p: Project): Promise<CommitFacts | undefined> {
+    const away = p.machine !== this.store.get(p.id)?.machine;
+    const out: CommitFacts = {};
+    for (const v of this.perRepo({ ...task, branch: undefined }, p)) {
+      if (!v.task.worktree) return undefined;
+      const o = { worktree: v.task.worktree, base: v.r.baseBranch, ...(away ? { upstream: true } : {}) };
+      const f = await this.maybe<RepoFact>(v.p, () => repoFacts(o), "repo.facts", o);
+      if (!f?.sha) return undefined;
+      out[v.r.path] = { sha: f.sha, patch: f.patch ?? "" };
+    }
+    return out;
+  }
+
+  /** What changed in the task's own change since `from`, paths relative to the project folder; undefined when it cannot be told. */
+  async delta(task: Pick<Task, "worktree" | "repos">, p: Project, from: CommitFacts): Promise<TaskDelta | undefined> {
+    const away = p.machine !== this.store.get(p.id)?.machine;
+    const files: TaskDelta["files"] = [];
+    for (const v of this.perRepo({ ...task, branch: undefined }, p)) {
+      const was = from[v.r.path];
+      if (!was || !v.task.worktree) return undefined;
+      const o = { worktree: v.task.worktree, base: v.r.baseBranch, from: was.sha, ...(away ? { upstream: true } : {}) };
+      const d = await this.maybe<{ files: TaskDelta["files"] }>(v.p, async () => ({ files: await repoDelta(o) }), "repo.delta", o);
+      if (!d) return undefined;
+      for (const f of d.files) files.push({ ...f, path: v.r.path === "." ? f.path : `${v.r.path}/${f.path}` });
+    }
+    return { files };
+  }
+
+  /** The base merged into the task's branch, in every repository (or one): which merged, which conflict and where. */
+  async baseMerge(task: Pick<Task, "worktree" | "branch" | "repos">, p: Project, repo?: string): Promise<{ merged: string[]; conflicts: Record<string, string[]> }> {
+    const out: { merged: string[]; conflicts: Record<string, string[]> } = { merged: [], conflicts: {} };
+    for (const v of this.perRepo(task, p)) {
+      if (repo !== undefined && v.r.path !== repo) continue;
+      const o = { worktree: v.task.worktree!, base: v.r.baseBranch };
+      const r = await this.there(v.p, () => repoBaseMerge(o), "repo.baseMerge", o);
+      if ("conflicts" in r) out.conflicts[v.r.path] = r.conflicts;
+      else if (!r.already) out.merged.push(v.r.path);
+    }
+    return out;
+  }
+
+  /** Whether one repository's task branch merges into its base cleanly; undefined when git there cannot tell. */
+  async mergeable(task: Pick<Task, "worktree" | "branch" | "repos">, p: Project, repo: string): Promise<boolean | undefined> {
+    const v = this.perRepo(task, p).find((x) => x.r.path === repo);
+    if (!v || !v.task.branch) return undefined;
+    const o = { repo: v.p.path, base: v.r.baseBranch, branch: v.task.branch };
+    const r = await this.maybe<{ mergeable: boolean | null }>(v.p, async () => ({ mergeable: (await repoMergeable(o)) ?? null }), "repo.mergeable", o);
+    return r?.mergeable ?? undefined;
+  }
+
+  /** The failing jobs of these CI runs, run again; false when the forge (or that computer) cannot. */
+  async ciRerun(task: Pick<Task, "worktree">, p: Project, runs: string[]): Promise<boolean> {
+    const f = await this.forge(p);
+    if (!f.ciRerun) return false;
+    const o = { worktree: task.worktree!, runs, forge: f.kind };
+    try {
+      if (f.onHub || this.isLocal(p)) {
+        await f.ciRerun(o);
+        return true;
+      }
+      return (await this.h.call<{ rerun: boolean }>(p.machine, "repo.ciRerun", o, 120_000)).rerun === true;
+    } catch {
+      return false;
+    }
   }
 
   /** What the Info panel shows detected from the repository (its computer must be reachable). */

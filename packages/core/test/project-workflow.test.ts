@@ -13,39 +13,7 @@ import type { SandboxRunSpec } from "@piomio/shared/sandbox-run";
 import { defaultPolicy, NodeRepo } from "@piomio/node";
 import { fakeGh, freePort, type FakeGh } from "@piomio/testkit";
 import { Hub, loadConfig } from "../src/index.ts";
-
-const fixtures = join(import.meta.dirname, "fixtures");
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
-const textOf = (m: Message) => m.parts.flatMap((p) => (p.type === "text" ? [p.text] : [])).join("");
-
-async function until<T>(fn: () => T | undefined | false | Promise<T | undefined | false>, what: string, timeoutMs = 30_000): Promise<T> {
-  const t0 = Date.now();
-  while (Date.now() - t0 < timeoutMs) {
-    const v = await fn();
-    if (v) return v as T;
-    await sleep(100);
-  }
-  throw new Error(`timed out waiting for ${what}`);
-}
-
-function repo(): { dir: string; origin: string } {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "owl-flow-e2e-")));
-  const dir = join(root, "site");
-  mkdirSync(dir);
-  git(dir, "init", "-q", "-b", "main");
-  git(dir, "config", "user.email", "test@example.com");
-  git(dir, "config", "user.name", "Test");
-  writeFileSync(join(dir, "README.md"), "hello\n");
-  git(dir, "add", "-A");
-  git(dir, "commit", "-q", "-m", "first");
-  const origin = join(root, "origin.git");
-  git(root, "clone", "-q", "--bare", dir, origin);
-  git(dir, "remote", "add", "origin", origin);
-  git(dir, "fetch", "-q", "origin");
-  git(dir, "remote", "set-head", "origin", "main");
-  return { dir, origin };
-}
+import { endOf, fixtures, git, repo, sleep, startFlowHub, textOf, twoRepos, until, type FlowHub } from "./flow-harness.ts";
 
 const PIPELINE: Workflow = {
   id: "",
@@ -59,58 +27,26 @@ const PIPELINE: Workflow = {
   ],
 };
 
-/**
- * A task's end. Work that changed code and was not merged waits for the person's check at the end (an end review):
- * these tests are not about it, so it is accepted here.
- */
-async function endOf(hub: Hub, id: string, timeoutMs = 60_000): Promise<Task> {
-  const t = await until(() => ["done", "failed", "cancelled", "waiting_input"].includes(hub.store.getTask(id)!.status) && hub.store.getTask(id)!, "the task to end", timeoutMs);
-  const rid = t.status === "waiting_input" ? t.flow?.endReview?.reviewId : undefined;
-  if (!rid) return t;
-  await hub.runner.flows.answerReview(rid, "accept", { by: "user" });
-  return hub.store.getTask(id)!;
-}
-
 describe("a project task through its workflow (integration)", () => {
   let hub: Hub;
   let site: { dir: string; origin: string };
   let project: Project;
   let gh: FakeGh;
-  let restore: () => void;
 
   const task = (id: string) => hub.store.getTask(id)!;
 
+  let flow: FlowHub;
   beforeAll(async () => {
-    gh = fakeGh({ checks: [[{ name: "test", bucket: "fail", link: "https://github.com/me/site/actions/runs/777/job/1" }], [{ name: "test", bucket: "pass" }]], failLog: "FAIL header.test.ts" });
-    restore = gh.install();
-    const [port, consolePort, egressPort] = [await freePort(), await freePort(), await freePort()];
-    const config = loadConfig(
-      { PIOMIO_PORT: String(port), PIOMIO_DEVICES: "0", PIOMIO_CONSOLE_PORT: String(consolePort), PIOMIO_EGRESS_PORT: String(egressPort), TZ: "UTC" },
-      { dataDir: mkdtempSync(join(tmpdir(), "owl-flow-hub-")), builtinPluginsDirs: [join(fixtures, "plugins")], builtinAgentsDir: join(fixtures, "agents") },
-    );
-    hub = new Hub(config);
-    await hub.start();
-    await until(() => hub.brains.has("fake@local"), "the fake brain");
-    hub.runner.flows.configure({ pollMs: 50, noChecksMs: 200 });
-    // The sandbox runs the command for real in the worktree (no isolation in the test).
-    hub.projects.useSandbox(
-      (spec) =>
-        new Promise((resolve) =>
-          execFile("sh", ["-c", spec.command], { cwd: spec.cwd, encoding: "utf8" }, (e, out, err) =>
-            resolve({ code: e ? (typeof (e as { code?: unknown }).code === "number" ? ((e as { code: number }).code) : 1) : 0, output: `${out}${err}`, timedOut: false, violations: [] }),
-          ),
-        ),
-    );
-    site = repo();
-    project = await hub.projects.create({ name: "Site", machine: "local", path: site.dir, agents: ["assistant"] });
-    project = hub.projects.update(project.id, { run: { build: "echo built > out.txt" } });
+    flow = await startFlowHub({
+      workflow: PIPELINE,
+      gh: { checks: [[{ name: "test", bucket: "fail", link: "https://github.com/me/site/actions/runs/777/job/1" }], [{ name: "test", bucket: "pass" }]], failLog: "FAIL header.test.ts" },
+    });
+    ({ hub, gh, site, project } = flow);
     expect(project.remote).toBe(true);
-    project = hub.projects.saveWorkflow(project.id, PIPELINE);
   }, 60_000);
 
   afterAll(async () => {
-    await hub?.stop();
-    restore?.();
+    await flow?.stop();
   });
 
   it("code → run → review (changes, then pass) → ship (CI red once, then green) → merged, done, worktree gone", async () => {
@@ -137,9 +73,11 @@ describe("a project task through its workflow (integration)", () => {
       ["merge", "passed"],
     ]);
     expect(f.pr).toEqual({ number: 41, url: "https://github.com/me/site/pull/41" });
-    // What each agent node spent, from the spend rows: the coder's first turn (the goal), the three reviews.
+    // What each agent node spent, from the spend rows: the coder's first turn (the goal), the two reviews (the CI fix
+    // changed nothing the review had passed, so its pass was kept).
     expect(f.jobs.code.cost).toEqual({ usd: 0.01, tokens: 110 });
-    expect(f.jobs.review.cost).toEqual({ usd: 0.03, tokens: 330 });
+    expect(f.jobs.review.cost).toEqual({ usd: 0.02, tokens: 220 });
+    expect(f.jobs.review.kept?.why).toBe("same");
     expect(f.jobs.make.cost).toBeUndefined();
 
     // One PR, reused on the second pass, merged with squash at the head that passed.
@@ -153,16 +91,19 @@ describe("a project task through its workflow (integration)", () => {
     expect(said).toContain("Rename the button to Save");
     expect(said).toContain("FAIL header.test.ts");
     // The person sees each way back in the chat as a note: which stage sent it back, the round, why.
-    const notes = hub.store.listMessages(done.conversationId, { limit: 200 }).flatMap((m) => m.parts.flatMap((p) => (p.type === "note" ? [p.text] : [])));
+    const all = hub.store.listMessages(done.conversationId, { limit: 200 }).flatMap((m) => m.parts.flatMap((p) => (p.type === "note" ? [p.text] : [])));
+    // On the way back the flow says what it kept and what it checks again.
+    expect(all.some((n) => /^Kept: .*Review/.test(n))).toBe(true);
+    const notes = all.filter((n) => !/^(Kept|Checking again):/.test(n));
     expect(notes).toHaveLength(2);
-    expect(notes[0]).toMatch(/review.*1.*3.*Rename the button to Save/i);
-    expect(notes[1]).toMatch(/ship.*2.*3.*test/i);
+    expect(notes[0]).toMatch(/review.*round 1\).*Rename the button to Save/i);
+    expect(notes[1]).toMatch(/ship.*round 2\).*test/i);
     // What the coder reads says the review's notes once, not twice.
     expect(said.split("Rename the button to Save").length - 1).toBeLessThanOrEqual(2);
 
     // The review ran as child tasks (stage), out of the project's list, each with its verdict.
     const stages = hub.store.projectTasks(project.id).filter((x) => x.kind === "stage" && x.parentTaskId === t.id);
-    expect(stages.length).toBe(3);
+    expect(stages.length).toBe(2);
     expect(stages.every((x) => x.status === "done")).toBe(true);
 
     // What Piomio made for the task is gone: its worktree and its branch, here and on origin.
@@ -280,20 +221,23 @@ describe("a project task through its workflow (integration)", () => {
     const turn = msgs.map(textOf).find((x) => x.includes("Fix alpha"));
     expect(turn).toContain("Fix beta");
     expect(turn).toContain("Fix all 2 of these");
-    const notes = msgs.flatMap((m) => m.parts.flatMap((p) => (p.type === "note" ? [p.text] : [])));
+    const all = msgs.flatMap((m) => m.parts.flatMap((p) => (p.type === "note" ? [p.text] : [])));
+    const notes = all.filter((n) => !/^(Kept|Checking again):/.test(n));
     expect(notes).toHaveLength(1);
-    expect(notes[0]).toMatch(/round 1 of 3.*Fix alpha.*Fix beta/);
+    expect(notes[0]).toMatch(/round 1\).*Fix alpha.*Fix beta/);
 
     // The second pass: each reviewer hears its own verdict and why the work went back (all of it).
     const children = hub.store.projectTasks(project.id).filter((x) => x.kind === "stage" && x.parentTaskId === t.id);
     const of = (note: string) => children.filter((c) => c.goal.includes(`What to look at: VERDICTS`) && c.goal.includes(`NOTE ${note}`)).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-    for (const note of ["alpha", "beta", "gamma"]) expect(of(note)).toHaveLength(2);
+    for (const note of ["alpha", "beta"]) expect(of(note)).toHaveLength(2);
+    // The review that passed is kept: the coder's fix changed nothing.
+    expect(of("gamma")).toHaveLength(1);
+    expect(done.flow!.jobs.style.kept?.why).toBe("same");
     const [first, second] = of("alpha");
     expect(first.goal).not.toContain("previous pass");
     expect(second.goal).toContain("Your own verdict on the previous pass (round 0): changes");
     expect(second.goal).toContain("re-review");
     expect(second.goal).toMatch(/Why the work went back[\s\S]*Fix alpha[\s\S]*Fix beta/);
-    expect(of("gamma")[1].goal).toContain("You passed it then");
     expect(done.flow!.lastRework?.round).toBe(1);
   });
 
@@ -790,31 +734,6 @@ describe("workflow nodes on another computer (integration)", () => {
   }, 90_000);
 });
 
-/** A plain folder with two repositories, api and web, each with a bare origin (the `local` ones without). */
-function twoRepos(o: { local?: string[] } = {}): { dir: string; origins: Record<string, string> } {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "owl-flow-many-")));
-  const dir = join(root, "many");
-  const origins: Record<string, string> = {};
-  for (const n of ["api", "web"]) {
-    const d = join(dir, n);
-    mkdirSync(d, { recursive: true });
-    git(d, "init", "-q", "-b", "main");
-    git(d, "config", "user.email", "test@example.com");
-    git(d, "config", "user.name", "Test");
-    writeFileSync(join(d, "README.md"), `${n}\n`);
-    git(d, "add", "-A");
-    git(d, "commit", "-q", "-m", "first");
-    if (o.local?.includes(n)) continue;
-    const origin = join(root, "origins", `${n}.git`);
-    mkdirSync(join(root, "origins"), { recursive: true });
-    git(root, "clone", "-q", "--bare", d, origin);
-    git(d, "remote", "add", "origin", origin);
-    git(d, "fetch", "-q", "origin");
-    git(d, "remote", "set-head", "origin", "main");
-    origins[n] = origin;
-  }
-  return { dir, origins };
-}
 
 describe("a project of many repositories through its workflow (integration)", () => {
   let hub: Hub;
@@ -946,26 +865,20 @@ describe("a project of many repositories through its workflow (integration)", ()
     expect(hub.projects.get(m.p.id)!.repos!.find((r) => r.path === "web")!.remote).toBe(true);
   }, 90_000);
 
-  it("a merge that fails after api merged stops and says what is where; retry merges only web", async () => {
+  it("a merge refused after api merged: the base goes into web, then only web merges", async () => {
     gh.set({ merges: [], refuseMerge: ["web"] });
     const m = await many("echo a > api/a.txt && echo w > web/w.txt");
-    const t = start(m.p, "Partial");
-    const stopped = await ended(t.id);
-    expect(stopped.status, JSON.stringify(stopped.flow?.jobs.ship)).toBe("waiting_input");
-    expect(stopped.flow!.round).toBe(0);
-    expect(stopped.flow!.merged).toEqual(["api"]);
-    expect(stopped.flow!.jobs.ship.summary).toMatch(/api/);
-    expect(stopped.flow!.jobs.ship.summary).toMatch(/web/);
-    // A rework would start the code again on a branch whose part is merged: refused, retry or finish instead.
-    await expect(hub.runner.flows.act(t.id, "rework", { note: "again" })).rejects.toMatchObject({ key: "workflow.partlyMerged" });
-    expect(hub.runner.flows.takesWords(task(t.id))).toBe(false);
     const made = created();
-    await hub.runner.flows.act(t.id, "retry");
-    const done = await until(() => task(t.id).status === "done" && task(t.id), "the retry to ship", 60_000);
+    const t = start(m.p, "Partial");
+    const done = await ended(t.id);
+    expect(done.status, JSON.stringify(done.flow?.jobs.ship)).toBe("done");
+    // Not the coder's: no round, the hub merged web's base and shipped the rest.
+    expect(done.flow!.round).toBe(0);
+    expect(done.flow!.tally?.conflict).toBe(1);
     expect(gh.state().merges).toEqual(["api", "web"]);
     expect(done.flow!.merged).toEqual(["api", "web"]);
     // api is not asked again: no new pull request for it.
-    expect(gh.state().calls!.filter((c) => c[0] === "pr" && c[1] === "create").length - made).toBeLessThanOrEqual(1);
+    expect(gh.state().calls!.filter((c) => c[0] === "pr" && c[1] === "create").length - made).toBe(2);
   }, 90_000);
 
   it("red CI in web goes back to the coder with the repository named", async () => {

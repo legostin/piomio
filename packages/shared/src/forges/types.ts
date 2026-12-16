@@ -12,6 +12,8 @@ export interface PullRequest {
   /** The commit the pull request's branch is at. */
   headRefOid?: string;
   mergedAt?: string;
+  /** Whether it can merge into its base now (GitHub's own word; absent when the forge does not say). */
+  mergeable?: "MERGEABLE" | "CONFLICTING" | "UNKNOWN";
 }
 
 export interface Check {
@@ -43,4 +45,6 @@ export interface Forge {
   merge(o: { worktree: string; pr: number; method: MergeMethod; head?: string }): Promise<{ merged: true; already?: true }>;
   /** Its description becomes `body` (the pull requests of one task name each other). */
   prEdit(o: { worktree: string; pr: number; body: string }): Promise<void>;
+  /** Runs the failing jobs of these CI runs again (a flaky check); a forge without it never re-runs CI. */
+  ciRerun?(o: { worktree: string; runs: string[] }): Promise<void>;
 }

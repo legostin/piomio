@@ -146,15 +146,16 @@ describe("done with proof (integration)", () => {
     expect(hub.runner.flows.evidenceLines(done)).toEqual([{ label: "The footer shows the year", status: "waiting", summary: "the coder’s word: Opened the page and saw the year" }]);
   });
 
-  it("a check that fails on the finished work sends it back; out of rounds, the person decides", async () => {
+  it("a check that fails on the finished work sends it back; past the coder's limit (3 × maxRounds), the person decides", async () => {
     // Passes the first time only: by the time the hub runs it again, it fails.
     const once = "test ! -f .shown && touch .shown";
     const t = await start("Flaky", `Do it. ${proof({ criterion: "c1", command: once })}`, "One round", ["It works"]);
     const held = await until(() => (task(t.id).flow?.held ? task(t.id) : undefined), "the flow to hold");
-    expect(held.flow!.round).toBe(1);
+    expect(held.flow!.round).toBe(3);
+    expect(held.flow!.jobs.code.fixes).toBe(3);
     expect(held.flow!.criteria![0].proof).toMatchObject({ kind: "failed", command: once, code: 1 });
     expect(notes(held)).toContain("the hub ran the checks of what done means again");
-    expect(notes(held)).toContain("1 check of “done” fails on the finished work: back to rework (1 of 1).");
+    expect(notes(held)).toContain("1 check of “done” fails on the finished work: back to rework (round 1).");
     expect(held.question).toMatch(/1 part of “done” has no proof: “It works”/);
     expect(hub.runner.flows.evidenceLines(held)).toEqual([{ label: "It works", status: "failed", summary: `its check fails: ${once}` }]);
     await hub.runner.flows.act(t.id, "finish");

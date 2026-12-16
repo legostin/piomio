@@ -685,10 +685,10 @@ export async function registerApi(api: FastifyInstance, hub: Hub, opts: ApiOptio
   });
   // The person moves a project task along its workflow: rework, retry, skip, approve, finish.
   api.post("/api/tasks/:id/flow", async (req) => {
-    const b = (req.body ?? {}) as { action?: unknown; node?: unknown; note?: unknown };
+    const b = (req.body ?? {}) as { action?: unknown; node?: unknown; note?: unknown; scratch?: unknown };
     const action = FLOW_ACTIONS.find((a) => a === b.action);
     if (!action) throw new HttpError(400, "projects.bad", { field: "action" });
-    return hub.runner.flows.act((req.params as { id: string }).id, action, { ...(typeof b.node === "string" ? { node: b.node } : {}), ...(typeof b.note === "string" ? { note: b.note } : {}) });
+    return hub.runner.flows.act((req.params as { id: string }).id, action, { ...(typeof b.node === "string" ? { node: b.node } : {}), ...(typeof b.note === "string" ? { note: b.note } : {}), ...(b.scratch === true ? { scratch: true } : {}) });
   });
   // A project task's budget (projects/budget.ts): what it spent of it; and the person's word when it stopped there:
   // "extend" (it goes on with `usd` more, default the budget's own size) or "stop" (it stays stopped).

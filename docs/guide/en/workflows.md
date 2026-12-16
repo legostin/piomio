@@ -51,7 +51,9 @@ Each code, review or agent node can name the agent, its brain, model and effort,
 
 Script commands run in the same sandbox as setup commands: they can write only in the task's worktree and in a temp folder of their own, which is emptied after each command, and each has 30 minutes. Tests may make git repositories in that temp folder; the worktree's own `.git` settings and hooks stay closed to them.
 
-Rules: one node that changes files (code or agent) per stage; a ship node has a stage of its own and comes once; a pull request and CI need a remote; 1–12 stages; a workflow sends work back at most 1–10 times (3 by default).
+Rules: one node that changes files (code or agent) per stage; a ship node has a stage of its own and comes once; a pull request and CI need a remote; 1–12 stages; rounds 1–10 (3 by default) set how patient each node is with a failure (see [Limits that measure progress](#limits-that-measure-progress)).
+
+A node can also say what it looks at, so a fix elsewhere does not run it again: `paths` on a code, review or agent node (globs from the project folder, like `content/ru/**`), `workspace: "read"` on a check that only reads, and `repeat: "once"` on an agent node that acts outside the repository (an announcement in Telegram), which then never runs twice. Say it in the chat: "the Russian proofreader looks only at content/ru", "announce the release once".
 
 ## Stages that only read
 
@@ -65,11 +67,39 @@ When none of the project's workflows fits a task (it only needs reading, or you 
 
 ## When a stage fails
 
-A failed node sends the work back to the nearest code stage before it: the coder gets the reason and the end of the log (a failing test, the review's notes, the CI failure) in its chat, fixes it, and the stages from there run again. A node can name another stage to go back to, or to stop instead.
+A failed node is first sorted by what failed, so the work goes to whoever can fix it:
+
+| What failed | What happens |
+|---|---|
+| The code: a test, a review's notes, a red check | back to the coder with the reason and the end of the log |
+| A merge conflict with the base branch | the hub merges the base into the task's branch. When that is clean, only what it changed is checked again; when files conflict, the coder resolves only those. A computer on an older Piomio that cannot merge the base itself hands the merge to the coder |
+| The computer: a full disk, a sandbox refusal, a brain that broke, a cancelled CI run | the node runs again once after a short pause; if it fails again, the task stops and names the computer. The coder is not asked to fix a computer |
+| A flaky check: red on the very commit it passed on, or a check that flaked in two recent tasks of the project | it runs again, up to twice (once when the hub merged the base in since, for then the base may be what broke it); green then, it passes and the task marks it flaky |
+| The same failure over and over, with nothing moving | the task stops for your call (see [Limits that measure progress](#limits-that-measure-progress)) |
+
+The coder's failures go back to the nearest code stage before the failed node: the coder gets the reason and the end of the log in its chat and fixes it there. A node can name another stage to go back to, or to stop instead. Project statistics count how often each kind happened and which checks are flaky.
+
+### What runs again after a fix
+
+After a fix the work comes back through the stages that passed, and each passed node is weighed against the new commits. A node whose part of the work did not change keeps its pass: its row says "Kept: nothing it looks at changed" with the commit it passed on. A review that runs again checks only what changed since its pass, and a coder that comes after another writer catches up with what changed. A script runs again whenever the code changed. To have every stage run again from scratch, as it used to, say so: "send it back, from scratch".
+
+A review's notes are numbered. When it checks again, the reviewer says which of them still stand, and the others count as fixed; notes it marks as not blocking reach the coder as "if cheap while you are there". Notes still open when the task ends are listed with its result.
 
 When several nodes of one stage fail at once (two reviewers both ask for changes), the coder gets all their notes in one message and it counts as one round. The coder keeps its chat across rounds, and so does each reviewer in its own way: a review that runs again hears its own verdict from the round before and why the work went back, checks its earlier notes first, and asks for more only for real problems, so it does not grade the work again from scratch. An agent node that runs again gets its previous result to build on.
 
-The task stops and waits for you when there is no code stage to go back to, when a node says to stop, or when the work went back as many times as the workflow allows. It moves to **Needs you** with the reason, and you get a notification. Then:
+### Limits that measure progress
+
+Each node has its own limit, and it counts only the code's own failures, not conflicts, the computer, flaky checks or your own send-backs. A node that fails the same way three times in a row, or twice in a row once it has had as many fixes as the workflow's rounds, is a dispute: the task stops with what the node says and what the coder answered, and you accept the work as it is, send it back, or say what to do. A node whose failures keep changing goes on up to three times the rounds (9 fixes with the default 3). The task as a whole has the same ceiling: three times the rounds of fixes in all, whichever nodes asked for them; then it waits for you. A node you skipped runs again on the next fix, unless you accepted what it said as is.
+
+### Your OK holds across a small fix
+
+When you approved a **You decide** stage and a later fix comes back through it (say, red CI after your OK), your OK holds if the fix is small: up to 40 changed lines, inside the files the task already changed, deleting none, and touching nothing protected: CI settings, package manifests and lockfiles, migrations, Dockerfiles, `.env` files, agent instructions (`AGENTS.md`, `CLAUDE.md`) and the paths the project adds. The task's chat and its result say so: "Your OK held: since it, only +12 −3 in src/x.ts". Otherwise the stage asks again, and its page shows only what changed since your OK. After you send a page back, the next one also shows only what changed since it.
+
+Say how strict this is in the chat: "keep my OK only when nothing changed", "ask me again after every fix", "always ask me again when anything in db/ changes".
+
+### When the task waits for you
+
+The task stops and waits for you when there is no code stage to go back to, when a node says to stop, when the computer failed twice, or when a node ran out of its limit or failed the same way again. It moves to **Needs you** with the reason, and you get a notification. Then:
 
 - write in the task's chat what to change: the work goes back to the coder with your words;
 - or press **Back to rework** (with a note), **Retry** (the failed node again), **Skip** (go on without it) or **Finish** (done as it is).
@@ -202,9 +232,10 @@ The ship node opens the pull request on the service your repository lives on: Gi
 In a [project of several repositories](projects.md#a-folder-of-repositories) the ship node does this for each repository the task changed; the others are left alone:
 
 - one pull request in each, and each says which others belong with it;
-- it waits for each one's checks in turn; the first that fails sends the work back to the coder, naming the repository;
+- it waits for all their checks side by side; a repository whose commit already passed its checks is not waited for again. A red one goes back to the coder, naming each repository that failed; a flaky check runs again in its own repository only;
+- before merging anything it asks each one whether it can merge. One that conflicts with its base gets the base merged in first, while nothing is merged yet;
 - it merges them in the project's order. A repository without a remote merges into its base in your folder, next to the pull requests of the others;
-- if a merge fails after others merged, the task stops and says which are merged and which are not. **Retry** goes on with the ones not merged yet; the merged ones are not touched again. Back to rework is refused then (a new round would lose what is merged): retry or finish.
+- if a merge still fails after others merged, a conflict gets its base merged the same way and anything else goes back to the coder, told which repositories are merged and must not change. A fix that would change a merged repository stops the task: ask for a follow-up task for it, or finish as it is. **Retry** goes on with the ones not merged yet; the merged ones are not touched again.
 
 A workflow you set up is your say-so for the push, pull request and merge in it. When the task's work read something from outside (a web page, an email, a webhook), in its own turns or in any of its reviews, the ship node asks on a card before it pushes or merges, and such work is not moved to another computer. Declining the card stops the task; **Retry** asks again. Agents send work back or retry a node when you ask; approving a gate, skipping a node or finishing the task they do only on your own words in the chat, and a delivery card only you answer.
 

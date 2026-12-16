@@ -370,7 +370,7 @@ export function registerProjectTools(hub: Hub): void {
       effect: "local-write",
       availability: "interactive",
       description:
-        "Change a project: its name, `description` (what it is, a few lines: every task of it reads it), `meta` (facts: version, repoUrl, stack, links [{label,url}], notes {key: text}, budget {taskUsd}: what one task of it may spend in API-price dollars before the hub stops it and asks the person (kept when left out; null or 0: none), ahead: how far its tasks go without waiting for the person, off (every question stops the task) | checks (default: a coder may ask with an assumption and go on, scripts run ahead of a waiting gate) | all (reviews run ahead of a gate too), forge github|gitlab|bitbucket (detected from the remote when unset), forgeToken: for Bitbucket only, the vault reference of the person's Bitbucket token as vault://<id> (never the token itself; ask for a missing one with hub_secret_request); give the whole object), `setup` (commands run once in each new worktree before work, like [\"npm ci\"]; they run sandboxed: writing only in the worktree, network only to package registries), `run` (named commands like {\"dev\": \"npm run dev\"}), `instructions` every task of it gets, its `lead` agent, the `agents` that take its tasks, `maxParallel` (tasks at work at once, 1–10). " +
+        "Change a project: its name, `description` (what it is, a few lines: every task of it reads it), `meta` (facts: version, repoUrl, stack, links [{label,url}], notes {key: text}, budget {taskUsd}: what one task of it may spend in API-price dollars before the hub stops it and asks the person (kept when left out; null or 0: none), ahead: how far its tasks go without waiting for the person, off (every question stops the task) | checks (default: a coder may ask with an assumption and go on, scripts run ahead of a waiting gate) | all (reviews run ahead of a gate too), keepApproval: when the person's OK at a gate holds across a later fix, small (default: the fix is small, inside the task's own files and touches no protected path) | same (only when nothing changed) | never (every fix asks again), protectedPaths: globs whose change always asks the person again, on top of CI configs, lockfiles, migrations and the like, forge github|gitlab|bitbucket (detected from the remote when unset), forgeToken: for Bitbucket only, the vault reference of the person's Bitbucket token as vault://<id> (never the token itself; ask for a missing one with hub_secret_request); give the whole object), `setup` (commands run once in each new worktree before work, like [\"npm ci\"]; they run sandboxed: writing only in the worktree, network only to package registries), `run` (named commands like {\"dev\": \"npm run dev\"}), `instructions` every task of it gets, its `lead` agent, the `agents` that take its tasks, `maxParallel` (tasks at work at once, 1–10). " +
         "`instructions` are the project's working principles. `agents`: the agents with access (they see the project, its tasks and workflows, and start tasks; others get \"no such project\"). " +
         "`repos`: a project of many repositories gets a new merge order (every repository once). `rescan`: look at the folder again; a project of one repository whose folder now holds several becomes a project of all of them. " +
         "A new or changed setup list, new or changed run commands, who has access, the working principles, the forge token, a higher or removed budget and becoming a project of many repositories ask the person on a card (no card when you quote their own words asking for it in `asked`); the rest changes at once. Fields left out stay. Workflows change with project_workflow_save.",
@@ -383,7 +383,7 @@ export function registerProjectTools(hub: Hub): void {
           run: { type: "object", additionalProperties: { type: "string" } },
           instructions: { type: "string", description: "Working principles every task of it follows" },
           description: { type: "string", description: "What the project is, in a few lines" },
-          meta: { type: "object", description: "Facts: version, repoUrl, stack [], links [{label,url}], notes {}, budget {taskUsd}, ahead (off|checks|all), forge, forgeToken (vault://<id>)" },
+          meta: { type: "object", description: "Facts: version, repoUrl, stack [], links [{label,url}], notes {}, budget {taskUsd}, ahead (off|checks|all), keepApproval (small|same|never), protectedPaths [], forge, forgeToken (vault://<id>)" },
           lead: { type: "string", description: "Agent id" },
           agents: { type: "array", items: { type: "string" }, description: "Agent ids" },
           maxParallel: { type: "number" },
@@ -789,6 +789,7 @@ export function registerProjectTools(hub: Hub): void {
           action: { type: "string", enum: FLOW_ACTIONS },
           node: { type: "string", description: "The node's id, when the stage has several" },
           note: { type: "string", description: "rework: what to change, in the person's words" },
+          scratch: { type: "boolean", description: "rework: run every stage after the coder again from scratch, even what nothing changed for (only when the person asks for it)" },
           asked: { type: "string", description: "approve, skip, finish: the person's own words asking for it, quoted exactly from their message" },
         },
         required: ["task", "action"],
@@ -804,7 +805,7 @@ export function registerProjectTools(hub: Hub): void {
         return text(`${i.action} needs the person's own words: pass \`asked\` quoting their message asking for it. Without them, tell the person where the task stands and let them decide.`, true);
       let now: Task;
       try {
-        now = await hub.runner.flows.act(task.id, i.action as FlowAction, { by: `agent:${ctx.agentId}`, cards: false, ...(typeof i.node === "string" ? { node: i.node } : {}), ...(typeof i.note === "string" ? { note: i.note } : {}) });
+        now = await hub.runner.flows.act(task.id, i.action as FlowAction, { by: `agent:${ctx.agentId}`, cards: false, ...(typeof i.node === "string" ? { node: i.node } : {}), ...(typeof i.note === "string" ? { note: i.note } : {}), ...(i.scratch === true ? { scratch: true } : {}) });
       } catch (e) {
         return text(errorText(e), true);
       }
@@ -873,12 +874,31 @@ export function registerProjectTools(hub: Hub): void {
       name: "workflow_verdict",
       effect: "read",
       description:
-        "Inside a node of a project task's workflow (a review, or any agent node): your verdict on the work. pass: it is good to go; changes: back to the coder with `notes` (what to fix and where); fail: this stage cannot pass (why in notes). `gist` is what the person sees on the task and in the question when the work waits for them: one plain sentence in the person's language, no commit hashes, ids or code. A review without a verdict fails; an agent node without one passes. Call it once, then end your turn with a short summary.",
+        "Inside a node of a project task's workflow (a review, or any agent node): your verdict on the work. pass: it is good to go; changes: back to the coder with `notes`, then the work comes back to you; fail: this stage cannot pass (why in notes). Give notes as items, one per problem, with file and line where you can; a note with blocking: false does not send the work back, it rides along. On a re-check you get your open notes with their ids: name in `still` the ones that still stand (the rest count as fixed) and add new notes only for real problems. `gist` is what the person sees on the task and in the question when the work waits for them: one plain sentence in the person's language, no commit hashes, ids or code. A review without a verdict fails; an agent node without one passes. Call it once, then end your turn with a short summary.",
       inputSchema: {
         type: "object",
         properties: {
           verdict: { type: "string", enum: ["pass", "changes", "fail"] },
-          notes: { type: "string", description: "For the coder: what to fix and where (changes), or why (fail), or what you checked (pass)" },
+          notes: {
+            description: "Your notes: items (best), or one text: what to fix and where (changes), why (fail), or what you checked (pass)",
+            oneOf: [
+              { type: "string" },
+              {
+                type: "array",
+                items: {
+                  type: "object",
+                  properties: {
+                    text: { type: "string", description: "The problem and what to do" },
+                    file: { type: "string", description: "The file, as in the diff" },
+                    line: { type: "number" },
+                    blocking: { type: "boolean", description: "Sends the work back (default true); false: worth doing if cheap" },
+                  },
+                  required: ["text"],
+                },
+              },
+            ],
+          },
+          still: { type: "array", items: { type: "string" }, description: "On a re-check: the ids of your earlier notes that still stand" },
           gist: { type: "string", description: "For the person: the verdict in one plain sentence in their language (what is wrong, or what passed), without commit hashes, ids or code" },
         },
         required: ["verdict"],
@@ -887,7 +907,9 @@ export function registerProjectTools(hub: Hub): void {
     async (i, ctx) => {
       if (!ctx.taskId) return text("workflow_verdict works only inside a node of a project task's workflow.", true);
       if (!["pass", "changes", "fail"].includes(i.verdict)) return text("verdict is pass, changes or fail.", true);
-      const r = await hub.runner.flows.verdict(ctx.taskId, i.verdict, typeof i.notes === "string" ? i.notes : "", typeof i.gist === "string" ? i.gist : "");
+      const notes = typeof i.notes === "string" ? i.notes : Array.isArray(i.notes) ? i.notes : "";
+      const still = Array.isArray(i.still) ? i.still.filter((x: unknown): x is string => typeof x === "string") : undefined;
+      const r = await hub.runner.flows.verdict(ctx.taskId, i.verdict, notes, still, typeof i.gist === "string" ? i.gist : "");
       return text(r.text, !r.ok);
     },
   );

@@ -9,7 +9,7 @@ import type { Check } from "./forges/types.ts";
 
 /** What an item points at: the hub fills the facts (diff, commits, run, ci, pr, file), the rest is the agent's. */
 export type EvidenceRef =
-  | { kind: "diff"; repo?: string; path?: string }
+  | { kind: "diff"; repo?: string; path?: string; since?: string }
   | { kind: "commits"; repo?: string }
   | { kind: "run"; nodeId: string }
   | { kind: "ci"; repo?: string }
@@ -91,7 +91,8 @@ function cleanRef(raw: unknown): EvidenceRef | undefined {
   switch (r.kind) {
     case "diff": {
       const path = opt(r.path);
-      return withRepo({ kind: "diff" as const, ...(path ? { path } : {}) });
+      const since = typeof r.since === "string" && /^[0-9a-f]{7,40}(,[0-9a-f]{7,40})*$/.test(r.since) ? r.since : undefined;
+      return withRepo({ kind: "diff" as const, ...(path ? { path } : {}), ...(since ? { since } : {}) });
     }
     case "commits":
       return withRepo({ kind: "commits" as const });

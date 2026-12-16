@@ -11,6 +11,8 @@
 // `fake2` cannot steer, so the hub sends it as the next turn.
 // "WHERE?" answers with the folder the session works in.
 // "USAGE_EVERY_TURN" anywhere in a turn reports 100 input and 10 output tokens costing $0.01 before it answers.
+// "NOTES [json]" / "STILL n1,n2|n2" next to VERDICTS: the notes as items on the first turn, which still stand on later
+// ones (per turn, "|" between turns).
 // "VERDICTS <v1,v2,…>" anywhere in a workflow review's turn ("You review the change") calls workflow_verdict with the
 // next verdict of that list (the last repeats); elsewhere (the coder's turns) it is just words.
 // "NOTE <word>" in the same turn (a node's own prompt) makes the notes of "changes" "Fix <word>" and gives that
@@ -22,10 +24,14 @@
 // "SPEND <model> [usd]" reports a turn on that model (the brain's own cost when usd is given), then answers as usual;
 // "OPENS?" says how many times the hub opened this session's brain, "SYSTEM? <text>" whether its system prompt has the
 // text, "WINDOW?" the compaction window the hub gave it.
+// "WRITE <path>=<text>[;<path>=<text>…]" in a coder's turn (the task's own session, not a node's child): the session
+// remembers the list, and its n-th coder turn writes "<text> <turn n>" into <workspace>/<path> of entry n (the last
+// repeats) and commits it with git; "LEAVE …" does the same without committing. Then it answers as usual.
 // "NATIVE <events>" uses the brain's own tools (a CLI's WebFetch, its shell), never the hub's: a JSON array of
 // {"call": name, "id", "input"} and {"result": id, "output"}, in the order the brain reports them.
-import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import type { PluginContext } from "@piomio/plugin-sdk";
 import type { BrainEvent, BrainSessionOptions } from "@piomio/shared";
 
@@ -37,8 +43,15 @@ const steered = new Map<string, string[]>();
 const used = new Map<string, string[]>();
 /** Sessions the hub got ready ahead of a turn (warm). */
 const warmed = new Set<string>();
+/** "STILL n2,n3|n3|": the ids a re-check names on its n-th turn (n ≥ 1; the last entry repeats). */
+const stillAt = (spec: string, n: number): string[] => {
+  const turns = spec.split("|");
+  return turns[Math.min(n - 1, turns.length - 1)].split(",").filter(Boolean);
+};
 /** How far each "VERDICTS" list has been used. */
 const verdictsUsed = new Map<string, number>();
+/** A coder session's WRITE / LEAVE list and how many of its turns wrote. */
+const writes = new Map<string, { list: Array<[string, string]>; commit: boolean; n: number }>();
 /** How many times the hub opened each session's brain. */
 const opens = new Map<string, number>();
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -124,6 +137,22 @@ export default {
             if (spent) {
               yield { type: "model", model: spent[1] };
               yield { type: "usage", inputTokens: 1000, outputTokens: 50, cacheReadTokens: 600, cacheWriteTokens: 300, ...(spent[2] ? { costUsd: Number(spent[2]) } : {}) };
+            }
+            // A coder's turn writes (and commits) its next file.
+            const w = /(WRITE|LEAVE) (\S+=\S+)/.exec(turn.text);
+            const child = turn.text.includes("This is one node of the workflow") || turn.text.includes("review_submit") || turn.text.includes("CALL ");
+            if (w && !child && !writes.has(o.sessionId)) writes.set(o.sessionId, { list: w[2].split(";").map((x) => x.split("=") as [string, string]), commit: w[1] === "WRITE", n: 0 });
+            const mine = writes.get(o.sessionId);
+            if (mine && !child) {
+              mine.n++;
+              const [path, text] = mine.list[Math.min(mine.n, mine.list.length) - 1];
+              const file = join(o.workspace, path);
+              mkdirSync(dirname(file), { recursive: true });
+              writeFileSync(file, `${text} ${mine.n}\n`);
+              if (mine.commit) {
+                execFileSync("git", ["add", "-A", "--", path], { cwd: o.workspace });
+                execFileSync("git", ["-c", "user.email=fake@brain", "-c", "user.name=Fake", "commit", "-q", "--no-verify", "-m", `write ${path} ${mine.n}`], { cwd: o.workspace });
+              }
             }
             if (asked === "OPENS?") {
               yield { type: "text", delta: `${id} opens: ${opens.get(o.sessionId) ?? 0}` };
@@ -291,7 +320,12 @@ export default {
               const n = verdictsUsed.get(key) ?? 0;
               verdictsUsed.set(key, n + 1);
               const verdict = list[Math.min(n, list.length - 1)];
-              const args = { verdict, notes: verdict === "changes" ? (note ? `Fix ${note}` : "Rename the button to Save") : "Looks good" };
+              // "NOTES [json]": the notes of the first turn as items; "STILL n1,n2": a re-check says which still stand.
+              const items = /NOTES (\[.*?\])(?:\s|$)/.exec(turn.text)?.[1];
+              const still = /STILL (\S+)/.exec(turn.text)?.[1];
+              const args: Record<string, unknown> = items
+                ? { verdict, notes: n === 0 ? JSON.parse(items) : [], ...(n > 0 && still ? { still: stillAt(still, n) } : {}) }
+                : { verdict, notes: verdict === "changes" ? (note ? `Fix ${note}` : "Rename the button to Save") : "Looks good" };
               yield { type: "tool_call", id: "v1", name: "workflow_verdict", input: args };
               const r = await mcpCall(o, "workflow_verdict", args);
               yield { type: "tool_result", id: "v1", output: r.text, isError: r.isError };

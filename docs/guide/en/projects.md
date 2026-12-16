@@ -74,7 +74,7 @@ The **Info** button at the top of a project's page opens a panel on the right: t
 
 ## How the work went
 
-Ask the assistant: "how did the site project go this month?" It answers from the project's finished tasks of the last 30 days (or as far back as you say, up to a year): how many are done, failed and cancelled, how many of the done ones needed no rework, what a task cost and how long it took from start to done, how long tasks waited for you, and how often you kept or changed the choices the coders made for you.
+Ask the assistant: "how did the site project go this month?" It answers from the project's finished tasks of the last 30 days (or as far back as you say, up to a year): how many are done, failed and cancelled, how many of the done ones needed no rework, what a task cost and how long it took from start to done, how long tasks waited for you, and how often you kept or changed the choices the coders made for you. It also says what the failures were (the code's own, merge conflicts, the computer, flaky checks, disputes you settled), how many passed checks were kept on the way back, how often your OK held across a fix, which checks flake here, and roughly how much of the spend went to repeated attempts. A check that flaked in two recent tasks runs again by itself before a red counts.
 
 It also says who ran what. For each agent that wrote the code, reviewed it or ran an **Agent** step: how many times, how often it passed at the first try (code that was never sent back or retried, a review that approved at its first look), what a run cost and how long an attempt took. The brain and the model are named when every turn of a run used the same ones.
 

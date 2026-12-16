@@ -7,7 +7,7 @@
 //   runs are a row by agent alone);
 // - tasks that were cancelled or are still at work are counted and not measured.
 
-import type { JobRun, ProjectStats, ProjectStatsRow, Task, WorkflowNode } from "@piomio/shared";
+import type { FailureClass, JobRun, ProjectStats, ProjectStatsRow, Task, WorkflowNode } from "@piomio/shared";
 import { parseBrainRef, PROJECT_STATS_DAYS, PROJECT_STATS_MAX_DAYS, PROJECT_STATS_MIN_TASKS } from "@piomio/shared";
 import type { Store } from "../store.ts";
 
@@ -87,9 +87,55 @@ export function projectStats(d: StatsDeps, projectId: string, o: { days?: number
     decisions: { confirmed: answers.filter((x) => x.outcome === "confirmed").length, changed: answers.filter((x) => x.outcome === "changed").length },
     rows,
     advice: "",
+    ...(finished.some((t) => t.flow?.tally || taskUsd(t) !== undefined) ? { rework: reworkOf(finished) } : {}),
   };
   if (stats.enough) stats.advice = [...summaryLines(stats), ...rows.slice(0, ADVICE_ROWS).map(rowLine)].join("\n");
   return stats;
+}
+
+const CLASSES: FailureClass[] = ["conflict", "environment", "flake", "defect", "dispute"];
+
+/** How finished tasks' failures went (their flows' tallies) and the node spend that went to attempts after the first. */
+function reworkOf(finished: Task[]): NonNullable<ProjectStats["rework"]> {
+  const byClass = Object.fromEntries(CLASSES.map((c) => [c, 0])) as Record<FailureClass, number>;
+  let kept = 0;
+  let yesKept = 0;
+  let yesAsked = 0;
+  const flaky = new Map<string, number>();
+  let spent = 0;
+  let again = 0;
+  for (const t of finished) {
+    const tally = t.flow?.tally;
+    if (tally) {
+      for (const c of CLASSES) byClass[c] += tally[c] ?? 0;
+      kept += tally.kept ?? 0;
+      yesKept += tally.yesKept ?? 0;
+      yesAsked += tally.yesAsked ?? 0;
+      for (const name of new Set(tally.flaky ?? [])) flaky.set(name, (flaky.get(name) ?? 0) + 1);
+    }
+    // A job's attempts keep one cost between them: split evenly, all but the first share are repeats.
+    for (const j of Object.values(t.flow?.jobs ?? {})) {
+      const usd = j.cost?.usd;
+      if (typeof usd !== "number" || !(j.attempts > 0)) continue;
+      spent += usd;
+      again += (usd * (j.attempts - 1)) / j.attempts;
+    }
+  }
+  return {
+    byClass,
+    kept,
+    yesKept,
+    yesAsked,
+    flaky: [...flaky].map(([name, n]) => ({ name, n })).sort((a, b) => b.n - a.n || a.name.localeCompare(b.name)),
+    ...(spent > 0 ? { repeatShare: Math.round((again / spent) * 1e6) / 1e6 } : {}),
+  };
+}
+
+/** Checks that flaked in at least two of a project's tasks over the last PROJECT_STATS_DAYS: a red there runs again first. */
+export function projectFlaky(d: Pick<StatsDeps, "store">, projectId: string, o: { now?: Date } = {}): string[] {
+  const since = (o.now ?? new Date()).getTime() - PROJECT_STATS_DAYS * DAY_MS;
+  const finished = d.store.projectTasks(projectId).filter((t) => t.kind !== "stage" && (t.status === "done" || t.status === "failed") && endOf(t) >= since);
+  return reworkOf(finished).flaky.filter((x) => x.n >= 2).map((x) => x.name);
 }
 
 interface Acc {
@@ -208,6 +254,25 @@ function summaryLines(s: ProjectStats): string[] {
     ...(s.time ? [`Time: ${span(s.time.workMs)} at work, ${span(s.time.personMs)} waiting for the person.`] : []),
     ...(asked ? [`Choices the coders left to the person: ${s.decisions.confirmed} confirmed as assumed, ${s.decisions.changed} changed.`] : []),
   ];
+  // How failures went joins the last line: the advice stays at three lines of totals.
+  const r = s.rework;
+  if (r) {
+    const failures = [
+      ...(r.byClass.defect ? [`${r.byClass.defect} the code's own`] : []),
+      ...(r.byClass.conflict ? [`${r.byClass.conflict} merge conflicts with the base`] : []),
+      ...(r.byClass.environment ? [`${r.byClass.environment} the computer's`] : []),
+      ...(r.byClass.flake ? [`${r.byClass.flake} flaky checks`] : []),
+      ...(r.byClass.dispute ? [`${r.byClass.dispute} disputes the person settled`] : []),
+    ];
+    const bits = [
+      ...(failures.length ? [`Failures: ${failures.join(", ")}.`] : []),
+      ...(r.kept ? [`${count(r.kept, "passed check")} kept on the way back (nothing it looks at changed).`] : []),
+      ...(r.yesKept || r.yesAsked ? [`The person's OK held across a fix ${r.yesKept} times and was asked again ${r.yesAsked} times.`] : []),
+      ...(r.flaky.length ? [`Flaky here: ${r.flaky.slice(0, 5).map((x) => `${x.name} (${count(x.n, "task")})`).join(", ")}.`] : []),
+      ...(r.repeatShare !== undefined && r.repeatShare > 0 ? [`About ${pct(r.repeatShare)} of the node spend went to repeated attempts.`] : []),
+    ];
+    last.push(...bits);
+  }
   if (last.length) out.push(last.join(" "));
   return out;
 }

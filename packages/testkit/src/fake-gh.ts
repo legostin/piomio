@@ -42,8 +42,16 @@ export interface FakeGhState {
   checksAtBy?: Record<string, number>;
   /** Merged pull requests' repositories (or "?"), in the order they merged. */
   merges?: string[];
-  /** Repositories whose next merge is refused once. */
+  /** Repositories whose next merge is refused once ("?" for a pull request without `repo`). */
   refuseMerge?: string[];
+  /** What a refused merge says (default: GitHub's "not mergeable"). */
+  refuseMergeWith?: string;
+  /**
+   * What `pr view` says about merging, by repository (or "?"); default MERGEABLE. CONFLICTING holds while the pull
+   * request's head lacks its base's head on the origin (until the base is merged into the branch), and such a pull
+   * request does not merge.
+   */
+  mergeable?: Record<string, "MERGEABLE" | "CONFLICTING">;
 }
 
 export interface FakeGh {
@@ -59,14 +67,20 @@ export interface FakeGh {
 }
 
 const SCRIPT = String.raw`
-import { readFileSync, writeFileSync } from "node:fs";
+import { closeSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 const file = process.env.FAKE_GH_STATE;
+// Calls may come side by side (CI of several pull requests): one at a time, and the state written whole.
+const lock = file + ".lock";
+for (let i = 0; ; i++) {
+  try { closeSync(openSync(lock, "wx")); break; } catch { if (i > 4000) break; Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5); }
+}
+process.on("exit", () => { try { unlinkSync(lock); } catch {} });
 const s = JSON.parse(readFileSync(file, "utf8"));
 const args = process.argv.slice(2);
 s.calls = [...(s.calls ?? []), args];
 s.prs ??= [];
-const save = () => writeFileSync(file, JSON.stringify(s, null, 2));
+const save = () => { writeFileSync(file + ".tmp" + process.pid, JSON.stringify(s, null, 2)); renameSync(file + ".tmp" + process.pid, file); };
 const out = (v) => { save(); process.stdout.write(typeof v === "string" ? v : JSON.stringify(v)); process.exit(0); };
 const fail = (msg, code = 1) => { save(); process.stderr.write(msg + "\n"); process.exit(code); };
 if (s.auth === false) fail("To get started with GitHub CLI, please run:  gh auth login", 4);
@@ -79,8 +93,18 @@ const mine = (p) => !repo || !p.repo || p.repo === repo;
 const view = (pr) => {
   let headRefOid;
   try { headRefOid = execFileSync("git", ["rev-parse", "refs/remotes/origin/" + pr.head], { encoding: "utf8" }).trim(); } catch {}
-  return { number: pr.number, url: pr.url, state: pr.state, ...(headRefOid ? { headRefOid } : {}), ...(pr.mergedAt ? { mergedAt: pr.mergedAt } : {}) };
+  return { number: pr.number, url: pr.url, state: pr.state, mergeable: mergeable(pr, headRefOid), ...(headRefOid ? { headRefOid } : {}), ...(pr.mergedAt ? { mergedAt: pr.mergedAt } : {}) };
 };
+function mergeable(pr, headRefOid) {
+  if (s.mergeable?.[pr.repo ?? "?"] !== "CONFLICTING" || pr.state === "MERGED") return "MERGEABLE";
+  try {
+    const base = execFileSync("git", ["ls-remote", "origin", "refs/heads/" + (pr.base ?? "main")], { encoding: "utf8" }).trim().split(/\s+/)[0];
+    execFileSync("git", ["merge-base", "--is-ancestor", base, headRefOid ?? "HEAD"], { stdio: "ignore" });
+    return "MERGEABLE";
+  } catch {
+    return "CONFLICTING";
+  }
+}
 const [a, b, c] = args;
 if (a === "pr" && b === "create") {
   const n = 41 + s.prs.length;
@@ -118,10 +142,11 @@ if (a === "pr" && b === "merge") {
   const pr = s.prs.find((p) => String(p.number) === c);
   if (!pr) fail("no pull request " + c);
   if (pr.state === "MERGED") fail("Pull request #" + c + " was already merged");
-  if (pr.repo && s.refuseMerge?.includes(pr.repo)) {
-    s.refuseMerge = s.refuseMerge.filter((x) => x !== pr.repo);
-    fail("Pull request #" + c + " is not mergeable: the merge commit cannot be cleanly created");
+  if (s.refuseMerge?.includes(pr.repo ?? "?")) {
+    s.refuseMerge = s.refuseMerge.filter((x) => x !== (pr.repo ?? "?"));
+    fail(s.refuseMergeWith ?? "Pull request #" + c + " is not mergeable: the merge commit cannot be cleanly created");
   }
+  if (view(pr).mergeable === "CONFLICTING") fail("Pull request #" + c + " is not mergeable: the merge commit cannot be cleanly created");
   s.merges = [...(s.merges ?? []), pr.repo ?? "?"];
   pr.state = "MERGED";
   pr.mergedAt = new Date().toISOString();
@@ -129,6 +154,8 @@ if (a === "pr" && b === "merge") {
   out("");
 }
 if (a === "run" && b === "view") out(s.failLog ?? "");
+// A re-run of failed jobs: the next "pr checks" call takes the plan's next entry (it already does: nothing to move).
+if (a === "run" && b === "rerun") out("");
 fail("fake gh: unknown command " + args.join(" "));
 `;
 
