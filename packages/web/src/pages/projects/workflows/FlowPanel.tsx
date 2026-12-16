@@ -38,7 +38,7 @@ export function FlowStrip({ project, task, selected, onSelect }: { project: Proj
       <div className="flex items-center gap-2 px-4 pt-2.5 text-[12px] text-muted">
         <span className="font-medium text-fg/80">{run.name}</span>
         {run.workflowId === ONCE_WORKFLOW_ID && <OnceLabel project={project} run={run} />}
-        {run.round > 0 && <span>· {t("flow.round", { n: run.round, max: run.maxRounds })}</span>}
+        {run.round > 0 && <span>· {t("flow.round", { n: run.round })}</span>}
         {pos.finished && <span className="text-success">· {t("flow.finished")}</span>}
         <span className="flex-1" />
         <Ledger run={run} />
@@ -227,8 +227,26 @@ function NodeHeader({ node, job }: { node: WorkflowNode; job?: JobRun }) {
         </a>
       ))}
       {job?.summary && <p className="w-full text-[13px] leading-snug text-fg/80">{job.summary}</p>}
+      <Kept job={job} />
     </div>
   );
+}
+
+/** "The commits" of a job, short: one sha, or each repository's. */
+function shortShas(facts: JobRun["facts"]): string {
+  const list = Object.entries(facts ?? {});
+  return list.map(([repo, x]) => (list.length > 1 ? `${repo} ${x.sha.slice(0, 8)}` : x.sha.slice(0, 8))).join(", ");
+}
+
+/** Only when there is something to say: why a passed node was kept, or that this attempt checks only what changed. */
+function Kept({ job }: { job?: JobRun }) {
+  // yesSmall: the gate's own line already says how much changed since the OK.
+  if (job?.status === "passed" && job.kept && job.kept.why !== "yesSmall") {
+    const sha = shortShas(job.facts);
+    return <p className="w-full text-[12px] text-muted">{t(`flow.kept.${job.kept.why}`, { sha })}</p>;
+  }
+  if (job?.status === "running" && job.mode) return <p className="w-full text-[12px] text-muted">{t(`flow.mode.${job.mode}`, { sha: shortShas(job.since) })}</p>;
+  return null;
 }
 
 /** Why a node is red or the run stopped, and what the person can do: back to rework (with a note), retry, skip; a gate: approve. */
@@ -267,6 +285,7 @@ function ActionBar({ project, task, run, node, job }: { project: Project; task: 
         {preparing && <Spinner size={14} />}
         {reason}
       </p>
+      {!gate && run.stopped && run.stopKind && <p className="text-[12px] leading-snug text-muted">{t(`flow.stop.${run.stopKind}`)}</p>}
       {note !== undefined ? (
         <div className="flex flex-col gap-2">
           <Textarea autoFocus rows={2} value={note} onChange={(e) => setNote(e.target.value)} placeholder={t("flow.reworkNote")} className="bg-surface" />

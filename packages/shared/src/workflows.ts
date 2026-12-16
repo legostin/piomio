@@ -67,6 +67,54 @@ export interface WorkflowNode {
    * (research, a plan); absent or "write": it works in the task's worktree, as code does.
    */
   workspace?: "read" | "write";
+  /**
+   * review/agent/code: the part of the change it looks at (globs relative to the project folder). A fix that touches
+   * none of them keeps its earlier pass.
+   */
+  paths?: string[];
+  /** agent: an act outside the repository (an announcement): once it passed it never runs again. */
+  repeat?: "once";
+}
+
+/** A repository's state a result was made on: its HEAD, and the patch-id of the task's change (merge-base...HEAD). */
+export interface RepoFact {
+  sha: string;
+  /** `git patch-id --stable` of the task's change; "" when the branch changes nothing. */
+  patch: string;
+}
+/** By repository path ("." for a single repository). */
+export type CommitFacts = Record<string, RepoFact>;
+/** What a failure is, and so who handles it (docs/superpowers/specs/2026-12-15-targeted-rework-design.md §2). */
+export type FailureClass = "conflict" | "environment" | "flake" | "defect" | "dispute";
+/** When the person's OK at a gate holds across a later fix: a small fix of the same intent, no change at all, never. */
+export type KeepApproval = "small" | "same" | "never";
+/** Why a passed job was kept when the flow came back to it. */
+export type KeptWhy = "same" | "paths" | "once" | "yesSame" | "yesSmall";
+/** One note of a review or agent node's verdict. */
+export interface VerdictNote {
+  /** "n1", "n2"…, continuing over the job's attempts. */
+  id: string;
+  text: string;
+  /** Sends the work back; a non-blocking note rides along. */
+  blocking: boolean;
+  file?: string;
+  line?: number;
+  state: "open" | "resolved";
+}
+/** What a task's failures were, and what the flow kept: stats read it. */
+export interface FlowTally {
+  conflict: number;
+  environment: number;
+  flake: number;
+  defect: number;
+  dispute: number;
+  /** Passed jobs kept when the flow came back to them. */
+  kept: number;
+  /** The person's OK held across a fix / was asked again. */
+  yesKept: number;
+  yesAsked: number;
+  /** Command or check names that failed and then passed on the same patch. */
+  flaky?: string[];
 }
 
 export interface WorkflowStage {
@@ -122,6 +170,38 @@ export interface JobRun {
    * Its next child hears it, so a re-review checks its own earlier notes instead of reviewing from scratch.
    */
   prev?: { round: number; verdict?: "pass" | "fail" | "changes"; summary?: string; log?: string };
+  /** The commits this attempt ran on (absent: stale, it runs again). */
+  facts?: CommitFacts;
+  /** It passed earlier and the flow kept that pass when it came back (why, when). */
+  kept?: { why: KeptWhy; at: ISODate };
+  /** This attempt checks only what changed since its last pass (delta), or brings its part in line (catchUp). */
+  mode?: "delta" | "catchUp";
+  /** delta / catchUp: the commits of the pass it checks against. */
+  since?: CommitFacts;
+  /** review/agent: the verdict's notes over all attempts. */
+  notes?: VerdictNote[];
+  /** Fixes it sent the work back for (the person's own send-backs not counted). */
+  fixes?: number;
+  /** Attempts in a row that failed with no progress. */
+  stuck?: number;
+  /** What the failure was, to tell progress: open note ids, a command and its first line, the failing checks. */
+  sig?: string;
+  /** What the latest failure was (triage). */
+  class?: FailureClass;
+  /** Automatic tries spent on the computer and on flaky checks in this attempt; `check`: what flaked, while it runs again. */
+  tries?: { environment?: number; flake?: number; check?: string };
+  /** The computer failed it, not the code: it runs again by itself at this time (environment triage). */
+  retryAt?: ISODate;
+  /** ship, a project of many: the repositories its failure is in (a conflict merges the base there only). */
+  failedIn?: string[];
+  /** gate: the person's OK, and the commits it was given on. */
+  approved?: { facts: CommitFacts; at: ISODate };
+  /** Skipped as "accept as is" after a dispute: it stays skipped across later fixes (a plain skip lasts one pass). */
+  asIs?: boolean;
+  /** ship: the commit each repository's CI passed on; run: the commits its commands last passed on. */
+  ciGreen?: Record<string, RepoFact>;
+  /** Command or check names that failed and then passed on the same patch. */
+  flaky?: string[];
 }
 
 /**
@@ -278,6 +358,8 @@ export interface WorkflowRun {
   prs?: Record<string, { number: number; url: string }>;
   /** A multi-repository task's repositories ship has merged so far (a retry merges only the rest). */
   merged?: string[];
+  /** The commit each of those was merged at: a later change there needs a follow-up (stopKind "merged"). */
+  mergedAt?: Record<string, string>;
   /** Choices the coder left to the person and went on (FlowDecision), oldest first. */
   decisions?: FlowDecision[];
   /** The current stage passed, and the flow holds at its boundary until the open decisions have the person's word. */
@@ -294,6 +376,13 @@ export interface WorkflowRun {
   budget?: TaskBudget;
   /** The project's other open tasks that change the same files now (core/src/projects/overlap.ts). */
   overlap?: FlowOverlap[];
+  /** The commits the work stands on now (refreshed when a writer ends, the base is merged, ship commits). */
+  facts?: CommitFacts;
+  /** The flow is weighing the current stage's passed jobs (a token: a late weigh is dropped). */
+  weighing?: string;
+  tally?: FlowTally;
+  /** What kind of stop `stopped` is, when it is not a plain one. */
+  stopKind?: "environment" | "dispute" | "merged";
 }
 
 /**
@@ -387,6 +476,10 @@ export interface ProjectMeta {
   notes?: Record<string, string>;
   /** What one task of the project may spend, in API-price dollars (TaskBudget); a task's own cap goes before it. */
   budget?: { taskUsd?: number };
+  /** When the person's OK at a gate holds across a later fix (default "small"). */
+  keepApproval?: KeepApproval;
+  /** Paths whose change always asks for the person's OK again, on top of the built-in list (facts.ts PROTECTED_PATHS). */
+  protectedPaths?: string[];
 }
 
 export interface WorkflowProblem {
@@ -582,4 +675,14 @@ export interface ProjectStats {
   rows: ProjectStatsRow[];
   /** Plain facts for an agent planning work here, a line each (English); empty without enough history. */
   advice: string;
+  /** How the finished tasks' failures went, and what the flows kept. */
+  rework?: {
+    byClass: Record<FailureClass, number>;
+    kept: number;
+    yesKept: number;
+    yesAsked: number;
+    flaky: Array<{ name: string; n: number }>;
+    /** The share (0–1) of the node spend that went to attempts after the first (an even split of each job's cost). */
+    repeatShare?: number;
+  };
 }

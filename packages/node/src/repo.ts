@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { privateDirs } from "@piomio/shared/private-dirs";
 import { awayRemove, awayWorktree, branchesState, fetchableUrl, initRepo, remoteUrl, repoCommit, repoDetect, repoRoot, repoScan, repoStatus, worktreeAdd, worktreeCatchUp, worktreeRemove } from "@piomio/shared/repo";
 import { folderPreview, listFolders } from "@piomio/shared/folders";
-import { deleteRemoteBranch, LOG_TAIL, repoDiff, repoHead, repoInfo, repoLog, repoMerge, repoPush, repoReadFile, tail } from "@piomio/shared/repo-flow";
+import { deleteRemoteBranch, LOG_TAIL, repoBaseMerge, repoDelta, repoDiff, repoFacts, repoHead, repoInfo, repoLog, repoMerge, repoMergeable, repoPush, repoReadFile, tail } from "@piomio/shared/repo-flow";
 import { forgeFor } from "@piomio/shared/forges";
 import type { ForgeKind } from "@piomio/shared";
 
@@ -180,12 +180,26 @@ export class NodeRepo {
       return {};
     });
     peer.handle("repo.diff", async (p: any) =>
-      repoDiff({ worktree: this.worktree(p?.worktree), base: ref(p?.base), ...(typeof p?.path === "string" ? { path: p.path } : {}), ...(typeof p?.max === "number" ? { max: Math.min(p.max, 2_000_000) } : {}) }),
+      repoDiff({ worktree: this.worktree(p?.worktree), base: ref(p?.base), ...(typeof p?.path === "string" ? { path: p.path } : {}), ...(typeof p?.since === "string" ? { since: p.since } : {}), ...(typeof p?.max === "number" ? { max: Math.min(p.max, 2_000_000) } : {}) }),
     );
     // A review page's facts: the branch's commits, and a file of the worktree (never outside it).
     peer.handle("repo.log", async (p: any) => ({ commits: await repoLog({ worktree: this.worktree(p?.worktree), base: ref(p?.base) }) }));
     peer.handle("repo.read", async (p: any) => repoReadFile({ worktree: this.worktree(p?.worktree), path: String(p?.path ?? ""), max: Math.min(Number(p?.max) || 200_000, 2_000_000) }));
     peer.handle("repo.head", async (p: any) => ({ head: await repoHead(this.worktree(p?.worktree)) }));
+    // Facts on commits for the hub's flows: the change's patch-id, what changed since a result, the base merged in.
+    peer.handle("repo.facts", async (p: any) => repoFacts({ worktree: this.worktree(p?.worktree), base: ref(p?.base), ...(p?.upstream === true ? { upstream: true } : {}) }));
+    peer.handle("repo.delta", async (p: any) => {
+      if (typeof p?.from !== "string" || !/^[0-9a-f]{7,64}$/.test(p.from)) throw new Error("repo.delta: bad commit");
+      return { files: await repoDelta({ worktree: this.worktree(p?.worktree), base: ref(p?.base), from: p.from, ...(p?.upstream === true ? { upstream: true } : {}) }) };
+    });
+    peer.handle("repo.baseMerge", async (p: any) => repoBaseMerge({ worktree: this.worktree(p?.worktree), base: ref(p?.base) }));
+    peer.handle("repo.mergeable", async (p: any) => ({ mergeable: (await repoMergeable({ repo: this.repoPath(p?.repo), base: ref(p?.base), branch: ref(p?.branch, true) })) ?? null }));
+    peer.handle("repo.ciRerun", async (p: any) => {
+      const f = forge(p?.forge);
+      if (!f.ciRerun) return { rerun: false };
+      await f.ciRerun({ worktree: this.worktree(p?.worktree), runs: (Array.isArray(p?.runs) ? p.runs : []).filter((r: unknown): r is string => typeof r === "string") });
+      return { rerun: true };
+    });
     // A workflow node of another computer's project runs here: the hub's own clone of the project under the projects
     // folder (cloned from the remote's address with this computer's own git sign-in, fetched after) and the task's
     // worktree of it; the project's own worktree catches up with what such a node pushed.

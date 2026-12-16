@@ -134,4 +134,20 @@ describe("review evidence", () => {
     expect(items[0]).toEqual({ title: "Changes in Site", evidence: [{ kind: "diff" }, { kind: "commits" }] });
     expect(items[1]).toEqual({ title: "Script: tests 6/6", evidence: [{ kind: "run", nodeId: "test" }] });
   });
+
+  it("since a commit the person saw: diff items carry since, and the diff starts there", async () => {
+    const now = hub.store.getTask(task.id)!;
+    const seen = git(now.worktree!, "rev-parse", "HEAD");
+    writeFileSync(join(now.worktree!, "later.md"), "# Later\n");
+    git(now.worktree!, "add", "-A");
+    git(now.worktree!, "commit", "-q", "-m", "later");
+    const items = await factsItems(hub, now, { since: { ".": { sha: seen, patch: "" } } });
+    expect(items[0].evidence[0]).toEqual({ kind: "diff", since: seen });
+    const d = await hub.projects.reviewDiff(now, project, { since: seen, max: REVIEW_DIFF_MAX });
+    expect(d.diff).toContain("later.md");
+    expect(d.diff).not.toContain("cache.ts");
+    const shown = await evidenceContent(hub, review([{ id: "i1", title: "Since", evidence: [{ kind: "diff", since: seen }] }]), "i1", 0);
+    expect((shown as { diff: string }).diff).toContain("later.md");
+    expect((shown as { diff: string }).diff).not.toContain("cache.ts");
+  });
 });

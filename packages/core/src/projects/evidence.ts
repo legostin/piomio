@@ -2,7 +2,7 @@
 // agent's library, web links), the hub fetches what they show from git, the flow and the forge, and a review the agent
 // never sent is built from facts alone. Design: docs/superpowers/specs/2026-12-08-review-page-design.md (Part 3).
 
-import type { EvidenceContent, EvidenceRef, LibraryItem, Review, ReviewInput, Task } from "@piomio/shared";
+import type { CommitFacts, EvidenceContent, EvidenceRef, LibraryItem, Review, ReviewInput, Task } from "@piomio/shared";
 import type { Store } from "../store.ts";
 import type { LibraryQuery } from "../library.ts";
 import type { Projects } from "./index.ts";
@@ -113,7 +113,7 @@ export async function evidenceContent(hub: EvidenceHub, review: Review, itemId: 
         if (!task || !p || !task.worktree) return { kind: "gone", why: "the task's worktree is gone" };
         if (e.kind === "commits") return { kind: "commits", from: "git", commits: await hub.projects.commits(task, p, { ...(e.repo ? { repo: e.repo } : {}) }) };
         if (e.kind === "diff") {
-          const d = await hub.projects.reviewDiff(task, p, { ...(e.repo ? { repo: e.repo } : {}), ...(e.path ? { path: e.path } : {}), max: REVIEW_DIFF_MAX });
+          const d = await hub.projects.reviewDiff(task, p, { ...(e.repo ? { repo: e.repo } : {}), ...(e.path ? { path: e.path } : {}), ...(e.since ? { since: e.since.split(",")[0] } : {}), max: REVIEW_DIFF_MAX });
           return { kind: "diff", from: "git", diff: d.diff, truncated: d.truncated };
         }
         const f = await hub.projects.readFile(task, p, { ...(e.repo ? { repo: e.repo } : {}), path: e.path, max: REVIEW_FILE_MAX });
@@ -135,7 +135,7 @@ function findInAny(hub: EvidenceHub, id: string): LibraryItem | undefined {
  * The review the hub builds when no agent sent one: the changes of each repository (diff and commits), each run node of
  * this round, the pull request with its checks; a task with no worktree, its result.
  */
-export async function factsItems(hub: EvidenceHub, task: Task): Promise<ReviewInput["items"]> {
+export async function factsItems(hub: EvidenceHub, task: Task, o: { since?: CommitFacts } = {}): Promise<ReviewInput["items"]> {
   const items: ReviewInput["items"] = [];
   const f = task.flow;
   const p = task.projectId ? hub.projects.get(task.projectId) : undefined;
@@ -144,7 +144,9 @@ export async function factsItems(hub: EvidenceHub, task: Task): Promise<ReviewIn
     const all = hub.projects.reviewRepos(task, p);
     for (const r of changed) {
       const repo = all.length > 1 ? r.path : undefined;
-      items.push({ title: t("review.changesIn", { repo: r.path === "." ? p.name : r.path }), evidence: [{ kind: "diff", ...(repo ? { repo } : {}) }, { kind: "commits", ...(repo ? { repo } : {}) }] });
+      // Since a commit the person saw: only what changed after it.
+      const since = o.since?.[r.path]?.sha;
+      items.push({ title: t("review.changesIn", { repo: r.path === "." ? p.name : r.path }), evidence: [{ kind: "diff", ...(repo ? { repo } : {}), ...(since ? { since } : {}) }, { kind: "commits", ...(repo ? { repo } : {}) }] });
     }
   }
   for (const s of f?.stages ?? []) {

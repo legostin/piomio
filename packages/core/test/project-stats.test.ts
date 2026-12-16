@@ -7,11 +7,11 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { FlowDecision, FlowLedger, JobRun, Project, ProjectStats, Task, ToolResult, WorkflowRun } from "@piomio/shared";
+import type { FlowDecision, FlowLedger, FlowTally, JobRun, Project, ProjectStats, Task, ToolResult, WorkflowRun } from "@piomio/shared";
 import { freePort } from "@piomio/testkit";
 import { Hub, loadConfig } from "../src/index.ts";
 import { agentFromMarkdown } from "../src/agents.ts";
-import { projectStats, statsDays, statsText } from "../src/projects/stats.ts";
+import { projectFlaky, projectStats, statsDays, statsText } from "../src/projects/stats.ts";
 import { recordSpend } from "../src/spend.ts";
 
 const fixtures = join(import.meta.dirname, "fixtures");
@@ -161,6 +161,30 @@ describe("how a project's work went", () => {
     await hub?.stop();
   });
 
+  it("counts how failures went: by class, kept nodes, the person's OK, flaky checks and the spend on repeats", async () => {
+    const p = await hub.projects.create({ name: "Flaky", machine: "local", path: repo("flaky"), agents: ["assistant"] });
+    const end = now - DAY;
+    const tally = (o: Partial<FlowTally>): FlowTally => ({ conflict: 0, environment: 0, flake: 0, defect: 0, dispute: 0, kept: 0, yesKept: 0, yesAsked: 0, ...o });
+    const a = flow({ round: 1, code: job("passed", 2, end, 10, 4), review: job("passed", 1, end, 5, 1) });
+    a.tally = tally({ flake: 1, defect: 1, kept: 2, yesKept: 1, flaky: ["e2e", "lint"] });
+    const b = flow({ code: job("passed", 1, end, 10, 2), review: job("passed", 3, end, 5, 3) });
+    b.tally = tally({ flake: 1, conflict: 1, yesAsked: 1, flaky: ["e2e"] });
+    make(p, "One", "done", end, 30, a);
+    make(p, "Two", "failed", end, 30, b);
+    // A task still at work is not counted.
+    const c = flow({ code: job("running", 1, end, 10, 9) });
+    c.tally = tally({ flake: 5, flaky: ["e2e"] });
+    make(p, "Three", "running", end, 30, c);
+    const s = projectStats(hub, p.id, { now: new Date(now) });
+    expect(s.rework?.byClass).toEqual({ conflict: 1, environment: 0, flake: 2, defect: 1, dispute: 0 });
+    expect(s.rework).toMatchObject({ kept: 2, yesKept: 1, yesAsked: 1 });
+    expect(s.rework?.flaky[0]).toEqual({ name: "e2e", n: 2 });
+    expect(s.rework?.flaky).toEqual([{ name: "e2e", n: 2 }, { name: "lint", n: 1 }]);
+    // Each job's cost split evenly over its attempts: 4·½ + 1·0 + 2·0 + 3·⅔ over 10.
+    expect(s.rework?.repeatShare).toBeCloseTo((4 / 2 + (3 * 2) / 3) / 10, 6);
+    expect(projectFlaky(hub, p.id, { now: new Date(now) })).toEqual(["e2e"]);
+  });
+
   it("reads the days to look back at: 30 by default, a whole number from 1 to 365", () => {
     expect([statsDays(undefined), statsDays(""), statsDays("abc"), statsDays(0), statsDays(-3), statsDays("7"), statsDays(7.9), statsDays(100_000)]).toEqual([30, 30, 30, 30, 30, 7, 7, 365]);
   });
@@ -210,7 +234,7 @@ describe("how a project's work went", () => {
     expect(lines.length).toBeLessThanOrEqual(8);
     expect(lines[0]).toBe("4 tasks finished in the last 30 days: 3 done, 1 failed.");
     expect(lines[1]).toBe("Of the done ones: 67% needed no rework (0.3 rework rounds a task on average); the median one took 1h from start to done; the median one cost $2.00 ($6.60 in all).");
-    expect(lines[2]).toBe("Time: 1h at work, 1h 5m waiting for the person. Choices the coders left to the person: 1 confirmed as assumed, 1 changed.");
+    expect(lines[2]).toBe("Time: 1h at work, 1h 5m waiting for the person. Choices the coders left to the person: 1 confirmed as assumed, 1 changed. About 26% of the node spend went to repeated attempts.");
     expect(lines[3]).toBe("Code by Leo (fake, big-1): 2 runs, 1 never sent back or retried (50%), $2.00 a run on average, 15m an attempt.");
     expect(lines[4]).toBe("Review by Ada (fake, small-1): 2 runs, 1 approved at the first look (50%), $0.30 a run on average, 5m an attempt.");
     expect(s.advice).toContain("Review by Ada: 1 run, 1 approved at the first look (100%), 5m an attempt.");
