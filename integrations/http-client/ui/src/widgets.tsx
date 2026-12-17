@@ -4,6 +4,7 @@
 import { useState } from "react";
 import { Spinner, type WidgetProps } from "@piomio/ui";
 import type { Entry, ResponseCard } from "../../server/types.ts";
+import { Code } from "./CodeView.tsx";
 import { duration, enc, http, MethodMark, pretty, shortUrl, size, statusTone, t, UI } from "./shared.tsx";
 
 const PREVIEW = 6000;
@@ -50,7 +51,7 @@ export function ResponseWidget({ data }: WidgetProps<ResponseCard>) {
         ) : !body ? (
           <div className="hc-muted">{t("ui.response.empty")}</div>
         ) : (
-          <pre className="hc-widget-pre">{body.length > PREVIEW ? `${body.slice(0, PREVIEW)}\n…` : body}</pre>
+          <Code className="hc-widget-pre" text={body.length > PREVIEW ? `${body.slice(0, PREVIEW)}\n…` : body} contentType={r?.contentType} />
         ))}
     </div>
   );

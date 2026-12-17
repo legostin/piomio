@@ -6,9 +6,9 @@ import type { JsonSchema, ToolCallContext, ToolResult } from "@piomio/shared";
 import type { Client } from "./client.ts";
 import { ClientError } from "./errors.ts";
 import type { History } from "./history.ts";
-import { cleanSpec, type Saved } from "./saved.ts";
-import { BODY_TYPES, METHODS, type Entry, type EntrySummary, type RequestSpec, type ResponseCard } from "./types.ts";
-import { hasTemplate } from "./vars.ts";
+import { cleanParams, cleanSpec, type Saved } from "./saved.ts";
+import { BODY_TYPES, METHODS, templateNames, type Entry, type EntrySummary, type Environment, type Param, type RequestSpec, type ResponseCard, type SavedRequest } from "./types.ts";
+import { hasTemplate, templatize } from "./vars.ts";
 
 export interface Kit {
   ctx: PluginContext;
@@ -54,6 +54,8 @@ export function entryText(e: Entry, o: { maxChars?: number; offset?: number; req
   lines.push(`${e.method} ${e.url}${e.saved ? ` (saved request "${e.saved}")` : ""}${e.environment ? ` [environment ${e.environment}]` : ""}`);
   if (o.request) {
     lines.push(`Sent ${new Date(e.at).toISOString()} by ${e.by}.`);
+    const given = Object.entries(e.vars ?? {});
+    if (given.length) lines.push(`Parameters given: ${given.map(([k, v]) => `${k}=${v.length > 200 ? `${v.slice(0, 200)}…` : v}`).join(", ")}`);
     const headers = (e.request.headers ?? []).filter((h) => !h.off);
     if (headers.length) lines.push("Request headers:", ...headers.map((h) => `  ${h.name}: ${h.value}`));
     if (e.request.body) lines.push(`Request body (${e.request.bodyType ?? "json"}):`, e.request.body.length > 4000 ? `${e.request.body.slice(0, 4000)}\n[… ${e.request.body.length - 4000} more characters]` : e.request.body);
@@ -93,8 +95,52 @@ export function specText(spec: RequestSpec): string {
   return lines.join("\n");
 }
 
+/** A saved request's parameter as a caller sees it: given in `vars`, filled by the environment, or its default. */
+interface ParamView extends Param {
+  fromEnvironment: boolean;
+}
+
+/** The request's {{names}}, described where the person or an agent described them; what the caller gives first. */
+function paramViews(r: SavedRequest, env: Environment | undefined): ParamView[] {
+  const declared = new Map((r.params ?? []).map((p) => [p.name, p]));
+  const views = templateNames(r.request).map((name) => ({ ...declared.get(name), name, fromEnvironment: !!env && Object.hasOwn(env.vars, name) }));
+  return [...views.filter((v) => !v.fromEnvironment), ...views.filter((v) => v.fromEnvironment)];
+}
+
+const need = (v: ParamView): string => (v.default !== undefined ? `default ${JSON.stringify(v.default)}` : "required");
+const clip = (s: string, max: number): string => (s.length > max ? `${s.slice(0, max)}…` : s);
+
+/** For the list: what a caller has to or may give, on one line. */
+function paramsLine(r: SavedRequest, env: Environment | undefined): string {
+  const views = paramViews(r, env).filter((v) => !v.fromEnvironment);
+  return views.length ? `; params: ${views.map((v) => `${v.name} (${need(v)}${v.description ? `; ${clip(v.description, 80)}` : ""})`).join(", ")}` : "";
+}
+
+/** For one request in full: every parameter, then how to run it with only those. */
+function paramsBlock(r: SavedRequest, env: Environment | undefined): string[] {
+  const views = paramViews(r, env);
+  const lines: string[] = [];
+  if (views.length) {
+    lines.push("Parameters:");
+    for (const v of views) {
+      if (v.fromEnvironment) lines.push(`  ${v.name}: from the environment "${env!.name}"${v.default !== undefined ? `, ${need(v)}` : ""}${v.description ? `; ${v.description}` : ""}`);
+      else lines.push(`  ${v.name} (${need(v)})${v.description ? `: ${v.description}` : ""}`);
+    }
+  }
+  const tool = r.request.method === "GET" || r.request.method === "HEAD" ? "http_get" : "http_send";
+  const required = views.filter((v) => !v.fromEnvironment && v.default === undefined);
+  lines.push(required.length ? `Run it with ${tool}, saved: "${r.name}" and vars: {${required.map((v) => `"${v.name}": …`).join(", ")}}.` : `Run it with ${tool} and saved: "${r.name}".`);
+  return lines;
+}
+
 const PAIRS = (what: string): JsonSchema => ({ type: "object", description: `${what}, as an object of name → value.`, additionalProperties: { type: "string" } });
-const VARS: JsonSchema = { type: "object", description: "Values for the {{variables}} of the request, name → value. They go before the environment's.", additionalProperties: { type: "string" } };
+const VARS: JsonSchema = {
+  type: "object",
+  description:
+    "Values for the request's {{parameters}}, name → value: a saved request needs only these (http_saved lists each one's), never its body written out again. " +
+    "A string goes in as it is (escaped inside a JSON string); a number, an array or an object as JSON. They go before the environment's values and the parameters' defaults.",
+  additionalProperties: {},
+};
 const ENV: JsonSchema = { type: "string", description: 'An environment by name: its variables fill {{name}} in the request. Unset: the active one; "none" for no environment.' };
 const MAX_CHARS: JsonSchema = { type: "integer", minimum: 100, maximum: MAX_MAX_CHARS, description: `How much of the response body to return (default ${DEFAULT_MAX_CHARS}); the rest stays in the history.` };
 const CARD: JsonSchema = { type: "boolean", description: "Show the response to the person as a card in the chat. Only when they asked to see it; your text is enough otherwise." };
@@ -157,7 +203,7 @@ export function registerTools(kit: Kit): void {
       type: "object",
       properties: {
         url: { type: "string", description: "Absolute http:// or https:// address. May hold {{variables}}." },
-        saved: { type: "string", description: "A saved request's name, instead of `url` (http_saved lists them). It has to be a GET or a HEAD." },
+        saved: { type: "string", description: "A saved request's name, instead of `url` (http_saved lists them with their parameters, which go in `vars`). It has to be a GET or a HEAD." },
         method: { type: "string", enum: ["GET", "HEAD"], description: "GET by default." },
         query: PAIRS("Query parameters added to the address"),
         headers: PAIRS("Request headers"),
@@ -209,7 +255,7 @@ export function registerTools(kit: Kit): void {
       type: "object",
       properties: {
         url: { type: "string", description: "Absolute http:// or https:// address. May hold {{variables}}." },
-        saved: { type: "string", description: "A saved request's name, instead of `url` (http_saved lists them); what else you pass here changes it for this call." },
+        saved: { type: "string", description: "A saved request's name, instead of `url` (http_saved lists them with their parameters, which go in `vars`); what else you pass here changes it for this call." },
         method: { type: "string", enum: [...METHODS], description: "POST by default when there is a body, GET otherwise; a saved request keeps its own." },
         query: PAIRS("Query parameters added to the address"),
         headers: PAIRS("Request headers"),
@@ -290,7 +336,8 @@ export function registerTools(kit: Kit): void {
 
   add({
     name: "saved",
-    description: "The saved HTTP requests (run one by name with http_get or http_send) and the environments with their variables. With `name`: one saved request in full.",
+    description:
+      "The saved HTTP requests with the parameters each takes (run one by name with http_get or http_send, its parameters in `vars`), and the environments with their variables. With `name`: one saved request in full.",
     effect: "read",
     inputSchema: {
       type: "object",
@@ -298,15 +345,16 @@ export function registerTools(kit: Kit): void {
       additionalProperties: false,
     },
     handler: (input) => {
+      const env = saved.activeEnvironment();
       if (input.name) {
         const r = saved.request(String(input.name));
-        return text(`Saved request "${r.name}"${r.folder ? ` in "${r.folder}"` : ""}:\n${specText(r.request)}`);
+        return text([`Saved request "${r.name}"${r.folder ? ` in "${r.folder}"` : ""}:`, specText(r.request), ...paramsBlock(r, env)].join("\n"));
       }
       const requests = saved.requestList();
       const envs = saved.environmentList();
       const lines: string[] = [];
       lines.push(requests.length ? "Saved requests:" : "No saved requests.");
-      for (const r of requests) lines.push(`- ${r.folder ? `${r.folder} / ` : ""}${r.name}: ${r.request.method} ${r.request.url}`);
+      for (const r of requests) lines.push(`- ${r.folder ? `${r.folder} / ` : ""}${r.name}: ${r.request.method} ${r.request.url}${paramsLine(r, env)}`);
       lines.push(envs.length ? "Environments:" : "No environments.");
       for (const e of envs) {
         const vars = Object.entries(e.vars);
@@ -320,7 +368,8 @@ export function registerTools(kit: Kit): void {
     name: "save",
     description:
       "Change the person's HTTP library: save a request under a name (new, or over the one with that name), save a request from the history, set an environment's variables, choose the active environment, or remove a request or an environment. " +
-      "A saved request may hold {{variables}}, filled from the environment or a call's `vars`. " +
+      "A saved request may hold {{parameters}}, filled from a call's `vars`, the environment, or the parameter's default: save a request an agent will call again with its changing values as parameters, " +
+      "so each call sends only those values and never the whole body. `params` describes them, and its `from` turns a value the request holds now into a parameter without writing the request out again. " +
       SECRETS,
     effect: "local-write",
     // A saved request or variable is sent later without a card: after outside content the person answers for it.
@@ -345,6 +394,13 @@ export function registerTools(kit: Kit): void {
           },
         },
         fromHistory: { type: "string", description: "Instead of `request`: the id of a history entry to save as it was sent." },
+        params: {
+          type: "object",
+          description:
+            "For a request: its parameters, the {{names}} a caller gives values for. name → a description, or {description, default, from}; null forgets one, and those not named stay as they were. " +
+            '`from`: a value the request holds now (a photo\'s address, an id): every place it stands becomes {{name}}, so a request sent with a long body is saved to take just that value, e.g. fromHistory "h_…" and params {"photoUrl": {"from": "https://…/cat.jpg", "description": "The photo\'s public address"}}.',
+          additionalProperties: { description: "A description, an object {description, default, from}, or null." },
+        },
         vars: { type: "object", description: "For an environment: variables to set, name → value; null removes one. The others stay.", additionalProperties: { description: "A string, or null to remove the variable." } },
         active: { type: "boolean", description: "For an environment: make it the active one (false: no environment is active)." },
         remove: { type: "boolean", description: "Remove the request or the environment with this name." },
@@ -360,16 +416,40 @@ export function registerTools(kit: Kit): void {
           await saved.removeRequest(r);
           return `Removed the saved request "${r.name}".`;
         }
+        const current = saved.findRequest(name);
+        const given = input.params && typeof input.params === "object" && !Array.isArray(input.params) ? (input.params as Record<string, unknown>) : undefined;
         let spec: RequestSpec;
+        // A request saved over keeps its parameters; one saved from the page's send, the ones it was sent with.
+        let params = current?.params;
         if (input.fromHistory) {
           const e = history.get(String(input.fromHistory));
           if (!e) throw new ClientError("entryNotFound", { id: String(input.fromHistory).slice(0, 40) });
           spec = cleanSpec(input.request, e.request);
-        } else if (input.request) spec = cleanSpec(input.request, saved.findRequest(name)?.request);
+          params ??= e.params;
+        } else if (input.request) spec = cleanSpec(input.request, current?.request);
+        else if (given && current) spec = current.request;
         else return text("Give `request` or `fromHistory`.", true);
         if (!spec.url) throw new ClientError("noUrl");
-        const r = await saved.saveRequest({ name, request: spec, replace: true, ...(input.folder !== undefined ? { folder: input.folder } : { folder: saved.findRequest(name)?.folder }) });
-        return `Saved "${r.name}":\n${specText(r.request)}\nRun it with http_${r.request.method === "GET" || r.request.method === "HEAD" ? "get" : "send"} and saved: "${r.name}".`;
+        // Values the request holds now become its parameters.
+        const made: string[] = [];
+        for (const [param, v] of Object.entries(given ?? {})) {
+          const from = v && typeof v === "object" ? (v as { from?: unknown }).from : undefined;
+          if (from === undefined || from === null || from === "") continue;
+          const value = typeof from === "string" ? from : JSON.stringify(from);
+          const t = templatize(spec, param, value);
+          if (!t.count) throw new ClientError("fromNotFound", { name: param, value: clip(value, 120) });
+          spec = t.spec;
+          made.push(`${param}: ${t.count === 1 ? "1 place" : `${t.count} places`} became {{${param}}}.`);
+        }
+        if (given) {
+          const named = cleanParams(given);
+          const old = new Map((params ?? []).map((p) => [p.name, p]));
+          for (const p of named) old.set(p.name, { ...old.get(p.name), ...p });
+          for (const [k, v] of Object.entries(given)) if (v === null) old.delete(k);
+          params = [...old.values()];
+        }
+        const r = await saved.saveRequest({ name, request: spec, replace: true, ...(params ? { params } : {}), ...(input.folder !== undefined ? { folder: input.folder } : { folder: current?.folder }) });
+        return [`Saved "${r.name}":`, specText(r.request), ...paramsBlock(r, saved.activeEnvironment()), ...made].join("\n");
       }
       if (input.kind === "environment") {
         if (input.remove) {

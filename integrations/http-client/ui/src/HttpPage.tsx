@@ -3,10 +3,12 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent } from "react";
 import { Button, Spinner } from "@piomio/ui";
-import { BODY_TYPES, METHODS, type BodyType, type ClientState, type Entry, type EntrySummary, type Method, type Pair, type RequestSpec, type SavedRequest } from "../../server/types.ts";
+import { BODY_TYPES, METHODS, templateNames, type BodyType, type ClientState, type Entry, type EntrySummary, type Method, type Pair, type Param, type RequestSpec, type SavedRequest } from "../../server/types.ts";
+import { BodyEditor, Code } from "./CodeView.tsx";
 import { EnvironmentsPanel } from "./Environments.tsx";
 import { PairEditor } from "./PairEditor.tsx";
 import { askInChat, copy, duration, enc, fail, http, Icon, MethodMark, nameOf, pretty, shortUrl, size, statusTone, t, UI, when } from "./shared.tsx";
+import { VariablesEditor } from "./Variables.tsx";
 
 const EMPTY: RequestSpec = { method: "GET", url: "" };
 const FILTERS = ["", "2xx", "4xx", "5xx", "error"] as const;
@@ -21,9 +23,12 @@ export function HttpPage() {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<(typeof FILTERS)[number]>("");
   const [draft, setDraft] = useState<RequestSpec>(EMPTY);
+  /** The defaults and descriptions of the draft's {{names}}, saved with it; `values`: what this send gives them. */
+  const [declared, setDeclared] = useState<Param[]>([]);
+  const [values, setValues] = useState<Record<string, string>>({});
   const [savedId, setSavedId] = useState<string | undefined>(params.get("request") ?? undefined);
   const [entry, setEntry] = useState<Entry | null>(null);
-  const [tab, setTab] = useState<"params" | "headers" | "body">("params");
+  const [tab, setTab] = useState<"params" | "headers" | "body" | "vars">("params");
   const [view, setView] = useState<"body" | "headers">("body");
   const [sending, setSending] = useState(false);
   const [saving, setSaving] = useState<{ name: string; folder: string } | null>(null);
@@ -34,6 +39,9 @@ export function HttpPage() {
   search.current = { query, filter };
 
   const loadState = useCallback(() => http<ClientState>("GET", "state").then(setState, fail), []);
+  /** A saved request's parameters by its name, for an entry that was a run of it and kept none of its own. */
+  const paramsOf = useRef((_name?: string): Param[] => []);
+  paramsOf.current = (name) => (name ? (state?.requests.find((r) => r.name === name)?.params ?? []) : []);
 
   const loadHistory = useCallback(async (before?: EntrySummary) => {
     const { query: q, filter: status } = search.current;
@@ -55,6 +63,8 @@ export function HttpPage() {
       const e = await http<Entry>("GET", `history/${enc(id)}`);
       setEntry(e);
       setDraft(e.request);
+      setValues(e.vars ?? {});
+      setDeclared(e.params ?? paramsOf.current(e.saved));
       setSavedId(undefined);
       setSaving(null);
       setDetail(true);
@@ -65,6 +75,8 @@ export function HttpPage() {
 
   const openSaved = (r: SavedRequest) => {
     setDraft(r.request);
+    setDeclared(r.params ?? []);
+    setValues({});
     setSavedId(r.id);
     setEntry(null);
     setSaving(null);
@@ -95,7 +107,10 @@ export function HttpPage() {
     if (!linked.current || !state) return;
     const r = state.requests.find((x) => x.id === linked.current);
     linked.current = null;
-    if (r) setDraft(r.request);
+    if (r) {
+      setDraft(r.request);
+      setDeclared(r.params ?? []);
+    }
   }, [state]);
 
   // The search runs as the person types, a moment after they stop.
@@ -115,12 +130,17 @@ export function HttpPage() {
   const patch = (p: Partial<RequestSpec>) => setDraft((d) => ({ ...d, ...p }));
   const noBody = draft.method === "GET" || draft.method === "HEAD";
   const current = savedId ? state?.requests.find((r) => r.id === savedId) : undefined;
+  const names = useMemo(() => templateNames(draft), [draft]);
+  const shown = tab === "vars" && !names.length ? "params" : tab;
+  const environment = state?.environments.find((e) => e.id === state.activeEnvironment);
+  /** What this send gives: only the request's names that have a value typed. */
+  const given = () => Object.fromEntries(names.flatMap((n) => (values[n] ? [[n, values[n]]] : [])));
 
   const send = async () => {
     if (sending || !draft.url.trim()) return;
     setSending(true);
     try {
-      const e = await http<Entry>("POST", "send", { request: draft });
+      const e = await http<Entry>("POST", "send", { request: draft, vars: given(), params: declared });
       setEntry(e);
       setView("body");
     } catch (e) {
@@ -136,6 +156,8 @@ export function HttpPage() {
     e.preventDefault();
     http<{ request: RequestSpec }>("POST", "curl/parse", { text }).then(({ request }) => {
       setDraft(request);
+      setDeclared([]);
+      setValues({});
       setSavedId(undefined);
       setEntry(null);
       setTab(request.body ? "body" : request.headers?.length ? "headers" : "params");
@@ -145,7 +167,7 @@ export function HttpPage() {
   const save = async () => {
     if (!saving) return;
     try {
-      const body = { name: saving.name, folder: saving.folder, request: draft };
+      const body = { name: saving.name, folder: saving.folder, request: draft, params: declared };
       const r = current ? await http<SavedRequest>("PUT", `requests/${enc(current.id)}`, body) : await http<SavedRequest>("POST", "requests", body);
       setSavedId(r.id);
       setSaving(null);
@@ -189,6 +211,8 @@ export function HttpPage() {
 
   const fresh = () => {
     setDraft(EMPTY);
+    setDeclared([]);
+    setValues({});
     setSavedId(undefined);
     setEntry(null);
     setSaving(null);
@@ -353,12 +377,13 @@ export function HttpPage() {
         </form>
 
         <div className="hc-sub">
-          {(["params", "headers", "body"] as const).map((x) => (
-            <button key={x} type="button" className={`hc-tab${tab === x ? " is-on" : ""}`} onClick={() => setTab(x)}>
+          {(["params", "headers", "body", ...(names.length ? (["vars"] as const) : [])] as const).map((x) => (
+            <button key={x} type="button" className={`hc-tab${shown === x ? " is-on" : ""}`} onClick={() => setTab(x)}>
               {t(`ui.tab.${x}`)}
               {x === "params" && on(draft.query) > 0 && <span className="hc-count">{on(draft.query)}</span>}
               {x === "headers" && on(draft.headers) > 0 && <span className="hc-count">{on(draft.headers)}</span>}
               {x === "body" && !!draft.body && !noBody && <span className="hc-count">•</span>}
+              {x === "vars" && <span className="hc-count">{names.length}</span>}
             </button>
           ))}
           <span className="hc-grow" />
@@ -413,9 +438,10 @@ export function HttpPage() {
         )}
 
         <div className="hc-editor">
-          {tab === "params" && <PairEditor pairs={draft.query ?? []} onChange={(query) => patch({ query })} />}
-          {tab === "headers" && <PairEditor pairs={draft.headers ?? []} onChange={(headers) => patch({ headers })} />}
-          {tab === "body" &&
+          {shown === "params" && <PairEditor pairs={draft.query ?? []} onChange={(query) => patch({ query })} />}
+          {shown === "headers" && <PairEditor pairs={draft.headers ?? []} onChange={(headers) => patch({ headers })} />}
+          {shown === "vars" && <VariablesEditor names={names} params={declared} values={values} environment={environment} onParams={setDeclared} onValues={setValues} />}
+          {shown === "body" &&
             (noBody ? (
               <span className="hc-muted">{t("ui.body.none", { method: draft.method })}</span>
             ) : (
@@ -427,7 +453,7 @@ export function HttpPage() {
                     </option>
                   ))}
                 </select>
-                <textarea className="hc-input hc-body" value={draft.body ?? ""} onChange={(e) => patch({ body: e.target.value, bodyType: draft.bodyType ?? "json" })} placeholder={t("ui.body.placeholder")} aria-label={t("ui.tab.body")} spellCheck={false} />
+                <BodyEditor value={draft.body ?? ""} onChange={(body) => patch({ body, bodyType: draft.bodyType ?? "json" })} json={(draft.bodyType ?? "json") === "json"} placeholder={t("ui.body.placeholder")} label={t("ui.tab.body")} />
               </>
             ))}
         </div>
@@ -484,7 +510,7 @@ export function HttpPage() {
                 ) : !body ? (
                   <div className="hc-empty hc-muted">{t("ui.response.empty")}</div>
                 ) : (
-                  <pre className="hc-pre">{body}</pre>
+                  <Code className="hc-pre" text={body} contentType={response.contentType} />
                 )}
               </>
             )
