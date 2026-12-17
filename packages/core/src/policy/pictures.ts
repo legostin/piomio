@@ -152,6 +152,25 @@ export function picturesIn(input: unknown): string[] {
   return [...out];
 }
 
+/**
+ * The links a tool's input would put on cards in front of the person (show_cards' `links`, an item's own `url`):
+ * the hub reads such a page for the card's picture, so a link is decided like a picture before the call runs.
+ */
+export function cardLinksIn(input: unknown): string[] {
+  const out = new Set<string>();
+  const add = (v: unknown) => {
+    if (typeof v === "string" && /^\s*https?:/i.test(v)) for (const h of hrefs(v)) out.add(h);
+  };
+  const items = input && typeof input === "object" ? (input as Record<string, unknown>).items : undefined;
+  for (const it of Array.isArray(items) ? items.slice(0, 50) : []) {
+    if (!it || typeof it !== "object" || Array.isArray(it)) continue;
+    const x = it as Record<string, unknown>;
+    add(x.url);
+    for (const l of Array.isArray(x.links) ? x.links.slice(0, 10) : []) add(l && typeof l === "object" ? (l as Record<string, unknown>).url : l);
+  }
+  return [...out];
+}
+
 /** The web pictures stored message parts show: `images` items, the pictures of news and of cards, Markdown in words and notes. */
 export function partPictures(parts: MessagePart[]): string[] {
   const out = new Set<string>();

@@ -1070,6 +1070,13 @@ export class Hub {
       workspacesRoot: join(config.dataDir, "workspaces"),
       worktreesRoot: join(config.dataDir, "worktrees"),
       sessionFolder: (s) => this.runner.sessionFolder(s),
+      // Read like a link's card (/api/link-preview): only a page the hub decided may go out; its picture comes from the page, not the chat.
+      linkPicture: async (url) => {
+        if (this.pictures.state(url) !== "shown") return this.media.cachedLink(url)?.image;
+        const image = (await this.media.link(url)).image;
+        if (image) this.pictures.trust([image]);
+        return image;
+      },
     });
     // A brain signed in from a card the assistant showed: the assistant hears it and carries on.
     this.brainLogins.onSignedIn = (s, label, conversationId) =>
