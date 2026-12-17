@@ -40,7 +40,7 @@ Piomio is a hub you run yourself, with a small team of AI agents in it. Each age
 
 Point them at a repository and they work like a small engineering team: each task on its own branch, through the stages you set, with the checks run by the hub. Hand them your day and they sort the mail, keep the reminders, make pages and learn chores from you. Either way the work goes on without you, and whatever is yours to decide waits for you in one list.
 
-Your chats, memory and secrets stay on your computers. Before an agent sends, pushes or buys anything, it asks.
+Your chats, memory and secrets stay on your computers. Nothing is sent, pushed or bought without your yes: a tap on its card, or a rule you set in advance.
 
 ## What the hub holds for you
 
