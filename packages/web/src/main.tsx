@@ -6,6 +6,7 @@ import { uiRuntime } from "./plugins/runtime";
 import { applyMobileDocument, mobileMode } from "./lib/mobile";
 import { applyDesktopDocument, guardFileDrops } from "./lib/desktop";
 import { App } from "./App";
+import { syncPanelWithHistory } from "./state/panel";
 import "./index.css";
 
 // The iOS app's chat page (/m/*): its viewport and look, before anything renders.
@@ -14,6 +15,8 @@ if (mobileMode) applyMobileDocument();
 applyDesktopDocument();
 // Files dropped beside the chat are not opened in place of the hub.
 guardFileDrops();
+// The settings panel's steps in the history: Back leaves the panel before the page beneath it.
+if (!mobileMode) syncPanelWithHistory();
 
 // Shared instances for UI plugins: the import map points "react", "react-dom", "@piomio/ui", ... at
 // /shared/*.js shims that read from here. Must be set before any UI plugin module is imported.
