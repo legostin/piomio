@@ -3,12 +3,13 @@
 // shown: no tool call, no review. So the hub decides about a picture when the content holding it is stored, where the
 // session is known: shown when it carries nothing new by the tainted-egress rule (policy/egress.ts), held otherwise.
 // The verdict is kept per address; the proxy fetches only shown ones, and a held one waits for the person's tap.
-// Links are decided the same way: the card over a link (/api/link-preview) reads its page only when it is shown.
+// Links are decided the same way: the card over a link (/api/link-preview) reads its page when it is shown, or when its
+// address carries nothing (Pictures.linkReadable).
 
 import type { MessagePart } from "@piomio/shared";
 import { tx, type Db } from "../db.ts";
 import { parseImageUrl } from "../media.ts";
-import { linksIn, type EgressGiven, type EgressGuard } from "./egress.ts";
+import { carriedData, linksIn, type EgressGiven, type EgressGuard } from "./egress.ts";
 
 export type PictureState = "shown" | "held";
 
@@ -206,6 +207,21 @@ export class Pictures {
   /** The person's own pictures (their message): shown. */
   trust(urls: string[]): void {
     for (const href of urls) this.put(href, "shown");
+  }
+
+  /**
+   * Whether the card over a link may read its page as the pointer rests on it: the link was decided shown, or its
+   * address carries nothing (carriedData: no long or encoded value in its path, query, fragment or sub-domain, no user
+   * name, no other address). A plain link tells its site only that someone looked; one that could carry data waits for
+   * the person's Show, whoever made it.
+   */
+  linkReadable(raw: unknown): boolean {
+    const u = parseImageUrl(raw);
+    if (!u) return false;
+    if (this.state(u.href) === "shown") return true;
+    // Every label before the site's own name (its last two) may hold something.
+    const labels = u.hostname.replace(/^www\./, "").split(".").slice(0, -2).join(".");
+    return carriedData(u, labels) === undefined;
   }
 
   /** The person asked to see a held picture. False for an address the proxy would not take. */
