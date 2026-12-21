@@ -46,6 +46,20 @@ function setup(commands: boolean, o: { projectRepos?: string[] } = {}) {
 }
 
 describe("node projects", () => {
+  it("a standalone node never infers a hub's worktrees from the workspaces path or project permissions", async () => {
+    const s = setup(false);
+    const worktree = join(s.root, "worktrees", "prj_site", "t_one");
+    mkdirSync(worktree, { recursive: true });
+    const peer = fakePeer();
+    new NodeRepo({
+      policy: () => ({ ...defaultPolicy(s.root), workspacesRoot: s.ws, projectRepos: [worktree], allowedDirs: [s.ws] }),
+      guard: {},
+      log: () => {},
+    }).register(peer);
+    await expect(peer.call("repo.run", { worktree, commands: ["verify"] })).rejects.toThrow(/outside the allowed folders/);
+    await expect(peer.call("repo.commit", { worktree, message: "edit" })).rejects.toThrow(/outside the allowed folders/);
+  });
+
   it("sandbox.run checks its folders and runs in the worktree", async () => {
     const s = setup(false);
     const wt = join(s.ws, "projects", "p1", "t1");

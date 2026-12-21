@@ -167,6 +167,7 @@ export class OwnNode {
         log,
         userPath: this.hub.userPath,
         files: false,
+        replicaWorktree: (path) => this.hub.projects.replicaWorktree(path),
         // In this computer's sandbox, as this hub's own brains here: its data folder (vault, conversations) and the
         // person's private stores stay closed. Nothing goes past it: the leader would judge such a request by its own
         // computer's paths, so no permission tool. Kimi has no sandbox of its own: this computer's policy answers it.
