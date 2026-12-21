@@ -9,6 +9,8 @@ import type { MessagePart, Notification, NotificationSource } from "@piomio/shar
 import { api, errorText } from "../../lib/api";
 import { partKind, sourceLabel } from "../../lib/notifications";
 import { toast } from "../../state/toast";
+import { tasks } from "../../state/app";
+import { taskHref } from "../../lib/task-path";
 import { t, type MessageKey } from "../../i18n";
 import { Markdown } from "../../components/markdown";
 import { cx } from "../../components/ui";
@@ -148,7 +150,7 @@ export function NotificationCard({ part, taskId }: { part: Part; taskId?: string
           )}
           <span className="flex-1" />
           {taskId && (
-            <Link href={`/tasks/${taskId}`} className="text-link underline decoration-border underline-offset-2 hover:decoration-current">
+            <Link href={taskHref(taskId, tasks.get())} className="text-link underline decoration-border underline-offset-2 hover:decoration-current">
               {t("notifications.toTask")}
             </Link>
           )}

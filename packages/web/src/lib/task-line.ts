@@ -11,3 +11,14 @@ export function lineTask(list: readonly Task[] | null, older: ReadonlyMap<string
   const task = list?.find((x) => x.id === id) ?? older.get(id);
   return { ...(task ? { task } : {}), fetch: !task && list !== null };
 }
+
+/**
+ * The tasks read for lines, after one of them changed: a task the map holds is replaced by its newer state, one it does
+ * not hold is left out (no line names it). A workflow step's task never enters the loaded list, so a line that names
+ * one lives on these changes.
+ */
+export function withChange(older: ReadonlyMap<string, Task>, task: Task): ReadonlyMap<string, Task> {
+  const had = older.get(task.id);
+  if (!had || had.updatedAt > task.updatedAt) return older;
+  return new Map(older).set(task.id, task);
+}

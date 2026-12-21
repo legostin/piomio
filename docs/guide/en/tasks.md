@@ -90,13 +90,19 @@ To stop a task, say "stop that", or press **Cancel** on the task's page. **Stop*
 
 ## The Tasks page
 
-**Tasks** in the strip of icons along the left edge carries a dot while tasks are active (its hint says how many). The page lists everything agents work on, newest first:
+**Tasks** in the bottom row of the sidebar carries a dot while tasks are active (its hint says how many). The page lists everything agents work on:
 
 - **Work**: your requests, delegated work and messages between agents;
 - **Channels**: every run of a channel's editor (see [Channels](channels.md));
 - **Schedules**: runs started by schedules and watched pages, and above them, under **Set up**, the schedules themselves. Tapping one opens the agent's chat to talk it over.
 
-Filter with **All**, **Active**, **Waiting**, **Done** and **Failed**, or search by title and goal. Each row shows the agent, who started it (**you**, **agent** or **trigger**), **background** for background tasks, and the status. Tasks that finished more than a month ago step behind a row at the end of the list (**12 earlier tasks, finished over a month ago**): tap it to see them, or search, which looks through all of them. A task that is still open stays in the list whatever its age.
+A [project's](projects.md) task has its project's name on its row and opens on its page in the project, with its workflow, wherever you open it from: this list, its line in a chat, a notification, the Computers list, the agent's **Now** pane. A workflow's steps are not rows of their own: a link to one opens its task on that step.
+
+An agent's own tasks are also one tap away in its chat: the list button in the chat's header opens the **Now** pane with them (see [Goals](goals.md#the-now-pane)).
+
+The tasks are grouped the same way as in an agent's **Now** pane, by what they need: **Waiting for you** first (a question, an approval card, a paused or interrupted task), then **At work**, **In line** and **Finished** (done, failed and cancelled), the latest change first in each group. Each row shows the agent, who started it (**you**, **agent** or **trigger**), **background** for background tasks, and the status. Search by title and goal above the list.
+
+**Finished** shows its latest five; **Show 7 more** opens the rest of the last month. Tasks that finished more than a month ago step behind a row at the end of the group (**12 earlier tasks, finished over a month ago**): tap it to see them, or search, which looks through all of them. The bin beside that row deletes them in one go, after asking. A task that is still open stays in its group whatever its age.
 
 **New task** opens your default agent's chat with "I have a task for you": say what you need there, and the agent takes it or hands it to a teammate. **Fill in a form** next to it is the second way to the same thing: **What needs doing**, an optional **Title**, the **Agent**, and **Background task** (runs without you, within the agent's initiative). Ctrl+Enter or Cmd+Enter creates it.
 
@@ -258,7 +264,7 @@ Below the **Acts** initiative, a background run can only read and suggest (see [
 
 ## The Inbox
 
-**Inbox** in the strip of icons along the left edge, with the number of unread items, collects what came in for you: reports, notifications, questions and digests.
+**Inbox** in the bottom row of the sidebar, with the number of unread items, collects what came in for you: reports, notifications, questions and digests.
 
 - At the top: **Digest at 19:00 · 3 items** and **Collect now**, which has the assistant write the digest right away.
 - **Waiting for you**: everything your agents wait for, each answered right there (see [Waiting for you](#waiting-for-you)).

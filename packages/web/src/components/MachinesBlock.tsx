@@ -1,19 +1,21 @@
-// The machines in the sidebar: closed, one line with a dot for each computer (and how many are at work); open, the hub's
-// computer and the paired ones, and under a busy one who works there and what they do right now. A row opens that
-// dialog, group chat or task. Kept current by "machines.activity". A machine with an update on offer (a server's hub, a
-// node or a hub replica older than the hub) has "Update" on its row, and a dot on the closed line. The cup on a row keeps
-// that computer awake (AwakeButton); the hub's own computer's cup is on the closed line too.
+// The computers at the foot of the side column. Closed, they are one button on the bottom row: a dot and a name for each
+// (MachinesToggle). Open, the list stands above that row: the hub's computer and the paired ones, and under a busy one
+// who works there and what they do right now (MachinesList); a row opens that dialog, group chat or task. Kept current
+// by "machines.activity". A machine with an update on offer (a server's hub, a node or a hub replica older than the
+// hub) has "Update" on its row, and a dot on the button. The cup on a row keeps that computer awake (AwakeButton).
 
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "wouter";
-import { ArrowUpCircle, ChevronRight, Hourglass } from "lucide-react";
+import { ArrowUpCircle, ChevronUp, Hourglass } from "lucide-react";
 import { machinesOpen, setMachinesOpen } from "../state/prefs";
 import type { AgentDef, MachineActivity, MachineWork, UpdateWait, WorkStep } from "@piomio/shared";
 import { useStore } from "../lib/store";
 import { agentPath, groupPath } from "../lib/team";
-import { agents, ensureMachineActivity, machineActivity, session, team } from "../state/app";
+import { agents, ensureMachineActivity, machineActivity, session, tasks, team } from "../state/app";
+import { taskHref } from "../lib/task-path";
 import { AgentAvatar } from "./AgentAvatar";
 import { AwakeButton } from "./AwakeButton";
+import { AppVersion } from "./AppVersion";
 import { cx } from "./ui";
 import { t, type MessageKey } from "../i18n";
 import { api, errorText } from "../lib/api";
@@ -35,7 +37,20 @@ const STEP: Record<WorkStep, MessageKey> = {
 /** The turns at work on a machine: not one that only waits for its brains to connect. */
 const atWork = (m: MachineActivity) => m.work.filter((w) => w.step !== "offline").length;
 
-function WorkRow({ work, agent, href, onNavigate }: { work: MachineWork; agent?: AgentDef; href: string; onNavigate?: () => void }) {
+/** Where a turn's row leads: its task's page (a project's task in its project, a workflow step on that step), else its dialog or group chat. */
+export function useWorkPath(): (w: MachineWork) => string {
+  const members = useStore(team);
+  const s = useStore(session);
+  const taskList = useStore(tasks);
+  const dialogs = useMemo(() => new Map((members ?? []).map((m) => [m.conversationId, m.agentId])), [members]);
+  return (w) => {
+    if (w.taskId) return taskHref(w.taskId, taskList);
+    const agentId = dialogs.get(w.conversationId);
+    return agentId ? agentPath(agentId, s?.defaultAgent) : groupPath(w.conversationId);
+  };
+}
+
+export function WorkRow({ work, agent, href, onNavigate, flat }: { work: MachineWork; agent?: AgentDef; href: string; onNavigate?: () => void; /** Not under a machine's row: no indent. */ flat?: boolean }) {
   const name = agent?.name ?? work.agentId;
   const waiting = work.step === "approval";
   // Waiting for its brains to connect: not at work, and nothing for the person to do.
@@ -45,7 +60,7 @@ function WorkRow({ work, agent, href, onNavigate }: { work: MachineWork; agent?:
       href={href}
       onClick={onNavigate}
       title={work.title ? `${name}: ${work.title}` : name}
-      className="animate-in flex items-center gap-2 rounded-xl py-1 pr-2 pl-[22px] text-xs transition-colors hover:bg-row-hover"
+      className={cx("animate-in flex items-center gap-2 rounded-lg py-1 pr-2 text-xs transition-colors", flat ? "pl-2 hover:bg-row-active/70" : "pl-[22px] hover:bg-row-hover")}
     >
       <AgentAvatar avatar={agent?.avatar} id={work.agentId} name={name} size={18} running={!still} />
       <span className="min-w-0 flex-1 truncate text-fg">{work.title ?? name}</span>
@@ -105,8 +120,8 @@ function UpdateNow({ id, className }: { id: string; className: string }) {
 }
 
 /**
- * The hub's own computer has a newer Piomio (the desktop app's release, a server's): a plain line above the sidebar's
- * icons, so the update is seen without opening Machines. "Updating…" until the hub runs the new version; while it waits
+ * The hub's own computer has a newer Piomio (the desktop app's release, a server's): a plain line above the column's
+ * bottom row, so the update is seen without opening the computers. "Updating…" until the hub runs the new version; while it waits
  * for the agents' running turns, until when, with "Now".
  */
 export function AppUpdateButton() {
@@ -156,57 +171,60 @@ function MachineRow({ machine, byId, pathOf, onNavigate }: { machine: MachineAct
   );
 }
 
-export function MachinesBlock({ onNavigate }: { onNavigate?: () => void }) {
+/** The computers as one button of the bottom row: a dot and a name for each; a click opens the list above the row. */
+export function MachinesToggle({ className }: { className?: string }) {
   const list = useStore(machineActivity);
-  const agentList = useStore(agents);
-  const members = useStore(team);
-  const s = useStore(session);
   const open = useStore(machinesOpen);
   useEffect(() => ensureMachineActivity(), []);
-  const byId = useMemo(() => new Map((agentList ?? []).map((a) => [a.id, a])), [agentList]);
-  const dialogs = useMemo(() => new Map((members ?? []).map((m) => [m.conversationId, m.agentId])), [members]);
-  if (!list?.length) return null;
-
-  const pathOf = (w: MachineWork) => {
-    if (w.taskId) return `/tasks/${encodeURIComponent(w.taskId)}`;
-    const agentId = dialogs.get(w.conversationId);
-    return agentId ? agentPath(agentId, s?.defaultAgent) : groupPath(w.conversationId);
-  };
-
-  const working = list.reduce((n, m) => n + atWork(m), 0);
+  // No computer known yet: the version stands in the button's place.
+  if (!list?.length)
+    return (
+      <span className={cx("flex items-center justify-center", className)}>
+        <AppVersion />
+      </span>
+    );
   const update = list.some((m) => m.update && !m.updating);
-  // The hub's own computer's cup stays on the closed line, so it is always at hand.
-  const self = list.find((m) => m.id === "local");
   return (
-    <section aria-label={t("nav.machines")} className="max-h-[40%] shrink-0 overflow-y-auto px-2 pb-1">
-      <div className="flex items-center">
-        <button
-          type="button"
-          onClick={() => setMachinesOpen(!open)}
-          aria-expanded={open}
-          className="press flex min-w-0 flex-1 items-center gap-2 rounded-xl py-1 pr-2.5 pl-3 text-left text-[12px] font-medium text-muted hover:bg-row-hover hover:text-fg"
-        >
-          <span>{t("nav.machines")}</span>
-          {!open && (
-            <span className="flex items-center gap-1" aria-hidden>
-              {list.map((m) => (
-                <span key={m.id} title={m.name} className={cx("size-1.5 rounded-full", !m.online ? "ring-1 ring-muted/60" : atWork(m) ? "live-dot" : "bg-success")} />
-              ))}
-            </span>
-          )}
-          <span className="min-w-0 flex-1 truncate text-right">{!open && working > 0 ? t("machines.working", { n: working }) : ""}</span>
-          {!open && update && <span className="size-1.5 shrink-0 rounded-full bg-info" title={t("machines.update")} />}
-          <ChevronRight className={cx("size-3.5 shrink-0 transition-transform", open && "rotate-90")} />
-        </button>
-        {!open && self && <AwakeButton machine={self} className="mr-1" />}
+    <button
+      type="button"
+      onClick={() => setMachinesOpen(!open)}
+      aria-expanded={open}
+      title={t("nav.machines")}
+      className={cx("press flex h-8 min-w-0 items-center justify-center gap-1.5 rounded-lg px-2 text-[12px] font-medium hover:bg-row-hover hover:text-fg", open ? "bg-row-active text-fg" : "text-muted", className)}
+    >
+      <span className="sr-only">{t("nav.machines")}: </span>
+      <span className="flex min-w-0 items-center gap-2 overflow-hidden">
+        {list.map((m) => (
+          <span key={m.id} className="flex shrink-0 items-center gap-1 last:shrink last:truncate">
+            <span className={cx("size-1.5 shrink-0 rounded-full", !m.online ? "ring-1 ring-muted/60" : atWork(m) ? "live-dot" : "bg-success")} aria-hidden />
+            <span className="truncate">{m.name}</span>
+          </span>
+        ))}
+      </span>
+      {update && <span className="size-1.5 shrink-0 rounded-full bg-info" title={t("machines.update")} />}
+      <ChevronUp className={cx("size-3.5 shrink-0 transition-transform", open && "rotate-180")} />
+    </button>
+  );
+}
+
+/** The open computers, above the bottom row: each with its update and its cup, and who works there; the hub's version under them. */
+export function MachinesList({ onNavigate }: { onNavigate?: () => void }) {
+  const list = useStore(machineActivity);
+  const agentList = useStore(agents);
+  const open = useStore(machinesOpen);
+  const pathOf = useWorkPath();
+  const byId = useMemo(() => new Map((agentList ?? []).map((a) => [a.id, a])), [agentList]);
+  if (!open || !list?.length) return null;
+  return (
+    <section aria-label={t("nav.machines")} className="animate-in mx-2 mb-1 max-h-[40%] shrink-0 overflow-y-auto rounded-xl bg-row-hover/60 py-1">
+      <ul className="flex flex-col gap-0.5">
+        {list.map((m) => (
+          <MachineRow key={m.id} machine={m} byId={byId} pathOf={pathOf} onNavigate={onNavigate} />
+        ))}
+      </ul>
+      <div className="px-2.5 pt-0.5">
+        <AppVersion />
       </div>
-      {open && (
-        <ul className="flex flex-col gap-0.5">
-          {list.map((m) => (
-            <MachineRow key={m.id} machine={m} byId={byId} pathOf={pathOf} onNavigate={onNavigate} />
-          ))}
-        </ul>
-      )}
     </section>
   );
 }

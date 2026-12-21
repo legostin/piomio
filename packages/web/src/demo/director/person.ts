@@ -101,8 +101,8 @@ export class Person {
    */
   async waitingCard(n = 1): Promise<void> {
     const card = () => document.querySelector(`[role="region"][aria-label="${t("inbox.waiting")}"]`);
-    // The pill has the agent's face before its words.
-    const pill = () => [...document.querySelectorAll("button")].find((b) => b.textContent?.trim().endsWith(t("attention.pill", { n })));
+    // The pill has the agent's face before its words. The side column's foot says the same words: that line is not the pill.
+    const pill = () => [...document.querySelectorAll("button")].find((b) => !b.closest("aside") && b.textContent?.trim().endsWith(t("attention.pill", { n })));
     await waitFor(this.clock, () => card() ?? pill(), "the card of what waits");
     if (!card()) await this.press(pill, "the pill of what waits");
     await waitFor(this.clock, card, "the card of what waits");

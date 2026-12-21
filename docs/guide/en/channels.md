@@ -20,7 +20,7 @@ A channel holds:
 
 ## Setting one up in the chat
 
-Open the **Channels** tab in the sidebar and press **New channel**. A short setup chat opens with the first question already there: "What should the channel follow? Say it in your own words: what you want to know about, and what to leave out."
+Press **New** beside the search and choose **New channel**. A short setup chat opens with the first question already there: "What should the channel follow? Say it in your own words: what you want to know about, and what to leave out."
 
 1. Answer in your own words.
 2. The agent asks only what is still missing, one short message at a time: how often (with buttons), and who edits it, if more than one agent fits.
@@ -72,7 +72,7 @@ Each post is a title that links to the item, a few lines of text with the gist, 
 
 ## Reading channels
 
-In the web UI and the desktop app, the **Channels** tab lists your channels. Each row shows the channel's tile, its name, the latest post's title, the time and how many posts you haven't read. A tile glows while the editor is gathering and turns grey when the channel is paused. A dot on the tab means unread posts. Pinned channels come first, in the order you pinned them, then the rest in the order you made them. Every channel has a menu: right-click its row, long-press it on a touch screen, or **⋯** (see [Pin, archive and delete](#pin-archive-and-delete)).
+In the web UI and the desktop app, your channels stand in the sidebar among the chats. A channel's row shows its tile, its name, the time of the latest post and how many posts you haven't read; hold the pointer over it to read the latest post's title. A tile turns grey when the channel is paused. Pinned channels stand above the list as tiles, in the order you pinned them; the rest are in the list by their latest post. Every channel has a menu: right-click its row, long-press it on a touch screen, or **⋯** (see [Pin, archive and delete](#pin-archive-and-delete)).
 
 Open a channel to read it; that marks it read. Under the name you see the editor and when it gathers. While a gathering runs, a line says **The editor is gathering news…**. An empty channel says **Nothing yet. New posts appear here when the editor finds something worth it.**
 
@@ -99,11 +99,11 @@ If you delete the editor agent, its channels pass to the default agent.
 
 ## Pin, archive and delete
 
-The channel's menu in the **Channels** tab has **Pin**, **Mark read** (when there are unread posts), **Channel settings**, **Archive** and **Delete**. You can also ask an agent: "pin the AI channel", "put the AI channel in the archive", "bring it back", "delete the crypto channel". In a channel's settings chat, "pin this channel" or "archive this channel" is enough.
+The channel's menu in the sidebar has **Pin**, **Mark read** (when there are unread posts), **Channel settings**, **Archive** and **Delete**. You can also ask an agent: "pin the AI channel", "put the AI channel in the archive", "bring it back", "delete the crypto channel". In a channel's settings chat, "pin this channel" or "archive this channel" is enough.
 
-**Pin** moves the channel to the top of the tab, after the channels pinned before it, with a small pin on its row. Pinned channels stay in that order; **Unpin** puts the channel back among the rest.
+**Pin** puts the channel above the chats as a tile, after the channels pinned before it. Pinned channels stay in that order; **Unpin** puts the channel back into the list.
 
-**Archive** puts the channel aside. It leaves the **Channels** list, a gathering in progress stops and nothing is gathered until it comes back; its unread posts no longer light the tab. Its posts, sources, schedule and settings chat stay, and you can still open and read it. Archived channels wait behind **Archive · N** at the end of the tab. **Restore** (in the menu, on the channel's page or on its card in the chat) brings it back as it was: a paused channel stays paused, and the next gathering is at its next time.
+**Archive** puts the channel aside. It leaves the sidebar, a gathering in progress stops and nothing is gathered until it comes back; its unread posts no longer count in the sidebar. Its posts, sources, schedule and settings chat stay, and you can still open and read it. Archived channels wait behind **Archive · N** at the end of the chats. **Restore** (in the menu, on the channel's page or on its card in the chat) brings it back as it was: a paused channel stays paused, and the next gathering is at its next time.
 
 **Delete** is for good. It removes the channel, all its posts, its gatherings on the **Tasks** page with their notifications, its settings chat and its folder `workspaces/<editor>/feed-<id>`. The confirmation offers **Archive instead**. The trash button on the channel's card deletes too (it arms on the first tap). When an agent deletes a channel at your request, it always asks you on a card first, whatever your rules or auto mode say; asked in the channel's own settings chat, the chat goes once the agent's reply ends.
 

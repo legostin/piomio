@@ -1,4 +1,5 @@
-// The Tasks page's list, the part that only computes: what is shown at once and what waits behind "Earlier".
+// The Tasks page's list, the part that only computes: what is shown at once, what waits behind "Show more" and
+// behind "Earlier". How its tasks are grouped is lib/agent-tasks.ts.
 
 /** Finished tasks stay in sight this long after their last change. */
 export const EARLIER_DAYS = 30;
@@ -13,6 +14,22 @@ export function splitEarlier<T extends { status: string; updatedAt: string }>(ta
   const earlier: T[] = [];
   for (const task of tasks) (active.includes(task.status) || !(Date.parse(task.updatedAt) < edge) ? recent : earlier).push(task);
   return { recent, earlier };
+}
+
+/**
+ * The Tasks page's finished group (newest first), folded in two steps: the latest `few` at once, the rest of the last
+ * month behind "Show N more" (`all`: it was pressed), and what finished before that behind "Earlier" (`earlier`: it
+ * was opened). `more` and `behind` are how many each of those rows still hides; "Earlier" is offered once nothing of
+ * the last month is hidden. `old`: what "Delete them" beside it takes. A search (`searching`) shows every match.
+ */
+export function foldOver<T extends { status: string; updatedAt: string }>(
+  over: readonly T[],
+  o: { few: number; all?: boolean; earlier?: boolean; searching?: boolean; active: readonly string[]; now?: number },
+): { rows: T[]; more: number; behind: number; old: T[] } {
+  if (o.searching) return { rows: [...over], more: 0, behind: 0, old: [] };
+  const cut = splitEarlier(over, o.active, o.now);
+  if (!o.all && cut.recent.length > o.few) return { rows: cut.recent.slice(0, o.few), more: cut.recent.length - o.few, behind: 0, old: [] };
+  return o.earlier ? { rows: [...cut.recent, ...cut.earlier], more: 0, behind: 0, old: cut.earlier } : { rows: cut.recent, more: 0, behind: cut.earlier.length, old: cut.earlier };
 }
 
 /** "Delete" is offered for a task that is over (the hub refuses the rest); a workflow's step goes with its task. */

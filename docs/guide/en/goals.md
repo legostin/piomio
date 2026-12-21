@@ -51,8 +51,9 @@ What you ask the agent yourself in its chat is not counted here.
 
 ## The Now pane
 
-In an agent's chat, the target button in its header opens the **Now** pane on the right (full screen on a phone). Its dot breathes while the agent works on a goal and is blue while a proposed goal waits for you. In the iPhone app the same target button, with the same dot, sits in the agent chat's header, and tapping a goal card in the chat opens that goal. The app's team list says under an agent's name which goal it works on now, how many goals it proposes, or that today's budget is spent; in the Inbox, a proposed goal has **Start** and **Not now**, and an agent stopped at its budget has **+$N today**. The pane shows:
+In an agent's chat, the list button in its header opens the **Now** pane on the right (full screen on a phone). The number beside it is how many of the agent's tasks are open. Its dot is amber while one of them waits for you, breathes while the agent works on a task or a goal, and is blue while a proposed goal waits for you. In the iPhone app a target button, with the goals' dot, sits in the agent chat's header, and tapping a goal card in the chat opens that goal. The app's team list says under an agent's name which goal it works on now, how many goals it proposes, or that today's budget is spent; in the Inbox, a proposed goal has **Start** and **Not now**, and an agent stopped at its budget has **+$N today**. The pane shows:
 
+- **Tasks**: what the agent handed out from its chat and what it does itself, grouped as **Waiting for you**, **At work** (with the live step), **In line** and the latest **Finished**. A task a teammate works on has the teammate's face, a project's task its project's name. A row opens the task; **All tasks** opens the Tasks list;
 - the mode switch and **Today**;
 - **Now**: each session at work with its live step (**Reading report.pdf**, **On the web…**), how long it has run and what it cost so far; when nothing runs, the next goal due and when the agent looks for new goals;
 - **Proposed**: goals waiting for **Start** or **Not now**;

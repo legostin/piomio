@@ -38,7 +38,7 @@ async function serviceWorker(): Promise<boolean> {
 }
 
 try {
-  // Every chapter starts as the app would on a first visit: the views a previous chapter left (the sidebar's tab, the
+  // Every chapter starts as the app would on a first visit: the views a previous chapter left (the sidebar's folds, the
   // live view's corner, drafts) go. The app's keys are "ob.*"; the page around the demo keeps its own.
   for (const store of [localStorage, sessionStorage])
     for (const key of Object.keys(store)) if (key.startsWith("ob.")) store.removeItem(key);

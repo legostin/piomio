@@ -1,29 +1,14 @@
-// The chats of the sidebar's open tab as routes, in the order shown: what ⌘1–9 and ⌘↑/↓ walk through. Pinned chats
-// come first in the order they were pinned (after the default agent, on the agents' tab), so their numbers stay the
-// same whoever writes; the rest follow by their latest message (lib/team.ts teamOrder, groupOrder). Channels: the
-// pinned first, then as they were made (lib/feeds.ts feedOrder).
+// The chats of the side column as routes, in the order shown: what ⌘1–9 and ⌘↑/↓ walk through. The tiles come first
+// (the default agent, the always-on companion, then the pinned in the order they were pinned), so their numbers stay
+// the same whoever writes; the rows follow by their latest message (lib/side-list.ts).
 
-import type { AgentDef, Feed, GroupChat, TeamMember } from "@piomio/shared";
-import { feedOrder, feedPath } from "./feeds";
-import { agentPath, groupOrder, groupPath, teamOrder } from "./team";
+import { sideList, type SideLists } from "./side-list";
 
-export interface SidebarLists {
-  tab: "agents" | "groups" | "channels";
-  agents: AgentDef[] | null;
-  members: TeamMember[] | null;
-  groups: GroupChat[] | null;
-  feeds: Feed[] | null;
-  defaultAgent: string | undefined;
-}
+export type SidebarLists = SideLists;
 
 export function sidebarPaths(l: SidebarLists): string[] {
-  if (l.tab === "groups") return groupOrder((l.groups ?? []).filter((g) => !g.archived)).map((g) => groupPath(g.conversationId));
-  if (l.tab === "channels") return feedOrder((l.feeds ?? []).filter((f) => !f.archived)).map((f) => feedPath(f.id));
-  const byAgent = new Map((l.members ?? []).map((m) => [m.agentId, m]));
-  return teamOrder(
-    (l.agents ?? []).map((agent) => ({ agent, member: byAgent.get(agent.id) })),
-    l.defaultAgent,
-  ).map((e) => agentPath(e.agent.id, l.defaultAgent));
+  const { tiles, rows } = sideList(l);
+  return [...tiles, ...rows].map((c) => c.path);
 }
 
 /** The route of an address, without its query and fragment ("" reads as "/"). */

@@ -1,18 +1,20 @@
 // A project task: its title, branch and state, its way through the project's workflow (a strip of live dots, each
-// node opening its panel) and, as the main way to talk to it, its chat. Finish, Cancel, "Copy link" and, once the
-// task is over, Delete are in the header's menu.
+// node opening its panel), under the strip what the task has for the person in one block ("Needs you": its open
+// choices, what done means, its budget, the tasks that change the same files) and, as the main way to talk to it, its
+// chat. Finish, Cancel, "Copy link" and, once the task is over, Delete are in the header's menu.
 
 import { useEffect, useMemo, useState } from "react";
-import { Link, useLocation } from "wouter";
-import { ArrowLeft, CircleStop, Flag, GitBranch, Link2, Trash2 } from "lucide-react";
+import { Link, useLocation, useSearch } from "wouter";
+import { ArrowLeft, CircleStop, Flag, GitBranch, Link2, RotateCcw, Trash2 } from "lucide-react";
 import { useStore } from "../../lib/store";
 import { errorText } from "../../lib/api";
 import { ACTIVE_STATUSES, taskStatus } from "../../lib/format";
 import type { MenuAnchor } from "../../lib/menu";
 import { canDelete } from "../../lib/task-list";
+import { stepNode, taskPath } from "../../lib/task-path";
 import { reconnected } from "../../state/app";
 import { loadProject, projectView } from "../../state/projects";
-import { cancelTask, flowAction } from "../../state/workflows";
+import { cancelTask, flowAction, retryTask } from "../../state/workflows";
 import { loadReviews, reviewHref, reviewsByTask } from "../../state/reviews";
 import { toast } from "../../state/toast";
 import { Badge, Button, EmptyState, ErrorNote, Loading, Modal } from "../../components/ui";
@@ -22,12 +24,18 @@ import { TopBar } from "../../components/Layout";
 import { ChatView } from "../chat/ChatView";
 import { copyLink, MoreButton } from "../chat/AgentMenu";
 import { FlowStrip, NodePanel, useFlowSelection } from "./workflows/FlowPanel";
-import { BudgetBar, CriteriaBar, DecisionsBar, OverlapBar } from "./workflows/Decisions";
+import { NeedsYou } from "./workflows/Decisions";
 import { stageLabel } from "./workflows/kinds";
 import { ReviewPage } from "./review/ReviewPage";
 import { findNode } from "@piomio/shared/workflows";
 import type { Review } from "@piomio/shared";
 import { t } from "../../i18n";
+
+/** The states a task with no workflow can be tried again from (as the task's own page offers it). */
+const RETRYABLE: readonly string[] = ["failed", "cancelled", "interrupted", "paused", "done"];
+
+/** What accepting a review's page also settles, shown above it. */
+const REVIEW_NEEDS = ["decisions", "criteria"] as const;
 
 export function ProjectTaskPage({ projectId, taskId, review }: { projectId: string; taskId: string; review?: string | true }) {
   const view = useStore(projectView);
@@ -56,14 +64,23 @@ export function ProjectTaskPage({ projectId, taskId, review }: { projectId: stri
   const current = view?.project.id === projectId ? view : undefined;
   const task = current?.tasks.find((x) => x.id === taskId);
   const [selected, select] = useFlowSelection(task);
+  const [picked, pick] = useState<"work" | "review">();
+  // A link to one step of the workflow (`?step=<its task>`: a line in a chat, the computers' list) opens that step,
+  // on the Work tab even while a review waits: the step's panel is there.
+  const step = stepNode(task?.flow?.jobs, new URLSearchParams(useSearch()).get("step"));
+  useEffect(() => {
+    if (!step) return;
+    select(step);
+    pick("work");
+  }, [step, select]);
   // A facts page the agent's own review took the place of is not a round of its own, nor a page its gate went on
   // without (superseded): that one still opens by its own address, to say it is no longer current.
   const all = useMemo(() => [...(allReviews[taskId] ?? [])].sort((a, b) => a.createdAt.localeCompare(b.createdAt)), [allReviews, taskId]);
   const reviews = useMemo(() => all.filter((r) => r.status !== "replaced" && r.status !== "superseded"), [all]);
   const open = [...reviews].reverse().find((r) => r.status === "open");
-  // The tab: the address says Review, else the person's pick, else Review while one waits for them.
-  const [picked, pick] = useState<"work" | "review">();
-  const tab = review ? "review" : (picked ?? (open ? "review" : "work"));
+  // The tab: the address says Review, else the person's pick, else Review while one waits for them (a link to a step
+  // opens Work).
+  const tab = review ? "review" : (picked ?? (open && !step ? "review" : "work"));
   const shown: Review | undefined = typeof review === "string" ? all.find((r) => r.id === review) : (open ?? reviews.at(-1));
   if (error && !current) return <ErrorNote onRetry={() => void loadProject(projectId).catch((e) => setError(errorText(e)))}>{error}</ErrorNote>;
   if (!current) return <Loading />;
@@ -73,10 +90,20 @@ export function ProjectTaskPage({ projectId, taskId, review }: { projectId: stri
   const active = ACTIVE_STATUSES.includes(task.status);
   const items: MenuItem[] = [
     ...(task.flow && active ? [{ id: "finish", label: t("flow.finish"), hint: t("flow.finishHint"), icon: <Flag className="size-4" />, onSelect: () => void finish() }] : []),
-    { id: "link", label: t("common.copyLink"), icon: <Link2 className="size-4" />, onSelect: () => copyLink(`/projects/${encodeURIComponent(p.id)}/${encodeURIComponent(task.id)}`) },
+    { id: "link", label: t("common.copyLink"), icon: <Link2 className="size-4" />, onSelect: () => copyLink(taskPath(task)) },
+    // A task with no workflow has no step to retry from: it is tried again as a whole.
+    ...(!task.flow && RETRYABLE.includes(task.status) ? [{ id: "retry", label: t("common.retry"), icon: <RotateCcw className="size-4" />, onSelect: () => void retry() }] : []),
     ...(active ? [{ id: "cancel", label: t("flow.cancel"), icon: <CircleStop className="size-4" />, danger: true, divider: true, onSelect: () => setConfirmCancel(true) }] : []),
     ...(canDelete(task, ACTIVE_STATUSES) ? [{ id: "delete", label: t("agentMenu.delete"), icon: <Trash2 className="size-4" />, danger: true, divider: true, onSelect: () => setDeleting(true) }] : []),
   ];
+  async function retry() {
+    try {
+      await retryTask(task!.id);
+      toast(t("task.requeued"), "success");
+    } catch (e) {
+      toast(errorText(e), "error");
+    }
+  }
   async function finish() {
     try {
       await flowAction(task!.id, "finish");
@@ -155,17 +182,13 @@ export function ProjectTaskPage({ projectId, taskId, review }: { projectId: stri
       {tab === "review" && shown ? (
         <>
           {/* What accepting an open page also settles: the coder's open choices, and lines of "done" nobody showed. */}
-          {shown.status === "open" && <DecisionsBar task={task} />}
-          {shown.status === "open" && <CriteriaBar task={task} />}
+          {shown.status === "open" && <NeedsYou project={p} task={task} only={REVIEW_NEEDS} />}
           <ReviewPage key={shown.id} review={shown} task={task} where={reviewWhere(task, shown)} />
         </>
       ) : task.flow ? (
         <>
           <FlowStrip project={p} task={task} selected={selected} onSelect={select} />
-          <BudgetBar project={p} task={task} />
-          <DecisionsBar task={task} />
-          <CriteriaBar task={task} />
-          <OverlapBar project={p} task={task} />
+          <NeedsYou project={p} task={task} />
           {selected ? <NodePanel key={selected} project={p} task={task} nodeId={selected} onSelect={select} /> : null}
         </>
       ) : (

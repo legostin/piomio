@@ -11,6 +11,7 @@ import { api, errorText } from "../lib/api";
 import { ACTIVE_STATUSES, formatDateTime, relativeTime, shortTime, taskStatus, threadStatus } from "../lib/format";
 import type { MenuAnchor } from "../lib/menu";
 import { canDelete } from "../lib/task-list";
+import { taskHref, taskPath } from "../lib/task-path";
 import { agents, ensureAgents, hubEvents, reconnected, tasks } from "../state/app";
 import { toast } from "../state/toast";
 import { t, tRich } from "../i18n";
@@ -32,7 +33,8 @@ export function TaskDetailPage({ id }: { id: string }) {
   const [deleting, setDeleting] = useState(false);
   const [, navigate] = useLocation();
   const agentList = useStore(agents);
-  const cached = useStore(tasks)?.find((x) => x.id === id);
+  const list = useStore(tasks);
+  const cached = list?.find((x) => x.id === id);
 
   useEffect(() => {
     let alive = true;
@@ -62,6 +64,12 @@ export function TaskDetailPage({ id }: { id: string }) {
   }, [id]);
 
   const current = task ?? cached ?? null;
+  // A project's task has its page in the project (its workflow, its review), a workflow step's task its step there:
+  // this address moves on to it, so a link made from the id alone (a push, an old link) lands in the same place.
+  const place = current?.projectId ? taskPath(current) : undefined;
+  useEffect(() => {
+    if (place) navigate(place, { replace: true });
+  }, [place, navigate]);
   const agentName = useMemo(() => (current ? (agentList?.find((a) => a.id === current.agentId)?.name ?? current.agentId) : ""), [agentList, current]);
 
   if (error && !current)
@@ -75,7 +83,7 @@ export function TaskDetailPage({ id }: { id: string }) {
         </div>
       </div>
     );
-  if (!current) return <Loading />;
+  if (!current || place) return <Loading />;
 
   const thread = current.kind === "message";
   const st = thread ? threadStatus(current.status) : taskStatus(current.status, current.question);
@@ -168,7 +176,7 @@ export function TaskDetailPage({ id }: { id: string }) {
         <div className="mt-2 text-xs text-muted">
           {tRich("task.subtaskOf", {
             parent: (
-              <Link href={`/tasks/${current.parentTaskId}`} className="text-link underline">
+              <Link href={taskHref(current.parentTaskId, list)} className="text-link underline">
                 {t("task.parent")}
               </Link>
             ),

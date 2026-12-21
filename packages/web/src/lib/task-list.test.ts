@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canDelete, manyDeleted, splitEarlier, withoutTask } from "./task-list";
+import { canDelete, foldOver, manyDeleted, splitEarlier, withoutTask } from "./task-list";
 
 describe("the task list", () => {
   const now = Date.parse("2026-12-12T12:00:00.000Z");
@@ -16,6 +16,50 @@ describe("the task list", () => {
   it("never hides work that is still open, or a task whose date it cannot read", () => {
     const list = [task("paused-old", "paused", "2026-06-01T10:00:00.000Z"), task("waiting-old", "waiting_input", "2026-08-01T10:00:00.000Z"), task("odd", "done", "")];
     expect(splitEarlier(list, active, now).earlier).toEqual([]);
+  });
+
+  describe("the finished group", () => {
+    const day = (n: number) => new Date(now - n * 86_400_000).toISOString();
+    // Newest first: seven of the last month, three older.
+    const over = [...[1, 2, 3, 4, 5, 6, 7].map((n) => task(`r${n}`, n % 2 ? "done" : "failed", day(n))), ...[40, 50, 60].map((n) => task(`e${n}`, "done", day(n)))];
+    const ids = (list: Array<{ id: string }>) => list.map((x) => x.id);
+
+    it("shows the latest few, with the rest of the month one tap away", () => {
+      const f = foldOver(over, { few: 5, active, now });
+      expect(ids(f.rows)).toEqual(["r1", "r2", "r3", "r4", "r5"]);
+      expect(f).toMatchObject({ more: 2, behind: 0, old: [] });
+    });
+
+    it("offers Earlier, and deleting what is behind it, once the month is in sight", () => {
+      const f = foldOver(over, { few: 5, all: true, active, now });
+      expect(ids(f.rows)).toEqual(["r1", "r2", "r3", "r4", "r5", "r6", "r7"]);
+      expect(f.more).toBe(0);
+      expect(f.behind).toBe(3);
+      expect(ids(f.old)).toEqual(["e40", "e50", "e60"]);
+    });
+
+    it("offers Earlier at once when the month holds no more than the few", () => {
+      const f = foldOver(over.slice(4), { few: 5, active, now });
+      expect(ids(f.rows)).toEqual(["r5", "r6", "r7"]);
+      expect(f).toMatchObject({ more: 0, behind: 3 });
+      expect(ids(foldOver(over.slice(7), { few: 5, active, now }).rows)).toEqual([]);
+      expect(foldOver(over.slice(7), { few: 5, active, now }).behind).toBe(3);
+    });
+
+    it("shows everything once Earlier is open, and still offers to delete the old ones", () => {
+      const f = foldOver(over, { few: 5, all: true, earlier: true, active, now });
+      expect(f.rows).toHaveLength(10);
+      expect(f).toMatchObject({ more: 0, behind: 0 });
+      expect(ids(f.old)).toEqual(["e40", "e50", "e60"]);
+    });
+
+    it("shows every match of a search, with nothing to open or delete", () => {
+      expect(foldOver(over, { few: 5, searching: true, active, now })).toEqual({ rows: over, more: 0, behind: 0, old: [] });
+    });
+
+    it("is empty for no finished tasks", () => {
+      expect(foldOver([], { few: 5, active, now })).toEqual({ rows: [], more: 0, behind: 0, old: [] });
+    });
   });
 
   it("offers Delete only for a task that is over", () => {

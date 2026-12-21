@@ -23,7 +23,7 @@ It also connects plugins and services, changes their settings and makes agents. 
 
 ## The Settings panel
 
-**Settings**, the gear at the bottom of the strip of icons along the left edge, opens the panel next to the chat (full screen on a phone). Its sections:
+**Settings**, the gear in the bottom row of the sidebar, opens the panel next to the chat (full screen on a phone). Its sections:
 
 | Group | Sections |
 |---|---|

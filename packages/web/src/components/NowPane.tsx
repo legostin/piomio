@@ -5,7 +5,7 @@
 // at the bottom open the agent's dialog with a request in the person's words. Docked on wide screens, full-screen on phones.
 
 import { useEffect, useState, type ReactNode } from "react";
-import { ArrowLeft, Check, ChevronDown, ChevronRight, Pause, Play, Plus, Sparkles, Target, X, Zap } from "lucide-react";
+import { ArrowLeft, Check, ChevronDown, ChevronRight, ListChecks, Pause, Play, Plus, Sparkles, X, Zap } from "lucide-react";
 import type { Goal, GoalEvent, GoalSession, GoalsView } from "@piomio/shared";
 import { useStore } from "../lib/store";
 import { errorText } from "../lib/api";
@@ -35,6 +35,8 @@ import { WindowTitlebar } from "./WindowTitlebar";
 import { Button, cx, IconButton, Spinner } from "./ui";
 import { GoalKindIcon, GoalProgress, goalStatusText, logText } from "./goal-bits";
 import { AutonomyControls } from "./AutonomyControls";
+import { AgentTasks, useAgentTasks } from "./AgentTasks";
+import { agentTaskMark } from "../lib/agent-tasks";
 import { t } from "../i18n";
 
 const act = (fn: () => Promise<unknown>) => void fn().catch((e) => toast(errorText(e), "error"));
@@ -88,14 +90,20 @@ export function NowPane() {
         </IconButton>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto">
-        {!view ? (
-          <div className="flex justify-center py-12">
-            <Spinner />
-          </div>
-        ) : pane.goalId ? (
+        {pane.goalId && view ? (
           <GoalDetail goalId={pane.goalId} fallback={goal} view={view} />
         ) : (
-          <Overview view={view} name={agent?.name ?? agentId} />
+          <div className="flex flex-col gap-5 px-3 pt-3 pb-6">
+            {/* Its tasks come from the task list, not from its goals: they show while the goals are still on their way. */}
+            {!pane.goalId && <AgentTasks agentId={agentId} name={agent?.name ?? agentId} onOpen={() => narrow() && nowPane.set({ open: false })} />}
+            {view ? (
+              <Overview view={view} name={agent?.name ?? agentId} />
+            ) : (
+              <div className="flex justify-center py-12">
+                <Spinner />
+              </div>
+            )}
+          </div>
         )}
       </div>
     </aside>
@@ -137,7 +145,7 @@ function Overview({ view, name }: { view: GoalsView; name: string }) {
   const off = view.autonomy.mode === "off";
 
   return (
-    <div className="flex flex-col gap-5 px-3 pt-3 pb-6">
+    <>
       <AutonomyControls view={view} />
 
       {empty && (
@@ -212,7 +220,7 @@ function Overview({ view, name }: { view: GoalsView; name: string }) {
           {t("goals.suggest")}
         </Button>
       </div>
-    </div>
+    </>
   );
 }
 
@@ -451,19 +459,29 @@ export function NowButton({ agentId }: { agentId: string }) {
       if (nowAgent.get() === agentId) nowAgent.set(undefined);
     };
   }, [agentId]);
-  const working = !!view?.now.length;
+  // Its tasks speak here too: one at work breathes, one that waits for the person shows amber, and how many are open.
+  const mark = agentTaskMark(useAgentTasks(agentId));
+  const working = !!view?.now.length || mark.working;
   const asks = !!view?.goals.some((g) => g.status === "proposed");
+  const title = [t(mark.needsYou ? "agentTasks.buttonNeedsYou" : working ? "goals.buttonWorking" : "goals.button"), ...(mark.open ? [t("agentTasks.open", { n: mark.open })] : [])].join(" · ");
   return (
     <button
       type="button"
       onClick={() => (pane.open ? closeNow() : openNow())}
-      aria-label={t("goals.now")}
+      aria-label={`${t("goals.now")} · ${title}`}
       aria-pressed={pane.open}
-      title={t(working ? "goals.buttonWorking" : "goals.button")}
-      className={cx("press relative inline-flex size-8 items-center justify-center rounded-full text-muted hover:bg-surface-2 hover:text-fg", pane.open && "bg-surface-2 text-fg")}
+      title={title}
+      className={cx(
+        "press relative inline-flex h-8 min-w-8 items-center justify-center gap-1 rounded-full text-muted hover:bg-surface-2 hover:text-fg",
+        mark.open > 0 && "px-2",
+        pane.open && "bg-surface-2 text-fg",
+      )}
     >
-      <Target className="size-[18px]" strokeWidth={1.9} />
-      {(working || asks) && <span className={cx("absolute top-1 right-1 size-2 rounded-full ring-2 ring-bg", working ? "live-dot" : "bg-link")} />}
+      <ListChecks className="size-[18px]" strokeWidth={1.9} />
+      {mark.open > 0 && <span className="text-[12px] leading-none font-medium tabular-nums">{mark.open}</span>}
+      {(working || asks || mark.needsYou) && (
+        <span className={cx("absolute top-1 size-2 rounded-full ring-2 ring-bg", mark.open > 0 ? "left-[22px]" : "right-1", mark.needsYou ? "bg-warning" : working ? "live-dot" : "bg-link")} />
+      )}
     </button>
   );
 }

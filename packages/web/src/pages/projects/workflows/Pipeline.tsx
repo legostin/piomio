@@ -95,6 +95,11 @@ export function PipelineStrip(props: StripProps) {
   const now = useNow(live && size !== "dots");
   if (size === "dots") return <Dots {...props} />;
   const g = geometry(size, !!jobs);
+  // A stage's name is drawn only where it says more than its cards do: a name the person gave it, or a proposal's
+  // mark on it. Any other name is made of its steps' names and would repeat them over the cards; with no stage to
+  // name, the row of names is not drawn at all.
+  const heads = size === "full" && stages.some((s) => namedStage(s, props.stageMarks));
+  const head = heads ? g.head : 0;
   // As wide as its stages, never narrower: a strip longer than its box scrolls there (every place that shows one
   // scrolls it). A stage that gave way would let its column, which keeps its width, run over the line and the next card.
   return (
@@ -107,10 +112,10 @@ export function PipelineStrip(props: StripProps) {
               <span
                 aria-hidden
                 className={cx("shrink-0 transition-colors duration-500", jobs && (before === "passed" || before === "skipped") ? "bg-success/45" : "bg-border")}
-                style={{ width: g.link, height: 1, marginTop: g.head + g.h / 2 }}
+                style={{ width: g.link, height: 1, marginTop: head + g.h / 2 }}
               />
             )}
-            <Column {...props} stage={s} index={i} now={now} />
+            <Column {...props} stage={s} index={i} now={now} heads={heads} />
           </div>
         );
       })}
@@ -118,7 +123,12 @@ export function PipelineStrip(props: StripProps) {
   );
 }
 
-function Column({ stage, index, jobs, at, size, selected, onSelect, marks, stageMarks, remote = true, forge, now }: StripProps & { stage: WorkflowStage; index: number; now: number }) {
+/** Whether a stage's name adds to what its cards say (see PipelineStrip). */
+function namedStage(s: WorkflowStage, stageMarks?: Record<string, Mark>): boolean {
+  return !!s.title?.trim() || !!stageMarks?.[s.id];
+}
+
+function Column({ stage, index, jobs, at, size, selected, onSelect, marks, stageMarks, remote = true, forge, now, heads }: StripProps & { stage: WorkflowStage; index: number; now: number; heads: boolean }) {
   const g = geometry(size, !!jobs);
   const many = stage.nodes.length > 1;
   const sm = stageMarks?.[stage.id];
@@ -126,7 +136,7 @@ function Column({ stage, index, jobs, at, size, selected, onSelect, marks, stage
   const rail = "absolute w-px bg-border";
   return (
     <div className={cx("flex shrink-0 flex-col", sm === "removed" && "opacity-60")}>
-      {size === "full" && (
+      {heads && (
         <div
           className={cx(
             "mb-1.5 h-4 max-w-[12rem] truncate text-[11px] leading-4 font-medium tracking-wide uppercase",
@@ -135,9 +145,9 @@ function Column({ stage, index, jobs, at, size, selected, onSelect, marks, stage
             sm === "added" && "text-success",
             sm === "removed" && "text-danger line-through",
           )}
-          title={stageLabel(stage)}
+          title={namedStage(stage, stageMarks) ? stageLabel(stage) : undefined}
         >
-          {stageLabel(stage)}
+          {namedStage(stage, stageMarks) ? stageLabel(stage) : null}
         </div>
       )}
       <div className="relative flex flex-col" style={{ gap: g.gap }}>

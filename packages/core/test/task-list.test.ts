@@ -1,4 +1,4 @@
-// GET /api/tasks is what the Tasks page and the rail's "active" dot are made of. A task still open (running, waiting,
+// GET /api/tasks is what the Tasks page and the side column's "active" dot are made of. A task still open (running, waiting,
 // paused) is in it whatever its age: hundreds of newer channel runs, schedule runs and errands do not push it out.
 import { afterAll, describe, expect, it } from "vitest";
 import { mkdtempSync } from "node:fs";

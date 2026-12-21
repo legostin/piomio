@@ -21,7 +21,8 @@ import {
   type TriggerRun,
   type TriggerView,
 } from "../../lib/triggers";
-import { hubEvents } from "../../state/app";
+import { hubEvents, tasks } from "../../state/app";
+import { taskHref } from "../../lib/task-path";
 import { t } from "../../i18n";
 import { Badge, Button, cx, Loading } from "../../components/ui";
 import { ExternalMark, LoadNote, Muted, Section } from "./parts";
@@ -104,7 +105,7 @@ function RunDetail({ run, tz }: { run: TriggerRun; tz: string }) {
         </p>
       )}
       {run.taskId && (
-        <Link href={`/tasks/${encodeURIComponent(run.taskId)}`} className="inline-flex items-center gap-1 self-start text-sm font-medium text-link hover:underline">
+        <Link href={taskHref(run.taskId, tasks.get())} className="inline-flex items-center gap-1 self-start text-sm font-medium text-link hover:underline">
           {t("triggers.run.openTask")}
           {run.taskStatus ? <span className="font-normal text-muted">· {taskStatus(run.taskStatus).label}</span> : null}
           <ChevronRight className="size-3.5" />

@@ -1,18 +1,20 @@
-// App shell, kept minimal: on the canvas, a top strip level with the view's top bar (the mark and the search; in the
-// Mac window its buttons take the mark's place and the window is dragged from here), under it a slim rail (the Inbox,
-// tasks, the live views, the settings) and the team beside it (each agent with its dialog, then group chats, then the
-// machines and what runs there); all of it in a drawer on phones. The current view is a sheet on the canvas, with the
-// settings panel as a second sheet beside it. Views put their own slim top bar (TopBar): the view's
-// own content and only the status that needs the person right now.
+// App shell, kept minimal: on the canvas, one side column. Its top strip is level with the view's top bar (the mark,
+// the search and "New"; in the Mac window its buttons stand first and the window is dragged from here). Under it, one
+// list: the pinned chats as tiles, the chats, the projects as folders. At its foot: what goes on (what waits for the
+// person, who works), an update when there is one, and a bottom row with the Inbox, the tasks, the computers, the
+// live views and the settings. All of it is a drawer on phones. The current view is a sheet on the canvas, with the
+// settings panel as a second sheet beside it. Views put their own slim top bar (TopBar): the view's own content and
+// only the status that needs the person right now.
 
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { Link, useLocation } from "wouter";
-import { FolderGit2, Inbox, ListChecks, Menu, PanelRight, Search, Settings, X } from "lucide-react";
+import { Inbox, ListChecks, Menu, PanelRight, Search, Settings, X } from "lucide-react";
 import { useStore } from "../lib/store";
 import { ACTIVE_STATUSES } from "../lib/format";
 import { agentForPath, chatForPath } from "../lib/team";
 import { feedForPath } from "../lib/feeds";
-import { connection, ensureTasks, session, tasks } from "../state/app";
+import { listed } from "../lib/task-path";
+import { connection, ensureTasks, machineActivity, session, tasks } from "../state/app";
 import { openPanel, panel, togglePanel } from "../state/panel";
 import { PluginSidebarItems, PluginStatusItems, RightPane, SidebarPanels, usePluginRegistry, useSlot } from "../plugins/slots";
 import { liveWindow, liveWindowActions } from "../plugins/liveview";
@@ -30,10 +32,12 @@ import { LiveViewWindow } from "./LiveViewWindow";
 import { SettingsPanel } from "./SettingsPanel";
 import { NowPane } from "./NowPane";
 import { ShortcutsSheet } from "./ShortcutsSheet";
-import { AppUpdateButton, MachinesBlock } from "./MachinesBlock";
+import { AppUpdateButton, MachinesList, MachinesToggle } from "./MachinesBlock";
+import { StatusStrip } from "./StatusStrip";
+import { AwakeButton } from "./AwakeButton";
+import { NewMenu } from "./NewMenu";
 import { OwlMark, type OwlMood } from "./OwlMark";
-import { TeamList } from "../pages/chat/TeamList";
-import { ProjectsColumn } from "../pages/projects/ProjectsColumn";
+import { SideList } from "../pages/chat/SideList";
 import { t } from "../i18n";
 import { SideContext } from "./BesidePane";
 import { closeBeside } from "../state/beside";
@@ -75,23 +79,23 @@ function SearchRow() {
 }
 
 /**
- * The slim rail left of the sidebar: the Inbox and tasks on top, then the plugins' live views (the agents' browser),
- * the settings at the bottom; their names on hover. In the Mac window the mark leads it: the window's buttons sit
- * where the strip shows it elsewhere.
+ * The column's bottom row: the Inbox and the tasks, the computers between them and the rest, then the plugins' live
+ * views (the agents' browser) and the settings; their names on hover.
  */
-function Rail({ onNavigate }: { onNavigate?: () => void }) {
+function BottomBar({ onNavigate }: { onNavigate?: () => void }) {
   const s = useStore(session);
   const p = useStore(panel);
   const taskList = useStore(tasks);
   const waitingCount = useWaiting();
   useEffect(() => ensureTasks(), []);
-  const activeTasks = (taskList ?? []).filter((x) => x.kind !== "errand" && ACTIVE_STATUSES.includes(x.status)).length;
+  const activeTasks = (taskList ?? []).filter((x) => x.kind !== "errand" && listed(x) && ACTIVE_STATUSES.includes(x.status)).length;
   const tasksOpen = p.open && p.section === "tasks";
   const inboxOpen = p.open && p.section === "notifications";
   const settingsOpen = p.open && !tasksOpen && !inboxOpen;
   // The live views are opened from here at any time, not only when an agent works there.
   const { liveViews } = usePluginRegistry();
   const live = useStore(liveWindow);
+  const self = useStore(machineActivity)?.find((m) => m.id === "local");
   const item = (on: boolean) =>
     cx("press relative flex size-8 shrink-0 items-center justify-center rounded-lg", on ? "bg-row-active text-fg" : "text-muted hover:bg-row-hover hover:text-fg");
   const open = (on: boolean, section: Parameters<typeof openPanel>[0]) => {
@@ -99,47 +103,16 @@ function Rail({ onNavigate }: { onNavigate?: () => void }) {
     else openPanel(section);
     onNavigate?.();
   };
-  // Projects is a mode of the app: the side column lists the projects instead of the team.
-  const [loc, navigate] = useLocation();
-  const projectsMode = loc === "/projects" || loc.startsWith("/projects/");
+  const inboxLabel = waitingCount > 0 ? `${t("nav.notifications")} · ${t("attention.pill", { n: waitingCount })}` : t("nav.notifications");
   return (
-    <nav {...dragRegion(true)} className="flex w-[48px] shrink-0 flex-col items-center gap-1 pb-2.5">
-      <div className="mb-1.5 hidden titlebar:block">
-        <Brand />
-      </div>
-      <button
-        type="button"
-        onClick={() => {
-          navigate(projectsMode ? "/" : "/projects");
-          onNavigate?.();
-        }}
-        aria-pressed={projectsMode}
-        aria-label={t("nav.projects")}
-        title={t("nav.projects")}
-        className={item(projectsMode)}
-      >
-        <FolderGit2 className="size-[18px]" />
-      </button>
-      <button
-        type="button"
-        onClick={() => open(inboxOpen, "notifications")}
-        aria-pressed={inboxOpen}
-        aria-label={waitingCount > 0 ? `${t("nav.notifications")} · ${t("attention.pill", { n: waitingCount })}` : t("nav.notifications")}
-        title={waitingCount > 0 ? `${t("nav.notifications")} · ${t("attention.pill", { n: waitingCount })}` : t("nav.notifications")}
-        className={item(inboxOpen)}
-      >
+    <nav aria-label={t("side.sections")} className="flex h-10 shrink-0 items-center gap-0.5 px-2 pb-1.5">
+      <button type="button" onClick={() => open(inboxOpen, "notifications")} aria-pressed={inboxOpen} aria-label={inboxLabel} title={inboxLabel} className={item(inboxOpen)}>
         <Inbox className="size-[18px]" />
-        {/* What waits for the person comes first, in ink; with nothing waiting, what is unread, in amber. */}
-        {waitingCount > 0 ? (
-          <span className="candy animate-pop absolute -top-0.5 -right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] leading-none font-semibold tabular-nums">
-            {waitingCount > 99 ? "99+" : waitingCount}
+        {/* What waits for the person is on the line above this row; here, what is unread, in amber. */}
+        {!!s?.inboxUnread && (
+          <span className="absolute -top-0.5 -right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-live px-1 text-[10px] leading-none font-semibold text-live-fg tabular-nums">
+            {s.inboxUnread}
           </span>
-        ) : (
-          !!s?.inboxUnread && (
-            <span className="absolute -top-0.5 -right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-live px-1 text-[10px] leading-none font-semibold text-live-fg tabular-nums">
-              {s.inboxUnread}
-            </span>
-          )
         )}
       </button>
       <button
@@ -153,7 +126,9 @@ function Rail({ onNavigate }: { onNavigate?: () => void }) {
         <ListChecks className="size-[18px]" />
         {activeTasks > 0 && <span className="live-dot absolute top-1.5 right-1.5 size-1.5 rounded-full" aria-hidden />}
       </button>
-      {liveViews.length > 0 && <span className="my-1 h-px w-4 shrink-0 bg-border" aria-hidden />}
+      <MachinesToggle className="mx-0.5 flex-1" />
+      {/* The hub's own computer is kept awake: its lit cup stays at hand here (the time left in its hint; turning it on is in the list). */}
+      {self?.awake && <AwakeButton machine={self} compact className="size-8 justify-center" />}
       {liveViews.map((v) => (
         <button
           key={v.key}
@@ -171,7 +146,6 @@ function Rail({ onNavigate }: { onNavigate?: () => void }) {
           <Icon name={v.icon} className="size-[18px]" />
         </button>
       ))}
-      <span className="min-h-0 flex-1" />
       <button type="button" onClick={() => open(settingsOpen, "home")} aria-pressed={settingsOpen} aria-label={t("nav.settings")} title={t("nav.settings")} className={item(settingsOpen)}>
         <Settings className="size-[18px]" />
       </button>
@@ -180,62 +154,45 @@ function Rail({ onNavigate }: { onNavigate?: () => void }) {
 }
 
 /**
- * The left column: the strip (the mark and the search on the top bar's centre line; the Mac window's buttons instead
- * of the mark), then the rail and the team. `onClose`: it is the phones' drawer.
+ * The left column: the strip (the mark, the search and "New" on the top bar's centre line; the Mac window's buttons
+ * stand before them), the list, and the column's foot. `onClose`: it is the phones' drawer.
  */
 function SideColumn({ className, onNavigate, onClose }: { className?: string; onNavigate?: () => void; onClose?: () => void }) {
+  const [loc] = useLocation();
+  const s = useStore(session);
   return (
     <div className={cx("flex-col", className)}>
-      <div {...dragRegion(true)} className="flex h-[55px] shrink-0 items-center gap-1 pr-2.5 titlebar:pl-[84px]">
-        <div className="flex w-[48px] shrink-0 justify-center titlebar:hidden">
-          <Brand />
-        </div>
+      <div {...dragRegion(true)} className="flex h-[55px] shrink-0 items-center gap-1 pr-2.5 pl-2 titlebar:pl-[84px]">
+        <Brand />
         <SearchRow />
+        <NewMenu onNavigate={onNavigate} />
         {onClose && (
           <IconButton label={t("layout.closeMenu")} onClick={onClose} className="size-8">
             <X className="size-5" />
           </IconButton>
         )}
       </div>
-      <div className="flex min-h-0 flex-1">
-        <Rail onNavigate={onNavigate} />
-        <aside className="flex min-w-0 flex-1 flex-col">
-          <Sidebar onNavigate={onNavigate} />
-        </aside>
-      </div>
+      <aside className="flex min-h-0 flex-1 flex-col">
+        <div className="flex min-h-0 flex-1 flex-col">
+          <SideList activeAgentId={agentForPath(loc, s?.defaultAgent)} activeConversationId={chatForPath(loc)} activeFeedId={feedForPath(loc)} onNavigate={onNavigate} />
+        </div>
+        <div className="flex flex-col gap-2 px-3 empty:hidden">
+          <PluginSidebarItems />
+          <SidebarPanels />
+        </div>
+        <StatusStrip onNavigate={onNavigate} />
+        <AppUpdateButton />
+        <MachinesList onNavigate={onNavigate} />
+        <BottomBar onNavigate={onNavigate} />
+      </aside>
     </div>
   );
 }
 
-/** The team (agents, groups, channels), then the machines and what the plugins add. */
-function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
-  const [loc] = useLocation();
-  const s = useStore(session);
-  return (
-    <>
-      <div className="flex min-h-0 flex-1 flex-col">
-        {loc === "/projects" || loc.startsWith("/projects/") ? (
-          <ProjectsColumn onNavigate={onNavigate} />
-        ) : (
-          <TeamList activeAgentId={agentForPath(loc, s?.defaultAgent)} activeConversationId={chatForPath(loc)} activeFeedId={feedForPath(loc)} onNavigate={onNavigate} />
-        )}
-      </div>
-      <div className="shrink-0 px-5 py-1"><AppVersion /></div>
-      <MachinesBlock onNavigate={onNavigate} />
-      <div className="flex flex-col gap-2 px-3 empty:hidden">
-        <PluginSidebarItems />
-        <SidebarPanels />
-      </div>
-      <AppUpdateButton />
-      <div className="h-1.5 shrink-0" />
-    </>
-  );
-}
-
 /**
- * What the bar shows on the right: only what needs the person now (no connection, a sealed vault, what waits for them),
- * plugin status items when the bar is wide enough, and the plugin side pane's toggle when a plugin has one. Settings
- * live in the sidebar.
+ * What the bar shows on the right: only what needs the person now (no connection, a sealed vault, and what waits for
+ * them where the side column is not on screen), plugin status items when the bar is wide enough, and the plugin side
+ * pane's toggle when a plugin has one. Settings live in the side column.
  */
 export function HeaderActions() {
   const shell = useContext(ShellContext);
@@ -248,7 +205,10 @@ export function HeaderActions() {
       <div className="md:hidden"><AppVersion /></div>
       <ConnectionBadge />
       <VaultBadge />
-      <WaitingBadge />
+      {/* Beside the side column its foot says what waits; where there is no column (a phone, a window of one page), the bar does. */}
+      <div className="contents md:hidden solo:contents!">
+        <WaitingBadge />
+      </div>
       {panes.length > 0 && (
         <IconButton label={t("layout.sidePanel")} onClick={shell.togglePane} active={shell.pane} className="size-8">
           <PanelRight className="size-[18px]" />

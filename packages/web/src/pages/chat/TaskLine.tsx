@@ -17,6 +17,7 @@ import { agents, ensureAgents, ensureMachineActivity, ensureTasks, machineActivi
 import { brainMachine, brains } from "../../state/brains";
 import { olderTasks, readOlderTask } from "../../state/older-tasks";
 import { lineTask } from "../../lib/task-line";
+import { taskPath } from "../../lib/task-path";
 import { stepText, useWork } from "./LiveStep";
 import { ReadWebLine } from "./ReadWebLine";
 import { AgentAvatar } from "../../components/AgentAvatar";
@@ -79,7 +80,7 @@ export function TaskLine({ taskId, text, reply, from }: { taskId: string; text?:
   return (
     <div className="w-full max-w-md">
       <Link
-        href={`/tasks/${encodeURIComponent(task.id)}`}
+        href={taskPath(task)}
         title={`${name}: ${task.title}`}
         className="press flex w-full items-center gap-2.5 rounded-lg border border-hairline bg-surface/70 py-1.5 pr-3.5 pl-1.5 text-[13px] hover:bg-surface"
       >
@@ -138,7 +139,7 @@ function MessageLine({ task, text, reply, from, agentList }: { task: Task; text:
     <div className="w-full max-w-md rounded-xl border border-hairline bg-surface px-3.5 py-2.5 text-sm shadow-card">
       <div className="flex items-center gap-1.5">
         <Link
-          href={`/tasks/${encodeURIComponent(task.id)}`}
+          href={taskPath(task)}
           title={t("thread.open")}
           className="press -mx-1 flex min-w-0 flex-1 items-center gap-1.5 rounded-full px-1 py-0.5 text-xs hover:bg-surface-2"
         >
