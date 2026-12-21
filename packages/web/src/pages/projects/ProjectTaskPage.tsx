@@ -64,19 +64,23 @@ export function ProjectTaskPage({ projectId, taskId, review }: { projectId: stri
   const current = view?.project.id === projectId ? view : undefined;
   const task = current?.tasks.find((x) => x.id === taskId);
   const [selected, select] = useFlowSelection(task);
-  // A link to one step of the workflow (`?step=<its task>`: a line in a chat, the computers' list) opens that step.
+  const [picked, pick] = useState<"work" | "review">();
+  // A link to one step of the workflow (`?step=<its task>`: a line in a chat, the computers' list) opens that step,
+  // on the Work tab even while a review waits: the step's panel is there.
   const step = stepNode(task?.flow?.jobs, new URLSearchParams(useSearch()).get("step"));
   useEffect(() => {
-    if (step) select(step);
+    if (!step) return;
+    select(step);
+    pick("work");
   }, [step, select]);
   // A facts page the agent's own review took the place of is not a round of its own, nor a page its gate went on
   // without (superseded): that one still opens by its own address, to say it is no longer current.
   const all = useMemo(() => [...(allReviews[taskId] ?? [])].sort((a, b) => a.createdAt.localeCompare(b.createdAt)), [allReviews, taskId]);
   const reviews = useMemo(() => all.filter((r) => r.status !== "replaced" && r.status !== "superseded"), [all]);
   const open = [...reviews].reverse().find((r) => r.status === "open");
-  // The tab: the address says Review, else the person's pick, else Review while one waits for them.
-  const [picked, pick] = useState<"work" | "review">();
-  const tab = review ? "review" : (picked ?? (open ? "review" : "work"));
+  // The tab: the address says Review, else the person's pick, else Review while one waits for them (a link to a step
+  // opens Work).
+  const tab = review ? "review" : (picked ?? (open && !step ? "review" : "work"));
   const shown: Review | undefined = typeof review === "string" ? all.find((r) => r.id === review) : (open ?? reviews.at(-1));
   if (error && !current) return <ErrorNote onRetry={() => void loadProject(projectId).catch((e) => setError(errorText(e)))}>{error}</ErrorNote>;
   if (!current) return <Loading />;
