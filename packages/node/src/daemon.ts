@@ -11,7 +11,7 @@ import { HubLinks } from "./hub-links.ts";
 import type { Logger } from "./info.ts";
 import { ModelGateway } from "./gateway.ts";
 import { AppLink } from "./app-link.ts";
-import { NodeRepo } from "./repo.ts";
+import { NodeRepo, type RepoOptions } from "./repo.ts";
 import { t } from "./messages.ts";
 
 export interface NodeDaemonOptions {
@@ -33,6 +33,8 @@ export interface NodeDaemonOptions {
    * replica's own daemon works in its replica's workspaces, which the replica syncs itself: core own-node.ts).
    */
   files?: boolean;
+  /** Only a replica's own daemon can resume project worktrees made locally by its hub. */
+  replicaWorktree?: RepoOptions["replicaWorktree"];
   /** Each brain session's sandbox on this computer (BrainHostOptions.confine). */
   confine?: BrainHostOptions["confine"];
   /** The hub may run sessions here with nothing limiting them (BrainHostOptions.trustUnrestricted). */
@@ -72,7 +74,7 @@ export function createNodeDaemon(o: NodeDaemonOptions): NodeDaemon {
   });
   // The daemon's own home (key, policy) is never reachable through fs.*/exec, even if an allowed dir contains it.
   service = new NodeService({ policy, brains, log: o.log, guard: { deny: [o.home] }, computer: o.computer ?? AppLink.fromEnv() });
-  service.repo = new NodeRepo({ policy: () => policy.get(), guard: { deny: [o.home] }, log: o.log, ...(o.userHome ? { home: o.userHome } : {}) });
+  service.repo = new NodeRepo({ policy: () => policy.get(), guard: { deny: [o.home] }, log: o.log, replicaWorktree: o.replicaWorktree, ...(o.userHome ? { home: o.userHome } : {}) });
   const clientFor = (hubUrl: string, secondary: boolean): NodeClient =>
     new NodeClient({
       hubUrl,
