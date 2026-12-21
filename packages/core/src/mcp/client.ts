@@ -303,7 +303,7 @@ export class McpClientManager {
         // A server with its own Authorization header needs no sign-in; any other may ask for one.
         const oauth = Object.keys(headers).some((h) => h.toLowerCase() === "authorization") ? undefined : this.oauthFor(name);
         oauth?.begin();
-        const transport = new StreamableHTTPClientTransport(new URL(config.url), { requestInit: { headers }, ...(oauth ? { authProvider: oauth } : {}) });
+        const transport = new StreamableHTTPClientTransport(new URL(config.url), { requestInit: { headers }, ...(oauth ? { authProvider: oauth, fetch: oauth.fetch } : {}) });
         Object.assign(conn, { transport, oauth });
         try {
           await client.connect(transport);
