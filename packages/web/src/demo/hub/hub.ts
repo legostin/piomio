@@ -454,8 +454,23 @@ export class DemoHub implements ApiPeer, SocketPeer {
     return this.messagesOf(conversationId).filter((m) => m.role !== "user" && m.createdAt > since && m.status !== "streaming").length;
   }
 
+  /** The agents pinned in the side column, in the order pinned. */
+  private pins: string[] = [];
+
+  /** "Pin" / "Unpin" in an agent's menu: its tile stands on top, after the ones pinned before it. */
+  pinAgent(agentId: string, pinned: boolean): boolean {
+    const mains = this.world.conversations.filter((c) => c.kind === "main");
+    if (!mains.some((c) => c.agentId === agentId)) return false;
+    if (pinned === this.pins.includes(agentId)) return true;
+    const before = this.pins;
+    this.pins = pinned ? [...before, agentId] : before.filter((id) => id !== agentId);
+    for (const c of mains) if (before.includes(c.agentId) || c.agentId === agentId) this.emit({ type: "team.updated", data: this.memberOf(c) });
+    return true;
+  }
+
   memberOf(c: Conversation): TeamMember {
     const last = this.lastMessage(c.id);
+    const pin = this.pins.indexOf(c.agentId);
     return {
       agentId: c.agentId,
       conversationId: c.id,
@@ -463,6 +478,7 @@ export class DemoHub implements ApiPeer, SocketPeer {
       lastActivityAt: c.updatedAt,
       running: this.world.running.has(c.id),
       unread: this.unread(c.id),
+      ...(pin >= 0 ? { pinned: pin } : {}),
     };
   }
 

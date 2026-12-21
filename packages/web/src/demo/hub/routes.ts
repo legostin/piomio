@@ -142,6 +142,8 @@ export function registerRoutes(hub: DemoHub, notInDemo: string): void {
   r.route("PUT", "/api/agents/:id/thinking/:kind", refuse);
   // The agent's page saves at once: the demo's agents stay as they are, and the page says so.
   r.route("PUT", "/api/agents/:id", refuse);
+  // "Pin" / "Unpin" in an agent's menu works in the demo: its tile joins the ones on top of the side column.
+  r.route("POST", "/api/agents/:id/pin", ({ params, body }) => (hub.pinAgent(params.id, (body as { pinned?: unknown } | undefined)?.pinned !== false) ? { ok: true } : refuse()));
   // Goals: the demo's agents work only when asked (an empty "Now" pane); changing that is for a real hub.
   r.route("GET", "/api/agents/:id/goals", ({ params }) => {
     if (!w().agents.some((a) => a.id === params.id)) refuse();

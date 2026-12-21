@@ -1,16 +1,18 @@
-// A project: the composer on top ("What should be done?" with its workflow and agent), its tasks grouped by what they
-// need — the person first, then what works, what waits, what is over — each with its pipeline in dots, the project's
-// workflows (as strips; the builder opens from them and from the template gallery) and the triggers that start tasks
-// here. The Info button opens the project's facts and settings on the right. The chat does all of it too.
+// A project, in two tabs under its header. Tasks (what the page opens on): the composer on top ("What should be
+// done?" with its workflow and agent), the tasks grouped by what they need — the person first, then what works, what
+// waits, what is over — each with its pipeline in dots, and how the work went in a line. Set-up (`?tab=setup`): the
+// project's workflows (as strips; the builder opens from them and from the template gallery), the triggers that start
+// tasks here, and the project's facts and settings. The chat does all of it too.
 
 import { useEffect, useMemo, useState } from "react";
-import { Link, useLocation } from "wouter";
-import { GitBranch, Info, MessageSquare } from "lucide-react";
+import { Link, useLocation, useSearch } from "wouter";
+import { GitBranch, MessageSquare } from "lucide-react";
 import type { Task } from "@piomio/shared";
 import type { Workflow } from "@piomio/shared/workflows";
 import { useStore } from "../../lib/store";
 import { errorText } from "../../lib/api";
 import { taskStatus } from "../../lib/format";
+import { PROJECT_TABS, projectPath, projectTab } from "../../lib/project-tab";
 import { runPosition } from "../../lib/workflows";
 import { agents, ensureAgents, reconnected, session } from "../../state/app";
 import { ensureProjects, groupTasks, loadProject, PROJECT_GROUPS, projectView, type ProjectGroup } from "../../state/projects";
@@ -19,7 +21,7 @@ import { AgentAvatar } from "../../components/AgentAvatar";
 import { TopBar } from "../../components/Layout";
 import { MoreButton } from "../chat/AgentMenu";
 import { ProjectArchivedBar, useProjectMenu } from "./ProjectMenu";
-import { ProjectInfoPanel } from "./ProjectInfoPanel";
+import { ProjectInfo } from "./ProjectInfo";
 import { typeInChat } from "./type-in-chat";
 import { stageLabel, statusName } from "./workflows/kinds";
 import { PipelineStrip, StatusDot } from "./workflows/Pipeline";
@@ -35,22 +37,13 @@ const GROUP_TITLE = {
   done: "projects.group.done",
 } as const satisfies Record<ProjectGroup, string>;
 
-const INFO_KEY = "piomio.projects.info";
-const infoOpen = (): boolean => {
-  try {
-    return localStorage.getItem(INFO_KEY) === "1";
-  } catch {
-    return false;
-  }
-};
-
 export function ProjectPage({ id }: { id: string }) {
   const view = useStore(projectView);
   const s = useStore(session);
   const [error, setError] = useState<string>();
   const [, navigate] = useLocation();
   const menu = useProjectMenu();
-  const [info, setInfo] = useState(infoOpen);
+  const tab = projectTab(useSearch());
   const [gallery, setGallery] = useState(false);
   const [editing, setEditing] = useState<Workflow>();
   useEffect(() => {
@@ -65,15 +58,6 @@ export function ProjectPage({ id }: { id: string }) {
       off();
     };
   }, [id]);
-  const toggleInfo = () =>
-    setInfo((v) => {
-      try {
-        localStorage.setItem(INFO_KEY, v ? "0" : "1");
-      } catch {
-        /* private mode */
-      }
-      return !v;
-    });
   const current = view?.project.id === id ? view : undefined;
   const groups = useMemo(() => groupTasks(current?.tasks ?? []), [current?.tasks]);
   if (error && !current) return <ErrorNote onRetry={() => void loadProject(id).catch((e) => setError(errorText(e)))}>{error}</ErrorNote>;
@@ -94,44 +78,56 @@ export function ProjectPage({ id }: { id: string }) {
             <MessageSquare className="size-[17px]" />
           </IconButton>
         )}
-        <IconButton label={t("projects.info.button")} onClick={toggleInfo} active={info}>
-          <Info className="size-[18px]" />
-        </IconButton>
         <span className="group/agent relative size-7 shrink-0">
           <MoreButton label={t("projects.menu.more", { name: p.name })} open={menu.openFor === p.id} onOpen={(a) => menu.toggle(p.id, a)} className="pointer-events-auto inset-0.5 opacity-100" />
         </span>
       </TopBar>
-      <div className="relative flex min-h-0 flex-1">
-        <div className="min-h-0 min-w-0 flex-1 overflow-y-auto">
+      <div role="tablist" className="flex shrink-0 items-center gap-1 border-b border-hairline px-4 py-1.5">
+        {PROJECT_TABS.map((k) => (
+          <button
+            key={k}
+            type="button"
+            role="tab"
+            aria-selected={tab === k}
+            onClick={() => tab !== k && navigate(projectPath(p.id, k))}
+            className={cx("press rounded-lg px-2.5 py-1 text-[13px] font-medium", tab === k ? "bg-row-active text-fg" : "text-muted hover:bg-row-hover hover:text-fg")}
+          >
+            {t(`projects.tab.${k}`)}
+          </button>
+        ))}
+      </div>
+      {/* The tasks stay mounted behind the set-up, so a request half typed in the composer is still there on the way back. */}
+      <div role="tabpanel" className={cx("min-h-0 min-w-0 flex-1 overflow-y-auto", tab !== "tasks" && "hidden")}>
+        <div className="mx-auto flex max-w-3xl flex-col gap-7 px-4 pt-5 pb-10">
+          {!p.archivedAt && <TaskComposer project={p} />}
+          {!any ? (
+            <p className="-mt-3 px-2 text-[12.5px] leading-relaxed text-muted">{t("projects.noTasksHint")}</p>
+          ) : (
+            PROJECT_GROUPS.filter((g) => groups[g].length).map((g) => (
+              <section key={g}>
+                <SectionTitle>
+                  {t(GROUP_TITLE[g])} · {groups[g].length}
+                </SectionTitle>
+                <div className="flex flex-col">
+                  {groups[g].map((task) => (
+                    <TaskRow key={task.id} projectId={p.id} task={task} />
+                  ))}
+                </div>
+              </section>
+            ))
+          )}
+          <HistorySection project={p} ended={current.tasks.filter((x) => x.status === "done" || x.status === "failed" || x.status === "cancelled").length} />
+        </div>
+      </div>
+      {tab === "setup" && (
+        <div role="tabpanel" className="min-h-0 min-w-0 flex-1 overflow-y-auto">
           <div className="mx-auto flex max-w-3xl flex-col gap-7 px-4 pt-5 pb-10">
-            {!p.archivedAt && <TaskComposer project={p} />}
-            {!any ? (
-              <p className="-mt-3 px-2 text-[12.5px] leading-relaxed text-muted">{t("projects.noTasksHint")}</p>
-            ) : (
-              PROJECT_GROUPS.filter((g) => groups[g].length).map((g) => (
-                <section key={g}>
-                  <SectionTitle>
-                    {t(GROUP_TITLE[g])} · {groups[g].length}
-                  </SectionTitle>
-                  <div className="flex flex-col">
-                    {groups[g].map((task) => (
-                      <TaskRow key={task.id} projectId={p.id} task={task} />
-                    ))}
-                  </div>
-                </section>
-              ))
-            )}
-            <HistorySection project={p} ended={current.tasks.filter((x) => x.status === "done" || x.status === "failed" || x.status === "cancelled").length} />
             <WorkflowsSection project={p} onOpen={setEditing} onNew={() => setGallery(true)} />
             <RunsSection project={p} />
+            <ProjectInfo project={p} />
           </div>
         </div>
-        {info && (
-          <div className="absolute inset-y-0 right-0 z-30 w-[min(360px,100%)] border-l border-hairline shadow-pop lg:static lg:shadow-none">
-            <ProjectInfoPanel project={p} onClose={toggleInfo} />
-          </div>
-        )}
-      </div>
+      )}
       {p.archivedAt && (
         <div className="shrink-0 px-4">
           <ProjectArchivedBar project={p} menu={menu} />

@@ -24,26 +24,27 @@ export function setShowDetails(on: boolean): void {
   }
 }
 
-const TAB = "ob.sidebar.tab";
+const FOLDED = "ob.sidebar.folded";
 
-export type SidebarTab = "agents" | "groups" | "channels";
-
-function readTab(): SidebarTab {
+function readFolded(): string[] {
   try {
-    const v = localStorage.getItem(TAB);
-    return v === "groups" || v === "channels" ? v : "agents";
+    const v: unknown = JSON.parse(localStorage.getItem(FOLDED) ?? "[]");
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
   } catch {
-    return "agents";
+    return [];
   }
 }
 
-/** The sidebar's tab: agents, group chats or channels. */
-export const sidebarTab = createStore<SidebarTab>(readTab());
+/**
+ * What is folded in the side column: "chats" and "projects" for those sections, a project's id for its folder. Open
+ * is the rule, so only what the person folded is kept.
+ */
+export const sidebarFolded = createStore<string[]>(readFolded());
 
-export function setSidebarTab(tab: SidebarTab): void {
-  sidebarTab.set(tab);
+export function setSidebarFolded(id: string, folded: boolean): void {
+  sidebarFolded.set((list) => (folded ? (list.includes(id) ? list : [...list, id]) : list.filter((x) => x !== id)));
   try {
-    localStorage.setItem(TAB, tab);
+    localStorage.setItem(FOLDED, JSON.stringify(sidebarFolded.get()));
   } catch {
     /* private mode: the choice lasts until reload */
   }
@@ -51,7 +52,7 @@ export function setSidebarTab(tab: SidebarTab): void {
 
 const MACHINES = "ob.sidebar.machines";
 
-/** The sidebar's machines block is open (its rows and who works there); closed, one line of dots. */
+/** The side column's computers are open (each with who works there); closed, their names on the bottom row. */
 export const machinesOpen = createStore<boolean>(read(MACHINES));
 
 export function setMachinesOpen(on: boolean): void {

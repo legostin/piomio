@@ -13,6 +13,7 @@ import { desktopReauth, desktopTicketFrom } from "../lib/desktop";
 import { mobileMode } from "../lib/mobile";
 import { toastWorthy } from "../lib/notifications";
 import { withoutTask } from "../lib/task-list";
+import { listed } from "../lib/task-path";
 import { atThePage, PRESENCE_CHECK_MS, presenceDue } from "../lib/presence";
 import { native } from "../lib/native";
 import { cacheDelete, cacheGet, cachePut, clearCache } from "../lib/cache";
@@ -599,7 +600,8 @@ function handleEvent(e: UiEvent): void {
       touchLibrary();
       break;
     case "task.updated":
-      tasks.set((list) => (list ? upsertById(list, e.data) : list));
+      // A workflow step's own task is part of its project task: the list never has it (GET /api/tasks leaves it out too).
+      if (listed(e.data)) tasks.set((list) => (list ? upsertById(list, e.data) : list));
       if (e.data.projectId) onProjectEvent(e);
       break;
     case "task.deleted":

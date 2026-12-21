@@ -15,19 +15,26 @@ In a group, the quoted agent answers if they are still a member, unless you expl
 
 ## The sidebar
 
-The sidebar has three tabs: **Agents**, **Groups** and **Channels**. A dot on a tab you are not looking at means something unread there.
+The sidebar is one column: **Search** and **New** on top, your chats in one list, your projects as folders, and at the bottom what is going on now and the row of sections.
 
-- **Agents**: your team. The default agent sits large on top with a star (**Default agent**); its dialog is the start page. Pinned agents come next, then the rest. Each row shows the last message, **Working…** while the agent is busy, and how many messages you have not read. **Add agent** at the end opens a short chat that makes a new one, and **Archive · N** holds the agents you put to sleep. Right-click a row, long-press it on the phone, or use **⋯** for the agent's menu. All of this is in [Agents and the team](agents.md).
-- **Groups**: chats with several agents at once (see [Group chats](#group-chats) below). Pinned groups come first, then the rest by their latest message. Each group has a menu too, and **Archive · N** at the end holds the groups you put away.
-- **Channels**: news feeds an agent edits for you, see [Channels](channels.md). Pinned channels come first.
+- **Chats**: agents, group chats and channels in one list, the one with the latest message on top. A row is one line: the face, the name and the time of the last message. While an agent is busy the time gives way to a moving dot; what you have not read shows as a number. Hold the pointer over a row to read the last message, or what the agent is doing. The default agent carries a star (**Default agent**); its dialog is the start page. Right-click a row, long-press it on the phone, or use **⋯** for the chat's menu. Agents are covered in [Agents and the team](agents.md), groups in [Group chats](#group-chats) below, channels in [Channels](channels.md).
+- **Pinned chats** stand above the list as tiles: the default agent first, then the agents, groups and channels you pinned, each kind in the order you pinned it. A tile shows the face and a mark when something waits there. **Pin** is in every chat's menu. Until you pin something there are no tiles, and the default agent leads the list.
+- **Projects**: every project is a folder with its open tasks under it. A row names the task and the stage it is at; its dot says whether it is at work or needs you. See [Projects](projects.md).
+- **Archive · N** at the end of the chats holds the agents, groups and channels you put away.
 
-A row whose chat holds text you have not sent shows it as **Draft:** in place of the last message. Drop a file on a row and it is attached in that chat, which opens so you can add what to do with it.
+A click on **Chats**, on **Projects** or on a project's arrow folds that list; a folded heading still says how much is unread or that something needs you. What you folded is remembered on this device.
 
-The strip of icons along the left edge holds **Inbox**, **Tasks** (with a dot while tasks are active), the live views and **Settings**. Tasks and the Inbox are covered in [Tasks, schedules and the Inbox](tasks.md).
+**New**, the button beside the search, starts anything: **Add agent**, **New group**, **New channel**, **New task** and **New project**. Each opens a short chat with the agent that makes it; **New group (form)** and **New project** open a form.
+
+A row whose chat holds text you have not sent shows it as **Draft:** when you hold the pointer over it. Drop a file on a row and it is attached in that chat, which opens so you can add what to do with it.
+
+Near the bottom, one line says what is going on: **2 wait for you · 3 at work**. A click opens it: what waits for you (each line opens its place), a link to the Inbox, and a line per agent at work with what it is doing. When nothing waits and nobody works, the line is not there.
+
+The row under it holds **Inbox** (with the number of unread items), **Tasks** (with a dot while tasks are active), your computers (see [Your computers](machines.md)), the live views and **Settings**. Tasks and the Inbox are covered in [Tasks, schedules and the Inbox](tasks.md).
 
 ### Search and keys
 
-**Search** above the team list (⌘K on a Mac, Ctrl+K elsewhere) finds agents, groups, settings sections and actions. Typing also finds what the empty list does not show: tasks (the ones going on first), channels, projects and archived agents. A settings section is found by what it holds: "quiet hours" or "time zone" lead to **General**. From two letters on it also looks through the messages of every chat: what it finds is listed under **Messages** with the words marked, and Enter opens the chat at that message. The eight best are shown; **Show more messages** at the end brings the rest. In Russian, "е" finds "ё" too.
+**Search** on top of the sidebar (⌘K on a Mac, Ctrl+K elsewhere) finds agents, groups, settings sections and actions. Typing also finds what the empty list does not show: tasks (the ones going on first), channels, projects and archived agents. A settings section is found by what it holds: "quiet hours" or "time zone" lead to **General**. From two letters on it also looks through the messages of every chat: what it finds is listed under **Messages** with the words marked, and Enter opens the chat at that message. The eight best are shown; **Show more messages** at the end brings the rest. In Russian, "е" finds "ё" too.
 
 **Find in this chat** in the same search looks through the open chat only; in the desktop app it is ⌘F. Backspace in the empty field goes back to searching everything.
 
@@ -40,7 +47,7 @@ The message goes to that agent's dialog, you stay where you are, and the reply w
 
 | Keys | What they do |
 | --- | --- |
-| ⌘1–⌘9 | Open that chat of the sidebar's open tab, counting from the top |
+| ⌘1–⌘9 | Open that chat of the sidebar, counting from the top: the tiles first, then the list |
 | ⌘↑ and ⌘↓ | The chat above and below the open one |
 | ⌥⌘↑ and ⌥⌘↓ | The same while you are writing a message |
 | ⌘F | Find in the open chat (the desktop app) |
@@ -50,7 +57,7 @@ The message goes to that agent's dialog, you stay where you are, and the reply w
 | Esc | Closes the panel on the right: the settings, a live view, a plugin's pane |
 | ↑ in an empty field | Brings your last message back to correct and send again |
 
-On Windows and Linux hold Ctrl instead of ⌘. The number keys work in the desktop app; a browser keeps them for its own tabs. The numbers follow the list: on the **Agents** tab the default agent is 1, then come the chats you pinned, in the order you pinned them, and the rest by their latest message. A pinned chat keeps its number whoever writes; an unpinned one moves as messages arrive. Pin the chats you want under the same key: **Pin** is in an agent's, a group's and a channel's menu. While the field has text, ⌘↑ and ⌘↓ move the caret as usual; add ⌥ (Alt) to switch chats without losing the place in the text.
+On Windows and Linux hold Ctrl instead of ⌘. The number keys work in the desktop app; a browser keeps them for its own tabs. The numbers follow the sidebar: the default agent is 1, then come the tiles of the chats you pinned, in the order they stand, and then the list by latest message. A pinned chat keeps its number whoever writes; an unpinned one moves as messages arrive. Pin the chats you want under the same key: **Pin** is in an agent's, a group's and a channel's menu. While the field has text, ⌘↑ and ⌘↓ move the caret as usual; add ⌥ (Alt) to switch chats without losing the place in the text.
 
 A chat opens where you were reading it: leave it above its end, look into another one, and it is at the same message when you come back. A chat you read to its end opens at its end.
 
@@ -281,7 +288,7 @@ Other names in the list are commands from skills and plugins: a Markdown templat
 
 A group chat is you with two to eight agents of your team. The first member leads.
 
-Say "make a group with Researcher and the assistant for the trip plan" in any agent's dialog, and the group appears in the **Groups** tab. Ask in the group itself to rename it, add or remove someone, or change who leads. **New group** in the **Groups** tab opens your default agent's chat with "Let's make a group chat", and the agent asks who goes in. The small button at the end of that row opens a form instead (**Name**, **Members**, **Lead**); the same form is behind the group's name in its header (**Group settings**). The tab needs at least two agents on the team.
+Say "make a group with Researcher and the assistant for the trip plan" in any agent's dialog, and the group appears among the chats. Ask in the group itself to rename it, add or remove someone, or change who leads. **New group** under **New** (the button beside the search) opens your default agent's chat with "Let's make a group chat", and the agent asks who goes in. **New group (form)** next to it opens a form instead (**Name**, **Members**, **Lead**); the same form is behind the group's name in its header (**Group settings**). Both need at least two agents on the team.
 
 ### Who answers
 
@@ -300,11 +307,11 @@ In an agent's own dialog `@` works too: it offers your teammates, and the agent 
 
 ### Pin, archive and delete
 
-Every group has a menu in the **Groups** tab: right-click it, long-press it on a touch screen, or use **⋯**. It has **Pin**, **Mark unread**, **Copy link**, **Group settings**, **Archive** and **Delete**.
+Every group has a menu in the sidebar: right-click it, long-press it on a touch screen, or use **⋯**. It has **Pin**, **Mark unread**, **Copy link**, **Group settings**, **Archive** and **Delete**.
 
-**Pin** moves the group to the top of the tab, after the groups pinned before it, with a small pin on its row. Pinned groups stay in that order whatever is written elsewhere; **Unpin** puts the group back among the rest.
+**Pin** puts the group above the chats as a tile, after the ones pinned before it. Pinned groups stay in that order whatever is written elsewhere; **Unpin** puts the group back into the list.
 
-**Archive** puts the group away. It leaves the **Groups** tab, the round in progress and the tasks started there stop, and nobody can write in it. Its messages stay. Archived groups wait behind **Archive · N** at the end of the tab; an archived group's chat shows **“Name” is in the archive** with **Restore** in place of the message box.
+**Archive** puts the group away. It leaves the sidebar, the round in progress and the tasks started there stop, and nobody can write in it. Its messages stay. Archived groups wait behind **Archive · N** at the end of the chats; an archived group's chat shows **“Name” is in the archive** with **Restore** in place of the message box.
 
 **Delete** is for good: the chat goes with all its messages and the tasks started there. The confirmation offers **Archive instead**.
 

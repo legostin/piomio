@@ -8,6 +8,7 @@
 
 import type { Task } from "@piomio/shared";
 import { t as ui } from "../../i18n";
+import { waitingCount } from "../director/dom";
 import { iso } from "../world";
 import { addWorkflow, begin, classicCi, job, pass, projectPath, startTask, taskPath } from "./flow-kit";
 import type { Chapter } from "./types";
@@ -141,7 +142,7 @@ export const overnight: Chapter = {
 
     // The morning: "Waiting for you". Leo's pick in task 2 is confirmed, and the task ships.
     const shipped = h.hub.waitSignal(`flow:done:${t2.id}`);
-    await d.press(() => document.querySelector(`button[title="${ui("status.waiting.title")}"]`), "the count of what waits");
+    await d.press(waitingCount, "the count of what waits");
     await d.wait(1800);
     await d.press(() => [...document.querySelectorAll("button")].find((b) => !b.disabled && b.offsetParent !== null && b.textContent?.includes(k.options[0])), "Leo's pick on the card");
     await d.wait(1050);

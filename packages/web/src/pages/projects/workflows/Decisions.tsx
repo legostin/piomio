@@ -1,10 +1,13 @@
-// The choices a task's coder left to the person and went on with its own pick, on the task's page: a quiet line while
-// the work goes on (a click opens them), an open card once the task holds for them before delivery. An answer is one
-// tap on an option (the coder's pick is marked and first) or the person's own words; "Confirm all" takes every pick.
-// Below it, what done means for the task: each line with its proof (a command the hub ran, or the coder's word), and,
-// when the task holds for the ones without proof, the way to deliver anyway.
+// "Needs you" on a project task's page: one block between the workflow's strip and the open node, a row for each
+// thing the task has for the person. The choices its coder left to them and went on with its own pick: a quiet row
+// while the work goes on (a click opens them), open and marked once the task holds for them before delivery; an
+// answer is one tap on an option (the coder's pick is marked and first) or the person's own words, "Confirm all" takes
+// every pick. What done means for the task: each line with its proof (a command the hub ran, or the coder's word),
+// and, when the task holds for the ones without proof, the way to deliver anyway. Its budget: what is spent of what
+// it may spend, and at the cap the question, "continue" or "stop here". The other tasks that change the same files.
+// A row the task waits on comes first; the rest only tell and stay quiet. Which rows there are: lib/needs-you.ts.
 
-import { useState } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { Check, ChevronDown, CornerDownLeft } from "lucide-react";
 import { Link } from "wouter";
 import type { Project, Task } from "@piomio/shared";
@@ -13,13 +16,73 @@ import { errorText } from "../../../lib/api";
 import { answerBudget, answerDecision, flowAction } from "../../../state/workflows";
 import { tasks } from "../../../state/app";
 import { useStore } from "../../../lib/store";
-import { totalCost } from "../../../lib/workflows";
+import { budgetState, needs, type NeedKind } from "../../../lib/needs-you";
 import { toast } from "../../../state/toast";
 import { Button, cx, Input } from "../../../components/ui";
 import { StatusDot } from "./Pipeline";
 import { t } from "../../../i18n";
 
-export function DecisionsBar({ task }: { task: Task }) {
+/**
+ * The block. Not there when the task has none of the four; `only`: the rows a place lists (a review's page shows the
+ * choices and what done means, which accepting it also settles).
+ */
+export function NeedsYou({ project, task, only }: { project: Project; task: Task; only?: readonly NeedKind[] }) {
+  const title = useId();
+  const rows = needs(task, project.meta?.budget?.taskUsd, only);
+  if (!rows.length) return null;
+  return (
+    <section aria-labelledby={title} className="max-h-[55vh] shrink-0 overflow-y-auto border-b border-hairline bg-surface/60">
+      <div className="mx-auto flex w-full max-w-3xl flex-col gap-1 px-4 pt-2 pb-1.5">
+        <h2 id={title} className={cx("text-[11.5px] font-medium", rows.some((r) => r.asks) ? "text-warning" : "text-muted")}>
+          {t("flow.needs.title")}
+        </h2>
+        {rows.map((r) =>
+          r.kind === "decisions" ? (
+            <DecisionsNeed key={r.kind} task={task} />
+          ) : r.kind === "criteria" ? (
+            <CriteriaNeed key={r.kind} task={task} />
+          ) : r.kind === "budget" ? (
+            <BudgetNeed key={r.kind} project={project} task={task} />
+          ) : (
+            <OverlapNeed key={r.kind} project={project} task={task} />
+          ),
+        )}
+      </div>
+    </section>
+  );
+}
+
+/**
+ * One row: its line, what can be done at once beside it, and what it opens below. A row that asks is marked and
+ * tinted; `expanded` undefined: nothing to open; no `onToggle`: it stays open (the task waits on it).
+ */
+function Row({ asks, line, expanded, onToggle, action, children }: { asks: boolean; line: string; expanded?: boolean; onToggle?: () => void; action?: ReactNode; children?: ReactNode }) {
+  const tone = asks ? "text-warning" : "text-muted";
+  // The mark's place is kept on every row, so their lines start at the same edge.
+  const mark = <span className="flex w-3.5 shrink-0 justify-center">{asks && <span className="size-1.5 rounded-full bg-warning" />}</span>;
+  const text = <span className={asks ? "leading-snug" : "truncate"}>{line}</span>;
+  return (
+    <div className={cx("flex flex-col rounded-lg", asks && "animate-in bg-warning-soft px-2.5")}>
+      <div className="flex min-h-9 flex-wrap items-center gap-x-3 gap-y-1.5 py-1">
+        {expanded === undefined ? (
+          <span className={cx("flex min-w-48 flex-1 items-center gap-1.5 text-[13px]", tone)}>
+            {mark}
+            {text}
+          </span>
+        ) : (
+          <button type="button" disabled={!onToggle} aria-expanded={expanded} onClick={onToggle} className={cx("press flex min-w-48 flex-1 items-center gap-1.5 text-left text-[13px]", tone, !asks && "hover:text-fg")}>
+            {onToggle ? <ChevronDown className={cx("size-3.5 shrink-0 transition-transform", !expanded && "-rotate-90")} /> : mark}
+            {text}
+          </button>
+        )}
+        {action}
+      </div>
+      {expanded && children}
+    </div>
+  );
+}
+
+function DecisionsNeed({ task }: { task: Task }) {
   const run = task.flow!;
   const open = openDecisions(run);
   const [shown, setShown] = useState(false);
@@ -38,28 +101,26 @@ export function DecisionsBar({ task }: { task: Task }) {
     }
   };
   return (
-    <div className={cx("shrink-0 border-b border-hairline", held ? "bg-warning-soft" : "bg-surface/60")}>
-      <div className="mx-auto flex w-full max-w-3xl flex-col px-4">
-        <div className="flex min-h-10 items-center gap-2 py-1.5">
-          <button type="button" disabled={held} aria-expanded={expanded} onClick={() => setShown((v) => !v)} className={cx("press flex min-w-0 flex-1 items-center gap-1.5 text-left text-[13px]", held ? "text-warning" : "text-fg/80 hover:text-fg")}>
-            {!held && <ChevronDown className={cx("size-3.5 shrink-0 text-muted transition-transform", !expanded && "-rotate-90")} />}
-            <span className="truncate">{held ? t("flow.decisions.held", { n: open.length }) : t("flow.decisions.open", { n: open.length })}</span>
-          </button>
-          {expanded && open.length > 1 && (
-            <Button size="sm" variant={held ? "primary" : "secondary"} icon={<Check className="size-3.5" />} loading={busy === "all"} onClick={() => void send("all")}>
-              {t("flow.decisions.confirmAll")}
-            </Button>
-          )}
-        </div>
-        {expanded && (
-          <ul className="flex flex-col gap-2 pb-3">
-            {open.map((d) => (
-              <DecisionRow key={d.id} decision={d} busy={busy === d.id || busy === "all"} onAnswer={(a) => void send(d.id, a)} />
-            ))}
-          </ul>
-        )}
-      </div>
-    </div>
+    <Row
+      asks={held}
+      line={held ? t("flow.decisions.held", { n: open.length }) : t("flow.decisions.open", { n: open.length })}
+      expanded={expanded}
+      onToggle={held ? undefined : () => setShown((v) => !v)}
+      action={
+        expanded &&
+        open.length > 1 && (
+          <Button size="sm" variant={held ? "primary" : "secondary"} icon={<Check className="size-3.5" />} loading={busy === "all"} onClick={() => void send("all")}>
+            {t("flow.decisions.confirmAll")}
+          </Button>
+        )
+      }
+    >
+      <ul className="flex flex-col gap-2 pb-2.5">
+        {open.map((d) => (
+          <DecisionRow key={d.id} decision={d} busy={busy === d.id || busy === "all"} onAnswer={(a) => void send(d.id, a)} />
+        ))}
+      </ul>
+    </Row>
   );
 }
 
@@ -100,8 +161,8 @@ function DecisionRow({ decision: d, busy, onAnswer }: { decision: FlowDecision; 
 
 const PROOF_STATUS = { checked: "passed", failed: "failed", claimed: "waiting" } as const;
 
-/** What done means for the task: a quiet line with how much is shown, the list on a click; open when the task holds for it. */
-export function CriteriaBar({ task }: { task: Task }) {
+/** What done means for the task: a quiet row with how much is shown, the list on a click; open when the task holds for it. */
+function CriteriaNeed({ task }: { task: Task }) {
   const run = task.flow!;
   const list = run.criteria ?? [];
   const [shown, setShown] = useState(false);
@@ -122,29 +183,27 @@ export function CriteriaBar({ task }: { task: Task }) {
     }
   };
   return (
-    <div className={cx("shrink-0 border-b border-hairline", held ? "bg-warning-soft" : "bg-surface/60")}>
-      <div className="mx-auto flex w-full max-w-3xl flex-col px-4">
-        <div className="flex min-h-10 items-center gap-2 py-1.5">
-          <button type="button" disabled={held} aria-expanded={expanded} onClick={() => setShown((v) => !v)} className={cx("press flex min-w-0 flex-1 items-center gap-1.5 text-left text-[13px]", held ? "text-warning" : "text-fg/80 hover:text-fg")}>
-            {!held && <ChevronDown className={cx("size-3.5 shrink-0 text-muted transition-transform", !expanded && "-rotate-90")} />}
-            <span className="truncate">{held ? t("flow.criteria.held", { n: missing.length }) : run.proving ? t("flow.criteria.proving") : t("flow.criteria.line", { checked, n: list.length })}</span>
-          </button>
-          {/* Approving a held task also takes the coder's pick on every open choice: offered once those are answered. */}
-          {held && !openDecisions(run).length && (
-            <Button size="sm" variant="primary" loading={busy} onClick={() => void deliver()}>
-              {t("flow.criteria.deliver")}
-            </Button>
-          )}
-        </div>
-        {expanded && (
-          <ul className="mb-3 overflow-hidden rounded-xl border border-hairline bg-surface">
-            {list.map((c) => (
-              <CriterionRow key={c.id} criterion={c} />
-            ))}
-          </ul>
-        )}
-      </div>
-    </div>
+    <Row
+      asks={held}
+      line={held ? t("flow.criteria.held", { n: missing.length }) : run.proving ? t("flow.criteria.proving") : t("flow.criteria.line", { checked, n: list.length })}
+      expanded={expanded}
+      onToggle={held ? undefined : () => setShown((v) => !v)}
+      action={
+        // Approving a held task also takes the coder's pick on every open choice: offered once those are answered.
+        held &&
+        !openDecisions(run).length && (
+          <Button size="sm" variant="primary" loading={busy} onClick={() => void deliver()}>
+            {t("flow.criteria.deliver")}
+          </Button>
+        )
+      }
+    >
+      <ul className="mb-2.5 overflow-hidden rounded-xl border border-hairline bg-surface">
+        {list.map((c) => (
+          <CriterionRow key={c.id} criterion={c} />
+        ))}
+      </ul>
+    </Row>
   );
 }
 
@@ -170,19 +229,15 @@ function CriterionRow({ criterion: c }: { criterion: FlowCriterion }) {
 const usd = (n: number) => "$" + (Number.isInteger(n) ? String(n) : n.toFixed(2));
 
 /**
- * What the task may spend and how much of it is gone: a quiet line with a thin measure. At the cap the hub stops the
- * task at its next safe point; the line turns into the question then, with "continue" and "stop here".
+ * What the task may spend and how much of it is gone: a quiet row with a thin measure. At the cap the hub stops the
+ * task at its next safe point; the row turns into the question then, with "continue" and "stop here".
  */
-export function BudgetBar({ project, task }: { project: Project; task: Task }) {
-  const run = task.flow!;
-  const b = run.budget;
+function BudgetNeed({ project, task }: { project: Project; task: Task }) {
+  const b = task.flow!.budget;
   const [busy, setBusy] = useState<"extend" | "stop" | null>(null);
-  const base = b?.usd ?? project.meta?.budget?.taskUsd;
-  if (!base && !b?.paused) return null;
-  const cap = b?.paused && b.cap ? b.cap : (base ?? 0) + (b?.extended ?? 0);
-  const spent = b?.paused && b.spent !== undefined ? b.spent : (totalCost(run.jobs)?.usd ?? 0);
-  if (!cap) return null;
-  const paused = !!b?.paused && task.status !== "done" && task.status !== "cancelled";
+  const state = budgetState(task, project.meta?.budget?.taskUsd);
+  if (!state) return null;
+  const { cap, spent, paused } = state;
   const share = Math.max(0, Math.min(1, spent / cap));
   const say = async (action: "extend" | "stop") => {
     setBusy(action);
@@ -195,17 +250,11 @@ export function BudgetBar({ project, task }: { project: Project; task: Task }) {
     }
   };
   return (
-    <div className={cx("shrink-0 border-b border-hairline", paused ? "bg-warning-soft" : "bg-surface/60")}>
-      <div className="mx-auto flex min-h-10 w-full max-w-3xl flex-wrap items-center gap-x-3 gap-y-1.5 px-4 py-1.5">
-        <span className={cx("min-w-0 flex-1 truncate text-[13px]", paused ? "text-warning" : "text-fg/80")}>
-          {t(paused ? (b?.declined ? "flow.budget.stopped" : "flow.budget.paused") : "flow.budget.line", { spent: usd(spent), cap: usd(cap) })}
-        </span>
-        {!paused && (
-          <span className="h-1 w-24 shrink-0 overflow-hidden rounded-full bg-border" role="meter" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(share * 100)} aria-label={t("flow.budget.line", { spent: usd(spent), cap: usd(cap) })}>
-            <span className={cx("block h-full rounded-full", share >= 0.8 ? "bg-warning" : "bg-muted/60")} style={{ width: `${share * 100}%` }} />
-          </span>
-        )}
-        {paused && (
+    <Row
+      asks={paused}
+      line={t(paused ? (b?.declined ? "flow.budget.stopped" : "flow.budget.paused") : "flow.budget.line", { spent: usd(spent), cap: usd(cap) })}
+      action={
+        paused ? (
           <span className="flex shrink-0 gap-1.5">
             <Button size="sm" variant="primary" loading={busy === "extend"} disabled={busy !== null} onClick={() => void say("extend")}>
               {t("flow.budget.extend", { more: usd(b?.step ?? cap) })}
@@ -216,39 +265,34 @@ export function BudgetBar({ project, task }: { project: Project; task: Task }) {
               </Button>
             )}
           </span>
-        )}
-      </div>
-    </div>
+        ) : (
+          <span className="h-1 w-24 shrink-0 overflow-hidden rounded-full bg-border" role="meter" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(share * 100)} aria-label={t("flow.budget.line", { spent: usd(spent), cap: usd(cap) })}>
+            <span className={cx("block h-full rounded-full", share >= 0.8 ? "bg-warning" : "bg-muted/60")} style={{ width: `${share * 100}%` }} />
+          </span>
+        )
+      }
+    />
   );
 }
 
-/** The project's other open tasks that change the same files now: a quiet line, the tasks and files on a click. */
-export function OverlapBar({ project, task }: { project: Project; task: Task }) {
+/** The project's other open tasks that change the same files now: a quiet row, the tasks and files on a click. */
+function OverlapNeed({ project, task }: { project: Project; task: Task }) {
   const list = task.flow?.overlap ?? [];
   const all = useStore(tasks);
   const [shown, setShown] = useState(false);
-  if (!list.length || task.status === "done" || task.status === "cancelled") return null;
   const files = new Set(list.flatMap((o) => o.files)).size;
   return (
-    <div className="shrink-0 border-b border-hairline bg-surface/60">
-      <div className="mx-auto flex w-full max-w-3xl flex-col px-4">
-        <button type="button" aria-expanded={shown} onClick={() => setShown((v) => !v)} className="press flex min-h-10 min-w-0 items-center gap-1.5 py-1.5 text-left text-[13px] text-fg/80">
-          <ChevronDown className={cx("size-3.5 shrink-0 text-muted transition-transform", !shown && "-rotate-90")} />
-          <span className="truncate">{t("flow.overlap.line", { n: list.length, files })}</span>
-        </button>
-        {shown && (
-          <ul className="mb-3 overflow-hidden rounded-xl border border-hairline bg-surface">
-            {list.map((o) => (
-              <li key={o.taskId} className="border-b border-hairline px-3 py-2 last:border-b-0">
-                <Link href={`/projects/${encodeURIComponent(project.id)}/${encodeURIComponent(o.taskId)}`} className="text-[13.5px] font-medium hover:underline">
-                  {all?.find((x) => x.id === o.taskId)?.title ?? o.taskId}
-                </Link>
-                <div className="mt-0.5 font-mono text-[12px] leading-relaxed break-all text-muted">{o.files.slice(0, 12).join(", ")}{o.files.length > 12 ? ` +${o.files.length - 12}` : ""}</div>
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
-    </div>
+    <Row asks={false} line={t("flow.overlap.line", { n: list.length, files })} expanded={shown} onToggle={() => setShown((v) => !v)}>
+      <ul className="mb-2.5 overflow-hidden rounded-xl border border-hairline bg-surface">
+        {list.map((o) => (
+          <li key={o.taskId} className="border-b border-hairline px-3 py-2 last:border-b-0">
+            <Link href={`/projects/${encodeURIComponent(project.id)}/${encodeURIComponent(o.taskId)}`} className="text-[13.5px] font-medium hover:underline">
+              {all?.find((x) => x.id === o.taskId)?.title ?? o.taskId}
+            </Link>
+            <div className="mt-0.5 font-mono text-[12px] leading-relaxed break-all text-muted">{o.files.slice(0, 12).join(", ")}{o.files.length > 12 ? ` +${o.files.length - 12}` : ""}</div>
+          </li>
+        ))}
+      </ul>
+    </Row>
   );
 }

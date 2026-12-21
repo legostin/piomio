@@ -11,7 +11,8 @@ import { api, errorText } from "../lib/api";
 import { relativeTime } from "../lib/format";
 import { allTokens, asReport, formatTokens, formatUsd, onlyEstimated } from "../lib/spend";
 import { useStore } from "../lib/store";
-import { agents, ensureAgents } from "../state/app";
+import { agents, ensureAgents, tasks } from "../state/app";
+import { taskHref } from "../lib/task-path";
 import { useAsk } from "../state/ask";
 import { effortName } from "../state/thinking";
 import { t, type MessageKey } from "../i18n";
@@ -152,7 +153,7 @@ function threadTitle(th: SpendThread, agentName: string): string {
 }
 
 function ThreadRow({ th, first, agentName, avatar }: { th: SpendThread; first: boolean; agentName: string; avatar?: Parameters<typeof AgentAvatar>[0]["avatar"] }) {
-  const href = th.kind === "task" && th.taskId ? `/tasks/${encodeURIComponent(th.taskId)}` : th.conversationId ? `/chat/${encodeURIComponent(th.conversationId)}` : undefined;
+  const href = th.kind === "task" && th.taskId ? taskHref(th.taskId, tasks.get()) : th.conversationId ? `/chat/${encodeURIComponent(th.conversationId)}` : undefined;
   const details = [
     t("spend.line.cacheRead", { n: formatTokens(th.cacheRead) }),
     t("spend.line.cacheWrite", { n: formatTokens(th.cacheWrite) }),

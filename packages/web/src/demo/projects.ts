@@ -9,6 +9,7 @@ import type { JobRun, ProjectStats, Workflow, WorkflowRun } from "@piomio/shared
 import type { TriggerRun, TriggerView } from "../lib/triggers";
 import type { Content, Line } from "./content/types";
 import { HOUR, iso, message, MIN } from "./world";
+import { stageLabel } from "../pages/projects/workflows/kinds";
 
 export const PROJECT_ID = "prj_shop";
 /** The task at the person's gate: the "project" chapter plays on it. */
@@ -371,7 +372,8 @@ export function sessionsOf(p: DemoProjects): ProjectSession[] {
       const node = t.flow?.stages[t.flow.at]?.nodes;
       const jobs = node?.map((n) => t.flow!.jobs[n.id]?.status ?? "pending") ?? [];
       const status = jobs.find((x) => x === "failed") ?? jobs.find((x) => x === "waiting") ?? jobs.find((x) => x === "running") ?? jobs[0];
-      const title = t.flow?.stages[t.flow.at]?.id;
+      const stage = t.flow?.stages[t.flow.at];
+      const title = stage && stageLabel(stage);
       return { id: t.id, projectId: t.projectId!, title: t.title, status: t.status, brain: "claude-code", ...(title && status ? { stage: { title, status } } : {}) };
     });
 }

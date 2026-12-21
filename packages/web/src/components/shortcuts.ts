@@ -1,4 +1,4 @@
-// Keys that work anywhere in the app: ⌘1–9 (Ctrl elsewhere) opens that chat of the sidebar's tab, ⌘↑ and ⌘↓ the one
+// Keys that work anywhere in the app: ⌘1–9 (Ctrl elsewhere) opens that chat of the side column, ⌘↑ and ⌘↓ the one
 // above and below the open chat. The digits are the desktop app's only (a browser switches its tabs with them); in a
 // field with text ⌘↑/↓ stay the caret's (the start and the end of the text). A key that leads nowhere is not taken.
 // ⌘⇧U (Ctrl+Shift+U) opens the chat of what has waited for the person longest, then the next one: no browser on
@@ -13,7 +13,6 @@ import { beside, closeBeside, openBeside } from "../state/beside";
 import { shortcutTarget, sidebarPaths } from "../lib/sidebar-nav";
 import { agents, groups, session, team } from "../state/app";
 import { feeds } from "../state/feeds";
-import { sidebarTab } from "../state/prefs";
 import { nextWaitingPath } from "../lib/attention";
 import { attention } from "../state/attention";
 
@@ -32,7 +31,7 @@ export function nextWaiting(loc: string): string | undefined {
 
 /** The routes ⌘1–9 open right now. */
 export function shortcutPaths(): string[] {
-  return sidebarPaths({ tab: sidebarTab.get(), agents: agents.get(), members: team.get(), groups: groups.get(), feeds: feeds.get(), defaultAgent: session.get()?.defaultAgent });
+  return sidebarPaths({ agents: agents.get(), members: team.get(), groups: groups.get(), feeds: feeds.get(), defaultAgent: session.get()?.defaultAgent });
 }
 
 function writing(target: EventTarget | null): boolean {

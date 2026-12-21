@@ -18,7 +18,7 @@ Say it in the chat, in your own words:
 
 The agent writes the workflow and saves it. When you asked for exactly this in your own words, it is saved at once; otherwise a card shows the pipeline in one line and it is saved on your yes. A workflow that breaks a rule (see below) is not saved: the agent hears what to fix.
 
-The same is on the project's page: **Workflows** lists each one as a strip of stages, **New workflow** starts from a template, and the builder changes it stage by stage or from words (**Describe a change**). The first workflow a project gets is its default; tasks that name no workflow take the default.
+The same is on the **Set-up** tab of the project's page: **Workflows** lists each one as a strip of stages, **New workflow** starts from a template, and the builder changes it stage by stage or from words (**Describe a change**). The first workflow a project gets is its default; tasks that name no workflow take the default.
 
 ### Templates
 
@@ -199,7 +199,7 @@ Every project task keeps a ledger: how long it worked, how long it waited for yo
 A project can cap what each of its tasks may spend, and a task can carry a cap of its own. The hub keeps the cap, not the agent: it counts what the task's own turns and its stages' agents (reviews, read-only agents) spent, in dollars at API prices, also when the brain runs on a subscription. Scripts cost nothing.
 
 - At 80% the task's chat gets a line.
-- At the cap the task stops at its next safe point: the turn that runs may end, and nothing new starts. It moves to **Waiting for you** with what it spent, and two buttons: **Continue for $5 more** (as much again as the budget was) and **Stop here**. The task page shows the same line.
+- At the cap the task stops at its next safe point: the turn that runs may end, and nothing new starts. It moves to **Waiting for you** with what it spent, and two buttons: **Continue for $5 more** (as much again as the budget was) and **Stop here**. The task's page asks the same in its **Needs you** block.
 - A turn that finishes the task is let through: there is nothing left to hold back, so a short task can end a little over its cap.
 - **Stop here** keeps the work as it is. You can still continue later, finish the task or cancel it.
 - The stop survives a restart of the hub.
@@ -215,10 +215,21 @@ Tasks outside a project have no budget.
 Every project task works on its own branch, so two tasks that edit the same file would only find out at merge time. The hub compares what the project's open tasks really changed (their branches against their base, committed or not) and, when two of them share a file:
 
 - each task's agent is told once which task it is and which files, and asked to keep its change to them small;
-- the task page shows **2 other tasks change the same 3 files**, with the tasks and files on a click;
+- the task's page shows **2 other tasks change the same 3 files** in its **Needs you** block, with the tasks and files on a click;
 - an agent you ask about the project sees it too ("which tasks of the site project touch the same files?").
 
 The hub only tells: it does not hold a task back or reorder delivery because of an overlap.
+
+## Needs you on a task's page
+
+A project task's page gathers what the task has for you in one block under the workflow's strip, **Needs you**. The block is there only when it has something to list, and each thing is a row:
+
+- the coder's open decisions (see [Questions that do not stop the work](#questions-that-do-not-stop-the-work)): open the row to answer each one, or press **Confirm all**;
+- what done means, with the proof of each line (see [Done with proof](#done-with-proof)), and **Deliver anyway** when the task waits for that;
+- the budget: how much is spent of what the task may spend, and at the cap **Continue for $5 more** and **Stop here** (see [A budget for a task](#a-budget-for-a-task));
+- the other tasks that change the same files (see [Tasks that change the same files](#tasks-that-change-the-same-files)).
+
+A row the task waits on comes first, is marked and stays open. The others only tell: quiet lines that open on a click. On the **Review** tab the block shows the decisions and what done means above a page that waits for your check.
 
 ## Shipping
 
@@ -258,4 +269,4 @@ Each code, review or agent node keeps what its brain spent: tokens and cost, and
 
 ## Schedules and triggers that start project tasks
 
-A schedule, a watched page, a webhook or any other trigger can start a task of a project instead of an ordinary task: "every night, update the dependencies of the site project through Classic CI", "when a GitHub issue gets the bug label, fix it in the site project". Each run gets its own branch and worktree and goes through the workflow named (or the project's default). Its goal is the trigger's words plus what came in. The trigger's agent needs access to the project (see [Projects](projects.md#who-can-use-a-project)). The project's page lists the triggers that start its tasks.
+A schedule, a watched page, a webhook or any other trigger can start a task of a project instead of an ordinary task: "every night, update the dependencies of the site project through Classic CI", "when a GitHub issue gets the bug label, fix it in the site project". Each run gets its own branch and worktree and goes through the workflow named (or the project's default). Its goal is the trigger's words plus what came in. The trigger's agent needs access to the project (see [Projects](projects.md#who-can-use-a-project)). The **Set-up** tab of the project's page lists the triggers that start its tasks, under **Runs**.

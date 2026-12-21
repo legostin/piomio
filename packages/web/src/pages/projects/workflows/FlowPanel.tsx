@@ -4,7 +4,7 @@
 // decide at a gate. A red or stopped node says why and offers Back to rework (with a note), Retry and Skip.
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Clock, ExternalLink, RotateCcw, SkipForward, Undo2, Check, ClipboardCheck } from "lucide-react";
+import { Clock, ExternalLink, RotateCcw, SkipForward, Undo2, Check, ClipboardCheck, Workflow as WorkflowIcon } from "lucide-react";
 import { Link } from "wouter";
 import { acceptAll, reviewHref } from "../../../state/reviews";
 import type { Project, Task } from "@piomio/shared";
@@ -36,7 +36,10 @@ export function FlowStrip({ project, task, selected, onSelect }: { project: Proj
   return (
     <div className="shrink-0 border-b border-hairline bg-surface/60">
       <div className="flex items-center gap-2 px-4 pt-2.5 text-[12px] text-muted">
-        <span className="font-medium text-fg/80">{run.name}</span>
+        <span className="flex min-w-0 items-center gap-1.5 font-medium text-fg/80" title={t("projects.composer.workflow")}>
+          <WorkflowIcon className="size-3.5 shrink-0 text-muted" />
+          <span className="truncate">{run.name}</span>
+        </span>
         {run.workflowId === ONCE_WORKFLOW_ID && <OnceLabel project={project} run={run} />}
         {run.round > 0 && <span>· {t("flow.round", { n: run.round })}</span>}
         {pos.finished && <span className="text-success">· {t("flow.finished")}</span>}

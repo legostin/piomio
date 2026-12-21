@@ -862,7 +862,7 @@ html.owl-titlebar #root {
   .owl-alive {
     animation: owl-glow 2.4s ease-in-out infinite;
   }
-  /* The always-on companion flying beside the default agent (pages/chat/TeamList.tsx): a slow rise, fall and sway. */
+  /* The always-on companion flying beside the default agent (pages/chat/SideList.tsx): a slow rise, fall and sway. */
   @keyframes owl-fly {
     0%,
     100% {

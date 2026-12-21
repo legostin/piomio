@@ -5,6 +5,7 @@
 // never leaves the chat they are in.
 
 import { t as ui } from "../../i18n";
+import { waitingCount } from "../director/dom";
 import type { Chapter } from "./types";
 
 export const waiting: Chapter = {
@@ -52,8 +53,8 @@ export const waiting: Chapter = {
     q.done();
     h.hub.holdQuestion(q.id);
     await d.wait(2400);
-    // The count in the top bar opens the Inbox, and the question stands under "Waiting for you".
-    await d.press(() => document.querySelector(`button[title="${ui("status.waiting.title")}"]`), "the count of what waits");
+    // The count of what waits opens the Inbox, and the question stands under "Waiting for you".
+    await d.press(waitingCount, "the count of what waits");
     await d.wait(1800);
     // Not now: "Later", then "In an hour". The question leaves the list and the count, and one line says it was put off.
     await d.pressText(ui("attention.later"));

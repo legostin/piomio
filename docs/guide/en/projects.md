@@ -1,14 +1,14 @@
 ---
 title: Projects
 nav: Projects
-description: Agents working on the code of your git repositories (added from a folder picker or in the chat, one repository or a folder of several, archived when done), several tasks at once, each on its own branch in its own worktree and through the project's workflow; tasks from the project's page, the Info panel, which agents may use a project, setup commands.
+description: Agents working on the code of your git repositories (added from a folder picker or in the chat, one repository or a folder of several, archived when done), several tasks at once, each on its own branch in its own worktree and through the project's workflow; tasks from the project's page, its Set-up tab, which agents may use a project, setup commands.
 ---
 
-A project is one of your git repositories that agents work on, or a folder holding several of them (see [A folder of repositories](#a-folder-of-repositories)). Each task of a project gets its own branch and its own copy of the code (a git worktree), so several agents can work at once without getting in each other's way. Each task goes through the project's [workflow](workflows.md): the code, then whatever the workflow adds (a review, the tests, a pull request, CI, a merge). The **Projects** tab shows your projects, their tasks and, for each task, its chat.
+A project is one of your git repositories that agents work on, or a folder holding several of them (see [A folder of repositories](#a-folder-of-repositories)). Each task of a project gets its own branch and its own copy of the code (a git worktree), so several agents can work at once without getting in each other's way. Each task goes through the project's [workflow](workflows.md): the code, then whatever the workflow adds (a review, the tests, a pull request, CI, a merge). The sidebar shows every project as a folder with its open tasks under it; a project's page lists all of its tasks, and each task has its own chat.
 
 ## Adding a project
 
-Press **+** at the top of the Projects column. Pick the computer (this one, or a connected Mac or Linux computer that is online), then the folder: the list shows one folder's subfolders at a time, with git repositories marked. Double-click a folder (or its **›**) to go inside, **↑** to go up, or type a path such as `~/code/site` in the line above the list and press Enter. Piomio opens the folder you used last on that computer.
+Press **+** beside **Projects** in the sidebar, or **New** → **New project**. Pick the computer (this one, or a connected Mac or Linux computer that is online), then the folder: the list shows one folder's subfolders at a time, with git repositories marked. Double-click a folder (or its **›**) to go inside, **↑** to go up, or type a path such as `~/code/site` in the line above the list and press Enter. Piomio opens the folder you used last on that computer.
 
 The line under the list says what adding the chosen folder does, and the button says the same:
 
@@ -27,9 +27,9 @@ A project can be a folder that holds several git repositories, such as `~/code/s
 
 - The task gets one folder, its workspace, with a worktree of each repository inside it at the same place as in your folder. The agent commits with `project_commit`, which commits each repository that changed.
 - Files at the top of the folder that are in no repository (a `docker-compose.yml` next to the repositories) are not in the workspace, and tasks do not change them. The agents are told which they are.
-- The repositories' work merges in an order: the add sheet and the Info panel's **Repositories** list it, and you change it by dragging a row (or Alt+↑/↓ on it). Put the one others depend on first, such as `api` before `web`.
+- The repositories' work merges in an order: the add sheet and **Repositories** on the project page's **Set-up** tab list it, and you change it by dragging a row (or Alt+↑/↓ on it). Put the one others depend on first, such as `api` before `web`.
 - A repository added to the folder later joins the next task that starts; one that was removed leaves the project. Tasks already at work keep theirs.
-- A project of one repository whose folder now holds several does not change by itself: the Info panel's quiet **Several repositories here?** looks and offers to take them all, or say it in the chat ("the site project has more repositories now, take them all").
+- A project of one repository whose folder now holds several does not change by itself: the quiet **Several repositories here?** on the project page's **Set-up** tab looks and offers to take them all, or say it in the chat ("the site project has more repositories now, take them all").
 
 How such a project ships, and what moving a task to another computer needs, is in [Workflows](workflows.md#shipping).
 
@@ -54,13 +54,13 @@ The same goes for run commands: new or changed ones show a card with the exact c
 
 Ask for the change: "in the site project, fix the broken footer links". The agent starts a task: it works on its own branch (`piomio/<words from the title>-…`) in its own worktree on the project's computer, goes through the project's default workflow (or the one you named: "…through Classic CI"), and reports back in the chat where you asked. Two independent changes become two tasks that run side by side. A task that only reads ("in the site project, find out why the build is slow") goes through stages that only read and leaves no branch (see [Workflows](workflows.md#stages-that-only-read)).
 
-The project's page has the same at the top: write what should be done, pick the workflow and the agent if you want others than the default ones, and send. The task starts with no chat needed; its chat opens from its row.
+The project's page has two tabs under its header: **Tasks**, which it opens on, and **Set-up** (see [Project set-up](#project-set-up)). **Tasks** has the same at the top: write what should be done, pick the workflow and the agent if you want others than the default ones, and send. The task starts with no chat needed; its chat opens from its row.
 
-The **Projects** tab groups a project's tasks by what they need: **Needs you** first, then **Working**, **Queued** and **Done**. The column on the left lists each project's open tasks under it, each with the mark of the brain it thinks with (Claude Code, Codex, Kimi) and a dot when it needs you or is at work.
+Under it the page groups the project's tasks by what they need: **Needs you** first, then **Working**, **Queued** and **Done**. In the sidebar, a project's folder lists its open tasks, each with the mark of the brain it thinks with (Claude Code, Codex, Kimi), the stage it is at and a dot when it needs you or is at work. The arrow on a folder folds it: a folded folder says how many tasks are open and keeps the one you have open in sight.
 
 ## Following a task
 
-A task's agent works with its own brain (Claude Code, Codex, Kimi Code or another) in the task's worktree, the same way as in any other task. Open the task in the Projects tab to see its chat: what the agent says and does, its questions, approval cards and spend.
+A task's agent works with its own brain (Claude Code, Codex, Kimi Code or another) in the task's worktree, the same way as in any other task. Open the task from its project's folder or page to see its chat: what the agent says and does, its questions, approval cards and spend.
 
 Write in the chat to steer it. Words you send while it works reach it in the middle of its turn. A task that asks you something moves to **Needs you** and reads **awaiting reply** until you answer.
 
@@ -68,9 +68,18 @@ When the last stage of its workflow passes, the task is **Done** (a task that ch
 
 The agent's tools go through the same checks as everywhere else in Piomio: auto mode or an approval card, as you have set it up.
 
-## Project info
+## Project set-up
 
-The **Info** button at the top of a project's page opens a panel on the right: the description, the working principles, the version, the repository's address, the stack, links and notes, the computer and folder, the base branch and how many of its tasks are at work, need you, are done or failed. Piomio reads the version (from `package.json`, `Cargo.toml`, `pyproject.toml` or the latest `v…` tag), the address and the stack from the repository each time the panel opens; what you set yourself wins. Change any of it there, or in the chat: "the site project is our marketing site on Astro", "add the staging link to the site project".
+Everything that sets a project up is on one tab of its page, **Set-up**, next to **Tasks**:
+
+- **Workflows**: each one as a strip of stages, and **New workflow** (see [Workflows](workflows.md));
+- **Runs**: the schedules and triggers that start tasks here, each with a switch (see [Schedules and triggers that start project tasks](workflows.md#schedules-and-triggers-that-start-project-tasks));
+- what the project is: the **Description**, the **Working principles**, the version, the repository's address, the stack, the computer and folder, the base branch, how many of its tasks are at work, need you, are done or failed, **Repositories** in a project of several, **Links** and **Notes**;
+- **Agents with access**: a switch for each agent of the team (see [Who can use a project](#who-can-use-a-project)).
+
+Piomio reads the version (from `package.json`, `Cargo.toml`, `pyproject.toml` or the latest `v…` tag), the address and the stack from the repository each time the tab opens; what you set yourself wins. Change any of it there, or in the chat: "the site project is our marketing site on Astro", "add the staging link to the site project".
+
+The tab has its own address: the project's with `?tab=setup` at the end.
 
 ## How the work went
 
@@ -80,7 +89,7 @@ It also says who ran what. For each agent that wrote the code, reviewed it or ra
 
 Agents see the same facts when they look at a project before starting a task there, so the next task can go to whoever passes at the first try here.
 
-On the project's page the same is one quiet line under the tasks, for example "17 tasks done in 30 days · 71% without rework · $1.10 a task · waited for you 3h 20m". Click it to see the agents.
+On the project's page, on **Tasks**, the same is one quiet line under the tasks, for example "17 tasks done in 30 days · 71% without rework · $1.10 a task · waited for you 3h 20m". Click it to see the agents.
 
 - Nothing shows until three tasks have finished (done or failed) in that time: fewer say little. The assistant says there is not enough history yet.
 - Only finished tasks are measured. Cancelled tasks and tasks still at work are counted and nothing more.
@@ -94,9 +103,9 @@ A project lists the agents that may use it: see it and its tasks, start tasks on
 
 ## Archive, restore, delete
 
-A project you are done with goes to the archive from its **⋯** (on its row in the column, or at the top of its page; a right click or a long press on the row opens the same menu). The confirmation says how many of its tasks at work will stop, and offers **Also delete what Piomio made for it**: each task's copy of the code (its worktree) and its `piomio/…` branch. It also says how many of those branches hold work not merged into the base branch: tick the box and that work is lost. The box is off by default; without it nothing on disk changes. Archiving and deleting never touch your repository itself. If the project's computer is offline, the box stays off until it is back.
+A project you are done with goes to the archive from its **⋯** (on its folder in the sidebar, or at the top of its page; a right click or a long press on the row opens the same menu). The confirmation says how many of its tasks at work will stop, and offers **Also delete what Piomio made for it**: each task's copy of the code (its worktree) and its `piomio/…` branch. It also says how many of those branches hold work not merged into the base branch: tick the box and that work is lost. The box is off by default; without it nothing on disk changes. Archiving and deleting never touch your repository itself. If the project's computer is offline, the box stays off until it is back.
 
-An archived project leaves the list and waits under **Archive** at the bottom of the column. Its page opens read only, with **Restore** and **Delete**: it takes no new tasks until you restore it. Restoring brings it back as it was (files deleted when you archived it stay deleted).
+An archived project leaves the list and waits under **Archive** at the end of the projects in the sidebar. Its page opens read only, with **Restore** and **Delete**: it takes no new tasks until you restore it. Restoring brings it back as it was (files deleted when you archived it stay deleted).
 
 **Delete** removes the project for good: the project and its task list go, along with any task copies and branches still left; the tasks stay in the general task history. For a folder you allowed on a connected computer, the confirmation offers to stop allowing it there too.
 

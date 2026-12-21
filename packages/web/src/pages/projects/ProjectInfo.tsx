@@ -1,7 +1,8 @@
-// The project's Info panel (the top bar's Info button): what it is and how its work is done (description, working
-// principles), its facts (version, repository and where it lives, stack, links, notes, computer and folder, base
-// branch), its workflows and tasks in numbers, and which of the team's agents may work on it. Every field is edited
-// in place; the hub's detected values show until the person sets their own. The chat does the same (project_update).
+// The project's facts and settings, on its page's Set-up tab below the workflows and runs: what it is and how its
+// work is done (description, working principles), its facts (version, repository and where it lives, stack, links,
+// notes, computer and folder, base branch), its workflows and tasks in numbers, and which of the team's agents may
+// work on it. Every field is edited in place; the hub's detected values show until the person sets their own. The
+// chat does the same (project_update).
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useLocation } from "wouter";
@@ -15,13 +16,13 @@ import { agents, ensureAgents, ensureMachineActivity, machineActivity, session }
 import { patchProject, projectInfo, rescanProject, setProjectRepos, type ProjectInfo, type ProjectPatch } from "../../state/workflows";
 import { toast } from "../../state/toast";
 import { AgentAvatar } from "../../components/AgentAvatar";
-import { Button, cx, IconButton, Spinner, Toggle } from "../../components/ui";
+import { Button, cx, Spinner, Toggle } from "../../components/ui";
 import { typeInChat } from "./type-in-chat";
 import { RepoList } from "./RepoList";
 import { forgeName, forgeOf } from "./workflows/kinds";
 import { t } from "../../i18n";
 
-export function ProjectInfoPanel({ project, onClose }: { project: Project; onClose: () => void }) {
+export function ProjectInfo({ project }: { project: Project }) {
   const [, navigate] = useLocation();
   const s = useStore(session);
   const [info, setInfo] = useState<ProjectInfo>();
@@ -64,116 +65,106 @@ export function ProjectInfoPanel({ project, onClose }: { project: Project; onClo
   const many = !!project.repos?.length;
 
   return (
-    <aside className="animate-slide flex h-full w-full flex-col bg-surface">
-      <div className="flex h-12 shrink-0 items-center gap-2 border-b border-hairline pr-2 pl-4">
-        <span className="min-w-0 flex-1 truncate text-[14px] font-semibold">{t("projects.info.title")}</span>
-        <IconButton label={t("common.close")} onClick={onClose}>
-          <X className="size-4" />
-        </IconButton>
-      </div>
-      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
-        <div className="flex flex-col gap-5">
-          <Editable label={t("projects.info.description")} value={project.description} placeholder={t("projects.info.descriptionPlaceholder")} multiline onSave={(v) => save({ description: v })} />
-          <Editable label={t("projects.info.principles")} value={project.instructions} placeholder={t("projects.info.principlesPlaceholder")} multiline onSave={(v) => save({ instructions: v })} />
+    <div className="flex flex-col gap-5 px-2">
+      <Editable label={t("projects.info.description")} value={project.description} placeholder={t("projects.info.descriptionPlaceholder")} multiline onSave={(v) => save({ description: v })} />
+      <Editable label={t("projects.info.principles")} value={project.instructions} placeholder={t("projects.info.principlesPlaceholder")} multiline onSave={(v) => save({ instructions: v })} />
 
-          <dl className="grid grid-cols-[minmax(0,7.5rem)_minmax(0,1fr)] items-baseline gap-x-3 gap-y-2.5 text-[13px]">
-            <Fact label={t("projects.info.version")}>
-              <Inline value={meta.version} detected={found.version} onSave={(v) => setMeta({ version: v })} mono />
-            </Fact>
-            {!many && <Fact label={t("projects.info.repo")}>
-              <Inline
-                value={meta.repoUrl}
-                detected={found.repoUrl}
-                onSave={(v) => setMeta({ repoUrl: v })}
-                render={
-                  repo ? (
-                    <a href={repo} target="_blank" rel="noreferrer" className="inline-flex min-w-0 items-center gap-1 text-link hover:underline">
-                      <span className="truncate">{repo.replace(/^https?:\/\//, "")}</span>
-                      <ExternalLink className="size-3 shrink-0" />
-                    </a>
-                  ) : undefined
-                }
-              />
-              {forge && <span className="mt-0.5 block text-[11.5px] text-muted">{forgeName(forge)}</span>}
-            </Fact>}
-            {forge === "bitbucket" && (
-              <Fact label={t("projects.info.forgeToken")}>
-                <Inline value={forgeToken} onSave={(v) => setMeta({ forgeToken: v.trim() } as Partial<ProjectMeta>)} mono />
-                <span className="mt-0.5 block text-[11.5px] text-muted">{t("projects.info.forgeTokenHint")}</span>
-              </Fact>
-            )}
-            <Fact label={t("projects.info.stack")}>
-              <Inline
-                value={meta.stack?.join(", ")}
-                detected={found.stack?.join(", ")}
-                onSave={(v) => setMeta({ stack: v.split(",").map((x) => x.trim()).filter(Boolean) })}
-                render={
-                  (meta.stack ?? found.stack)?.length ? (
-                    <span className="flex flex-wrap gap-1">
-                      {(meta.stack ?? found.stack)!.map((x) => (
-                        <span key={x} className="rounded-md bg-surface-2 px-1.5 py-0.5 text-[11.5px]">
-                          {x}
-                        </span>
-                      ))}
+      <dl className="grid grid-cols-[minmax(0,7.5rem)_minmax(0,1fr)] items-baseline gap-x-3 gap-y-2.5 text-[13px]">
+        <Fact label={t("projects.info.version")}>
+          <Inline value={meta.version} detected={found.version} onSave={(v) => setMeta({ version: v })} mono />
+        </Fact>
+        {!many && <Fact label={t("projects.info.repo")}>
+          <Inline
+            value={meta.repoUrl}
+            detected={found.repoUrl}
+            onSave={(v) => setMeta({ repoUrl: v })}
+            render={
+              repo ? (
+                <a href={repo} target="_blank" rel="noreferrer" className="inline-flex min-w-0 items-center gap-1 text-link hover:underline">
+                  <span className="truncate">{repo.replace(/^https?:\/\//, "")}</span>
+                  <ExternalLink className="size-3 shrink-0" />
+                </a>
+              ) : undefined
+            }
+          />
+          {forge && <span className="mt-0.5 block text-[11.5px] text-muted">{forgeName(forge)}</span>}
+        </Fact>}
+        {forge === "bitbucket" && (
+          <Fact label={t("projects.info.forgeToken")}>
+            <Inline value={forgeToken} onSave={(v) => setMeta({ forgeToken: v.trim() } as Partial<ProjectMeta>)} mono />
+            <span className="mt-0.5 block text-[11.5px] text-muted">{t("projects.info.forgeTokenHint")}</span>
+          </Fact>
+        )}
+        <Fact label={t("projects.info.stack")}>
+          <Inline
+            value={meta.stack?.join(", ")}
+            detected={found.stack?.join(", ")}
+            onSave={(v) => setMeta({ stack: v.split(",").map((x) => x.trim()).filter(Boolean) })}
+            render={
+              (meta.stack ?? found.stack)?.length ? (
+                <span className="flex flex-wrap gap-1">
+                  {(meta.stack ?? found.stack)!.map((x) => (
+                    <span key={x} className="rounded-md bg-surface-2 px-1.5 py-0.5 text-[11.5px]">
+                      {x}
                     </span>
-                  ) : undefined
-                }
-              />
-            </Fact>
-            <Fact label={t("projects.info.computer")}>
-              <span className="block truncate">{computer}</span>
-              <span className="block truncate font-mono text-[11.5px] text-muted" title={project.path}>
-                {project.path}
-              </span>
-            </Fact>
-            {!many && (
-              <Fact label={t("projects.info.base")}>
-                <span className="font-mono text-[12.5px]">{project.baseBranch}</span>
-              </Fact>
-            )}
-            {!many && found.lastCommit && (
-              <Fact label={t("projects.info.lastCommit")}>
-                <span className="line-clamp-2 block">{found.lastCommit.subject}</span>
-                <span className="block font-mono text-[11.5px] text-muted">
-                  {found.lastCommit.sha.slice(0, 7)}
-                  {found.lastCommit.at && <span className="font-sans"> · {relativeTime(found.lastCommit.at)}</span>}
+                  ))}
                 </span>
-              </Fact>
-            )}
-            <Fact label={t("projects.info.workflows")}>{t("projects.info.workflowsCount", { n: project.workflows?.length ?? 0 })}</Fact>
-            <Fact label={t("projects.info.tasks")}>
-              {stats ? (
-                <span className="flex flex-wrap gap-x-2 gap-y-0.5">
-                  <span>{t("projects.info.statWorking", { n: stats.working })}</span>
-                  {stats.needsYou > 0 && <span className="text-warning">{t("projects.info.statNeedsYou", { n: stats.needsYou })}</span>}
-                  <span className="text-muted">{t("projects.info.statDone", { n: stats.done })}</span>
-                  {stats.failed > 0 && <span className="text-danger">{t("projects.info.statFailed", { n: stats.failed })}</span>}
-                </span>
-              ) : failed ? (
-                <span className="text-muted">—</span>
-              ) : (
-                <Spinner size={13} />
-              )}
-            </Fact>
-          </dl>
+              ) : undefined
+            }
+          />
+        </Fact>
+        <Fact label={t("projects.info.computer")}>
+          <span className="block truncate">{computer}</span>
+          <span className="block truncate font-mono text-[11.5px] text-muted" title={project.path}>
+            {project.path}
+          </span>
+        </Fact>
+        {!many && (
+          <Fact label={t("projects.info.base")}>
+            <span className="font-mono text-[12.5px]">{project.baseBranch}</span>
+          </Fact>
+        )}
+        {!many && found.lastCommit && (
+          <Fact label={t("projects.info.lastCommit")}>
+            <span className="line-clamp-2 block">{found.lastCommit.subject}</span>
+            <span className="block font-mono text-[11.5px] text-muted">
+              {found.lastCommit.sha.slice(0, 7)}
+              {found.lastCommit.at && <span className="font-sans"> · {relativeTime(found.lastCommit.at)}</span>}
+            </span>
+          </Fact>
+        )}
+        <Fact label={t("projects.info.workflows")}>{t("projects.info.workflowsCount", { n: project.workflows?.length ?? 0 })}</Fact>
+        <Fact label={t("projects.info.tasks")}>
+          {stats ? (
+            <span className="flex flex-wrap gap-x-2 gap-y-0.5">
+              <span>{t("projects.info.statWorking", { n: stats.working })}</span>
+              {stats.needsYou > 0 && <span className="text-warning">{t("projects.info.statNeedsYou", { n: stats.needsYou })}</span>}
+              <span className="text-muted">{t("projects.info.statDone", { n: stats.done })}</span>
+              {stats.failed > 0 && <span className="text-danger">{t("projects.info.statFailed", { n: stats.failed })}</span>}
+            </span>
+          ) : failed ? (
+            <span className="text-muted">—</span>
+          ) : (
+            <Spinner size={13} />
+          )}
+        </Fact>
+      </dl>
 
-          <Repositories project={project} info={info} />
+      <Repositories project={project} info={info} />
 
-          <Links value={meta.links ?? found.links ?? []} onSave={(links) => setMeta({ links })} />
-          <Notes value={meta.notes ?? {}} onSave={(notes) => setMeta({ notes: Object.keys(notes).length ? notes : undefined })} />
-          <Access project={project} onSave={(agents) => save({ agents })} />
+      <Links value={meta.links ?? found.links ?? []} onSave={(links) => setMeta({ links })} />
+      <Notes value={meta.notes ?? {}} onSave={(notes) => setMeta({ notes: Object.keys(notes).length ? notes : undefined })} />
+      <Access project={project} onSave={(agents) => save({ agents })} />
 
-          <button
-            type="button"
-            onClick={() => void typeInChat(project.lead ?? s?.defaultAgent, t("projects.info.chatRequest", { project: project.name }), navigate)}
-            className="press inline-flex items-center gap-1.5 self-start rounded-lg px-1.5 py-1 text-[12.5px] text-muted hover:bg-surface-2 hover:text-fg"
-          >
-            <MessageSquare className="size-3.5" />
-            {t("projects.info.inChat")}
-          </button>
-        </div>
-      </div>
-    </aside>
+      <button
+        type="button"
+        onClick={() => void typeInChat(project.lead ?? s?.defaultAgent, t("projects.info.chatRequest", { project: project.name }), navigate)}
+        className="press inline-flex items-center gap-1.5 self-start rounded-lg px-1.5 py-1 text-[12.5px] text-muted hover:bg-surface-2 hover:text-fg"
+      >
+        <MessageSquare className="size-3.5" />
+        {t("projects.info.inChat")}
+      </button>
+    </div>
   );
 }
 

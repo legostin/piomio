@@ -1,6 +1,6 @@
-// The cup on a machine's row (and on the closed Machines line for the hub's own computer): keeps that computer from
-// sleeping, like Amphetamine. A click opens a short menu (until turned off, or for a while; off when it is on); while
-// on, the cup is lit and shows the time left. The same as hub_keep_awake in the chat.
+// The cup on a machine's row (and, lit, in the side column's bottom row for the hub's own computer): keeps that
+// computer from sleeping, like Amphetamine. A click opens a short menu (until turned off, or for a while; off when it
+// is on); while on, the cup is lit and shows the time left. The same as hub_keep_awake in the chat.
 
 import { useEffect, useState, type MouseEvent } from "react";
 import { Coffee } from "lucide-react";
@@ -38,7 +38,8 @@ function useNow(on: boolean): number {
   return now;
 }
 
-export function AwakeButton({ machine, className }: { machine: Pick<MachineActivity, "id" | "name" | "awake" | "canAwake">; className?: string }) {
+/** `compact`: the cup alone, the time left in its hint (the side column's bottom row, where every button is one icon). */
+export function AwakeButton({ machine, className, compact }: { machine: Pick<MachineActivity, "id" | "name" | "awake" | "canAwake">; className?: string; compact?: boolean }) {
   const [anchor, setAnchor] = useState<MenuAnchor | null>(null);
   const awake = machine.awake;
   const now = useNow(!!awake?.until);
@@ -98,7 +99,7 @@ export function AwakeButton({ machine, className }: { machine: Pick<MachineActiv
         )}
       >
         <Coffee className="size-3.5" strokeWidth={awake ? 2.25 : 1.75} />
-        {awake && <span>{awake.until ? awakeLeft(awake.until, now) : "∞"}</span>}
+        {awake && !compact && <span>{awake.until ? awakeLeft(awake.until, now) : "∞"}</span>}
       </button>
       {anchor && <ContextMenu anchor={anchor} items={items} label={title} onClose={() => setAnchor(null)} />}
     </>

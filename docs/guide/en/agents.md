@@ -71,7 +71,7 @@ You plan meals for the family. Ask about allergies once, remember them, and keep
 
 ## Making a new agent
 
-Tell the assistant: "make an agent for recipes". Or press **Add agent** at the end of the team list (also **New agent** on the Agents page and in the command palette: **Search** above the team list, Ctrl+K or Cmd+K). A short setup chat opens with the first question already there: "What should the new agent do? Describe its job in a sentence or two, and I'll put it together."
+Tell the assistant: "make an agent for recipes". Or press **New** beside the search and choose **Add agent** (also **New agent** on the Agents page and in the command palette: **Search** on top of the sidebar, Ctrl+K or Cmd+K). A short setup chat opens with the first question already there: "What should the new agent do? Describe its job in a sentence or two, and I'll put it together."
 
 1. Answer in your own words. The assistant asks only what is missing, one short message at a time, starting with a name.
 2. A **New agent** card appears: face, name and description. Pick **Colour** and **Shape** on the card, or leave them.
@@ -143,9 +143,9 @@ In a dialog, the brain you chose stays first. Tap the picker next to the agent's
 
 ## Pin, archive, delete
 
-Every agent has a menu: right-click it in the team list, long-press on the phone, or **⋯**. It has **Pin**, **Mark unread**, **Make default**, **Copy link**, **Agent settings**, **Archive** and **Delete**. The default agent has no **Pin** or **Make default**. **Copy link** puts a link to the agent's dialog on the clipboard (see [A link to a chat or a task](chat.md#a-link-to-a-chat-or-a-task)).
+Every agent has a menu: right-click it in the sidebar, long-press on the phone, or **⋯**. It has **Pin**, **Mark unread**, **Make default**, **Copy link**, **Agent settings**, **Archive** and **Delete**. The default agent has no **Pin** or **Make default**. **Copy link** puts a link to the agent's dialog on the clipboard (see [A link to a chat or a task](chat.md#a-link-to-a-chat-or-a-task)).
 
-**Archive** puts the agent to sleep. It leaves the team list and its teammates' lists; its running work stops; its schedules and channels don't run; its dialog takes no messages. Its dialog, memory and settings stay. Archived agents wait behind **Archive · N** at the end of the team list; **Restore** brings one back with everything it had. `/archive` in an agent's dialog shows the same as a card.
+**Archive** puts the agent to sleep. It leaves the sidebar and its teammates' lists; its running work stops; its schedules and channels don't run; its dialog takes no messages. Its dialog, memory and settings stay. Archived agents wait behind **Archive · N** at the end of the team list; **Restore** brings one back with everything it had. `/archive` in an agent's dialog shows the same as a card.
 
 **Delete** is for good. It removes the agent's file, its dialog, tasks, schedules and notifications, and takes it out of group chats. Channels it edited pass to the default agent, and skills only it had go back to the whole team. Memory is not touched. The confirmation offers **Archive instead**. When the assistant deletes an agent at your request, it always asks you on a card.
 

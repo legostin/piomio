@@ -15,7 +15,8 @@ import { appendPage, behindMayHaveMore, behindWhy, dayLabel, groupByDay, idsToMa
 import { formatDateTime, formatTime, shortTime } from "../lib/format";
 import { laterLine, pastKeys } from "../lib/attention";
 import { useStore } from "../lib/store";
-import { agents, ensureAgents, hubEvents, reconnected, session } from "../state/app";
+import { agents, ensureAgents, hubEvents, reconnected, session, tasks } from "../state/app";
+import { taskHref } from "../lib/task-path";
 import { toast } from "../state/toast";
 import { bringBack, useAttention, useLater } from "../state/attention";
 import { openPanelItem } from "../state/panel";
@@ -83,7 +84,7 @@ function Row({ e, open, onToggle, dot }: { e: InboxEntry; open: boolean; onToggl
               </Link>
             )}
             {e.taskId && e.kind !== "digest" && (
-              <Link href={`/tasks/${e.taskId}`} className="text-link hover:underline">
+              <Link href={taskHref(e.taskId, tasks.get())} className="text-link hover:underline">
                 {t("notifications.toTask")}
               </Link>
             )}

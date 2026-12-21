@@ -18,13 +18,14 @@ import { useWaiting } from "../state/attention";
 import { chatOnScreen, useChatsShown } from "../state/chat-on-screen";
 import { agentMessage, filterItems, tasksToFind } from "../lib/palette";
 import { feedPath } from "../lib/feeds";
+import { taskPath } from "../lib/task-path";
 import { agentPath, companionOf, groupOrder, groupPath, teamOrder } from "../lib/team";
+import { sidebarPaths } from "../lib/sidebar-nav";
 import { desktopApp } from "../lib/desktop";
 import { agents, clearCacheNow, ensureAgents, ensureGroups, ensureTasks, ensureTeam, groups, logout, refreshTeam, sendMessage, session, tasks, team } from "../state/app";
 import { askInChat } from "../state/ask";
 import { ensureFeeds, feeds } from "../state/feeds";
 import { ensureProjects, projects } from "../state/projects";
-import { sidebarTab } from "../state/prefs";
 import { toast } from "../state/toast";
 import { usePluginRegistry } from "../plugins/slots";
 import { liveWindowActions } from "../plugins/liveview";
@@ -110,7 +111,6 @@ export function CommandPalette() {
   const taskList = useStore(tasks);
   const feedList = useStore(feeds);
   const projectList = useStore(projects);
-  const tab = useStore(sidebarTab);
   const [q, setQ] = useState("");
   const [sel, setSel] = useState(0);
   /** The agent the field writes to (after Tab on its row). */
@@ -171,28 +171,29 @@ export function CommandPalette() {
     const actions = t("palette.group.actions");
     const goTo = t("palette.group.goTo");
     const teamGroup = t("palette.group.team");
-    // ⌘1–9 open the chats of the sidebar's tab; they work in the app's own window (a browser keeps them for its tabs).
+    // ⌘1–9 open the chats of the side column in its order; they work in the app's own window (a browser keeps them for its tabs).
     const keyed = !!desktopApp();
-    const keys = (kind: "agents" | "groups", i: number) => (keyed && tab === kind && i < 9 ? `${MOD}${i + 1}` : undefined);
+    const numbered = keyed ? sidebarPaths({ agents: agentList, members, groups: groupList, feeds: feedList, defaultAgent: s?.defaultAgent }).slice(0, 9) : [];
+    const keys = (path: string) => (numbered.includes(path) ? `${MOD}${numbered.indexOf(path) + 1}` : undefined);
     const out: Item[] = [];
     const byAgent = new Map((members ?? []).map((m) => [m.agentId, m]));
     const entries = (agentList ?? []).map((agent) => ({ agent, member: byAgent.get(agent.id) }));
     const companion = companionOf(entries);
-    const agentItem = (e: { agent: AgentDef; member?: TeamMember }, i: number, hidden = false): Item => ({
+    const agentItem = (e: { agent: AgentDef; member?: TeamMember }, hidden = false): Item => ({
       id: `agent:${e.agent.id}`,
       title: e.agent.name,
       group: teamGroup,
       agent: e.agent,
       member: e.member,
-      keys: hidden ? undefined : keys("agents", i),
+      keys: hidden ? undefined : keys(agentPath(e.agent.id, s?.defaultAgent)),
       hidden,
       run: () => navigate(agentPath(e.agent.id, s?.defaultAgent)),
     });
-    teamOrder(entries, s?.defaultAgent).forEach((e, i) => out.push(agentItem(e, i)));
-    if (companion) out.push(agentItem(companion, 99));
-    for (const e of entries) if (e.agent.archived) out.push(agentItem(e, 99, true));
-    groupOrder((groupList ?? []).filter((g) => !g.archived)).forEach((g, i) =>
-      out.push({ id: `group:${g.conversationId}`, title: g.title, group: t("team.groups"), chat: g, keys: keys("groups", i), run: () => navigate(groupPath(g.conversationId)) }),
+    for (const e of teamOrder(entries, s?.defaultAgent)) out.push(agentItem(e));
+    if (companion) out.push(agentItem(companion));
+    for (const e of entries) if (e.agent.archived) out.push(agentItem(e, true));
+    groupOrder((groupList ?? []).filter((g) => !g.archived)).forEach((g) =>
+      out.push({ id: `group:${g.conversationId}`, title: g.title, group: t("team.groups"), chat: g, keys: keys(groupPath(g.conversationId)), run: () => navigate(groupPath(g.conversationId)) }),
     );
     // Only while something waits: the chat of what has waited longest (from there, the next one); the Inbox when it is this chat.
     if (chatsHere.length) out.push({ id: "find-in-chat", title: t("palette.findInChat"), group: actions, icon: "search", keys: keyed ? `${MOD}F` : undefined, run: () => void setTimeout(findInChat, 0) });
@@ -225,7 +226,7 @@ export function CommandPalette() {
     // A section is found by what it holds too: "quiet hours" and "time zone" lead to General.
     for (const n of SECTIONS) out.push({ id: `section:${n.id}`, title: t(n.label), group: goTo, words: `${t(n.hint)} ${n.id === "settings" ? SETTINGS_WORDS.map((k) => t(k)).join(" ") : ""}`, run: () => openPanel(n.id), icon: undefined });
     // Found by typing only: channels, projects, and tasks (what is going on first).
-    for (const f of feedList ?? []) out.push({ id: `feed:${f.id}`, title: f.title, group: t("team.tab.channels"), icon: "newspaper", hidden: true, found: "channels", run: () => navigate(feedPath(f.id)) });
+    for (const f of feedList ?? []) out.push({ id: `feed:${f.id}`, title: f.title, group: t("team.channels"), icon: "newspaper", hidden: true, found: "channels", run: () => navigate(feedPath(f.id)) });
     for (const p of projectList ?? []) out.push({ id: `project:${p.id}`, title: p.name, group: t("nav.projects"), icon: "folder", hidden: true, found: "projects", run: () => navigate(`/projects/${encodeURIComponent(p.id)}`) });
     for (const task of tasksToFind(taskList ?? [], ACTIVE_STATUSES))
       out.push({
@@ -236,7 +237,7 @@ export function CommandPalette() {
         hidden: true,
         found: "tasks",
         note: taskStatus(task.status, task.question).label,
-        run: () => navigate(task.projectId ? `/projects/${encodeURIComponent(task.projectId)}/${task.id}` : `/tasks/${task.id}`),
+        run: () => navigate(taskPath(task)),
       });
     if (s) {
       out.push({ id: "console", title: t("common.securityConsole"), group: goTo, icon: "shield-check", run: () => void window.open(s.consoleUrl, "_blank", "noopener") });
@@ -246,7 +247,7 @@ export function CommandPalette() {
       if (!r.path.includes(":") && !takenBySection(r.path)) out.push({ id: `route:${r.key}`, title: r.title, group: t("palette.group.plugins"), icon: r.icon, run: () => navigate(r.path.replace(/\/\*$/, "")) });
     for (const c of commands) out.push({ id: `cmd:${c.key}`, title: c.title, group: t("palette.group.command", { plugin: c.pluginId }), icon: "zap", run: c.run });
     return out;
-  }, [routes, commands, liveViews, s, agentList, members, groupList, taskList, feedList, projectList, tab, navigate, waitingCount, loc, chatsHere.length, besidePath, roomy]);
+  }, [routes, commands, liveViews, s, agentList, members, groupList, taskList, feedList, projectList, navigate, waitingCount, loc, chatsHere.length, besidePath, roomy]);
 
   const query = q.trim();
   // A message in the making: after Tab on an agent, or "name words" typed in one go.

@@ -104,6 +104,12 @@ export async function cancelTask(taskId: string): Promise<void> {
   if (t && "id" in t) taskUpdated(t);
 }
 
+/** A task tried again as a whole (one with no workflow: a workflow's task is retried step by step). */
+export async function retryTask(taskId: string): Promise<void> {
+  const t = await api.post<Task | { error: string }>(`/api/tasks/${enc(taskId)}/retry`, {});
+  if (t && "id" in t) taskUpdated(t);
+}
+
 export function getTask(id: string): Promise<Task> {
   return api.get<Task>(`/api/tasks/${enc(id)}`);
 }
