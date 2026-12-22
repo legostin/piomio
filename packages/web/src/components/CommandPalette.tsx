@@ -24,6 +24,7 @@ import { sidebarPaths } from "../lib/sidebar-nav";
 import { desktopApp } from "../lib/desktop";
 import { agents, clearCacheNow, ensureAgents, ensureGroups, ensureTasks, ensureTeam, groups, logout, refreshTeam, sendMessage, session, tasks, team } from "../state/app";
 import { askInChat } from "../state/ask";
+import { favorites } from "../state/favorites";
 import { ensureFeeds, feeds } from "../state/feeds";
 import { ensureProjects, projects } from "../state/projects";
 import { toast } from "../state/toast";
@@ -110,6 +111,7 @@ export function CommandPalette() {
   const groupList = useStore(groups);
   const taskList = useStore(tasks);
   const feedList = useStore(feeds);
+  const favoriteList = useStore(favorites);
   const projectList = useStore(projects);
   const [q, setQ] = useState("");
   const [sel, setSel] = useState(0);
@@ -173,7 +175,7 @@ export function CommandPalette() {
     const teamGroup = t("palette.group.team");
     // ⌘1–9 open the chats of the side column in its order; they work in the app's own window (a browser keeps them for its tabs).
     const keyed = !!desktopApp();
-    const numbered = keyed ? sidebarPaths({ agents: agentList, members, groups: groupList, feeds: feedList, defaultAgent: s?.defaultAgent }).slice(0, 9) : [];
+    const numbered = keyed ? sidebarPaths({ agents: agentList, members, groups: groupList, feeds: feedList, defaultAgent: s?.defaultAgent, favorites: favoriteList }).slice(0, 9) : [];
     const keys = (path: string) => (numbered.includes(path) ? `${MOD}${numbered.indexOf(path) + 1}` : undefined);
     const out: Item[] = [];
     const byAgent = new Map((members ?? []).map((m) => [m.agentId, m]));

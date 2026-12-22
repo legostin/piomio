@@ -14,6 +14,7 @@ import { native } from "../../lib/native";
 import { holdFullscreen } from "../../lib/fullscreen";
 import { sendMessage } from "../../state/app";
 import { ensurePages, pages } from "../../state/pages";
+import { FavoriteStar } from "../../components/FavoriteStar";
 import { toast } from "../../state/toast";
 import { errorText } from "../../lib/api";
 import { t } from "../../i18n";
@@ -100,6 +101,7 @@ export function PageViewer({ page, conversationId, onClose }: { page: PageView; 
           <X className="size-5" />
         </button>
         <span className="min-w-0 flex-1 truncate pr-3 text-[15px] font-semibold">{page.title}</span>
+        <FavoriteStar of={{ kind: "page", ref: page.id }} className="size-11 rounded-xl" />
       </header>
       <iframe
         key={page.version}

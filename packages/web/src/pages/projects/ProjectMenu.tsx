@@ -4,12 +4,13 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import { useLocation } from "wouter";
-import { Archive, ArchiveRestore, Trash2 } from "lucide-react";
+import { Archive, ArchiveRestore, Star, StarOff, Trash2 } from "lucide-react";
 import type { Machine, Project } from "@piomio/shared";
 import { useStore } from "../../lib/store";
 import { api } from "../../lib/api";
 import type { MenuAnchor } from "../../lib/menu";
 import { archiveProject, archiveSummary, deleteProject, projects, restoreProject, type ArchiveSummary } from "../../state/projects";
+import { ensureFavorites, favorites, isFavorite, removeFavorite, setFavorite } from "../../state/favorites";
 import { ContextMenu, type MenuItem } from "../../components/ContextMenu";
 import { Button, Modal, Spinner } from "../../components/ui";
 import { run } from "../chat/AgentMenu";
@@ -26,6 +27,8 @@ export interface ProjectMenuApi {
 
 export function useProjectMenu(): ProjectMenuApi {
   const list = useStore(projects);
+  const favs = useStore(favorites);
+  useEffect(ensureFavorites, []);
   const [loc, navigate] = useLocation();
   const [menu, setMenu] = useState<{ projectId: string; anchor: MenuAnchor } | null>(null);
   const [archiving, setArchiving] = useState<Project>();
@@ -39,7 +42,16 @@ export function useProjectMenu(): ProjectMenuApi {
           { id: "restore", label: t("projects.menu.restore"), icon: <ArchiveRestore className="size-4" />, onSelect: () => void run(restoreProject(p.id), t("projects.menu.restored", { name: p.name })) },
           { id: "delete", label: t("projects.menu.delete"), icon: <Trash2 className="size-4" />, danger: true, divider: true, onSelect: () => setDeleting(p) },
         ]
-      : [{ id: "archive", label: t("projects.menu.archive"), icon: <Archive className="size-4" />, onSelect: () => setArchiving(p) }];
+      : [
+          ...(favs
+            ? [
+                isFavorite(favs, { kind: "project", ref: p.id })
+                  ? { id: "unpin", label: t("favorites.remove"), icon: <StarOff className="size-4" />, onSelect: () => void removeFavorite({ kind: "project", ref: p.id }, favs) }
+                  : { id: "pin", label: t("favorites.add"), icon: <Star className="size-4" />, onSelect: () => void setFavorite({ kind: "project", ref: p.id }, favs) },
+              ]
+            : []),
+          { id: "archive", label: t("projects.menu.archive"), icon: <Archive className="size-4" />, divider: !!favs, onSelect: () => setArchiving(p) },
+        ];
 
   const element = (
     <>

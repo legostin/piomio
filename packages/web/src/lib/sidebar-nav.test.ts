@@ -61,7 +61,7 @@ describe("the side column's chats", () => {
   });
 
   it("before the lists are read there is nothing", () => {
-    expect(sideList({ agents: null, members: null, groups: null, feeds: null, defaultAgent: undefined })).toEqual({ tiles: [], rows: [], archived: [] });
+    expect(sideList({ agents: null, members: null, groups: null, feeds: null, defaultAgent: undefined })).toMatchObject({ tiles: [], rows: [], archived: [], favorites: [] });
   });
 });
 

@@ -1,7 +1,7 @@
 // In-process event bus. Web clients and plugin subscribers are attached by the server and plugin host.
 
 import type { Project, Review } from "@piomio/shared";
-import type { AgentDraft, BrainLoginState, DeskBanner, DeviceNetwork, Feed, FeedPost, GroupChat, InviteUsed, MachineActivity, PageView, RemoteView, ReplicaState, SpeechStatus, Stream, TeamMember, UiEvent } from "@piomio/shared";
+import type { AgentDraft, BrainLoginState, DeskBanner, DeviceNetwork, Favorite, Feed, FeedPost, GroupChat, InviteUsed, MachineActivity, PageView, RemoteView, ReplicaState, SpeechStatus, Stream, TeamMember, UiEvent } from "@piomio/shared";
 
 /** A hub's launch or wake, as the leading hub tells its triggers. */
 export interface HubStarted {
@@ -75,6 +75,8 @@ export type BusEvents = {
   "plugins.updated": Record<string, never>;
   "brains.updated": Record<string, never>;
   "agents.updated": Record<string, never>;
+  /** The favorites changed (favorites.ts): the whole list. */
+  "favorites.updated": Favorite[];
   /** An agent was deleted for good: the trigger engine drops its triggers, and plugins what they keep for it. */
   "agent.removed": { agentId: string };
   /** Skills came or went, or who has one changed (skills.ts SkillHolders). */
@@ -185,6 +187,7 @@ export function toUiEvent(name: string, payload: any): UiEvent | null {
     case "plugins.updated":
     case "brains.updated":
     case "agents.updated":
+    case "favorites.updated":
     case "skills.updated":
     case "settings.updated":
     case "connections.updated":

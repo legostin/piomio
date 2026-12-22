@@ -179,6 +179,18 @@ export class Feeds {
   }
 
   /**
+   * The pinned channels, as a whole and in this order: the favorites were put in another order (favorites.ts). Every
+   * channel whose place changed hears of it.
+   */
+  setPinned(ids: string[]): void {
+    const before = this.pinnedIds();
+    const after = [...new Set(ids)].filter((id) => !!this.row(id));
+    if (before.join("\n") === after.join("\n")) return;
+    this.saveState({ pinned: after });
+    for (const id of new Set([...before, ...after])) if (before.indexOf(id) !== after.indexOf(id)) this.changed(id);
+  }
+
+  /**
    * Into the archive (out of the Channels list, never gathered, its run stops; posts and settings stay) or back out of
    * it, as it was: a paused channel stays paused.
    */

@@ -165,8 +165,8 @@ export function registerGroupTools(d: GroupToolDeps): void {
     {
       name: "group_pin",
       description:
-        "Pin a group chat to the top of the user's Groups list when they ask (pinned: true), or unpin it (pinned: false). Pinned groups stay in the order they were pinned, " +
-        "whatever is written elsewhere, so the same shortcut keeps opening them. Without `group` it is the group this chat is.",
+        "Put a group chat among the person's favorites, the tiles on top of the side column, when they ask (pinned: true), or take it out (pinned: false). A favorite stays in its " +
+        "place whatever is written elsewhere, so the same shortcut keeps opening it. Without `group` it is the group this chat is.",
       effect: "local-write",
       inputSchema: {
         type: "object",

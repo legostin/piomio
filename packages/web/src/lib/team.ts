@@ -38,16 +38,17 @@ export type AgentMenuAction = "pin" | "unpin" | "unread" | "read" | "default" | 
 export function agentMenuActions(o: { isDefault: boolean; archived?: boolean; pinned?: boolean; companion?: boolean; unread: number; hasMessages: boolean }): AgentMenuAction[] {
   if (o.archived) return ["restore", "delete"];
   const out: AgentMenuAction[] = [];
-  // The companion is always on top and comes and goes with its plugin: only its dialog and settings.
+  // The companion comes and goes with its plugin: its place among the favorites, its dialog and settings.
   if (o.companion) {
+    out.push(o.pinned ? "unpin" : "pin");
     if (o.unread > 0) out.push("read");
     else if (o.hasMessages) out.push("unread");
     return [...out, "settings"];
   }
-  // The default agent is always on top: nothing to pin, nothing to make default.
-  if (!o.isDefault) out.push(o.pinned ? "unpin" : "pin");
+  out.push(o.pinned ? "unpin" : "pin");
   if (o.unread > 0) out.push("read");
   else if (o.hasMessages) out.push("unread");
+  // The default agent has nothing to make default.
   if (!o.isDefault) out.push("default");
   out.push("link", "settings", "archive", "delete");
   return out;

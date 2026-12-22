@@ -213,10 +213,10 @@ describe("team sidebar", () => {
     // An empty dialog has nothing to mark unread.
     expect(agentMenuActions({ isDefault: false, unread: 0, hasMessages: false })).toEqual(["pin", "default", "link", "settings", "archive", "delete"]);
     // The default agent is always on top and already the default.
-    expect(agentMenuActions({ isDefault: true, unread: 0, hasMessages: true })).toEqual(["unread", "link", "settings", "archive", "delete"]);
+    expect(agentMenuActions({ isDefault: true, pinned: true, unread: 0, hasMessages: true })).toEqual(["unpin", "unread", "link", "settings", "archive", "delete"]);
     expect(agentMenuActions({ isDefault: false, archived: true, unread: 0, hasMessages: true })).toEqual(["restore", "delete"]);
     // The companion comes and goes with its plugin: no pin, default, archive or delete.
-    expect(agentMenuActions({ isDefault: false, companion: true, unread: 1, hasMessages: true })).toEqual(["read", "settings"]);
+    expect(agentMenuActions({ isDefault: false, companion: true, pinned: true, unread: 1, hasMessages: true })).toEqual(["unpin", "read", "settings"]);
   });
 
   it("offers what fits the group chat in its menu", () => {

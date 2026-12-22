@@ -72,7 +72,7 @@ Each post is a title that links to the item, a few lines of text with the gist, 
 
 ## Reading channels
 
-In the web UI and the desktop app, your channels stand in the sidebar among the chats. A channel's row shows its tile, its name, the time of the latest post and how many posts you haven't read; hold the pointer over it to read the latest post's title. A tile turns grey when the channel is paused. Pinned channels stand above the list as tiles, in the order you pinned them; the rest are in the list by their latest post. Every channel has a menu: right-click its row, long-press it on a touch screen, or **⋯** (see [Pin, archive and delete](#pin-archive-and-delete)).
+In the web UI and the desktop app, your channels stand in the sidebar among the chats. A channel's row shows its tile, its name, the time of the latest post and how many posts you haven't read; hold the pointer over it to read the latest post's title. A tile turns grey when the channel is paused. Channels among your [favorites](chat.md#favorites) stand above the list as tiles; the rest are in the list by their latest post. Every channel has a menu: right-click its row, long-press it on a touch screen, or **⋯** (see [Favorites, archive and delete](#favorites-archive-and-delete)).
 
 Open a channel to read it; that marks it read. Under the name you see the editor and when it gathers. While a gathering runs, a line says **The editor is gathering news…**. An empty channel says **Nothing yet. New posts appear here when the editor finds something worth it.**
 
@@ -97,11 +97,11 @@ The agent shows the channel's card and changes what you asked. The card has the 
 
 If you delete the editor agent, its channels pass to the default agent.
 
-## Pin, archive and delete
+## Favorites, archive and delete
 
-The channel's menu in the sidebar has **Pin**, **Mark read** (when there are unread posts), **Channel settings**, **Archive** and **Delete**. You can also ask an agent: "pin the AI channel", "put the AI channel in the archive", "bring it back", "delete the crypto channel". In a channel's settings chat, "pin this channel" or "archive this channel" is enough.
+The channel's menu in the sidebar has **Add to favorites**, **Mark read** (when there are unread posts), **Channel settings**, **Archive** and **Delete**. You can also ask an agent: "add the AI channel to my favorites", "put the AI channel in the archive", "bring it back", "delete the crypto channel". In a channel's settings chat, "add this channel to my favorites" or "archive this channel" is enough.
 
-**Pin** puts the channel above the chats as a tile, after the channels pinned before it. Pinned channels stay in that order; **Unpin** puts the channel back into the list.
+**Add to favorites** puts the channel among the tiles above the chats, after the ones already there (see [Favorites](chat.md#favorites)); **Remove from favorites** puts the channel back into the list.
 
 **Archive** puts the channel aside. It leaves the sidebar, a gathering in progress stops and nothing is gathered until it comes back; its unread posts no longer count in the sidebar. Its posts, sources, schedule and settings chat stay, and you can still open and read it. Archived channels wait behind **Archive · N** at the end of the chats. **Restore** (in the menu, on the channel's page or on its card in the chat) brings it back as it was: a paused channel stays paused, and the next gathering is at its next time.
 

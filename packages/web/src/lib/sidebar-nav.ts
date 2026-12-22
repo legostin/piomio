@@ -1,6 +1,6 @@
-// The chats of the side column as routes, in the order shown: what ⌘1–9 and ⌘↑/↓ walk through. The tiles come first
-// (the default agent, the always-on companion, then the pinned in the order they were pinned), so their numbers stay
-// the same whoever writes; the rows follow by their latest message (lib/side-list.ts).
+// The chats of the side column as routes, in the order shown: what ⌘1–9 and ⌘↑/↓ walk through. The chats among the
+// favorites come first, in the favorites' order (a tile that is not a chat has no number), so their numbers stay the
+// same whoever writes; the rows follow by their latest message (lib/side-list.ts).
 
 import { sideList, type SideLists } from "./side-list";
 

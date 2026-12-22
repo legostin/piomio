@@ -38,6 +38,7 @@ import { AwakeButton } from "./AwakeButton";
 import { NewMenu } from "./NewMenu";
 import { OwlMark, type OwlMood } from "./OwlMark";
 import { SideList } from "../pages/chat/SideList";
+import { OpenedPage } from "./OpenedPage";
 import { t } from "../i18n";
 import { SideContext } from "./BesidePane";
 import { closeBeside } from "../state/beside";
@@ -309,6 +310,7 @@ export function Layout({ children, beside }: { children: ReactNode; /** The seco
         <NowPane />
         <RightPane open={pane && panes.length > 0} onClose={() => setPane(false)} />
         <LiveViewWindow />
+        <OpenedPage />
         <CommandPalette />
         <ShortcutsSheet />
       </div>

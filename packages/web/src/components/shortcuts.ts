@@ -12,6 +12,7 @@ import { BESIDE_MIN, besideToggle } from "../lib/beside";
 import { beside, closeBeside, openBeside } from "../state/beside";
 import { shortcutTarget, sidebarPaths } from "../lib/sidebar-nav";
 import { agents, groups, session, team } from "../state/app";
+import { favorites } from "../state/favorites";
 import { feeds } from "../state/feeds";
 import { nextWaitingPath } from "../lib/attention";
 import { attention } from "../state/attention";
@@ -31,7 +32,7 @@ export function nextWaiting(loc: string): string | undefined {
 
 /** The routes ⌘1–9 open right now. */
 export function shortcutPaths(): string[] {
-  return sidebarPaths({ agents: agents.get(), members: team.get(), groups: groups.get(), feeds: feeds.get(), defaultAgent: session.get()?.defaultAgent });
+  return sidebarPaths({ agents: agents.get(), members: team.get(), groups: groups.get(), feeds: feeds.get(), defaultAgent: session.get()?.defaultAgent, favorites: favorites.get() });
 }
 
 function writing(target: EventTarget | null): boolean {
