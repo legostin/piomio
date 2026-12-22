@@ -103,7 +103,10 @@ For existing ruleset `26559216`, PUT `repos/legostin/piomio/rulesets/26559216` w
 
 - target `~DEFAULT_BRANCH` instead of the literal `refs/heads/main`;
 - preserve deletion and force-push protection;
-- replace the blanket `update` restriction with PR + four required checks, strict branch freshness;
+- replace the blanket `update` restriction with PR + four required checks, without strict branch freshness
+  (since 2026-12-13): a PR whose checks passed merges without first pulling the newest main. Two PRs that each
+  pass alone can still break main together; `release-on-push.yml` runs the checks again on the merged commit and
+  tags nothing until they pass, so the next PR fixes main before anything is released;
 - require zero approvals, no code-owner or last-pusher approval;
 - keep only User `7765236` (legostin), `always`, as the explicitly requested owner exception. Do not broaden it to
   all future admins. An `always` bypass applies to the whole ruleset; agents must still use green PRs and must
