@@ -53,6 +53,14 @@ export function focusNode(run: WorkflowRun): string | undefined {
   return (all.find((n) => n.kind === "code") ?? all.at(-1))?.id;
 }
 
+/**
+ * A ship node of a task that read outside content waits for the person's yes on its card: only while it waits. The
+ * job keeps the card's id after the answer (the hub reads it when a ship starts over), so the id alone says nothing.
+ */
+export function shipWaitsForYes(node: Pick<WorkflowNode, "kind">, job: Pick<JobRun, "status" | "approvalId"> | undefined): boolean {
+  return node.kind === "ship" && !!job?.approvalId && job.status === "waiting";
+}
+
 /** How long a job took (or has been going), in whole seconds; undefined before it started. */
 export function jobSeconds(job: JobRun | undefined, now = Date.now()): number | undefined {
   if (!job?.startedAt) return undefined;

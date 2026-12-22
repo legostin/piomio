@@ -25,6 +25,7 @@ import {
   removeStage,
   runPosition,
   shipSteps,
+  shipWaitsForYes,
   shortDuration,
   splitNode,
   stageStatus,
@@ -150,6 +151,14 @@ describe("ship steps", () => {
     expect(shipSteps({ id: "s", kind: "ship", ship: { pr: true, waitCi: false, merge: false } }, undefined, true).map((s) => s.id)).toEqual(["commit", "push", "pr"]);
     const steps = [{ id: "push" as const, status: "passed" as const }];
     expect(shipSteps(ship, { status: "running", attempts: 1, steps }, true)).toBe(steps);
+  });
+
+  it("ask for the person's yes only while the node waits: the card's id stays on the job after the answer", () => {
+    expect(shipWaitsForYes(ship, { status: "waiting", approvalId: "ap_1" })).toBe(true);
+    expect(shipWaitsForYes(ship, { status: "running", approvalId: "ap_1" })).toBe(false);
+    expect(shipWaitsForYes(ship, { status: "passed", approvalId: "ap_1" })).toBe(false);
+    expect(shipWaitsForYes(ship, { status: "waiting" })).toBe(false);
+    expect(shipWaitsForYes({ kind: "gate" }, { status: "waiting", approvalId: "ap_1" })).toBe(false);
   });
 });
 
