@@ -3,7 +3,7 @@ import { Route, Switch, useLocation, useSearch } from "wouter";
 import { useStore } from "./lib/store";
 import { agentPath } from "./lib/team";
 import { conversations, init, phase, session, team } from "./state/app";
-import { openPanel } from "./state/panel";
+import { openPanelHere } from "./state/panel";
 import { pluginLoad, useUiPlugins } from "./plugins/host";
 import { matchRoute, type RouteEntry } from "./plugins/registry";
 import { usePluginRegistry } from "./plugins/slots";
@@ -133,7 +133,7 @@ function OpenSection({ section }: { section: PanelSection }) {
   const search = useSearch();
   const stage = useContext(StageContext);
   useEffect(() => {
-    openPanel(section);
+    openPanelHere(section);
     navigate(stage.path(search), { replace: true });
   }, [section, search, navigate, stage]);
   return null;
