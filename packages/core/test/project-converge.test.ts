@@ -3,7 +3,7 @@
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { Project, Task, Workflow, WorkflowRun } from "@piomio/shared";
 import { endOf, git, pushTo, sleep, startFlowHub, textOf, twoRepos, until, type FlowHub } from "./flow-harness.ts";
 
@@ -610,17 +610,36 @@ describe("what the whole-branch review found", () => {
 
   it("a run red after the hub merged the base is run again once, not twice, before the coder gets it", async () => {
     // The test fails once the base brings in a file: main broke it.
-    save("Base broke", [code, { id: "test", nodes: [{ id: "test", kind: "run", commands: ["test ! -f base/broke.txt || (echo 'FAIL broke.test.ts'; exit 1)"] }] }, ship]);
+    const command = "test ! -f base/broke.txt || (echo 'FAIL broke.test.ts'; exit 1)";
+    save("Base broke", [code, { id: "test", nodes: [{ id: "test", kind: "run", commands: [command] }] }, ship]);
     h.gh.set({ calls: [], refuseMerge: ["?"], checks: [] });
     pushTo(h.site.origin, "base/broke.txt", "x\n");
-    const t = await start("Base broke", "Change the page. WRITE web/broke.txt=x");
-    await until(() => (h.task(t.id).flow?.jobs.test?.fixes ?? 0) >= 1 || h.task(t.id).status === "waiting_input", "the red after the merge", 60_000);
-    const f = h.task(t.id).flow!;
-    expect(f.tally?.conflict).toBe(1);
-    // Passed once, red after the merge, one re-run, then the coder.
-    expect(f.tally?.flake).toBe(1);
-    expect(f.jobs.test.fixes).toBe(1);
-    await h.hub.runner.flows.act(t.id, "finish").catch(() => undefined);
+    const resume = Promise.withResolvers<void>();
+    const run = h.hub.projects.run.bind(h.hub.projects);
+    let runs = 0;
+    const runner = vi.spyOn(h.hub.projects, "run").mockImplementation(async (...args) => {
+      // Passed once, red after the merge, one re-run. Hold the next check until we inspect the handoff.
+      if (args[2].includes(command) && ++runs > 3) await resume.promise;
+      return run(...args);
+    });
+    try {
+      const t = await start("Base broke", "Change the page. WRITE web/broke.txt=x");
+      try {
+        const f = await until(() => {
+          const task = h.task(t.id);
+          return (runs === 4 || task.status === "waiting_input") && task.flow;
+        }, "the check after the first handoff", 60_000);
+        expect(f.tally?.conflict).toBe(1);
+        expect(f.tally?.flake).toBe(1);
+        expect(f.jobs.test.fixes).toBe(1);
+        expect(runs).toBe(4);
+      } finally {
+        await h.hub.runner.flows.act(t.id, "finish").catch(() => undefined);
+      }
+    } finally {
+      runner.mockRestore();
+      resume.resolve();
+    }
   }, 120_000);
 
   it("a computer whose node cannot merge the base: the coder merges it, as before", async () => {

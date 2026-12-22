@@ -318,7 +318,7 @@ jobs:
           test "$(ls /tmp/owl-image/Piomio.app/Contents/Resources/app/packages/tailnet/bin)" = darwin-arm64
           test "$(lipo -archs /tmp/owl-image/Piomio.app/Contents/MacOS/Piomio)" = arm64
           ditto /tmp/owl-image/Piomio.app /Applications/Piomio.app
-          hdiutil detach /tmp/owl-image
+          bash scripts/detach-disk-image.sh /tmp/owl-image
 
           /Applications/Piomio.app/Contents/MacOS/Piomio --mode hub --background &
           wait_for up
