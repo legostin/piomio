@@ -12,10 +12,15 @@ export const favorites = createStore<Favorite[] | null>(null);
 
 let loading: Promise<void> | undefined;
 
+/** The hub's answer is the list. Anything else (not a hub with favorites behind the address) leaves them as they are. */
+function take(answer: unknown): void {
+  if (Array.isArray(answer)) favorites.set(answer as Favorite[]);
+}
+
 export function refreshFavorites(): Promise<void> {
   loading ??= (async () => {
     try {
-      favorites.set(await api.get<Favorite[]>("/api/favorites"));
+      take(await api.get<unknown>("/api/favorites"));
     } catch {
       /* a hub from before favorites: the pinned chats stand in */
     } finally {
@@ -45,7 +50,7 @@ export interface FavoriteChange {
 export async function setFavorite(change: FavoriteChange, now: readonly Favorite[]): Promise<void> {
   favorites.set(withFavorite(now, change, change.at));
   try {
-    favorites.set(await api.post<Favorite[]>("/api/favorites", change));
+    take(await api.post<unknown>("/api/favorites", change));
   } catch (e) {
     toast(errorText(e), "error");
     void refreshFavorites();
@@ -55,7 +60,7 @@ export async function setFavorite(change: FavoriteChange, now: readonly Favorite
 export async function removeFavorite(f: { kind: FavoriteKind; ref: string }, now: readonly Favorite[]): Promise<void> {
   favorites.set(withoutFavorite(now, f));
   try {
-    favorites.set(await api.post<Favorite[]>("/api/favorites/remove", { kind: f.kind, ref: f.ref }));
+    take(await api.post<unknown>("/api/favorites/remove", { kind: f.kind, ref: f.ref }));
   } catch (e) {
     toast(errorText(e), "error");
     void refreshFavorites();
