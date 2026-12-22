@@ -63,3 +63,17 @@ export function setMachinesOpen(on: boolean): void {
     /* private mode: the choice lasts until reload */
   }
 }
+
+const FAVORITES = "ob.sidebar.favorites";
+
+/** The favorites past the first row are unfolded ("N more" was pressed). */
+export const favoritesOpen = createStore<boolean>(read(FAVORITES));
+
+export function setFavoritesOpen(on: boolean): void {
+  favoritesOpen.set(on);
+  try {
+    localStorage.setItem(FAVORITES, on ? "1" : "0");
+  } catch {
+    /* private mode: the choice lasts until reload */
+  }
+}

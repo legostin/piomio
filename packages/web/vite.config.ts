@@ -130,6 +130,7 @@ export default defineConfig(({ mode }) => ({
       "@piomio/shared/workflow-templates": resolve(import.meta.dirname, "../shared/src/workflow-templates.ts"),
       "@piomio/shared/reviews": resolve(import.meta.dirname, "../shared/src/reviews.ts"),
       "@piomio/shared/goals": resolve(import.meta.dirname, "../shared/src/goals.ts"),
+      "@piomio/shared/favorites": resolve(import.meta.dirname, "../shared/src/favorites.ts"),
     },
   },
   build: {

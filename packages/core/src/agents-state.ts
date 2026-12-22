@@ -32,6 +32,11 @@ export class AgentsStateStore {
     this.settings.setKey(KEY, { ...s, [list]: on ? [...rest, id] : rest });
   }
 
+  /** The pinned, as a whole and in this order: the favorites were put in another order (favorites.ts). */
+  setPinned(ids: string[]): void {
+    this.settings.setKey(KEY, { ...this.get(), pinned: [...new Set(ids)] });
+  }
+
   /** Forgets the agent everywhere: it was deleted (`removed` is set apart) or made anew. */
   forget(id: string): void {
     const s = this.get();

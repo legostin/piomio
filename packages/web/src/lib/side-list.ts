@@ -1,9 +1,13 @@
-// The side column's chats, as one list: every agent's dialog, the group chats and the channels together. What is pinned
-// stands on top as tiles (faces only), in the order pinned, after the default agent and the always-on companion; the
-// rest are rows, whoever was written to last first. With nothing pinned there are no tiles, and the default agent
-// leads the rows. The archived wait apart, behind "Archive · N".
+// The side column's chats, as one list: every agent's dialog, the group chats and the channels together. The ones among
+// the person's favorites stand on top as tiles (faces only), in the favorites' order, beside whatever else is kept
+// there (lib/favorites.ts); the rest are rows, whoever was written to last first, the default agent leading them while
+// it is not a favorite. The archived wait apart, behind "Archive · N".
+//
+// Until the favorites are read (and on a hub from before them) they are what is pinned, behind the default agent and
+// the always-on companion: the list the hub itself starts from (seedFavorites).
 
-import type { AgentDef, Feed, GroupChat, TeamMember } from "@piomio/shared";
+import type { AgentDef, Favorite, FavoriteChatKind, Feed, GroupChat, TeamMember } from "@piomio/shared";
+import { favoriteId, seedFavorites } from "@piomio/shared/favorites";
 import { feedPath } from "./feeds";
 import { agentPath, groupPath } from "./team";
 
@@ -13,6 +17,8 @@ export interface SideLists {
   groups: GroupChat[] | null;
   feeds: Feed[] | null;
   defaultAgent: string | undefined;
+  /** The person's favorites, once read. */
+  favorites?: readonly Favorite[] | null;
 }
 
 export type SideChat =
@@ -21,9 +27,19 @@ export type SideChat =
   | { kind: "feed"; key: string; path: string; feed: Feed };
 
 export interface SideList {
+  /** The chats among the favorites, in the favorites' order. */
   tiles: SideChat[];
   rows: SideChat[];
   archived: SideChat[];
+  /** The favorites the lists were made with: the ones read, or what is pinned until then. */
+  favorites: readonly Favorite[];
+  /** Every chat that is not archived, by its favorite's id (`agent:<id>`, `group:<conversation>`, `channel:<id>`). */
+  chats: Map<string, SideChat>;
+}
+
+/** The chat as a favorite names it. */
+export function chatFavorite(c: SideChat): { kind: FavoriteChatKind; ref: string } {
+  return c.kind === "agent" ? { kind: "agent", ref: c.agent.id } : c.kind === "group" ? { kind: "group", ref: c.group.conversationId } : { kind: "channel", ref: c.feed.id };
 }
 
 /** A chat's name, as its row shows it. */
@@ -73,13 +89,21 @@ export function sideList(l: SideLists): SideList {
 
   const lead = active.find((c) => c.kind === "agent" && c.lead);
   const companion = active.find((c) => c.kind === "agent" && c.agent.companion);
-  const pinned = active
-    .filter((c) => c !== lead && c !== companion && pinOf(c) !== undefined)
-    // A pin's number is its place among its own kind: the agents first, then the group chats, then the channels.
-    .sort((a, b) => KIND_RANK[a.kind] - KIND_RANK[b.kind] || pinOf(a)! - pinOf(b)! || byName(a, b));
-  // Tiles only when there is something to put beside the default agent: one face alone is a row.
-  const tiled = pinned.length > 0 || !!companion;
-  const tiles = tiled ? [lead, companion, ...pinned].filter((c): c is SideChat => !!c) : [];
+  const chats = new Map(active.map((c) => [favoriteId(chatFavorite(c)), c]));
+  // A pin's number is its place among its own kind.
+  const pinned = (kind: SideChat["kind"]) =>
+    active
+      .filter((c) => c.kind === kind && pinOf(c) !== undefined)
+      .sort((a, b) => pinOf(a)! - pinOf(b)! || byName(a, b))
+      .map((c) => chatFavorite(c).ref);
+  const favorites =
+    l.favorites ??
+    seedFavorites(
+      { agent: pinned("agent"), group: pinned("group"), channel: pinned("feed") },
+      [lead, companion].filter((c): c is SideChat => !!c).map((c) => chatFavorite(c).ref),
+      (f) => chats.has(favoriteId(f)),
+    );
+  const tiles = favorites.map((f) => chats.get(favoriteId(f))).filter((c): c is SideChat => !!c);
   const onTiles = new Set(tiles);
   const rows = active
     .filter((c) => !onTiles.has(c))
@@ -91,5 +115,5 @@ export function sideList(l: SideLists): SideList {
       if (x !== y) return x < y ? 1 : -1;
       return byName(a, b);
     });
-  return { tiles, rows, archived };
+  return { tiles, rows, archived, favorites, chats };
 }

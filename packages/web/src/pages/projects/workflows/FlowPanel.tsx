@@ -10,7 +10,7 @@ import { acceptAll, reviewHref } from "../../../state/reviews";
 import type { Project, Task } from "@piomio/shared";
 import { findNode, ONCE_WORKFLOW_ID, type JobRun, type WorkflowNode, type WorkflowRun } from "@piomio/shared/workflows";
 import { errorText } from "../../../lib/api";
-import { failingLines, focusNode, formatCost, jobSeconds, runPosition, shipSteps, shortDuration, totalCost } from "../../../lib/workflows";
+import { failingLines, focusNode, formatCost, jobSeconds, runPosition, shipSteps, shipWaitsForYes, shortDuration, totalCost } from "../../../lib/workflows";
 import { flowAction, getTask, saveWorkflow, type FlowAction } from "../../../state/workflows";
 import { onceSaves } from "../../../lib/once-workflow";
 import { toast } from "../../../state/toast";
@@ -122,8 +122,9 @@ export function NodePanel({ project, task, nodeId, onSelect }: { project: Projec
   const { node, stage } = found;
   const job = run.jobs[node.id];
   const status = job?.status ?? "pending";
-  // A ship of a tainted task waits on the person's yes (an approval card) before it pushes or merges.
-  const tap = node.kind === "ship" && !!job?.approvalId && status !== "passed" && status !== "failed" && status !== "skipped";
+  // A ship of a tainted task waits on the person's yes (an approval card) before it pushes or merges. Once answered,
+  // the buttons go: the stage is at work.
+  const tap = shipWaitsForYes(node, job);
   const needs = !tap && ((status === "failed" && !node.allowFailure) || status === "waiting" || (!!run.stopped && stage === run.at));
   const chat = node.kind === "code";
   return (

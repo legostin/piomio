@@ -128,8 +128,8 @@ export function registerFeedTools(d: FeedToolDeps): void {
     {
       name: "feed_update",
       description:
-        "Change one of the user's channels: its name, what it is about, its editor, when it is gathered, or pause it. When the user asks, `pinned: true` pins it to the top of their Channels list " +
-        "(after the ones pinned before it; pinned channels stay in that order) and `pinned: false` unpins it. In a channel's run, without `feed` it is that channel.",
+        "Change one of the user's channels: its name, what it is about, its editor, when it is gathered, or pause it. When the user asks, `pinned: true` puts it among their favorites, the tiles on top of the side column " +
+        "(after the ones already there), and `pinned: false` takes it out. In a channel's run, without `feed` it is that channel.",
       effect: "local-write",
       inputSchema: {
         type: "object",
@@ -139,7 +139,7 @@ export function registerFeedTools(d: FeedToolDeps): void {
           brief: { type: "string" },
           agent: { type: "string", description: "The new editor's agent id" },
           enabled: { type: "boolean", description: "false pauses it" },
-          pinned: { type: "boolean", description: "true pins it to the top of the user's Channels list, false unpins it: only when they ask" },
+          pinned: { type: "boolean", description: "true puts it among the person's favorites (the tiles on top of the side column), false takes it out: only when they ask" },
           ...SCHEDULE,
         },
       },

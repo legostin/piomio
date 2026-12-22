@@ -1,9 +1,9 @@
 // A channel's menu (a right click on its row, a long press on a touch screen, "⋯" on hover) and what follows it: its
 // settings chat, the confirmation before deleting, and the bar an archived channel shows under its posts.
 
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useLocation } from "wouter";
-import { Archive, ArchiveRestore, CheckCheck, Pin, PinOff, SlidersHorizontal, Trash2 } from "lucide-react";
+import { Archive, ArchiveRestore, CheckCheck, SlidersHorizontal, Star, StarOff, Trash2 } from "lucide-react";
 import type { Feed } from "@piomio/shared";
 import { useStore } from "../../lib/store";
 import { errorText } from "../../lib/api";
@@ -12,6 +12,9 @@ import { chatForPath } from "../../lib/team";
 import type { MenuAnchor } from "../../lib/menu";
 import { archiveFeed, deleteFeed, feeds, markFeedRead, pinFeed } from "../../state/feeds";
 import { askInChat } from "../../state/ask";
+import { chatIsFavorite, ensureFavorites, favorites, toggleChatFavorite } from "../../state/favorites";
+import { favoriteId } from "@piomio/shared/favorites";
+import { withIconItem } from "../../components/IconPicker";
 import { toast } from "../../state/toast";
 import { ContextMenu, type MenuItem } from "../../components/ContextMenu";
 import { Button, Modal } from "../../components/ui";
@@ -19,8 +22,8 @@ import { t, type MessageKey } from "../../i18n";
 import { RestoreBar, run } from "../chat/AgentMenu";
 
 const ICONS: Record<ChannelMenuAction, ReactNode> = {
-  pin: <Pin className="size-4" />,
-  unpin: <PinOff className="size-4" />,
+  pin: <Star className="size-4" />,
+  unpin: <StarOff className="size-4" />,
   read: <CheckCheck className="size-4" />,
   settings: <SlidersHorizontal className="size-4" />,
   archive: <Archive className="size-4" />,
@@ -56,7 +59,9 @@ export interface ChannelMenuApi {
 }
 
 /** One channel menu with its delete dialog for the list of channels. */
-export function useChannelMenu(): ChannelMenuApi {
+export function useChannelMenu({ onIcon }: { onIcon?: (favoriteId: string, anchor: MenuAnchor) => void } = {}): ChannelMenuApi {
+  const favs = useStore(favorites);
+  useEffect(ensureFavorites, []);
   const list = useStore(feeds);
   const [loc, navigate] = useLocation();
   const [menu, setMenu] = useState<{ feedId: string; anchor: MenuAnchor } | null>(null);
@@ -68,7 +73,7 @@ export function useChannelMenu(): ChannelMenuApi {
     switch (action) {
       case "pin":
       case "unpin":
-        return void run(pinFeed(f.id, action === "pin"));
+        return toggleChatFavorite(favs, { kind: "channel", ref: f.id }, action === "pin", () => void run(pinFeed(f.id, action === "pin")));
       case "read":
         return void markFeedRead(f.id);
       case "settings":
@@ -82,8 +87,9 @@ export function useChannelMenu(): ChannelMenuApi {
     }
   };
 
-  const items: MenuItem[] = feed
-    ? channelMenuActions({ archived: feed.archived, pinned: feed.pinned !== undefined, unread: feed.unread }).map((action) => ({
+  const favorite = feed ? { kind: "channel" as const, ref: feed.id } : undefined;
+  const own: MenuItem[] = feed
+    ? channelMenuActions({ archived: feed.archived, pinned: chatIsFavorite(favs, favorite!, feed.pinned !== undefined), unread: feed.unread }).map((action) => ({
         id: action,
         label: t(LABELS[action]),
         icon: ICONS[action],
@@ -92,6 +98,7 @@ export function useChannelMenu(): ChannelMenuApi {
         onSelect: () => act(action, feed),
       }))
     : [];
+  const items = withIconItem(own, onIcon && menu && favorite ? () => onIcon(favoriteId(favorite), menu.anchor) : undefined);
 
   const confirmDelete = async (archiveInstead: boolean) => {
     if (!deleting) return;

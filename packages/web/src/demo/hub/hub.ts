@@ -2,7 +2,8 @@
 // page. Routes answer from the world (routes.ts); the chapter scripts change it through the methods here, which push the
 // same events a real hub would.
 
-import type { Approval, AttentionItem, Conversation, Feed, FeedPost, GroupChat, IntegrationView, Message, MessagePart, SearchHit, SearchView, SecretRequest, TeamMember, UiEvent } from "@piomio/shared";
+import type { Approval, AttentionItem, AvatarColor, Conversation, Favorite, FavoriteKind, FavoritePins, Feed, FeedPost, GroupChat, IntegrationView, Message, MessagePart, SearchHit, SearchView, SecretRequest, TeamMember, UiEvent } from "@piomio/shared";
+import { pinsAmong, reconcileFavorites, seedFavorites, withFavorite, withoutFavorite } from "@piomio/shared/favorites";
 import type { ApiPeer } from "../shims";
 import { iso, type World } from "../world";
 import { DemoFlows } from "./flows";
@@ -415,6 +416,7 @@ export class DemoHub implements ApiPeer, SocketPeer {
     if (!f) return undefined;
     const before = this.world.feeds.filter((x) => x.pinned !== undefined).sort((a, b) => a.pinned! - b.pinned!);
     if (pinned === before.includes(f)) return f;
+    this.beginFavorites();
     const after = pinned ? [...before, f] : before.filter((x) => x !== f);
     for (const x of new Set([...before, f])) {
       const at = after.indexOf(x);
@@ -423,7 +425,58 @@ export class DemoHub implements ApiPeer, SocketPeer {
       else x.pinned = at;
       this.emit({ type: "feed.updated", data: x });
     }
+    this.favoritesChanged();
     return f;
+  }
+
+  /** The favorites as the person arranged them; until they change one, the list is what is pinned (core/src/favorites.ts). */
+  private kept: Favorite[] | undefined;
+
+  private chatPins(): FavoritePins {
+    const feeds = this.world.feeds.filter((x) => x.pinned !== undefined).sort((a, b) => a.pinned! - b.pinned!);
+    return { agent: this.pins, group: [], channel: feeds.map((x) => x.id) };
+  }
+
+  favorites(): Favorite[] {
+    return this.kept ? reconcileFavorites(this.kept, this.chatPins()) : seedFavorites(this.chatPins(), [this.world.defaultAgent]);
+  }
+
+  setFavorite(f: { kind: FavoriteKind; ref: string; icon?: string | null; color?: AvatarColor | null; at?: number }): Favorite[] {
+    return this.keepFavorites(withFavorite(this.favorites(), f, f.at));
+  }
+
+  removeFavorite(f: { kind: string; ref: string }): Favorite[] {
+    return this.keepFavorites(withoutFavorite(this.favorites(), f));
+  }
+
+  /** The new list, and the chats' pins in its order. */
+  private keepFavorites(items: Favorite[]): Favorite[] {
+    this.kept = items;
+    const agents = pinsAmong(items, "agent");
+    const touched = new Set([...this.pins, ...agents]);
+    this.pins = agents;
+    for (const c of this.world.conversations) if (c.kind === "main" && touched.has(c.agentId)) this.emit({ type: "team.updated", data: this.memberOf(c) });
+    const channels = pinsAmong(items, "channel");
+    for (const x of this.world.feeds) {
+      const at = channels.indexOf(x.id);
+      if (at === (x.pinned ?? -1)) continue;
+      if (at < 0) delete x.pinned;
+      else x.pinned = at;
+      this.emit({ type: "feed.updated", data: x });
+    }
+    this.emit({ type: "favorites.updated", data: items });
+    return items;
+  }
+
+  /** A first pin with no favorites stands alone (core/src/favorites.ts begin). */
+  private beginFavorites(): void {
+    if (!this.kept && !this.favorites().length) this.kept = [];
+  }
+
+  /** A chat was pinned or unpinned from its own menu: the favorites follow. */
+  private favoritesChanged(): void {
+    if (this.kept) this.kept = reconcileFavorites(this.kept, this.chatPins());
+    this.emit({ type: "favorites.updated", data: this.favorites() });
   }
 
   post(p: FeedPost): void {
@@ -462,9 +515,11 @@ export class DemoHub implements ApiPeer, SocketPeer {
     const mains = this.world.conversations.filter((c) => c.kind === "main");
     if (!mains.some((c) => c.agentId === agentId)) return false;
     if (pinned === this.pins.includes(agentId)) return true;
+    this.beginFavorites();
     const before = this.pins;
     this.pins = pinned ? [...before, agentId] : before.filter((id) => id !== agentId);
     for (const c of mains) if (before.includes(c.agentId) || c.agentId === agentId) this.emit({ type: "team.updated", data: this.memberOf(c) });
+    this.favoritesChanged();
     return true;
   }
 

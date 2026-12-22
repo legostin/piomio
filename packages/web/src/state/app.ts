@@ -24,6 +24,7 @@ import { forgetDrafts } from "./drafts";
 import { clearFeeds, feeds, onFeedEvent, refreshFeeds } from "./feeds";
 import { clearStreams } from "./streams";
 import { clearPages, onPageEvent } from "./pages";
+import { clearFavorites, favorites, refreshFavorites } from "./favorites";
 import { touchLibrary } from "./library";
 import { clearAttention, hubCount, refreshAttention, waiting } from "./attention";
 import { chatsShown } from "./chat-on-screen";
@@ -392,6 +393,7 @@ export async function logout(): Promise<void> {
   team.set(null);
   groups.set(null);
   clearFeeds();
+  clearFavorites();
   clearPages();
   clearStreams();
   clearAttention();
@@ -429,6 +431,7 @@ function startSocket(): void {
       void refreshTeam();
       void refreshGroups();
       if (feeds.get()) void refreshFeeds();
+      if (favorites.get()) void refreshFavorites();
       if (tasks.get()) void refreshTasks();
       if (machineActivity.get()) void refreshMachineActivity();
       refreshDialogs();
@@ -594,6 +597,9 @@ function handleEvent(e: UiEvent): void {
     case "feed.deleted":
     case "feed.post":
       onFeedEvent(e);
+      break;
+    case "favorites.updated":
+      favorites.set(e.data);
       break;
     case "page.updated":
     case "page.deleted":

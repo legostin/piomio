@@ -12,6 +12,8 @@ import { PluginBoundary } from "../plugins/boundary";
 import { t } from "../i18n";
 import { Icon } from "./icon";
 import { cx, EmbeddedPage, IconButton } from "./ui";
+import { FavoriteStar } from "./FavoriteStar";
+import { isFavoritePanel } from "@piomio/shared/favorites";
 import { GROUPS, SECTIONS, sectionDef, takenBySection, type PanelSection } from "./nav";
 import { AgentsPage } from "../pages/agents/AgentsPage";
 import { BrainsPage } from "../pages/Brains";
@@ -205,6 +207,7 @@ export function SettingsPanel() {
           <h2 key={title} className={cx("animate-fade min-w-0 flex-1 truncate text-[13.5px] font-semibold", home && "pl-2")}>
             {title}
           </h2>
+          <FavoriteStar of={def && isFavoritePanel(def.id) ? { kind: "panel", ref: def.id } : route ? { kind: "plugin", ref: `${route.pluginId}:${route.path}` } : undefined} />
           <IconButton label={t("layout.closePanel")} onClick={closePanel} className="size-8">
             <X className="size-[18px]" />
           </IconButton>

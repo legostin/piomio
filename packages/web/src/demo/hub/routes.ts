@@ -1,7 +1,8 @@
 // What the demo hub answers: the requests the web UI makes, from the world. Shapes follow packages/core/src/server/api.ts;
 // anything the visitor can reach but the demo does not act out answers a gentle "not in the demo".
 
-import type { LibraryItem, Message } from "@piomio/shared";
+import type { AvatarColor, LibraryItem, Message } from "@piomio/shared";
+import { isFavoriteKind } from "@piomio/shared/favorites";
 import browserEn from "../../../../../plugins/browser/.piomio-plugin/locales/en.json";
 import browserRu from "../../../../../plugins/browser/.piomio-plugin/locales/ru.json";
 import memoryEn from "../../../../../plugins/memory/.piomio-plugin/locales/en.json";
@@ -144,6 +145,16 @@ export function registerRoutes(hub: DemoHub, notInDemo: string): void {
   r.route("PUT", "/api/agents/:id", refuse);
   // "Pin" / "Unpin" in an agent's menu works in the demo: its tile joins the ones on top of the side column.
   r.route("POST", "/api/agents/:id/pin", ({ params, body }) => (hub.pinAgent(params.id, (body as { pinned?: unknown } | undefined)?.pinned !== false) ? { ok: true } : refuse()));
+  // The favorites work in the demo: tiles are added, removed, moved and given icons, until the page is reloaded.
+  r.route("GET", "/api/favorites", () => hub.favorites());
+  r.route("POST", "/api/favorites", ({ body }) => {
+    const b = (body ?? {}) as { kind?: unknown; ref?: unknown; icon?: string | null; color?: AvatarColor | null; at?: number };
+    return isFavoriteKind(b.kind) && typeof b.ref === "string" ? hub.setFavorite({ kind: b.kind, ref: b.ref, icon: b.icon, color: b.color, at: b.at }) : refuse();
+  });
+  r.route("POST", "/api/favorites/remove", ({ body }) => {
+    const b = (body ?? {}) as { kind?: unknown; ref?: unknown };
+    return typeof b.kind === "string" && typeof b.ref === "string" ? hub.removeFavorite({ kind: b.kind, ref: b.ref }) : refuse();
+  });
   // Goals: the demo's agents work only when asked (an empty "Now" pane); changing that is for a real hub.
   r.route("GET", "/api/agents/:id/goals", ({ params }) => {
     if (!w().agents.some((a) => a.id === params.id)) refuse();

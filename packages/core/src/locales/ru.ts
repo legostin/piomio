@@ -355,6 +355,7 @@ export default {
   "task.scriptDone": "Скрипт скилла «{skill}» выполнен.",
   "task.scriptWaits": "Скрипт скилла «{skill}» ждёт вашего ответа на карточке.",
   "agent.notFound": "Нет такого агента",
+  "favorite.notFound": "Такого для избранного нет",
   "task.agentArchived": "агент в архиве",
   "agent.successorNeeded": "{name} — основной агент: сначала выберите, кто станет основным",
   "agent.archivedChat": "{name} в архиве. Верните агента, чтобы поговорить.",

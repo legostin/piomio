@@ -5,6 +5,7 @@ import type { Locale } from "./i18n.ts";
 import type { ModelProfile, ModelSkill } from "./models.ts";
 import type { AgentAvatar } from "./avatar.ts";
 import type { ComputerUse } from "./computer.ts";
+import type { Favorite } from "./favorites.ts";
 
 export type ISODate = string;
 
@@ -2134,6 +2135,8 @@ export type UiEvent =
   | { type: "brains.updated"; data: Record<string, never> }
   | { type: "plugins.updated"; data: Record<string, never> }
   | { type: "agents.updated"; data: Record<string, never> }
+  /** The favorites changed (shared/src/favorites.ts): the whole list, in its order. */
+  | { type: "favorites.updated"; data: Favorite[] }
   | { type: "skills.updated"; data: Record<string, never> }
   | { type: "settings.updated"; data: Record<string, unknown> }
   | { type: "connections.updated"; data: { provider: string } }

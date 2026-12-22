@@ -2,9 +2,9 @@
 // becomes the default when the default agent goes, the confirmation before deleting, and the bar an archived agent's
 // dialog shows instead of the composer.
 
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useLocation } from "wouter";
-import { Archive, ArchiveRestore, CheckCheck, Ellipsis, Link2, MessageSquareDot, Pin, PinOff, Plus, SlidersHorizontal, Star, Trash2 } from "lucide-react";
+import { Archive, ArchiveRestore, CheckCheck, Crown, Ellipsis, Link2, MessageSquareDot, Plus, SlidersHorizontal, Star, StarOff, Trash2 } from "lucide-react";
 import type { AgentDef } from "@piomio/shared";
 import { useStore } from "../../lib/store";
 import { errorText } from "../../lib/api";
@@ -13,6 +13,9 @@ import { agentForPath, agentMenuActions, agentPath, successorsOf, type AgentMenu
 import type { MenuAnchor } from "../../lib/menu";
 import { agents, markRead, markUnread, session, team } from "../../state/app";
 import { archiveAgent, deleteAgent, makeDefaultAgent, pinAgent } from "../../state/agentActions";
+import { chatIsFavorite, ensureFavorites, favorites, toggleChatFavorite } from "../../state/favorites";
+import { favoriteId } from "@piomio/shared/favorites";
+import { withIconItem } from "../../components/IconPicker";
 import { addAgent, editAgent } from "../../state/panel";
 import { toast } from "../../state/toast";
 import { ContextMenu, type MenuItem } from "../../components/ContextMenu";
@@ -24,11 +27,11 @@ import { t, type MessageKey } from "../../i18n";
 type Flow = { step: "successor"; action: "archive" | "delete"; agent: AgentDef } | { step: "delete"; agent: AgentDef; successor?: AgentDef };
 
 const ICONS: Record<AgentMenuAction, ReactNode> = {
-  pin: <Pin className="size-4" />,
-  unpin: <PinOff className="size-4" />,
+  pin: <Star className="size-4" />,
+  unpin: <StarOff className="size-4" />,
   unread: <MessageSquareDot className="size-4" />,
   read: <CheckCheck className="size-4" />,
-  default: <Star className="size-4" />,
+  default: <Crown className="size-4" />,
   link: <Link2 className="size-4" />,
   settings: <SlidersHorizontal className="size-4" />,
   archive: <Archive className="size-4" />,
@@ -84,7 +87,9 @@ export interface AgentMenuApi {
 }
 
 /** One agent menu with its dialogs for a list of agents. `onNavigate` closes the phone's drawer. */
-export function useAgentMenu({ onNavigate }: { onNavigate?: () => void } = {}): AgentMenuApi {
+export function useAgentMenu({ onNavigate, onIcon }: { onNavigate?: () => void; onIcon?: (favoriteId: string, anchor: MenuAnchor) => void } = {}): AgentMenuApi {
+  const favs = useStore(favorites);
+  useEffect(ensureFavorites, []);
   const agentList = useStore(agents);
   const members = useStore(team);
   const s = useStore(session);
@@ -105,7 +110,7 @@ export function useAgentMenu({ onNavigate }: { onNavigate?: () => void } = {}): 
     switch (action) {
       case "pin":
       case "unpin":
-        return void run(pinAgent(a.id, action === "pin"));
+        return toggleChatFavorite(favs, { kind: "agent", ref: a.id }, action === "pin", () => void run(pinAgent(a.id, action === "pin")));
       case "unread":
         if (conversationId) void run(markUnread(conversationId));
         return;
@@ -139,12 +144,14 @@ export function useAgentMenu({ onNavigate }: { onNavigate?: () => void } = {}): 
     }
   };
 
-  const items: MenuItem[] = agent
+  const favorite = agent ? { kind: "agent" as const, ref: agent.id } : undefined;
+  const pinned = !!agent && chatIsFavorite(favs, favorite!, member?.pinned !== undefined || agent.id === defaultAgent || !!agent.companion);
+  const own: MenuItem[] = agent
     ? agentMenuActions({
         isDefault: agent.id === defaultAgent,
         archived: agent.archived,
         companion: agent.companion,
-        pinned: member?.pinned !== undefined,
+        pinned,
         unread: member?.unread ?? 0,
         hasMessages: !!member?.lastMessage,
       }).map((action) => ({
@@ -156,6 +163,7 @@ export function useAgentMenu({ onNavigate }: { onNavigate?: () => void } = {}): 
         onSelect: () => act(action, agent),
       }))
     : [];
+  const items = withIconItem(own, onIcon && menu && favorite ? () => onIcon(favoriteId(favorite), menu.anchor) : undefined);
 
   /** The person picked the default agent's successor. */
   const succeed = async (successor: AgentDef) => {

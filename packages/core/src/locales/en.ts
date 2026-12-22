@@ -356,6 +356,7 @@ export default {
   "task.scriptDone": "The script of “{skill}” finished.",
   "task.scriptWaits": "The script of “{skill}” waits for your answer on its card.",
   "agent.notFound": "No such agent",
+  "favorite.notFound": "No such thing to keep in the favorites",
   "task.agentArchived": "the agent is in the archive",
   "agent.successorNeeded": "{name} is the default agent: first pick who takes their place",
   "agent.archivedChat": "{name} is in the archive. Bring them back to talk.",

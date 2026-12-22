@@ -9,7 +9,7 @@ import { join } from "node:path";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { WebSocket } from "ws";
 import type { AgentDef, JobStatus, LibraryKind, Project, ProjectSession, SpendPeriod, Task, TaskStatus } from "@piomio/shared";
-import { allRemote, canSendBack, cleanCriteria, validateWorkflow } from "@piomio/shared";
+import { allRemote, canSendBack, cleanCriteria, isFavoriteKind, validateWorkflow, type AvatarColor } from "@piomio/shared";
 import { evidenceContent } from "../projects/evidence.ts";
 import { workflowTemplates } from "@piomio/shared/workflow-templates";
 import { cleanWorkflow } from "../projects/index.ts";
@@ -848,6 +848,27 @@ export async function registerApi(api: FastifyInstance, hub: Hub, opts: ApiOptio
   api.post("/api/agents/:id/pin", async (req) => {
     hub.pinAgent((req.params as any).id as string, (req.body as { pinned?: unknown } | undefined)?.pinned !== false, "user");
     return { ok: true };
+  });
+  // The favorites: what the person keeps at the top of the side column, chats and everything else they open often.
+  api.get("/api/favorites", async () => hub.listFavorites());
+  // Adds one, or changes its picture ({ icon, color }; icon null: its own again) or its place ({ at }, 0 first).
+  api.post("/api/favorites", async (req) => {
+    const b = (req.body ?? {}) as { kind?: unknown; ref?: unknown; icon?: unknown; color?: unknown; at?: unknown };
+    if (!isFavoriteKind(b.kind) || typeof b.ref !== "string") throw new HttpError(400, "favorite.notFound");
+    return hub.setFavorite(
+      {
+        kind: b.kind,
+        ref: b.ref,
+        ...(b.icon === null ? { icon: null } : typeof b.icon === "string" ? { icon: b.icon } : {}),
+        ...(b.color === null ? { color: null } : typeof b.color === "string" ? { color: b.color as AvatarColor } : {}),
+        ...(typeof b.at === "number" ? { at: b.at } : {}),
+      },
+      "user",
+    );
+  });
+  api.post("/api/favorites/remove", async (req) => {
+    const b = (req.body ?? {}) as { kind?: unknown; ref?: unknown };
+    return hub.removeFavorite({ kind: String(b.kind ?? ""), ref: String(b.ref ?? "") }, "user");
   });
   // How the agent thinks for each kind of work: the header picker, the chat card and the phone.
   api.get("/api/agents/:id/thinking", async (req) => {

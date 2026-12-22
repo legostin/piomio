@@ -15,6 +15,7 @@ import type { LiveViewEntry } from "../plugins/registry";
 import { usePluginRegistry } from "../plugins/slots";
 import { PluginBoundary } from "../plugins/boundary";
 import { AgentAvatar } from "./AgentAvatar";
+import { FavoriteStar } from "./FavoriteStar";
 import { Icon } from "./icon";
 import { cx } from "./ui";
 import { t } from "../i18n";
@@ -192,6 +193,7 @@ function TitleBar({ view, views, expanded, drag }: { view: LiveViewEntry; views:
             <Icon name={v.icon} className="size-3.5" />
           </button>
         ))}
+      {expanded && <FavoriteStar of={{ kind: "live", ref: `${view.pluginId}:${view.id}` }} className="size-7" />}
       {expanded ? (
         <WinButton label={t("liveView.collapse")} onClick={liveWindowActions.collapse}>
           <Minimize2 className="size-4" />

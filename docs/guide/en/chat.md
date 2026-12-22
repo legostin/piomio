@@ -17,8 +17,8 @@ In a group, the quoted agent answers if they are still a member, unless you expl
 
 The sidebar is one column: **Search** and **New** on top, your chats in one list, your projects as folders, and at the bottom what is going on now and the row of sections.
 
-- **Chats**: agents, group chats and channels in one list, the one with the latest message on top. A row is one line: the face, the name and the time of the last message. While an agent is busy the time gives way to a moving dot; what you have not read shows as a number. Hold the pointer over a row to read the last message, or what the agent is doing. The default agent carries a star (**Default agent**); its dialog is the start page. Right-click a row, long-press it on the phone, or use **⋯** for the chat's menu. Agents are covered in [Agents and the team](agents.md), groups in [Group chats](#group-chats) below, channels in [Channels](channels.md).
-- **Pinned chats** stand above the list as tiles: the default agent first, then the agents, groups and channels you pinned, each kind in the order you pinned it. A tile shows the face and a mark when something waits there. **Pin** is in every chat's menu. Until you pin something there are no tiles, and the default agent leads the list.
+- **Chats**: agents, group chats and channels in one list, the one with the latest message on top. A row is one line: the face, the name and the time of the last message. While an agent is busy the time gives way to a moving dot; what you have not read shows as a number. Hold the pointer over a row to read the last message, or what the agent is doing. The default agent carries a small crown (**Default agent**); its dialog is the start page. Right-click a row, long-press it on the phone, or use **⋯** for the chat's menu. Agents are covered in [Agents and the team](agents.md), groups in [Group chats](#group-chats) below, channels in [Channels](channels.md).
+- **Favorites** stand above the list as a row of tiles: what you want one click away. A tile is a picture; its name shows when you hold the pointer over it. See [Favorites](#favorites). Until you add something there are no tiles, and the default agent leads the list.
 - **Projects**: every project is a folder with its open tasks under it. A row names the task and the stage it is at; its dot says whether it is at work or needs you. See [Projects](projects.md).
 - **Archive · N** at the end of the chats holds the agents, groups and channels you put away.
 
@@ -31,6 +31,28 @@ A row whose chat holds text you have not sent shows it as **Draft:** when you ho
 Near the bottom, one line says what is going on: **2 wait for you · 3 at work**. A click opens it: what waits for you (each line opens its place), a link to the Inbox, and a line per agent at work with what it is doing. When nothing waits and nobody works, the line is not there.
 
 The row under it holds **Inbox** (with the number of unread items), **Tasks** (with a dot while tasks are active), your computers (see [Your computers](machines.md)), the live views and **Settings**. Tasks and the Inbox are covered in [Tasks, schedules and the Inbox](tasks.md).
+
+### Favorites
+
+The row of tiles on top of the sidebar holds what you keep close. A favorite can be:
+
+- a chat: an agent, a group or a channel;
+- a page an agent made for you, such as a dashboard;
+- a project;
+- a section of the app: Tasks, the Inbox, Data streams, Skills, Triggers, Spend and the rest of the settings sections;
+- a plugin's page (Memory, for one) or its live view (the browser, a computer's screen).
+
+Six tiles show. When there are more, **N more** under the row unfolds the rest, and **Show fewer** folds them back. A click on a tile opens it: a chat or a project in the middle, a section or a plugin's page in the panel on the right, a page over the whole window. A chat's tile carries the same marks as its row: an hourglass when something waits for you there, and the number of what you have not read.
+
+To add a favorite:
+
+- a chat: **Add to favorites** in its menu (right-click, long-press or **⋯**); a project has the same item in its folder's menu;
+- a page, a section, a plugin's page or a live view: the star in its header;
+- or ask any agent: "add the spend dashboard to my favorites", "put Tasks first", "take the news channel out of my favorites".
+
+Drag a tile onto another to put it in that place. A tile's menu (right-click or long-press) has **Change icon** and **Remove from favorites**. **Change icon** offers a set of icons, takes any other by its name or an emoji you type, and paints it in one of ten colours; **Its own picture** gives back the face or icon the thing has by itself. Agents change the icon too: "give the Tasks tile a rocket".
+
+The favorites are kept by the hub: the same tiles in the browser, the desktop app and on every computer. The chats you had pinned before became your first favorites. The iPhone app shows the chats among them as pinned, at the top of **Team**.
 
 ### Search and keys
 
@@ -57,7 +79,7 @@ The message goes to that agent's dialog, you stay where you are, and the reply w
 | Esc | Closes the panel on the right: the settings, a live view, a plugin's pane |
 | ↑ in an empty field | Brings your last message back to correct and send again |
 
-On Windows and Linux hold Ctrl instead of ⌘. The number keys work in the desktop app; a browser keeps them for its own tabs. The numbers follow the sidebar: the default agent is 1, then come the tiles of the chats you pinned, in the order they stand, and then the list by latest message. A pinned chat keeps its number whoever writes; an unpinned one moves as messages arrive. Pin the chats you want under the same key: **Pin** is in an agent's, a group's and a channel's menu. While the field has text, ⌘↑ and ⌘↓ move the caret as usual; add ⌥ (Alt) to switch chats without losing the place in the text.
+On Windows and Linux hold Ctrl instead of ⌘. The number keys work in the desktop app; a browser keeps them for its own tabs. The numbers follow the sidebar: first the chats among your [favorites](#favorites), in the order their tiles stand (a tile that is not a chat has no number), and then the list by latest message. A favorite chat keeps its number whoever writes; one in the list moves as messages arrive. Add the chats you want under the same key to the favorites. While the field has text, ⌘↑ and ⌘↓ move the caret as usual; add ⌥ (Alt) to switch chats without losing the place in the text.
 
 A chat opens where you were reading it: leave it above its end, look into another one, and it is at the same message when you come back. A chat you read to its end opens at its end.
 
@@ -305,14 +327,14 @@ Each member reads what others said since its own last reply, up to the last 40 m
 
 In an agent's own dialog `@` works too: it offers your teammates, and the agent writes to the one you name and tells you the answer.
 
-### Pin, archive and delete
+### Favorites, archive and delete
 
-Every group has a menu in the sidebar: right-click it, long-press it on a touch screen, or use **⋯**. It has **Pin**, **Mark unread**, **Copy link**, **Group settings**, **Archive** and **Delete**.
+Every group has a menu in the sidebar: right-click it, long-press it on a touch screen, or use **⋯**. It has **Add to favorites**, **Mark unread**, **Copy link**, **Group settings**, **Archive** and **Delete**.
 
-**Pin** puts the group above the chats as a tile, after the ones pinned before it. Pinned groups stay in that order whatever is written elsewhere; **Unpin** puts the group back into the list.
+**Add to favorites** puts the group among the tiles above the chats, after the ones already there (see [Favorites](#favorites)). It stays in its place whatever is written elsewhere; **Remove from favorites** puts the group back into the list.
 
 **Archive** puts the group away. It leaves the sidebar, the round in progress and the tasks started there stop, and nobody can write in it. Its messages stay. Archived groups wait behind **Archive · N** at the end of the chats; an archived group's chat shows **“Name” is in the archive** with **Restore** in place of the message box.
 
 **Delete** is for good: the chat goes with all its messages and the tasks started there. The confirmation offers **Archive instead**.
 
-The same works in the chat: ask the group's members or any agent ("pin the trip group", "put the trip group in the archive", "bring back the trip group", "delete the Scratch group"). An agent deletes a group only after you confirm on a card.
+The same works in the chat: ask the group's members or any agent ("add the trip group to my favorites", "put the trip group in the archive", "bring back the trip group", "delete the Scratch group"). An agent deletes a group only after you confirm on a card.

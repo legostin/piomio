@@ -1,15 +1,18 @@
 // A group chat's menu (a right click on its row, a long press on a touch screen, "⋯" on hover) and what follows it:
 // its settings, the confirmation before deleting, and the bar an archived group's chat shows instead of the composer.
 
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useLocation } from "wouter";
-import { Archive, ArchiveRestore, CheckCheck, Link2, MessageSquareDot, Pin, PinOff, SlidersHorizontal, Trash2 } from "lucide-react";
+import { Archive, ArchiveRestore, CheckCheck, Link2, MessageSquareDot, SlidersHorizontal, Star, StarOff, Trash2 } from "lucide-react";
 import type { Conversation, GroupChat } from "@piomio/shared";
 import { useStore } from "../../lib/store";
 import { chatForPath, groupMenuActions, groupPath, type GroupMenuAction } from "../../lib/team";
 import type { MenuAnchor } from "../../lib/menu";
 import { conversations, groups, markRead, markUnread } from "../../state/app";
 import { archiveGroup, deleteGroup, pinGroup } from "../../state/groupActions";
+import { chatIsFavorite, ensureFavorites, favorites, toggleChatFavorite } from "../../state/favorites";
+import { favoriteId } from "@piomio/shared/favorites";
+import { withIconItem } from "../../components/IconPicker";
 import { ContextMenu, type MenuItem } from "../../components/ContextMenu";
 import { Button, Modal } from "../../components/ui";
 import { t, type MessageKey } from "../../i18n";
@@ -17,8 +20,8 @@ import { copyLink, RestoreBar, run } from "./AgentMenu";
 import { GroupDialog } from "./GroupDialog";
 
 const ICONS: Record<GroupMenuAction, ReactNode> = {
-  pin: <Pin className="size-4" />,
-  unpin: <PinOff className="size-4" />,
+  pin: <Star className="size-4" />,
+  unpin: <StarOff className="size-4" />,
   unread: <MessageSquareDot className="size-4" />,
   read: <CheckCheck className="size-4" />,
   link: <Link2 className="size-4" />,
@@ -57,7 +60,9 @@ export interface GroupMenuApi {
 }
 
 /** One group menu with its dialogs for the list of groups (its settings open over the list, like "New group"). */
-export function useGroupMenu(): GroupMenuApi {
+export function useGroupMenu({ onIcon }: { onIcon?: (favoriteId: string, anchor: MenuAnchor) => void } = {}): GroupMenuApi {
+  const favs = useStore(favorites);
+  useEffect(ensureFavorites, []);
   const groupList = useStore(groups);
   const convs = useStore(conversations);
   const [loc, navigate] = useLocation();
@@ -71,7 +76,7 @@ export function useGroupMenu(): GroupMenuApi {
     switch (action) {
       case "pin":
       case "unpin":
-        return void run(pinGroup(g.conversationId, action === "pin"));
+        return toggleChatFavorite(favs, { kind: "group", ref: g.conversationId }, action === "pin", () => void run(pinGroup(g.conversationId, action === "pin")));
       case "unread":
         return void run(markUnread(g.conversationId));
       case "read":
@@ -89,8 +94,9 @@ export function useGroupMenu(): GroupMenuApi {
     }
   };
 
-  const items: MenuItem[] = group
-    ? groupMenuActions({ archived: group.archived, pinned: group.pinned !== undefined, unread: group.unread, hasMessages: !!group.lastMessage }).map((action) => ({
+  const favorite = group ? { kind: "group" as const, ref: group.conversationId } : undefined;
+  const own: MenuItem[] = group
+    ? groupMenuActions({ archived: group.archived, pinned: chatIsFavorite(favs, favorite!, group.pinned !== undefined), unread: group.unread, hasMessages: !!group.lastMessage }).map((action) => ({
         id: action,
         label: t(LABELS[action]),
         icon: ICONS[action],
@@ -99,6 +105,7 @@ export function useGroupMenu(): GroupMenuApi {
         onSelect: () => act(action, group),
       }))
     : [];
+  const items = withIconItem(own, onIcon && menu && favorite ? () => onIcon(favoriteId(favorite), menu.anchor) : undefined);
 
   const confirmDelete = async (archiveInstead: boolean) => {
     if (!deleting) return;

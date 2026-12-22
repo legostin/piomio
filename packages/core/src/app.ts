@@ -7,8 +7,8 @@ import { NetworkDenied, networkPattern, privatePattern } from "./egress.ts";
 import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { userInfo } from "node:os";
 import { join } from "node:path";
-import type { AgentDef, AgentFolder, Approval, AttentionItem, CatalogEntryState, Computer, ConnectionAccount, CoreMethod, DeskBanner, DeviceNetwork, DevicePairing, Feed, GroupChat, Invite, MachineInfo, RuleCondition, SpendPeriod, SpendReport, TaskStatus, ThinkingView, WorkRuleView } from "@piomio/shared";
-import { workflowFor, DEFAULT_LOCALE, catalogLookup, formatBrainRef, localizeValue, modelLabel, normalizeLocale, parseBrainRef, toolPrefixOf, UNRESTRICTED_PROFILE } from "@piomio/shared";
+import type { AgentDef, AgentFolder, Approval, AttentionItem, CatalogEntryState, Computer, ConnectionAccount, CoreMethod, DeskBanner, DeviceNetwork, DevicePairing, Favorite, FavoriteChatKind, Feed, GroupChat, Invite, MachineInfo, RuleCondition, SpendPeriod, SpendReport, TaskStatus, ThinkingView, WorkRuleView } from "@piomio/shared";
+import { workflowFor, DEFAULT_LOCALE, FAVORITE_PANELS, favoriteId, isFavoriteKind, catalogLookup, formatBrainRef, localizeValue, modelLabel, normalizeLocale, parseBrainRef, toolPrefixOf, UNRESTRICTED_PROFILE } from "@piomio/shared";
 import type { Config } from "./config.ts";
 import { hubDbFile, openDb, type Db } from "./db.ts";
 import { EventBus } from "./bus.ts";
@@ -24,6 +24,7 @@ import { Habits } from "./habits/index.ts";
 import { ToolGateway } from "./tools/gateway.ts";
 import { AgentRegistry, agentFromMarkdown, agentMoved, agentName, brainMoved } from "./agents.ts";
 import { AgentsStateStore } from "./agents-state.ts";
+import { Favorites, type FavoriteInput } from "./favorites.ts";
 import { GroupsStateStore } from "./groups-state.ts";
 import { SkillHolders, SkillIndex, SkillMachines } from "./skills.ts";
 import { PluginHost } from "./plugins/host.ts";
@@ -171,6 +172,10 @@ export class Hub {
   agentsState: AgentsStateStore;
   /** Group chats in the archive (groups-state.ts). */
   groupsState: GroupsStateStore;
+  /** What the person keeps at the top of the side column (favorites.ts). */
+  favorites: Favorites;
+  private favoritesSent?: string;
+  private favoritesBusy = false;
   skills = new SkillIndex();
   egress = new EgressProxy();
   brains = new BrainRegistry();
@@ -737,6 +742,20 @@ export class Hub {
       },
     });
     this.pages = new Pages({ db: this.db, bus: this.bus, dir: join(config.dataDir, "pages") });
+    this.favorites = new Favorites({
+      settings: this.settings,
+      pins: (kind) => (kind === "agent" ? this.agentsState.get().pinned : kind === "group" ? this.groupsState.pinned() : this.feeds.pinnedIds()),
+      setPins: (kind, ids) => this.setPins(kind, ids),
+      exists: (f) => this.favoriteExists(f),
+      lead: () => {
+        const companion = this.agents.list().find((a) => a.companion && !this.agents.isArchived(a.id));
+        return [this.settings.get().defaultAgent, ...(companion ? [companion.id] : [])];
+      },
+    });
+    // What a favorite names came, went or changed its place among the pinned: whoever shows the list hears of it.
+    for (const name of ["agents.updated", "group.deleted", "feed.deleted", "page.deleted", "project.removed", "settings.updated", "replica.synced"] as const) {
+      this.bus.on(name, () => this.favoritesChanged());
+    }
     // A stream under a plugin's id is that plugin's to write, whether the plugin is on or not.
     this.streams = new Streams({ db: this.db, bus: this.bus, pluginIds: () => this.plugins.list().map((p) => p.id) });
     this.search = new MessageSearch({
@@ -1654,9 +1673,92 @@ export class Hub {
   /** Pinned agents sit under the default agent at the top of the list, in the order they were pinned. */
   pinAgent(id: string, pinned: boolean, actor: string): void {
     if (!this.agents.get(id)) throw new LocalizedError("agent.notFound", undefined, 404);
+    if (pinned) this.favorites.begin();
     this.agentsState.set("pinned", id, pinned);
+    this.favorites.settle();
+    // The default agent and the companion are favorites without a pin until the list is kept: unpinning removes them too.
+    if (!pinned && this.favorites.has({ kind: "agent", ref: id })) this.favorites.remove({ kind: "agent", ref: id });
     this.audit.append(actor, pinned ? "agent.pin" : "agent.unpin", id);
     this.bus.emit("agents.updated", {});
+  }
+
+  /** The favorites, in their order (favorites.ts). */
+  listFavorites(): Favorite[] {
+    return this.favorites.list();
+  }
+
+  /** Adds a favorite, or changes its picture or its place. A chat that becomes one is pinned, as its own menu does. */
+  setFavorite(input: FavoriteInput, actor: string): Favorite[] {
+    if (!isFavoriteKind(input.kind) || typeof input.ref !== "string" || !this.favoriteExists({ kind: input.kind, ref: input.ref })) throw new LocalizedError("favorite.notFound", undefined, 404);
+    const was = this.favorites.has(input);
+    const list = this.changingFavorites(() => this.favorites.set(input));
+    this.audit.append(actor, was ? "favorite.update" : "favorite.add", favoriteId(input));
+    return list;
+  }
+
+  removeFavorite(f: { kind: string; ref: string }, actor: string): Favorite[] {
+    if (!this.favorites.has(f)) return this.favorites.list();
+    const list = this.changingFavorites(() => this.favorites.remove(f));
+    this.audit.append(actor, "favorite.remove", favoriteId(f));
+    return list;
+  }
+
+  /** One change to the favorites, told once when it is whole (the pinned lists it rewrites tell of themselves). */
+  private changingFavorites(change: () => Favorite[]): Favorite[] {
+    this.favoritesBusy = true;
+    try {
+      return change();
+    } finally {
+      this.favoritesBusy = false;
+      this.favoritesChanged();
+    }
+  }
+
+  /** Tells whoever shows the favorites, if the list is not the one they were told last. */
+  private favoritesChanged(): void {
+    if (this.favoritesBusy) return;
+    const list = this.favorites.list();
+    const now = JSON.stringify(list);
+    if (now === this.favoritesSent) return;
+    this.favoritesSent = now;
+    this.bus.emit("favorites.updated", list);
+  }
+
+  private favoriteExists(f: Favorite): boolean {
+    switch (f.kind) {
+      case "agent":
+        return !!this.agents.get(f.ref);
+      case "group":
+        return this.store.getConversation(f.ref)?.kind === "group";
+      case "channel":
+        return !!this.feeds.get(f.ref);
+      case "page":
+        return !!this.pages.get(f.ref);
+      case "project":
+        return !!this.projects.get(f.ref);
+      case "panel":
+        return (FAVORITE_PANELS as readonly string[]).includes(f.ref);
+      // A plugin's page or live view is known to its UI alone: `<plugin id>:<path or view id>`.
+      case "plugin":
+      case "live":
+        return /^[a-zA-Z0-9][a-zA-Z0-9_.-]*:.+$/.test(f.ref);
+    }
+  }
+
+  /** A kind's pinned chats, as a whole: the favorites' order is theirs. Each chat whose place changed hears of it. */
+  private setPins(kind: FavoriteChatKind, ids: string[]): void {
+    if (kind === "agent") {
+      this.agentsState.setPinned(ids);
+      this.bus.emit("agents.updated", {});
+    } else if (kind === "group") {
+      const before = this.groupsState.pinned();
+      this.groupsState.setPinned(ids);
+      const after = this.groupsState.pinned();
+      for (const id of new Set([...before, ...after])) {
+        const c = before.indexOf(id) !== after.indexOf(id) ? this.store.getConversation(id) : undefined;
+        if (c?.kind === "group") this.bus.emit("group.updated", this.team.groupOf(c));
+      }
+    } else this.feeds.setPinned(ids);
   }
 
   /**
@@ -1739,6 +1841,7 @@ export class Hub {
   pinGroup(id: string, pinned: boolean, actor: string): GroupChat {
     const conv = this.group(id);
     const before = this.groupsState.pinned();
+    if (pinned) this.favorites.begin();
     this.groupsState.pin(id, pinned);
     const after = this.groupsState.pinned();
     if (before.join("\n") !== after.join("\n")) {
@@ -1747,6 +1850,8 @@ export class Hub {
         const c = other === id ? conv : this.store.getConversation(other);
         if (c?.kind === "group") this.bus.emit("group.updated", this.team.groupOf(c));
       }
+      this.favorites.settle();
+      this.favoritesChanged();
     }
     return this.team.groupOf(conv);
   }
@@ -1793,8 +1898,13 @@ export class Hub {
    * elsewhere; the other pinned channels hear of a change too ("feed.updated").
    */
   pinFeed(id: string, pinned: boolean, actor: string): Feed {
+    if (pinned) this.favorites.begin();
     const { feed, changed } = this.feeds.pin(id, pinned);
-    if (changed) this.audit.append(actor, pinned ? "feed.pin" : "feed.unpin", id, { title: feed.title });
+    if (changed) {
+      this.audit.append(actor, pinned ? "feed.pin" : "feed.unpin", id, { title: feed.title });
+      this.favorites.settle();
+      this.favoritesChanged();
+    }
     return feed;
   }
 

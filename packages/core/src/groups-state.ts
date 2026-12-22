@@ -47,6 +47,11 @@ export class GroupsStateStore {
     this.save({ pinned: pinned ? [...now, conversationId] : now.filter((x) => x !== conversationId) });
   }
 
+  /** The pinned, as a whole and in this order: the favorites were put in another order (favorites.ts). */
+  setPinned(ids: string[]): void {
+    this.save({ pinned: [...new Set(ids)] });
+  }
+
   /** The group was deleted: it is in no list any more. */
   forget(conversationId: string): void {
     const drop = (l: string[]) => l.filter((x) => x !== conversationId);

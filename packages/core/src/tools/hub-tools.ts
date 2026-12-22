@@ -13,8 +13,8 @@
 // The one exception is profile_update at the end: every agent may change its own profile when the user asks.
 
 import { isAbsolute, join, relative, resolve } from "node:path";
-import type { AgentDef, AgentDraft, Autonomy, AgentFolder, ComputerApp, IntegrationView, JsonSchema, Locale, MachineSettings, SpeechStatus, SpendPeriod, ToolCallContext, ToolDescriptor, ToolResult } from "@piomio/shared";
-import { AVATAR_COLORS, AVATAR_SHAPES, connectionToolPrefix, defaultAvatar, exactStarters, expandBrains, formatBrainRef, KEY_PROVIDERS, keyProvider, normalizeAutonomy, onMachines, parseAvatar, parseBrainRef, parseThinking, SPEND_PERIODS, STARTER_MAX_LENGTH, STARTERS_MAX, UNRESTRICTED_PROFILE } from "@piomio/shared";
+import type { AgentDef, AgentDraft, Autonomy, AgentFolder, AvatarColor, ComputerApp, Favorite, FavoriteKind, IntegrationView, JsonSchema, Locale, MachineSettings, SpeechStatus, SpendPeriod, ToolCallContext, ToolDescriptor, ToolResult } from "@piomio/shared";
+import { AVATAR_COLORS, AVATAR_SHAPES, FAVORITE_KINDS, FAVORITE_PANELS, FAVORITES_SHOWN, favoriteId, isFavoriteKind, connectionToolPrefix, defaultAvatar, exactStarters, expandBrains, formatBrainRef, KEY_PROVIDERS, keyProvider, normalizeAutonomy, onMachines, parseAvatar, parseBrainRef, parseThinking, SPEND_PERIODS, STARTER_MAX_LENGTH, STARTERS_MAX, UNRESTRICTED_PROFILE } from "@piomio/shared";
 import { normalizeSettings, SetupError } from "../machine-setup.ts";
 import { siteDomain, withApp } from "../secrets.ts";
 import type { Hub } from "../app.ts";
@@ -993,7 +993,7 @@ export function registerHubTools(hub: Hub): void {
     {
       name: "agent_pin",
       effect: "local-write",
-      description: "Pin an agent to the top of the person's list (under the default agent), or unpin it, when they ask.",
+      description: "Pin an agent to the top of the person's list, or unpin it, when they ask. A pinned agent is one of the favorites (favorite_set gives it a place or an icon).",
       inputSchema: obj({ id: { type: "string" }, pinned: { type: "boolean" } }, ["id", "pinned"]),
     },
     (i) => {
@@ -1001,6 +1001,95 @@ export function registerHubTools(hub: Hub): void {
       if (!hub.agents.get(id)) return text(`No agent ${id}.`, true);
       hub.pinAgent(id, i.pinned !== false, "agent");
       return text(i.pinned !== false ? `${id} is pinned.` : `${id} is unpinned.`);
+    },
+  );
+
+  const favoriteName = (f: Favorite): string => {
+    if (f.kind === "agent") return hub.agents.get(f.ref)?.name ?? f.ref;
+    if (f.kind === "group") return hub.store.getConversation(f.ref)?.title ?? f.ref;
+    if (f.kind === "channel") return hub.feeds.get(f.ref)?.title ?? f.ref;
+    if (f.kind === "page") return hub.pages.get(f.ref)?.title ?? f.ref;
+    if (f.kind === "project") return hub.projects.get(f.ref)?.name ?? f.ref;
+    return f.ref;
+  };
+  const FAVORITE_REF =
+    "What it is, by kind: agent — the agent's id; group — the group chat's conversation id; channel — the channel's id; " +
+    "page — the page's id; project — the project's id or name; " +
+    `panel — one of ${FAVORITE_PANELS.join(", ")} ("notifications" is the Inbox); ` +
+    'plugin — "<plugin id>:<path>" of a plugin\'s own page (memory:/memory); live — "<plugin id>:<view id>" of a live view (browser:browser, computer:computer).';
+  /** The favorite a call names; a project may be named instead of its id. */
+  const favoriteOf = (i: { kind?: unknown; ref?: unknown }): { kind: FavoriteKind; ref: string } | undefined => {
+    if (!isFavoriteKind(i.kind) || typeof i.ref !== "string" || !i.ref.trim()) return undefined;
+    const ref = i.ref.trim();
+    return { kind: i.kind, ref: i.kind === "project" ? (hub.projects.find(ref)?.id ?? ref) : ref };
+  };
+
+  reg(
+    {
+      name: "favorite_list",
+      effect: "read",
+      description: "The person's favorites: the tiles at the top of the side column, in their order (the first six show, the rest unfold). Each line: its place, kind, ref, name and its own icon if the person chose one.",
+      inputSchema: obj({}),
+    },
+    () => {
+      const list = hub.listFavorites();
+      if (!list.length) return text("No favorites yet.");
+      return text(list.map((f, n) => `${n + 1}. ${f.kind} ${f.ref} — ${favoriteName(f)}${f.icon ? ` (icon ${f.icon}${f.color ? `, ${f.color}` : ""})` : ""}`).join("\n"));
+    },
+  );
+
+  reg(
+    {
+      name: "favorite_set",
+      effect: "local-write",
+      description:
+        "Keep something in the person's favorites (a tile at the top of the side column that opens it in one click), or change a favorite's icon or place, when they ask. " +
+        "Anything they open often can be one: a chat, a page you made, a project, a panel of the app, a plugin's page or live view. A chat that becomes a favorite is pinned.",
+      inputSchema: obj(
+        {
+          kind: { type: "string", enum: [...FAVORITE_KINDS] },
+          ref: { type: "string", description: FAVORITE_REF },
+          icon: { type: "string", description: 'The tile\'s picture: an icon\'s name (lucide, kebab-case: "chart-bar", "calendar", "wallet") or one emoji. "" gives back the thing\'s own picture. Leave out to keep it as it is.' },
+          color: { type: "string", enum: [...AVATAR_COLORS], description: "The icon's colour." },
+          place: { type: "number", description: "Its place among the favorites, 1 first. Leave out: a new one goes to the end, one already there stays." },
+        },
+        ["kind", "ref"],
+      ),
+    },
+    (i) => {
+      const f = favoriteOf(i);
+      if (!f) return text("Say what to keep: a kind and its ref.", true);
+      try {
+        const list = hub.setFavorite(
+          {
+            ...f,
+            ...(typeof i.icon === "string" ? { icon: i.icon.trim() ? i.icon : null } : {}),
+            ...(typeof i.color === "string" ? { color: i.color as AvatarColor } : {}),
+            ...(typeof i.place === "number" ? { at: i.place - 1 } : {}),
+          },
+          "agent",
+        );
+        const at = list.findIndex((x) => favoriteId(x) === favoriteId(f));
+        return text(`${favoriteName(f)} is in the favorites, place ${at + 1} of ${list.length}${at >= FAVORITES_SHOWN ? ` (the first ${FAVORITES_SHOWN} show, the rest unfold)` : ""}.`);
+      } catch {
+        return text(`Nothing to keep there: no ${f.kind} "${f.ref}".`, true);
+      }
+    },
+  );
+
+  reg(
+    {
+      name: "favorite_remove",
+      effect: "local-write",
+      description: "Take something out of the person's favorites, when they ask. The thing itself stays; a chat is unpinned.",
+      inputSchema: obj({ kind: { type: "string", enum: [...FAVORITE_KINDS] }, ref: { type: "string", description: FAVORITE_REF } }, ["kind", "ref"]),
+    },
+    (i) => {
+      const f = favoriteOf(i);
+      if (!f) return text("Say what to take out: a kind and its ref.", true);
+      if (!hub.favorites.has(f)) return text(`${f.kind} "${f.ref}" is not in the favorites.`, true);
+      hub.removeFavorite(f, "agent");
+      return text(`${favoriteName(f)} is out of the favorites.`);
     },
   );
 
