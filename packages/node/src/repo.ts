@@ -1,10 +1,10 @@
 // Projects on this computer for the hub (repo.* and sandbox.run requests): git for a project's repository and its
 // tasks' worktrees, the person's folder picker, and a project's setup commands in their sandbox. Repositories live in
-// the allowed folders or the ones the person allowed for projects; worktrees only under <workspacesRoot>/projects.
+// the allowed folders or the ones the person allowed for projects. A replica can also resume its hub's saved worktrees.
 
 import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { privateDirs } from "@piomio/shared/private-dirs";
 import { awayRemove, awayWorktree, branchesState, fetchableUrl, initRepo, remoteUrl, repoCommit, repoDetect, repoRoot, repoScan, repoStatus, worktreeAdd, worktreeCatchUp, worktreeRemove } from "@piomio/shared/repo";
 import { folderPreview, listFolders } from "@piomio/shared/folders";
@@ -16,11 +16,17 @@ import type { ForgeKind } from "@piomio/shared";
 const forge = (v: unknown) => forgeFor(v === "gitlab" || v === "bitbucket" || v === "github" ? (v as ForgeKind) : undefined);
 import type { RpcPeer } from "@piomio/shared";
 import type { SandboxRunResult, SandboxRunSpec } from "@piomio/shared/sandbox-run";
-import { resolveAllowedPath, type GuardOptions } from "./guard.ts";
+import { PathDenied, resolveAllowedPath, type GuardOptions } from "./guard.ts";
 import type { Policy } from "./policy.ts";
 import type { Logger } from "./info.ts";
 
 type Peer = Pick<RpcPeer, "handle">;
+
+interface ReplicaWorktree {
+  worktree: string;
+  cache: string;
+  repo: string;
+}
 
 /** A branch or base name git cannot read as an option; a task's own branch is always piomio/…. */
 function ref(v: unknown, own = false): string {
@@ -34,6 +40,8 @@ export interface RepoOptions {
   guard: GuardOptions;
   log: Logger;
   sandboxRun?: (spec: SandboxRunSpec) => Promise<SandboxRunResult>;
+  /** The local replica's saved task, with the exact paths expected after resolving symlinks. */
+  replicaWorktree?: (path: string) => ReplicaWorktree | undefined;
   /** The computer's user home: the person's folder picker lists folders under it (tests pass their own). */
   home?: string;
 }
@@ -63,18 +71,37 @@ export class NodeRepo {
     return resolveAllowedPath(path === undefined || path === null || path === "" ? home : path, [home], this.o.guard);
   }
 
-  /** A task's worktree: under <workspacesRoot>/projects, nowhere else. */
-  private worktree(path: unknown): string {
+  /** Worktrees and mirrors made by this node stay under <workspacesRoot>/projects. */
+  private nodeWorktree(path: unknown): string {
     const root = join(this.o.policy().workspacesRoot, "projects");
     mkdirSync(root, { recursive: true });
     return resolveAllowedPath(path, [root], this.o.guard);
   }
 
+  /** A symlink must not substitute a different task, project or cache, even under the same parent. */
+  private replicaPath(path: unknown, task: ReplicaWorktree, write = false): string {
+    const real = resolveAllowedPath(path, [dirname(task.cache)], this.o.guard);
+    if (real !== task.worktree && !(write && real === task.cache)) throw new PathDenied(`Not a folder of this task: ${String(path)}`);
+    return real;
+  }
+
+  private checkedWorktree(path: unknown): { worktree: string; replica?: ReplicaWorktree } {
+    const replica = typeof path === "string" ? this.o.replicaWorktree?.(path) : undefined;
+    return replica ? { worktree: this.replicaPath(path, replica), replica } : { worktree: this.nodeWorktree(path) };
+  }
+
+  private worktree(path: unknown): string {
+    return this.checkedWorktree(path).worktree;
+  }
+
   /** A project's command in its sandbox: writes only in its worktree, this computer's credentials closed, no network. */
-  private async sandbox(p: any): Promise<SandboxRunResult> {
+  private async sandbox(p: any, workflow = false): Promise<SandboxRunResult> {
     if (typeof p?.command !== "string" || !p.command.trim() || p.command.length > 20_000) throw new Error("sandbox.run: bad command");
-    const cwd = this.cwd(p.cwd);
-    const allowWrite = (Array.isArray(p.allowWrite) ? p.allowWrite : [cwd]).map((d: unknown) => this.cwd(d));
+    const task = workflow ? this.checkedWorktree(p.cwd) : undefined;
+    const cwd = task?.worktree ?? this.cwd(p.cwd);
+    const allowWrite = (Array.isArray(p.allowWrite) ? p.allowWrite : [cwd]).map((d: unknown) =>
+      task?.replica ? this.replicaPath(d, task.replica, true) : this.cwd(d),
+    );
     // This computer's credentials stay closed and the command gets no network, whatever the hub sends.
     const denyRead = [...new Set([...(Array.isArray(p.denyRead) ? p.denyRead : []).filter((d: unknown): d is string => typeof d === "string"), ...privateDirs(), join(homedir(), ".piomio-node")])];
     const env: Record<string, string> = {};
@@ -88,15 +115,15 @@ export class NodeRepo {
   register(peer: Peer): void {
     // A project's command (its setup) after the person's yes on the hub: sandboxed, writes only in its worktree.
     peer.handle("sandbox.run", async (p: any) => this.sandbox(p));
-    // Git for the hub's projects: a repository in the allowed folders, its worktrees only under <workspacesRoot>/projects.
+    // New worktrees go only under <workspacesRoot>/projects, even on a replica.
     peer.handle("repo.detect", async (p: any) => repoDetect(this.repoPath(p?.path)));
     peer.handle("repo.scan", async (p: any) => repoScan(this.repoPath(p?.path)));
     peer.handle("repo.worktreeAdd", async (p: any) => {
-      await worktreeAdd({ repo: this.repoPath(p?.repo), path: this.worktree(p?.path), branch: ref(p?.branch, true), base: ref(p?.base) });
+      await worktreeAdd({ repo: this.repoPath(p?.repo), path: this.nodeWorktree(p?.path), branch: ref(p?.branch, true), base: ref(p?.base) });
       return {};
     });
     peer.handle("repo.worktreeRemove", async (p: any) =>
-      worktreeRemove({ repo: this.repoPath(p?.repo), path: this.worktree(p?.path), branch: ref(p?.branch, true), deleteBranch: p?.deleteBranch === true, force: p?.force === true }),
+      worktreeRemove({ repo: this.repoPath(p?.repo), path: this.nodeWorktree(p?.path), branch: ref(p?.branch, true), deleteBranch: p?.deleteBranch === true, force: p?.force === true }),
     );
     // The person's folder picker (names only, under the home) and what adding a plain folder would commit.
     peer.handle("repo.folders", async (p: any) => listFolders(this.pickerPath(p?.path)));
@@ -122,13 +149,11 @@ export class NodeRepo {
     // A workflow's steps (the hub's projects/workflow.ts): its commands in the sandbox, one after another, stopping at
     // the first that fails; then git and GitHub for the task's branch, `gh` with this computer's own sign-in.
     peer.handle("repo.run", async (p: any) => {
-      const worktree = this.worktree(p?.worktree);
       const commands = Array.isArray(p?.commands) ? p.commands : [];
       if (!commands.length || commands.length > 20 || commands.some((c: unknown) => typeof c !== "string" || !c.trim() || c.length > 2000)) throw new Error("repo.run: bad commands");
-      const allowWrite = (Array.isArray(p.allowWrite) ? p.allowWrite : [worktree]).map((d: unknown) => this.cwd(d));
       const out: Array<{ command: string; code: number; output: string; timedOut: boolean; violations: string[] }> = [];
       for (const command of commands as string[]) {
-        const r = await this.sandbox({ command, cwd: worktree, allowWrite, env: p.env, timeoutMs: p.timeoutMs });
+        const r = await this.sandbox({ command, cwd: p.worktree, allowWrite: p.allowWrite, env: p.env, timeoutMs: p.timeoutMs }, true);
         out.push({ command, code: r.code, output: tail(r.output, LOG_TAIL), timedOut: r.timedOut, violations: r.violations.slice(0, 10) });
         if (r.code !== 0) break;
       }
@@ -162,10 +187,12 @@ export class NodeRepo {
     peer.handle("repo.merge", async (p: any) => {
       const method = p?.method === "merge" || p?.method === "rebase" ? p.method : "squash";
       const pr = p?.pr !== undefined && p?.pr !== null;
+      const { worktree, replica } = this.checkedWorktree(p?.worktree);
+      if (replica && p.repo !== replica.repo) throw new PathDenied("Not the repository of this task");
       return repoMerge({
-        // A pull request merges on its forge: the repository may be the hub's own clone of it (a node of another computer's project).
-        repo: pr ? this.cwd(p?.repo) : this.repoPath(p?.repo),
-        worktree: this.worktree(p?.worktree),
+        // A forge merge uses only the worktree. Never open the replica's main checkout for it.
+        repo: pr ? (replica ? worktree : this.cwd(p?.repo)) : this.repoPath(p?.repo),
+        worktree,
         branch: ref(p?.branch, true),
         base: ref(p?.base),
         method,
@@ -209,11 +236,11 @@ export class NodeRepo {
       if (!fetchableUrl(url)) throw new Error("repo.away: not a remote address git may fetch from");
       // A path on this computer is a repository projects may use, nothing else git would read.
       const local = url.startsWith("/") || /^file:\/\//i.test(url);
-      return awayWorktree({ mirror: this.worktree(p?.mirror), url: local ? this.repoPath(url.replace(/^file:\/\//i, "")) : url, worktree: this.worktree(p?.worktree), branch: ref(p?.branch, true) });
+      return awayWorktree({ mirror: this.nodeWorktree(p?.mirror), url: local ? this.repoPath(url.replace(/^file:\/\//i, "")) : url, worktree: this.nodeWorktree(p?.worktree), branch: ref(p?.branch, true) });
     });
     peer.handle("repo.catchUp", async (p: any) => worktreeCatchUp({ worktree: this.worktree(p?.worktree), branch: ref(p?.branch, true) }));
     peer.handle("repo.awayRemove", async (p: any) => {
-      await awayRemove({ mirror: this.worktree(p?.mirror), worktree: this.worktree(p?.worktree), branch: ref(p?.branch, true) });
+      await awayRemove({ mirror: this.nodeWorktree(p?.mirror), worktree: this.nodeWorktree(p?.worktree), branch: ref(p?.branch, true) });
       return {};
     });
     peer.handle("repo.info", async (p: any) => repoInfo({ repo: this.repoPath(p?.repo), ...(p?.base !== undefined ? { base: ref(p.base) } : {}) }));

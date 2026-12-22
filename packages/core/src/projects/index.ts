@@ -3,9 +3,9 @@
 // through the node's repo.* RPCs for a paired one. A project's setup commands run once in each new worktree, only
 // after the person approved that exact list, and only in the sandbox (sandbox-run.ts / the node's sandbox.run).
 
-import { existsSync, mkdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, isAbsolute, join } from "node:path";
+import { basename, isAbsolute, join, relative, sep } from "node:path";
 import type { CommitFacts, FolderCheck, Locale, MachineInfo, Project, ProjectMeta, ProjectRepo, RepoFact, ShipOptions, Task, TaskDelta, Workflow, WorkflowNode, WorkflowStage } from "@piomio/shared";
 import { allRemote, newId, reposOf, nowIso, parseThinkingChoice, RpcCodes, validateWorkflow, WORKFLOW_NODE_KINDS } from "@piomio/shared";
 import type { Check, MergeMethod, PullRequest, RepoInfo } from "@piomio/shared/repo-flow";
@@ -14,7 +14,7 @@ import { folderPreview, listFolders, type FolderList } from "@piomio/shared/fold
 import { awayRemove, awayWorktree, branchesState, initRepo, remoteUrl, repoCommit, repoDetect, repoScan, repoStatus, SCAN_MAX, worktreeAdd, worktreeCatchUp, worktreeRemove } from "@piomio/shared/repo";
 import type { SandboxRunResult, SandboxRunSpec } from "@piomio/shared/sandbox-run";
 import { sandboxUnavailableReason } from "@piomio/shared/sandbox-run";
-import type { Db } from "../db.ts";
+import { json, type Db } from "../db.ts";
 import type { EventBus } from "../bus.ts";
 import { checkLocalFolder } from "../agent-folders.ts";
 import { expandHome, privateDirs, within } from "../native-permissions.ts";
@@ -1073,6 +1073,31 @@ export class Projects {
     const workspacesRoot = local ? undefined : this.h.info(p.machine)?.workspacesRoot;
     if (!local && !workspacesRoot) throw new LocalizedError("projects.noWorktreeRoot", { computer: this.computerName(p.machine) });
     return worktreePath({ local, dataDir: this.h.dataDir, workspacesRoot, projectId: p.id, taskId: task.id });
+  }
+
+  /**
+   * A new leader sends this replica's own node the worktree we made while leading. Match the saved task and
+   * project here, never a root supplied by the caller. The node checks the real paths against these exact names.
+   */
+  replicaWorktree(path: string): { worktree: string; cache: string; repo: string } | undefined {
+    const [projectId, taskId, ...rest] = relative(join(this.h.dataDir, "worktrees"), path).split(sep);
+    if (!projectId.startsWith("prj_") || !taskId?.startsWith("t_")) return undefined;
+    const p = this.get(projectId);
+    if (!p || p.archivedAt || !this.isLocal(p)) return undefined;
+    const root = this.where({ id: taskId }, p);
+    const sub = rest.join(sep);
+    if (path !== join(root, sub)) return undefined;
+    const task = this.h.db
+      .prepare("select repos from tasks where id = ? and project_id = ? and worktree = ?")
+      .get(taskId, projectId, root) as Pick<TaskRow, "repos"> | undefined;
+    if (!task) return undefined;
+    // A run uses the whole workspace. Git may also name a repository the task actually checked out.
+    if (sub) {
+      const repos = json<string[]>(task.repos, []);
+      if (!Array.isArray(repos) || !repos.includes(sub) || !p.repos?.some((r) => r.path === sub)) return undefined;
+    }
+    const realRoot = worktreePath({ local: true, dataDir: realpathSync.native(this.h.dataDir), projectId, taskId });
+    return { worktree: join(realRoot, sub), cache: cacheDir(realRoot), repo: join(p.path, sub) };
   }
 
   /** The task's branch from the base and its worktree, then the setup (when approved). */

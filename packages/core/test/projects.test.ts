@@ -2,11 +2,12 @@
 // person approved that exact list and only in the sandbox.
 import { describe, expect, it } from "vitest";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { MachineInfo, Project, Task, Workflow } from "@piomio/shared";
 import { RpcCodes } from "@piomio/shared";
+import { defaultPolicy, NodeRepo, PathDenied } from "@piomio/node";
 import { awayRemove, awayWorktree, remoteUrl, repoStatus } from "@piomio/shared/repo";
 import type { SandboxRunResult, SandboxRunSpec } from "@piomio/shared/sandbox-run";
 import { fakeGh } from "@piomio/testkit";
@@ -567,6 +568,101 @@ async function workedTask(s: ReturnType<typeof setup>, p: Project, id: string, t
     .run(id, title, status, p.id, w.branch, w.worktree, w.repos ? JSON.stringify(w.repos) : null);
   return w;
 }
+
+describe("a task started on a replica before another hub took over", () => {
+  async function replica() {
+    const mac = setup({ here: "rep_mac" });
+    const p = await mac.projects.create({ name: "Site", path: mac.dir });
+    const t = { projectId: p.id, ...(await workedTask(mac, p, "t_one", "Edit", "running")) };
+    const ws = join(mac.dataDir, "workspaces");
+    const handlers = new Map<string, (params: unknown) => unknown>();
+    const node = new NodeRepo({
+      policy: () => ({ ...defaultPolicy(), allowedDirs: [ws], workspacesRoot: ws }),
+      guard: { deny: [join(mac.dataDir, "node")] },
+      replicaWorktree: (path) => mac.projects.replicaWorktree(path),
+      log: () => {},
+      sandboxRun: async (spec) => {
+        mac.runs.push(spec);
+        return { code: 0, output: "ok", timedOut: false, violations: [] };
+      },
+    });
+    node.register({ handle: (method, handler) => handlers.set(method, handler) });
+    const call = async (method: string, params: unknown) => handlers.get(method)!(params);
+    const leader = setup({
+      here: "rep_vps",
+      call: (machine, method, params) => {
+        expect(machine).toBe("rep_mac");
+        return call(method, params);
+      },
+    });
+    return { mac, p, t, call, leader: leader.projects, cache: join(dirname(t.worktree), ".cache") };
+  }
+
+  it("runs verify and ships from the saved hub worktree through the replica's node", async () => {
+    const { mac, p, t, leader, cache } = await replica();
+    expect(await leader.run(t, p, ["verify"])).toMatchObject([{ code: 0 }]);
+    expect(mac.runs[0]).toMatchObject({ cwd: t.worktree, allowWrite: [t.worktree, cache], env: { npm_config_cache: join(cache, "npm") } });
+    writeFileSync(join(t.worktree, "change"), "ready");
+    await expect(leader.commit(t, "edit", undefined, p)).resolves.toHaveProperty("commit");
+    expect(await leader.head(t, p)).toBe(git(t.worktree, "rev-parse", "HEAD"));
+    const origin = join(mac.root, "origin.git");
+    git(mac.root, "clone", "-q", "--bare", mac.dir, origin);
+    git(mac.dir, "remote", "add", "origin", origin);
+    await leader.push(t, p);
+    expect(git(origin, "rev-parse", t.branch)).toBe(git(t.worktree, "rev-parse", "HEAD"));
+    const gh = fakeGh({ checks: [[{ name: "ci", bucket: "pass" }]] });
+    const restore = gh.install();
+    try {
+      const pr = await leader.prCreate(t, p, { title: "Edit", body: "ready" });
+      expect((await leader.prChecks(t, p, pr.number)).checks[0].bucket).toBe("pass");
+      await expect(leader.merge(t, p, { pr: pr.number })).resolves.toMatchObject({ merged: true });
+      expect(gh.state().prs![0].state).toBe("MERGED");
+    } finally {
+      restore();
+    }
+  });
+
+  it("keeps the task, project cache and other folders separate", async () => {
+    const { mac, p, t, call, cache } = await replica();
+    const { worktree } = t;
+    const sibling = await workedTask(mac, p, "t_two", "Other", "running");
+    const run = (where: string, write = where) => call("repo.run", { worktree: where, commands: ["verify"], allowWrite: [write] });
+    for (const path of [mac.dir, mac.dataDir, dirname(worktree), join(worktree, "nested"), join(dirname(worktree), "t_unknown"), join(mac.dataDir, "worktrees", "prj_other", "t_one")]) {
+      await expect(run(path)).rejects.toBeInstanceOf(PathDenied);
+      await expect(run(worktree, path)).rejects.toBeInstanceOf(PathDenied);
+    }
+    await expect(run(cache)).rejects.toBeInstanceOf(PathDenied);
+    await expect(run(worktree, join(mac.dataDir, "workspaces"))).rejects.toBeInstanceOf(PathDenied);
+    await expect(run(worktree, sibling.worktree)).rejects.toBeInstanceOf(PathDenied);
+    await expect(run(worktree, worktree + "/../t_two")).rejects.toBeInstanceOf(PathDenied);
+    await expect(call("sandbox.run", { cwd: worktree, command: "verify" })).rejects.toBeInstanceOf(PathDenied);
+    await expect(call("repo.detect", { path: worktree })).rejects.toBeInstanceOf(PathDenied);
+    await expect(call("repo.merge", { repo: mac.root, worktree, branch: t.branch, base: "main", pr: 1 })).rejects.toBeInstanceOf(PathDenied);
+    symlinkSync(sibling.worktree, cache, "dir");
+    await expect(run(worktree, cache)).rejects.toBeInstanceOf(PathDenied);
+    renameSync(worktree, worktree + "-moved");
+    symlinkSync(sibling.worktree, worktree, "dir");
+    await expect(run(worktree)).rejects.toBeInstanceOf(PathDenied);
+    await expect(call("repo.head", { worktree })).rejects.toBeInstanceOf(PathDenied);
+    expect(mac.runs).toHaveLength(0);
+  });
+
+  it("allows Git in a checked-out member of a multi-repository task only while the worktree is registered here", async () => {
+    const { mac, call } = await replica();
+    const folder = join(mac.root, "many");
+    gitRepo(join(folder, "api"));
+    gitRepo(join(folder, "web"));
+    const p = await mac.projects.create({ path: folder });
+    const t = await workedTask(mac, p, "t_many", "Many", "running");
+    const worktree = join(t.worktree, "api");
+    const head = () => call("repo.head", { worktree });
+    expect(await head()).toEqual({ head: git(worktree, "rev-parse", "HEAD") });
+    mac.db.prepare("update tasks set repos = ? where id = ?").run('["web"]', "t_many");
+    await expect(head()).rejects.toBeInstanceOf(PathDenied);
+    mac.db.prepare("update tasks set repos = ?, worktree = null where id = ?").run('["api","web"]', "t_many");
+    await expect(head()).rejects.toBeInstanceOf(PathDenied);
+  });
+});
 
 describe("adding a project from a folder", () => {
   it("folders lists the hub's own computer and marks a project's folder", async () => {
