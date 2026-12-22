@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest";
 import { openDb } from "../src/db.ts";
 import { EgressGuard, type EgressGiven } from "../src/policy/egress.ts";
-import { markdownPictures, partPictures, Pictures, picturesIn, textLinks } from "../src/policy/pictures.ts";
+import { cardLinksIn, markdownPictures, partPictures, Pictures, picturesIn, textLinks } from "../src/policy/pictures.ts";
 
 const nobody = (texts: string[] = [], known: string[] = []): (() => EgressGiven) => () => ({ texts, knownHost: (h) => known.includes(h) });
 const secret = Buffer.from("passport 4510 123456").toString("base64");
@@ -38,6 +38,10 @@ describe("the pictures a text shows", () => {
     expect(picturesIn({ title: "Post", text: "Look ![x](https://cdn.example.com/x.png)", image: "https://cdn.example.com/og.png" })).toEqual(["https://cdn.example.com/x.png", "https://cdn.example.com/og.png"]);
     expect(picturesIn({ title: "Page", cover: "https://cdn.example.com/cover.png" })).toEqual(["https://cdn.example.com/cover.png"]);
     expect(picturesIn({ url: "https://news.example.com/1" })).toEqual([]);
+    // The links on cards: the hub reads their pages for a picture.
+    expect(cardLinksIn({ items: [{ title: "A", url: "https://shop.example.com/a" }, { title: "B", links: [{ url: "https://shop.example.com/b" }, "https://shop.example.com/c", { url: "mailto:x@y" }] }] })).toEqual(["https://shop.example.com/a", "https://shop.example.com/b", "https://shop.example.com/c"]);
+    expect(cardLinksIn({ url: "https://example.com/page" })).toEqual([]);
+    expect(cardLinksIn({ items: "nope" })).toEqual([]);
   });
 
   it("stored parts: images, the pictures of news and cards, words and notes", () => {
