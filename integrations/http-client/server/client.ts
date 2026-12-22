@@ -5,9 +5,9 @@ import { randomUUID } from "node:crypto";
 import { ClientError } from "./errors.ts";
 import { MAX_STORED_BODY, type History } from "./history.ts";
 import type { Guard } from "./net.ts";
-import { cleanSpec, cleanVars, type Saved } from "./saved.ts";
+import { cleanParams, cleanSpec, cleanVars, type Saved } from "./saved.ts";
 import { send, SendError, type SendOptions } from "./send.ts";
-import type { Entry, RequestSpec, ResponseData } from "./types.ts";
+import { templateNames, type Entry, type Param, type RequestSpec, type ResponseData } from "./types.ts";
 import { fillVars, prepare, redact, resolveSecrets, type VaultReader } from "./vars.ts";
 
 export interface RunInput {
@@ -16,6 +16,8 @@ export interface RunInput {
   /** A saved request's name or id. */
   saved?: string;
   vars?: unknown;
+  /** Parameters with their defaults, for a request that is not a saved one (the page's draft); a saved one has its own. */
+  params?: unknown;
   /** An environment's name or id; `null` for none; unset: the active one. */
   environment?: string | null;
   /** "me" or an agent's id. */
@@ -39,16 +41,25 @@ export class Client {
     this.d = d;
   }
 
-  /** The request a call means, as written (nothing filled in yet), and what it would be filled from. */
-  plan(input: RunInput): { spec: RequestSpec; savedName?: string; environment?: string; vars: Record<string, string> } {
+  /**
+   * The request a call means, as written (nothing filled in yet), and what it would be filled from: the call's values,
+   * then the environment's, then the parameters' defaults. `given`: the call's own.
+   */
+  plan(input: RunInput): { spec: RequestSpec; savedName?: string; environment?: string; vars: Record<string, string>; given: Record<string, string>; described?: Param[] } {
     const saved = input.saved ? this.d.saved.request(input.saved) : undefined;
     const spec = cleanSpec(input.request, saved?.request);
     const env = input.environment === null ? undefined : input.environment ? this.d.saved.environment(input.environment) : this.d.saved.activeEnvironment();
+    const described = input.params !== undefined ? cleanParams(input.params).filter((p) => templateNames(spec).includes(p.name)) : undefined;
+    const params = described ?? saved?.params ?? [];
+    const defaults = Object.fromEntries(params.flatMap((p) => (p.default !== undefined ? [[p.name, p.default]] : [])));
+    const given = cleanVars(input.vars);
     return {
       spec,
       ...(saved ? { savedName: saved.name } : {}),
       ...(env ? { environment: env.name } : {}),
-      vars: { ...(env?.vars ?? {}), ...cleanVars(input.vars) },
+      vars: { ...defaults, ...(env?.vars ?? {}), ...given },
+      given,
+      ...(described?.length ? { described } : {}),
     };
   }
 
@@ -57,7 +68,7 @@ export class Client {
    * there) throws ClientError and leaves no trace; one that went out, or was refused on its way, is an entry.
    */
   async run(input: RunInput): Promise<Entry> {
-    const { spec, savedName, environment, vars } = this.plan(input);
+    const { spec, savedName, environment, vars, given, described } = this.plan(input);
     const filled = fillVars(spec, vars);
     const prepared = prepare(filled);
     const { prepared: ready, secrets, secretHeaders } = await resolveSecrets(prepared, this.d.vault);
@@ -81,6 +92,8 @@ export class Client {
       ...(savedName ? { saved: savedName } : {}),
       ...(environment ? { environment } : {}),
       request: spec,
+      ...(Object.keys(given).length ? { vars: given } : {}),
+      ...(described ? { params: described } : {}),
       // The address as it was sent, before the secrets went in: a reference stays a reference.
       url: readable(prepared.url),
       method: spec.method,

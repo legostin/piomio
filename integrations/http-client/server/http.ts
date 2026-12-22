@@ -3,7 +3,7 @@
 import type { PluginHttpRequest, PluginHttpResponse } from "@piomio/plugin-sdk";
 import { looksLikeCurl, parseCurl, toCurl } from "./curl.ts";
 import { ClientError } from "./errors.ts";
-import { cleanSpec } from "./saved.ts";
+import { cleanParams, cleanSpec } from "./saved.ts";
 import type { Kit } from "./tools.ts";
 import { ME, type ClientState } from "./types.ts";
 
@@ -56,13 +56,13 @@ export async function handleHttp(k: Kit, req: PluginHttpRequest): Promise<Plugin
 
     if (path === "/send" && method === "POST") {
       const environment = body.environment === null ? null : body.environment ? String(body.environment) : undefined;
-      return ok(await client.run({ request: body.request, saved: body.saved ? String(body.saved) : undefined, environment, by: ME }));
+      return ok(await client.run({ request: body.request, saved: body.saved ? String(body.saved) : undefined, vars: body.vars, params: body.params, environment, by: ME }));
     }
 
     if (path === "/requests" && method === "POST") {
       const spec = cleanSpec(body.request);
       if (!spec.url) throw new ClientError("noUrl");
-      return ok(await saved.saveRequest({ name: body.name, folder: body.folder, request: spec }), 201);
+      return ok(await saved.saveRequest({ name: body.name, folder: body.folder, request: spec, params: cleanParams(body.params) }), 201);
     }
     m = /^\/requests\/([\w-]+)$/.exec(path);
     if (m) {
@@ -70,7 +70,7 @@ export async function handleHttp(k: Kit, req: PluginHttpRequest): Promise<Plugin
       if (method === "PUT") {
         const spec = body.request ? cleanSpec(body.request) : r.request;
         if (!spec.url) throw new ClientError("noUrl");
-        return ok(await saved.saveRequest({ id: r.id, name: body.name ?? r.name, folder: body.folder ?? r.folder, request: spec }));
+        return ok(await saved.saveRequest({ id: r.id, name: body.name ?? r.name, folder: body.folder ?? r.folder, request: spec, ...(body.params !== undefined ? { params: cleanParams(body.params) } : {}) }));
       }
       if (method === "DELETE") {
         await saved.removeRequest(r);
